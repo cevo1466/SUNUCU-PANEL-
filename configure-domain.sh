@@ -40,7 +40,19 @@ public_ip=$(sed -n 's/^SERVER_PUBLIC_IP=//p' "$ENV_FILE" | head -1)
 [[ -n "$container_name" && -n "$public_ip" ]] || err "Mevcut kurulum ayarları eksik."
 
 tmp=$(mktemp "$ROOT/.env.domain.XXXXXX")
-trap 'rm -f "$tmp"' EXIT
+source "$ROOT/panel-ready.sh"
+recreate=0
+cleanup() {
+  local result=$?
+  trap - EXIT
+  rm -f "$tmp"
+  if (( recreate )); then
+    docker compose --env-file "$ENV_FILE" -f "$ROOT/compose.yaml" up -d --force-recreate ||
+      printf 'Önceki ayarlar korundu fakat servisler başlatılamadı.\n' >&2
+  fi
+  exit "$result"
+}
+trap cleanup EXIT
 cp "$ENV_FILE" "$tmp"
 replace() { sed -i "s|^$1=.*|$1=$2|" "$tmp"; }
 replace PANEL_HOSTNAME "$panel_host"
@@ -51,15 +63,11 @@ replace DNS_HOSTMASTER_EMAIL "hostmaster@$mail_domain"
 replace PANEL_DOMAIN_PENDING 0
 docker compose --env-file "$tmp" -f "$ROOT/compose.yaml" config -q
 chmod 0600 "$tmp"
+recreate=1
+docker compose --env-file "$tmp" -f "$ROOT/compose.yaml" up -d --force-recreate
+wait_for_panel "$container_name" || err "Panel hazır değil. Alan adı ayarları kaydedilmedi."
 mv "$tmp" "$ENV_FILE"
-
-docker compose --env-file "$ENV_FILE" -f "$ROOT/compose.yaml" up -d --force-recreate
-ready=0
-for _ in {1..120}; do
-  if docker exec "$container_name" curl -fsS http://127.0.0.1:3001/api/health >/dev/null 2>&1; then ready=1; break; fi
-  sleep 2
-done
-(( ready )) || err "Konteyner henüz hazır değil. docker logs --tail 100 $container_name ile incele; veriler korundu."
+recreate=0
 docker exec "$container_name" /var/www/vhosts/studio-panel/ops/scripts/ssl-bootstrap.sh \
   || printf 'SSL denemesi tamamlanmadı; A kayıtları ve 80 portu hazır olunca zamanlayıcı tekrar deneyecek.\n' >&2
 

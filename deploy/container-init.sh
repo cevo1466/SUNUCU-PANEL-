@@ -4,6 +4,7 @@ set -Eeuo pipefail
 STATE=/var/lib/panel-state
 PANEL=/var/www/vhosts/studio-panel
 export HOME=/root
+rm -f /run/panel-boot-ready "$PANEL/ops/run/.installer-ready"
 
 log() { printf '[panel] %s\n' "$*"; }
 die() { printf '[panel] HATA: %s\n' "$*" >&2; exit 1; }
@@ -52,6 +53,11 @@ write_optional_secret() {
   escaped=${value//\'/\'\\\'\'}
   printf "%s='%s'\n" "$name" "$escaped" >> "$PANEL/.env.loopkit"
 }
+write_optional_secret BACKUP_S3_BUCKET "${BACKUP_S3_BUCKET:-}"
+write_optional_secret BACKUP_S3_REGION "${BACKUP_S3_REGION:-}"
+write_optional_secret BACKUP_S3_ENDPOINT "${BACKUP_S3_ENDPOINT:-}"
+write_optional_secret BACKUP_S3_ACCESS_KEY "${BACKUP_S3_ACCESS_KEY:-}"
+write_optional_secret BACKUP_S3_SECRET_KEY "${BACKUP_S3_SECRET_KEY:-}"
 write_optional_secret CLOUDFLARE_API_TOKEN "${CLOUDFLARE_API_TOKEN:-}"
 write_optional_secret HETRIX_API_KEY "${HETRIX_API_KEY:-}"
 write_optional_secret TELEGRAM_BOT_TOKEN "${TELEGRAM_BOT_TOKEN:-}"
@@ -99,6 +105,10 @@ if [[ ! -f "$STATE/ssl/pure-ftpd.pem" ]]; then
 fi
 ln -sf "$STATE/ssl/pure-ftpd.pem" /etc/ssl/private/pure-ftpd.pem
 
+# Preserve higher custom limits and explicitly configured lower limits.
+if ! postconf -n | grep '^message_size_limit =' >/dev/null; then
+  postconf -e 'message_size_limit = 41943040'
+fi
 if [[ ! -f "$STATE/postfix/.panel-configured" ]]; then
   postconf -e "myhostname = $MAIL_HOSTNAME"
   postconf -e 'mydestination = localhost'
@@ -310,30 +320,29 @@ for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid
 docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
 docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
 if ! docker container inspect proxy-server >/dev/null 2>&1; then
-  docker run -d --name proxy-server --restart unless-stopped --network routing-net --ip 172.19.0.2 \
+  docker create --name proxy-server --restart unless-stopped --network routing-net --ip 172.19.0.2 \
     -p 80:80 -p 443:443 \
     -v /etc/nginx/conf.d:/etc/nginx/conf.d \
     -v /var/www/vhosts:/var/www/vhosts \
     nginx:alpine >/dev/null
-else
-  docker start proxy-server >/dev/null || true
 fi
-docker exec proxy-server nginx -t
 
-# The inner proxy does not share /etc/letsencrypt with the outer container.
-# Restore its certificate copies whenever it was recreated. live/ holds the
-# Let's Encrypt certificates; custom/ holds paid-CA certificates installed from
-# the panel (ops/scripts/ssl-custom.sh) and must be restored the same way, or
-# nginx fails with "BIO_new_file() failed" for every domain that uses one.
-if [[ -d /etc/letsencrypt/live || -d /etc/letsencrypt/custom ]]; then
-  for cert_dir in /etc/letsencrypt/live/* /etc/letsencrypt/custom/*; do
-    [[ -f "$cert_dir/fullchain.pem" && -f "$cert_dir/privkey.pem" ]] || continue
-    docker exec proxy-server mkdir -p "$cert_dir"
-    docker cp -L "$cert_dir/fullchain.pem" "proxy-server:$cert_dir/fullchain.pem"
-    docker cp -L "$cert_dir/privkey.pem" "proxy-server:$cert_dir/privkey.pem"
-  done
-  docker exec proxy-server nginx -s reload || true
+# docker cp also works on a stopped container. Seed only the files used by
+# nginx before its first start, including on a recreated nested daemon.
+cert_stage=$(mktemp -d)
+for cert_dir in /etc/letsencrypt/live/* /etc/letsencrypt/custom/*; do
+  [[ -f "$cert_dir/fullchain.pem" && -f "$cert_dir/privkey.pem" ]] || continue
+  mkdir -p "$cert_stage$cert_dir"
+  cp -L "$cert_dir/fullchain.pem" "$cert_stage$cert_dir/fullchain.pem"
+  cp -L "$cert_dir/privkey.pem" "$cert_stage$cert_dir/privkey.pem"
+done
+if [[ -d "$cert_stage/etc" ]]; then
+  docker cp "$cert_stage/etc/." proxy-server:/etc/
 fi
+rm -rf "$cert_stage"
+docker start proxy-server >/dev/null
+docker exec proxy-server nginx -t
+docker exec proxy-server nginx -s reload
 
 cd "$PANEL"
 log "PostgreSQL başlıyor ve şema kuruluyor"
@@ -341,6 +350,6 @@ setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" npm run db:migrate
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/service.sh install-watchdog
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/boot.sh
-touch "$PANEL/ops/run/.installer-ready"
+touch /run/panel-boot-ready "$PANEL/ops/run/.installer-ready"
 log "Panel servisleri başladı"
 wait "$docker_pid"

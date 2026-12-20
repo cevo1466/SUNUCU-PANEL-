@@ -174,7 +174,7 @@ export async function listMessages(
         // aranıyor: kullanıcı "aradığım kelime maildeydi" derken hangisinde
         // olduğunu bilmiyor.
         const term = options.search.trim();
-        const found = await client.search({ or: [{ subject: term }, { from: term }, { body: term }] });
+        const found = await client.search({ or: [{ subject: term }, { from: term }, { body: term }] }, { uid: true });
         uids = (found || []).slice().sort((a, b) => b - a);
       } else {
         if (total === 0) return { messages: [], total: 0, offset };
@@ -567,6 +567,10 @@ export async function saveDraft(
   const info = await transport.sendMail({
     from: identity.address,
     to: message.to || undefined,
+    bcc: message.bcc || undefined,
+    attachments: message.attachments,
+    inReplyTo: message.inReplyTo,
+    references: message.references,
     cc: message.cc || undefined,
     subject: message.subject,
     html: message.html || undefined,

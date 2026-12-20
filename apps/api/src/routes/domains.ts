@@ -24,7 +24,11 @@ import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { env, PROJECT_ROOT } from "../env.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "../lib/ftp.js";
 import { applyMailReload, writeDovecotUsers } from "../lib/mail.js";
-import { dropDatabasesForDomain, generateDbPassword } from "../lib/databases.js";
+import { withDomainLock } from "../lib/domain-lock.js";
+import { BACKUP_ROOT } from "../lib/backup-storage.js";
+import { createDomainSnapshot } from "../lib/backup-snapshot.js";
+import { verifyBackup } from "../lib/backup-verify.js";
+import { dropDatabase, type PanelDatabaseRow, generateDbPassword } from "../lib/databases.js";
 import { hashPassword } from "../lib/password.js";
 import { generateDkimKeyPair } from "../lib/dkim.js";
 import { applyDomainLocalDns, buildDefaultDnsRecords, pushDomainDnsToCloudflare } from "../lib/dnsProvision.js";
@@ -298,11 +302,11 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       let dnsDeployment: unknown = null;
       if (dns_provider === "cloudflare") {
         dnsDeployment = await pushDomainDnsToCloudflare(
-          fastify.pg,
-          getCloudflareClient(),
-          rows[0].id,
-          domain_name,
-        );
+          fastify.pg, getCloudflareClient(), rows[0].id, domain_name,
+        ).catch((err) => {
+          request.log.warn({ err }, "Cloudflare aktarımı başarısız");
+          return { status: "failed", results: [] };
+        });
       } else if (dns_provider === "local") {
         dnsDeployment = await applyDomainLocalDns(fastify.pg, rows[0].id, domain_name);
       }
@@ -354,141 +358,90 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "Domain adı doğrulanmadı. Silme işlemi yapılmadı." };
     }
 
-    // Gerçek veritabanları HER ŞEYDEN ÖNCE düşürülür.
-    //
-    // Neden burada: ON DELETE CASCADE yalnızca panel_databases SATIRINI siler;
-    // PostgreSQL/MySQL sunucusundaki gerçek veritabanı ve rol öksüz kalırdı.
-    // Neden dizin karantinasından önce: bu adım başarısız olursa henüz hiçbir
-    // şey yok edilmemiş olur, silme işlemi hiç başlamadan durur.
-    // Neden transaction dışında: CREATE/DROP DATABASE transaction içinde
-    // çalışamaz.
-    const dbFailures = await dropDatabasesForDomain(fastify.pg, id);
-    if (dbFailures.length > 0) {
-      reply.code(500);
-      return {
-        error: "Domaine bağlı veritabanları düşürülemedi, silme işlemi yapılmadı.",
-        detail: dbFailures,
-      };
-    }
-
-    const domainRoot = domainRootPath(owned.domain_name);
-    const trashRoot = path.join(VHOSTS_ROOT.resolved, ".studio-panel-trash");
-    const quarantinedRoot = path.join(
-      trashRoot,
-      `${owned.domain_name}-${crypto.randomUUID()}`,
-    );
-    let quarantined = false;
-    const client = await fastify.pg.connect();
-
-    try {
-      // PostgreSQL rollback, fs.rm işlemini geri alamaz. Domain kökü bu yüzden
-      // önce aynı filesystem içindeki karantinaya atomik taşınır; DB adımı
-      // başarısız olursa eski yerine geri konabilir.
-      if (await pathExists(domainRoot)) {
-        await fs.mkdir(trashRoot, { recursive: true, mode: 0o700 });
-        await fs.rename(domainRoot, quarantinedRoot);
-        quarantined = true;
-      }
-
-      await client.query("BEGIN");
-      // Silme, YETKILENDIRMEYLE AYNI KURALI kullanmak zorunda.
-      //
-      // BUG (2026-08-28'de e-posta self-test'i yakaladi): burada
-      // `AND user_id = $2` vardi ve $2 admin'in kendi id'siydi. Rota zaten
-      // `requireAdmin` ile korunuyor ve yukaridaki getOwnedDomain() admin
-      // icin user_id filtresi UYGULAMIYOR — yani admin, bir MUSTERIYE
-      // atanmis domaini silmeye yetkili sayiliyor ama DELETE hicbir satira
-      // dokunmuyordu. Sonuc yalnizca "silinemedi" degildi:
-      // dropDatabasesForDomain() bu noktadan ONCE ve transaction DISINDA
-      // calisiyor, yani GERCEK VERITABANLARI ZATEN DUSURULMUS oluyordu;
-      // ardindan transaction geri alinip kullaniciya yaniltici bir
-      // "Domain bulunamadi." donuyordu. Domain duruyor, veritabanlari yok.
-      // Musteri hesabi acilmis her domain bu durumdaydi.
-      const { rows } = await client.query(
-        `DELETE FROM domains WHERE id = $1 RETURNING domain_name, directory_path`,
-        [id],
-      );
-      if (rows.length === 0) {
-        await client.query("ROLLBACK");
-        if (quarantined) {
-          await fs.rename(quarantinedRoot, domainRoot);
-          quarantined = false;
-        }
-        reply.code(404);
-        return { error: "Domain bulunamadı." };
-      }
-
-      // ON DELETE CASCADE FTP satırlarını da kaldırır; üretilen kaynak dosya
-      // aynı transaction görünümünden yenilenmezse silinen hesap giriş yapmaya
-      // devam ederdi.
-      await writePureFtpdPasswd(client, env.VHOSTS_ROOT);
-      // Ayni gerekce e-posta icin de gecerli: ON DELETE CASCADE yalnizca
-      // mail_accounts SATIRLARINI siler; uretilen dosya bu transaction'in
-      // gorunumunden yenilenmezse SILINEN DOMAIN'IN POSTA KUTUSU IMAP'e
-      // giris yapmaya devam ederdi.
-      await writeDovecotUsers(client, env.VHOSTS_ROOT);
-      await client.query("COMMIT");
-      await applyPureFtpdReload();
-      await applyMailReload();
-
-      const cleanupTargets = [
-        ...(quarantined ? [quarantinedRoot] : []),
-        domainBackupPath(rows[0].domain_name),
-        domainConfPath(rows[0].domain_name),
-      ];
-      const cleanupResults = await Promise.allSettled(
-        cleanupTargets.map((target) => fs.rm(target, { recursive: true, force: true })),
-      );
-      const cleanupErrors = cleanupResults.flatMap((result, index) =>
-        result.status === "rejected"
-          ? [`${cleanupTargets[index]}: ${String(result.reason)}`]
-          : [],
-      );
-
-      // Canlıya alınmış olabilecek /etc/nginx/conf.d/<domain>.conf, deploy-vhost.sh
-      // gibi dar kapsamlı sudo kuralıyla (remove-vhost.sh) kaldırılır — reload
-      // deploy-vhost.sh'te olduğu gibi burada da YAPILMAZ, operatör elle tetikler.
+    return withDomainLock(owned.domain_name, async () => {
+      const name = owned.domain_name;
+      const domainRoot = domainRootPath(name);
+      const token = crypto.randomUUID();
+      const trash = path.join(VHOSTS_ROOT.resolved, ".studio-panel-trash", token);
+      const versions = path.join(BACKUP_ROOT, name);
+      const site = path.join(trash, "site");
+      const saved = path.join(trash, "backups");
+      let snapshot;
       try {
-        await execFileAsync("sudo", [REMOVE_VHOST_SCRIPT, rows[0].domain_name], { timeout: 15_000 });
+        snapshot = await createDomainSnapshot(fastify.pg, name);
+        if (!snapshot.manifest.complete || !(await verifyBackup(snapshot.stored)).ok)
+          throw Error("Kurtarma arşivi eksik veya bozuk.");
       } catch (err) {
-        const message =
-          err && typeof err === "object" && "stderr" in err && (err as { stderr?: string }).stderr
-            ? (err as { stderr: string }).stderr.trim()
-            : (err as Error).message;
-        cleanupErrors.push(`/etc/nginx/conf.d/${rows[0].domain_name}.conf: ${message}`);
-      }
-      const cleanupStatus = cleanupErrors.length === 0 ? "completed" : "pending";
-      if (cleanupErrors.length > 0) {
-        await recordPendingCleanup(rows[0].domain_name, cleanupTargets, cleanupErrors);
-        request.log.error({ cleanupErrors, domain: rows[0].domain_name }, "domain cleanup pending");
+        request.log.error({ err, name }, "Silme öncesi yedekleme başarısız");
+        return reply.code(409).send({ error: "Kurtarma kopyası doğrulanamadı. Domain silinmedi." });
       }
 
-      return {
-        ok: true,
-        cleanup_status: cleanupStatus,
-        directory_removal: cleanupStatus,
-        directory_path: rows[0].directory_path,
-        domain_root_path: domainRoot,
-        data_removal: "completed",
-        note:
-          cleanupStatus === "completed"
-            ? "Domain, DNS/FTP kayıtları, tüm domain dizini, yedek ve üretilmiş Nginx config silindi."
-            : "Domain kayıtları silindi; kalan dosya temizliği operatör kuyruğuna alındı.",
-      };
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      if (quarantined && (await pathExists(quarantinedRoot)) && !(await pathExists(domainRoot))) {
-        await fs.rename(quarantinedRoot, domainRoot).catch((restoreError) => {
-          request.log.fatal(
-            { restoreError, domainRoot, quarantinedRoot },
-            "domain quarantine restore failed",
-          );
-        });
+      const { stored, manifest } = snapshot;
+      // Keep versions out of a future installation with the same name.
+      await fs.mkdir(trash, { recursive: true, mode: 0o700 });
+      const client = await fastify.pg.connect();
+      let databases: PanelDatabaseRow[] = [];
+      try {
+        await client.query("BEGIN");
+        const locked = await client.query("SELECT id FROM domains WHERE id=$1 AND domain_name=$2 FOR UPDATE", [id, name]);
+        if (!locked.rowCount) throw Error("Domain değişti.");
+        databases = (await client.query<PanelDatabaseRow>("SELECT * FROM panel_databases WHERE domain_id=$1 FOR UPDATE", [id])).rows;
+        if (databases.length !== manifest.databases.length ||
+            databases.some(row => !manifest.databases.some(db => db.name === row.db_name && db.engine === row.engine)))
+          throw Error("Veritabanı listesi değişti.");
+        await client.query("INSERT INTO panel_trash(id,domain_id,domain_name,kind,item,state) VALUES($1,$2,$3,'domain',$4,'pending')",
+          [token, id, name, stored.name]);
+        await fs.rename(versions, saved);
+        await fs.rename(domainRoot, site);
+        await client.query("DELETE FROM domains WHERE id=$1", [id]);
+        await writePureFtpdPasswd(client, env.VHOSTS_ROOT);
+        await writeDovecotUsers(client, env.VHOSTS_ROOT);
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        if (await pathExists(site)) await fs.rename(site, domainRoot);
+        if (await pathExists(saved)) await fs.rename(saved, versions);
+        await writePureFtpdPasswd(client, env.VHOSTS_ROOT);
+        await writeDovecotUsers(client, env.VHOSTS_ROOT);
+        throw err;
+      } finally { client.release(); }
+
+      // No irreversible database operation before the durable trash record.
+      const errors: string[] = [];
+      const cleaned: string[] = [];
+      for (const database of databases) {
+        try {
+          await dropDatabase(fastify.pg, database);
+          cleaned.push(database.engine + ":" + database.db_name);
+        } catch (error) {
+          errors.push(database.engine + ":" + database.db_name + " " + (error as Error).message);
+        }
       }
-      throw err;
-    } finally {
-      client.release();
-    }
+      const targets = [domainBackupPath(name), domainConfPath(name)];
+      const results = await Promise.allSettled([
+        applyPureFtpdReload(), applyMailReload(),
+        ...targets.map(t => fs.rm(t, { force: true })),
+        execFileAsync("sudo", [REMOVE_VHOST_SCRIPT, name], { timeout: 15_000 }),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected") errors.push(String(result.reason));
+        else if (result.value && "applied" in result.value && !result.value.applied)
+          errors.push(result.value.error ?? "Servis yeniden yüklenemedi");
+      }
+      const status = errors.length ? "pending" : "completed";
+      if (errors.length) {
+        request.log.error({ errors, token }, "domain cleanup pending");
+        await recordPendingCleanup(name, targets, errors);
+      } else {
+        await fastify.pg.query("UPDATE panel_trash SET state='ready' WHERE id=$1", [token]);
+      }
+      return {
+        ok: !errors.length, cleanup_status: status, directory_removal: "completed", data_removal: status,
+        directory_path: owned.directory_path, domain_root_path: domainRoot, recovery_id: token,
+        databases_removed: cleaned, cleanup_errors: errors,
+        note: errors.length ? "Domain kaldırıldı, bazı işlemler tamamlanamadı." : "Kurtarma kopyası çöp kutusunda.",
+      };
+    });
   });
 
   fastify.post("/api/domains/:id/nginx-config", async (request, reply) => {

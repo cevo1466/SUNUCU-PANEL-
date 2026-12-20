@@ -1,6 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { createWriteStream } from "node:fs";
+import type { Pool } from "pg";
+import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -10,7 +12,7 @@ import {
   assertNoSymlinkEscape,
   PathTraversalError,
 } from "./safe-path.js";
-import { domainRootPath } from "./domain.js";
+import { VHOSTS_ROOT, domainRootPath } from "./domain.js";
 import { listArchiveMembers } from "./archive.js";
 import { reapProcessesUnder, describeReaped, type ReapedProcess } from "./process-reaper.js";
 
@@ -268,13 +270,8 @@ export async function saveUploadedFile(
       413,
     );
   }
-  const { safeName, target } = await resolveUploadTarget(domainName, dirRelPath, relativeName);
-  try {
-    await fs.writeFile(target, data, { mode: 0o644 });
-  } catch (err) {
-    throw fsErrorToFileOpError(err, `"${safeName}" yazma`);
-  }
-  return { name: safeName, size: data.byteLength };
+  const { name, size } = await saveUploadedStream(domainName, dirRelPath, relativeName, Readable.from([data]));
+  return { name, size };
 }
 
 /**
@@ -334,9 +331,7 @@ async function resolveUploadTarget(
  * Akıtma sabit ~64 KB tampon kullanır; dosya boyutu bellek tüketimini
  * etkilemez.
  *
- * `truncated` kontrolü ÇAĞIRANA ait: @fastify/multipart sınırı aşınca akışı
- * sessizce keser, bu fonksiyon da yarım dosyayı diske yazmış olur. Çağıran
- * bayrağı görüp yarım dosyayı silmek zorundadır (bkz. routes/files.ts).
+ * Kesik akışı hedefe taşımadan önce reddet. Aynı dizinde rename atomiktir.
  */
 export async function saveUploadedStream(
   domainName: string,
@@ -345,18 +340,27 @@ export async function saveUploadedStream(
   stream: NodeJS.ReadableStream,
 ): Promise<{ name: string; size: number; absolutePath: string }> {
   const { safeName, target } = await resolveUploadTarget(domainName, dirRelPath, relativeName);
-  let written = 0;
-  stream.on("data", (chunk: Buffer | string) => {
-    written += typeof chunk === "string" ? Buffer.byteLength(chunk) : chunk.length;
+  const temp = path.join(path.dirname(target), ".upload-" + randomUUID());
+  const handle = await fs.open(temp, "wx", 0o600).catch((err) => {
+    throw fsErrorToFileOpError(err, safeName);
   });
   try {
-    await pipeline(stream, createWriteStream(target, { mode: 0o644 }));
+    const output = handle.createWriteStream();
+    await pipeline(stream, output);
+    if ((stream as { truncated?: boolean }).truncated || output.bytesWritten > MAX_UPLOAD_BYTES) {
+      throw new FileOpError("Dosya yükleme sınırını aşıyor.", 413);
+    }
+    const mode = await fs.lstat(target).then(s => s.isFile() ? s.mode & 0o777 : 0o644,
+      (e) => { if (e.code !== "ENOENT") throw e; return 0o644; });
+    await fs.chmod(temp, mode);
+    await fs.rename(temp, target);
+    return { name: safeName, size: output.bytesWritten, absolutePath: target };
   } catch (err) {
-    // Yarım kalan dosyayı bırakma: kullanıcı onu "yüklenmiş" sanır.
-    await fs.rm(target, { force: true }).catch(() => {});
-    throw fsErrorToFileOpError(err, `"${safeName}" yazma`);
+    await handle.close().catch(() => {});
+    await fs.rm(temp, { force: true });
+    if (err instanceof FileOpError) throw err;
+    throw fsErrorToFileOpError(err, safeName);
   }
-  return { name: safeName, size: written, absolutePath: target };
 }
 
 /** İndirme için dosyayı doğrular ve mutlak yolunu döndürür. */
@@ -466,7 +470,7 @@ export async function extractArchive(
  * Artık errno ayrıştırılıyor ve silme sonrası yolun gerçekten kaybolduğu
  * `lstat` ile doğrulanıyor — "sildim ama duruyor" durumu sessiz geçmez.
  */
-export async function deleteEntry(domainName: string, relPath: string): Promise<ReapedProcess[]> {
+export async function deleteEntry(domainName: string, relPath: string, pg: Pool, domainId: number): Promise<ReapedProcess[]> {
   const { root, target } = await resolveDomainPath(domainName, relPath);
   if (target === root.resolved) {
     // Domain'in KÖK dizini dosya yöneticisiyle silinemez — bu Modül 1'in
@@ -505,7 +509,15 @@ export async function deleteEntry(domainName: string, relPath: string): Promise<
   }
 
   try {
-    await fs.rm(target, { recursive: true, force: true });
+    const id = randomUUID();
+    const dir = path.join(VHOSTS_ROOT.resolved, ".studio-panel-trash", id);
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    const row = await pg.query(
+      "INSERT INTO panel_trash(id,domain_id,domain_name,kind,item) SELECT $1,id,domain_name,'file',$2 FROM domains WHERE id=$3 AND domain_name=$4",
+      [id, relPath, domainId, domainName]);
+    if (!row.rowCount) throw Error("Domain değişti");
+    try { await fs.rename(target, path.join(dir, "entry")); }
+    catch (err) { await pg.query("DELETE FROM panel_trash WHERE id=$1", [id]); throw err; }
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "EBUSY") {
       throw new FileOpError("Dosya kullanımda olduğu için silinemedi.", 409);
@@ -513,7 +525,7 @@ export async function deleteEntry(domainName: string, relPath: string): Promise<
     throw fsErrorToFileOpError(err, "Silme");
   }
 
-  // Gerçekten gitti mi? fs.rm sessizce başarısız olabildiği durumlar için
+  // Gerçekten taşındı mı?
   // (ör. ağ/overlay dosya sistemleri) son bir doğrulama.
   let stillThere = true;
   try {
@@ -542,12 +554,12 @@ export interface BulkDeleteResult {
  */
 export async function deleteEntries(
   domainName: string,
-  relPaths: string[],
+  relPaths: string[], pg: Pool, domainId: number,
 ): Promise<BulkDeleteResult> {
   const result: BulkDeleteResult = { deleted: [], failed: [], reaped: [] };
   for (const relPath of relPaths) {
     try {
-      result.reaped.push(...(await deleteEntry(domainName, relPath)));
+      result.reaped.push(...(await deleteEntry(domainName, relPath, pg, domainId)));
       result.deleted.push(relPath);
     } catch (err) {
       result.failed.push({

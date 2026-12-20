@@ -161,12 +161,8 @@ docker compose --env-file "$ROOT/.env" build
 docker compose --env-file "$ROOT/.env" up -d
 
 say "Veritabanı şeması ve servislerin açılması bekleniyor"
-ready=0
-for _ in {1..180}; do
-  if docker exec "$container_name" sh -c 'test -f /var/www/vhosts/studio-panel/ops/run/.installer-ready' >/dev/null 2>&1; then ready=1; break; fi
-  sleep 2
-done
-if (( ready == 0 )); then
+source "$ROOT/panel-ready.sh"
+if ! wait_for_panel "$container_name"; then
   docker logs --tail 80 "$container_name" >&2 || true
   err "İlk açılış tamamlanamadı. Parola bellekte tutulmadı; günlükleri incele."
 fi

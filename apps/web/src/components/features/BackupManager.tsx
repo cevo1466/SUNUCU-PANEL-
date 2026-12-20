@@ -153,7 +153,8 @@ export function BackupManager({
       const dbNote = result.databases_failed.length
         ? ` ${result.databases_failed.length} veritabanı geri yüklenemedi.`
         : "";
-      toast.ok("Geri yüklendi", `Eski hâl ${result.quarantine_dir} altına alındı.${dbNote}`);
+      if (result.databases_failed.length) toast.error("Kısmi geri yükleme", dbNote);
+      else toast.ok("Geri yüklendi", `Eski hâl ${result.quarantine_dir} altına alındı.${dbNote}`);
       setRestorePlan(null);
       await load();
     } catch (err) {

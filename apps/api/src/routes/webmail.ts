@@ -400,7 +400,7 @@ const webmailRoutes: FastifyPluginAsync = async (fastify) => {
     return out;
   }
 
-  fastify.post("/api/webmail/send", async (request, reply) => {
+  fastify.post("/api/webmail/send", { bodyLimit: 40 * 1024 * 1024 }, async (request, reply) => {
     const identity = await requireWebmail(request, reply);
     if (!identity) return;
     const body = sendSchema.safeParse(request.body);
@@ -423,7 +423,7 @@ const webmailRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/api/webmail/draft", async (request, reply) => {
+  fastify.post("/api/webmail/draft", { bodyLimit: 40 * 1024 * 1024 }, async (request, reply) => {
     const identity = await requireWebmail(request, reply);
     if (!identity) return;
     const body = sendSchema.partial({ to: true }).safeParse(request.body);

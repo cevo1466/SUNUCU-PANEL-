@@ -1,4 +1,6 @@
 import Fastify, { LogController } from "fastify";
+import operations, { expireTrash } from "./routes/operations.js";
+import { drainJobs } from "./lib/backup-jobs.js";
 import multipart from "@fastify/multipart";
 import { env } from "./env.js";
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "./lib/files.js";
@@ -133,6 +135,16 @@ export async function buildServer() {
   await fastify.register(corsPlugin);
   await fastify.register(authPlugin);
 
+  fastify.addHook("onResponse", async (request, reply) => {
+    const route = request.routeOptions.url;
+    if (!route || !request.currentUser || !["POST", "DELETE", "PUT", "PATCH"].includes(request.method)) return;
+    const id = Number((request.params as { id?: string } | undefined)?.id);
+    await fastify.pg.query("INSERT INTO panel_activity(actor,action,domain_id,status) VALUES($1,$2,$3,$4)",
+      [request.currentUser.id, request.method + " " + route,
+        route.startsWith("/api/domains/:id") && Number.isSafeInteger(id) ? id : null, reply.statusCode])
+      .catch(err => request.log.error({ err }, "İşlem kaydı yazılamadı"));
+  });
+  await fastify.register(operations);
   await fastify.register(healthRoutes);
   await fastify.register(authRoutes);
   await fastify.register(metricsRoutes);
@@ -180,6 +192,19 @@ async function main() {
   // fetch tuttuğu için buildServer() içinde olsaydı self-test process'i asla
   // çıkış yapamazdı (gerçekten yaşandı — self-test "geçti" yazıp sonsuza
   // kadar asılı kaldı, bkz. Oturum notu).
+  let processing = false;
+  const poll = async () => {
+    if (processing) return;
+    processing = true;
+    try { await drainJobs(fastify.pg); }
+    catch (err) { fastify.log.error({ err }, "Görev kuyruğu"); }
+    finally { processing = false; }
+  };
+  const cleanup = () => expireTrash(fastify.pg).catch(err => fastify.log.error({ err }, "Saklama politikası"));
+  setInterval(poll, 5000).unref();
+  setInterval(cleanup, 6 * 3600_000).unref();
+  void poll();
+  void cleanup();
   startAlertMonitor(fastify.pg);
   startTelegramBot();
 }

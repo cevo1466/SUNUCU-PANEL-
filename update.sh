@@ -12,7 +12,8 @@ say() { printf '\n» %s\n' "$*"; }
 container_name=$(sed -n 's/^PANEL_CONTAINER_NAME=//p' .env | head -1)
 [[ "$container_name" =~ ^[a-z][a-z0-9_-]{1,49}$ ]] || err "Konteyner adı kurulum ayarlarında geçersiz."
 image="$container_name:local"
-previous_image=$(docker image inspect "$image" --format '{{.Id}}') \
+source "$ROOT/panel-ready.sh"
+previous_image=$(docker inspect "$container_name" --format '{{.Image}}') \
   || err "Mevcut panel imajı bulunamadı: $image"
 docker compose --env-file .env config -q
 
@@ -22,54 +23,48 @@ docker compose --env-file .env build
 backup_dir="$ROOT/data/upgrade-backups/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_dir"
 chmod 0700 "$ROOT/data/upgrade-backups" "$backup_dir"
-rollback_needed=0
+# Mirror only managed code. Do not delete runtime data, backups or logs.
+sync_release() {
+  docker run --rm --entrypoint /bin/sh \
+    -v "$ROOT/data/vhosts:/var/www/vhosts" -v "$backup_dir:/upgrade-backup" \
+    "$image" -ec '
+      panel=/var/www/vhosts/studio-panel
+      old=/upgrade-backup/release
+      sync_code() {
+        for item in apps packages node_modules ops/nginx ops/scripts ops/adminer; do
+          mkdir -p "$2/$item"
+          rsync -a --delete --chown=1001:1001 --exclude=/db/.pgdata/ --exclude=/db/.pg-runtime/ --exclude="*.log" "$1/$item/" "$2/$item/"
+        done
+        rsync -a --chown=1001:1001 "$1/package.json" "$1/package-lock.json" "$2/"
+      }
+      if [ "$1" = install ]; then
+        sync_code "$panel" "$old"
+        touch /upgrade-backup/snapshot-ready
+        sync_code /opt/panel-template "$panel"
+      else
+        sync_code "$old" "$panel"
+      fi
+    ' sh "$1"
+}
 rollback() {
   local status=$?
   trap - EXIT
-  if (( rollback_needed )); then
-    printf 'Güncelleme tamamlanamadı; önceki kaynaklar ve imaj geri yükleniyor.\n' >&2
-    docker compose --env-file .env stop panel >/dev/null 2>&1 || true
-    if [[ -d "$backup_dir/overwritten" ]]; then
-      docker run --rm --entrypoint /bin/sh \
-        -v "$ROOT/data/vhosts:/var/www/vhosts" -v "$backup_dir:/upgrade-backup" \
-        "$image" -ec 'rsync -a --chown=1001:1001 /upgrade-backup/overwritten/ /var/www/vhosts/studio-panel/' \
-        || printf 'Kaynakları otomatik geri yükleme başarısız: %s\n' "$backup_dir" >&2
-    fi
-    docker tag "$previous_image" "$image" || true
-    docker compose --env-file .env up -d --no-build --force-recreate || true
+  printf 'Geri dönüş başlıyor. Kopya: %s\n' "$backup_dir" >&2
+  docker compose --env-file .env stop panel || err "Panel durdurulamadı."
+  if [[ -f "$backup_dir/snapshot-ready" ]]; then
+    sync_release rollback || err "Kaynaklar geri yüklenemedi: $backup_dir"
   fi
+  docker tag "$previous_image" "$image" || err "Önceki imaj bulunamadı"
+  docker compose --env-file .env up -d --no-build --force-recreate || err "Eski sürüm başlatılamadı"
+  wait_for_panel "$container_name" legacy || err "Geri yükleme sonrası servisler hazır değil. Kopya: $backup_dir"
   exit "$status"
 }
 trap rollback EXIT
 
-say "Panel kısa süre durduruluyor; veri dizinleri korunarak kaynak kodu güncelleniyor"
-rollback_needed=1
+say "Panel durduruluyor. Önceki sürüm arşivleniyor"
 docker compose --env-file .env stop panel
-docker run --rm --entrypoint /bin/sh \
-  -v "$ROOT/data/vhosts:/var/www/vhosts" -v "$backup_dir:/upgrade-backup" \
-  "$image" -ec '
-    rsync -a --chown=1001:1001 --backup --backup-dir=/upgrade-backup/overwritten \
-      --exclude=/.env.loopkit \
-      --exclude=/packages/db/.pgdata/ \
-      --exclude=/ops/generated/ \
-      --exclude=/ops/backups/ \
-      --exclude=/ops/run/ \
-      --exclude="*.log" \
-      /opt/panel-template/ /var/www/vhosts/studio-panel/
-  '
+sync_release install
 docker compose --env-file .env up -d --no-build --force-recreate
-
-ready=0
-for _ in {1..120}; do
-  if docker exec "$container_name" curl -fsS http://127.0.0.1:3001/api/health >/dev/null 2>&1 \
-    && docker exec "$container_name" curl -fsS http://127.0.0.1:3000/login -o /dev/null >/dev/null 2>&1; then
-    ready=1
-    break
-  fi
-  sleep 2
-done
-(( ready )) || err "Panel sağlık kontrolü başarısız; otomatik geri yükleme başlatılıyor."
-
-rollback_needed=0
+wait_for_panel "$container_name" || err "Servis veya Nginx kontrolü başarısız"
 trap - EXIT
-say "Panel güncellendi. Önceki kaynak dosyalarının kopyaları: $backup_dir"
+say "Panel güncellendi. Önceki sürüm: $backup_dir"

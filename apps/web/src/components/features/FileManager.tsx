@@ -266,14 +266,14 @@ export function FileManager({ domainId, rootLabel }: { domainId: number; rootLab
   async function remove(entry: FileEntry) {
     try {
       await api.deleteFile(domainId, joinPath(path, entry.name));
-      toast.ok("Kalıcı olarak silindi", entry.name);
+      toast.ok("Çöp kutusuna taşındı", entry.name);
       await load(path);
     } catch (err) {
       toast.error("Silinemedi", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
     }
   }
 
-  /** Seçili girdileri tek istekte kalıcı siler; başarısızları ayrıca bildirir. */
+  /** Seçili girdileri çöp kutusuna taşır; başarısızları ayrıca bildirir. */
   async function removeMany(names: string[]) {
     try {
       const result = await api.bulkDeleteFiles(
@@ -281,7 +281,7 @@ export function FileManager({ domainId, rootLabel }: { domainId: number; rootLab
         names.map((name) => joinPath(path, name)),
       );
       if (result.failed.length === 0) {
-        toast.ok("Kalıcı olarak silindi", `${result.deleted.length} öğe silindi.`);
+        toast.ok("Çöp kutusuna taşındı", `${result.deleted.length} öğe silindi.`);
       } else {
         toast.error(
           `${result.deleted.length} silindi, ${result.failed.length} silinemedi`,
@@ -568,7 +568,7 @@ export function FileManager({ domainId, rootLabel }: { domainId: number; rootLab
               onClick={() => setDeleting({ kind: "bulk", names: selected })}
             >
               <TrashIcon aria-hidden="true" />
-              Seçilenleri kalıcı sil
+              Çöp kutusuna taşı
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setSelected([])}>
               Seçimi temizle
@@ -781,24 +781,24 @@ export function FileManager({ domainId, rootLabel }: { domainId: number; rootLab
               ? "Klasörü sil"
               : "Dosyayı sil"
         }
-        confirmLabel="Kalıcı olarak sil"
+        confirmLabel="Çöp kutusuna taşı"
         description={
           deleting?.kind === "bulk" ? (
             <>
-              Seçili <strong>{deleting.names.length}</strong> öğe sunucudan{" "}
-              <strong>kalıcı olarak</strong> silinecek (çöp kutusu yok):{" "}
+              Seçili <strong>{deleting.names.length}</strong> öğe{" "}
+              <strong>çöp kutusuna</strong> taşınacak.{" "}
               <span className="sp-mono">
                 {deleting.names.slice(0, 8).join(", ")}
                 {deleting.names.length > 8 ? ` … (+${deleting.names.length - 8})` : ""}
               </span>
-              . Klasör seçildiyse içindeki her şey de gider. Bu işlem geri alınamaz.
+              . Klasörler içerikleriyle taşınır. Yönetici 30 gün boyunca Yedekler sayfasından geri alabilir.
             </>
           ) : (
             <>
               <strong className="sp-mono">{joinPath(path, deleting?.entry.name ?? "")}</strong>{" "}
-              sunucudan <strong>kalıcı olarak</strong> silinecek (çöp kutusu yok).
+              <strong>çöp kutusuna</strong> taşınacak.
               {deleting?.entry.type === "directory" && " Klasörün içindeki her şey de gider."}{" "}
-              Bu işlem geri alınamaz.
+              Yönetici 30 gün boyunca Yedekler sayfasından geri alabilir.
             </>
           )
         }

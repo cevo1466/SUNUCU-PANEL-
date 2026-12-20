@@ -253,7 +253,13 @@ function postgresOps(pg: Pool): EngineOps {
         )
         .catch(() => {});
       await pg.query(`DROP DATABASE IF EXISTS ${ident(dbName)}`);
-      await pg.query(`DROP ROLE IF EXISTS ${ident(dbUser)}`);
+      // Recovery databases retain their original object owners until the
+      // operator has reviewed them. Disable login if the role is still used.
+      try { await pg.query("DROP ROLE IF EXISTS " + ident(dbUser)); }
+      catch (err) {
+        if ((err as { code?: string }).code !== "2BP01") throw err;
+        await pg.query("ALTER ROLE " + ident(dbUser) + " NOLOGIN");
+      }
     },
   };
 }
@@ -487,30 +493,4 @@ export async function dropDatabase(pg: Pool, row: PanelDatabaseRow): Promise<voi
     );
   }
   await pg.query("DELETE FROM panel_databases WHERE id = $1", [row.id]);
-}
-
-/**
- * Domain silinmeden ÖNCE çağrılır: o domaine ait gerçek veritabanlarını
- * düşürür. Yalnızca ON DELETE CASCADE'e güvenilseydi panel satırı gider,
- * gerçek veritabanı sunucuda öksüz kalırdı.
- *
- * @returns Düşürülemeyen veritabanlarının açıklamaları (boşsa hepsi temiz).
- */
-export async function dropDatabasesForDomain(pg: Pool, domainId: number): Promise<string[]> {
-  const { rows } = await pg.query<PanelDatabaseRow>(
-    "SELECT id, domain_id, engine, db_name, db_user, created_at FROM panel_databases WHERE domain_id = $1",
-    [domainId],
-  );
-
-  const failures: string[] = [];
-  for (const row of rows) {
-    try {
-      await dropDatabase(pg, row);
-    } catch (err) {
-      failures.push(
-        `${row.engine}/${row.db_name}: ${err instanceof Error ? err.message : String(err)}`,
-      );
-    }
-  }
-  return failures;
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
   ArrowPathIcon,
@@ -95,7 +95,10 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
   const [selectedUids, setSelectedUids] = useState<number[]>([]);
   const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [selected, setSelected] = useState<MessageDetail | null>(null);
+  const [opened, setSelected] = useState<(MessageDetail & { mailbox: string }) | null>(null);
+  const selected = opened?.mailbox === current ? opened : null;
+  const detailRequest = useRef(0);
+  const view = useRef(0);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingMessage, setLoadingMessage] = useState(false);
   const [search, setSearch] = useState("");
@@ -144,18 +147,24 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
     void loadMailboxes();
   }, [loadMailboxes]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    ++view.current;
+    ++detailRequest.current;
+    setLoadingMessage(false);
+    setMessages(null);
     void loadMessages(current, activeSearch, offset);
     setSelected(null);
     setSelectedUids([]);
   }, [current, activeSearch, offset, loadMessages]);
 
   async function openMessage(summary: MessageSummary) {
+    const request = ++detailRequest.current;
     setLoadingMessage(true);
     setMobilePane("message");
     try {
       const detail = await webmailApi.message(current, summary.uid);
-      setSelected(detail);
+      if (request !== detailRequest.current) return;
+      setSelected({ ...detail, mailbox: current });
       // Okundu bilgisi listede de anında yansısın; sunucu zaten işaretledi.
       setMessages((prev) =>
         prev ? prev.map((m) => (m.uid === summary.uid ? { ...m, seen: true } : m)) : prev,
@@ -163,13 +172,14 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
       void loadMailboxes();
     } catch (err) {
       if (err instanceof WebmailApiError && err.status === 401) return onSignedOut();
-      setError(err instanceof WebmailApiError ? err.message : "Mesaj açılamadı.");
+      if (request === detailRequest.current) setError(err instanceof WebmailApiError ? err.message : "Mesaj açılamadı.");
     } finally {
-      setLoadingMessage(false);
+      if (request === detailRequest.current) setLoadingMessage(false);
     }
   }
 
   async function toggleFlag(message: MessageSummary) {
+    const origin = view.current;
     const next = !message.flagged;
     setMessages((prev) =>
       prev ? prev.map((m) => (m.uid === message.uid ? { ...m, flagged: next } : m)) : prev,
@@ -177,6 +187,7 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
     try {
       await webmailApi.flag(current, [message.uid], "flagged", next);
     } catch {
+      if (view.current !== origin) return;
       // İyimser güncelleme geri alınır — kullanıcıya yalan bir durum bırakmayız.
       setMessages((prev) =>
         prev ? prev.map((m) => (m.uid === message.uid ? { ...m, flagged: !next } : m)) : prev,
@@ -196,11 +207,15 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
   async function removeMessages(uids: number[]) {
     if (!uids.length || deleting) return;
     if (permanentDeletion && !window.confirm(`${uids.length} mesaj kalıcı olarak silinecek. Devam etmek istiyor musunuz?`)) return;
+    const origin = view.current;
+    ++detailRequest.current;
+    setLoadingMessage(false);
     setDeleting(true);
     setError(null);
     setNotice(null);
     try {
       const result = await webmailApi.remove(current, uids);
+      if (view.current !== origin) return;
       const removed = new Set(uids);
       setMessages((prev) => (prev ? prev.filter((m) => !removed.has(m.uid)) : prev));
       setSelectedUids([]);
@@ -222,8 +237,10 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
   }
 
   async function markUnread(uid: number) {
+    const request = detailRequest.current;
     try {
       await webmailApi.flag(current, [uid], "seen", false);
+      if (request !== detailRequest.current) return;
       setMessages((prev) =>
         prev ? prev.map((m) => (m.uid === uid ? { ...m, seen: false } : m)) : prev,
       );
@@ -587,7 +604,6 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
         <div className="wm-composer-backdrop" onClick={(e) => e.target === e.currentTarget && setComposer(null)}>
           <Composer
             seed={composer}
-            address={address}
             onClose={() => setComposer(null)}
             onSent={() => {
               setComposer(null);

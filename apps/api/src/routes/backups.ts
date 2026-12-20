@@ -3,10 +3,11 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { env } from "../env.js";
-import { BackupError, createDomainSnapshot } from "../lib/backup-snapshot.js";
-import { localTarget, rotateBackups } from "../lib/backup-storage.js";
+import { withDomainLock } from "../lib/domain-lock.js";
+import { runSnapshot, runVerification } from "../lib/backup-jobs.js";
+import { BackupError } from "../lib/backup-snapshot.js";
+import { localTarget } from "../lib/backup-storage.js";
 import { planRestore, restoreBackup } from "../lib/backup-restore.js";
-import { verifyBackup } from "../lib/backup-verify.js";
 import { getBackupSchedule, setBackupSchedule } from "../lib/backup-schedule.js";
 
 /**
@@ -112,42 +113,10 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
       return resolved.error.body;
     }
     const name = resolved.domain.domain_name;
-    const { rows } = await fastify.pg.query<{ id: number }>(
-      `INSERT INTO backup_runs (domain_name, kind, archive_name, status) VALUES ($1,'domain','(devam ediyor)','running') RETURNING id`,
-      [name],
-    );
-    const runId = rows[0].id;
     try {
-      const { stored, manifest } = await createDomainSnapshot(fastify.pg, name);
-      await fastify.pg.query(
-        `UPDATE backup_runs SET archive_name=$1, size_bytes=$2, manifest=$3, status='ok', finished_at=NOW() WHERE id=$4`,
-        [stored.name, stored.sizeBytes, JSON.stringify(manifest), runId],
-      );
-
-      // Rotasyon: dogrulanmis yedekler korunur.
-      const verified = await verificationMap(name);
-      const verifiedNames = new Set(
-        [...verified.entries()].filter(([, r]) => r.verify_status === "ok").map(([k]) => k),
-      );
-      const removed = await rotateBackups(name, env.BACKUP_KEEP, verifiedNames);
-
-      reply.code(201);
-      return {
-        name: stored.name,
-        size_bytes: stored.sizeBytes,
-        created_at: new Date(stored.createdAtMs).toISOString(),
-        complete: manifest.complete,
-        warnings: manifest.warnings,
-        databases: manifest.databases.map((d) => ({ engine: d.engine, name: d.name })),
-        rotated_out: removed,
-      };
-    } catch (err) {
-      await fastify.pg.query(
-        `UPDATE backup_runs SET status='failed', error=$1, finished_at=NOW() WHERE id=$2`,
-        [(err as Error).message, runId],
-      );
-      return fail(reply, err);
-    }
+      const result = await runSnapshot(fastify.pg, name, resolved.domain.id);
+      return reply.code(201).send(result);
+    } catch (err) { return fail(reply, err); }
   });
 
   // --- Indirme ---
@@ -191,7 +160,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(404);
       return { error: "Yedek bulunamadı." };
     }
-    await localTarget.remove(name, q.data.name);
+    await withDomainLock(name, () => localTarget.remove(name, q.data.name));
     return { ok: true };
   });
 
@@ -204,19 +173,9 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const body = z.object({ name: z.string().max(128).optional() }).safeParse(request.body ?? {});
     const name = resolved.domain.domain_name;
-    const list = await localTarget.list(name);
-    const target = body.success && body.data.name ? await localTarget.resolve(name, body.data.name) : list[0];
-    if (!target) {
-      reply.code(404);
-      return { error: "Doğrulanacak yedek yok." };
-    }
-    const result = await verifyBackup(target);
-    await fastify.pg.query(
-      `UPDATE backup_runs SET verified_at=NOW(), verify_status=$1, verify_error=$2, verify_detail=$3
-        WHERE domain_name=$4 AND archive_name=$5`,
-      [result.ok ? "ok" : "failed", result.error ?? null, JSON.stringify(result.detail), name, target.name],
-    );
-    return { name: target.name, ...result };
+    if (!body.success) return reply.code(400).send({ error: "Geçersiz arşiv adı." });
+    try { return await runVerification(fastify.pg, name, body.data.name); }
+    catch (err) { return fail(reply, err); }
   });
 
   // --- Geri yukleme plani (KURU CALISTIRMA) ---
@@ -269,9 +228,10 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
         return { error: "Onay için domain adını birebir yazın." };
       }
       try {
-        return await restoreBackup(fastify.pg, resolved.domain.domain_name, body.data.name, {
+        const name = resolved.domain.domain_name;
+        return await withDomainLock(name, () => restoreBackup(fastify.pg, name, body.data.name, {
           restoreDatabases: body.data.restore_databases,
-        });
+        }));
       } catch (err) {
         return fail(reply, err);
       }

@@ -1,12 +1,11 @@
+import { withDomainLock } from "../lib/domain-lock.js";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import fsSync from "node:fs";
-import fsp from "node:fs/promises";
 import { invalidInput } from "../lib/validation.js";
 import {
   FileOpError,
-  MAX_UPLOAD_BYTES,
   MAX_UPLOAD_FILES,
   createEntry,
   deleteEntries,
@@ -146,7 +145,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "path parametresi zorunlu." };
     }
     try {
-      const reaped = await deleteEntry(resolved.domain.domain_name, query.data.path);
+      const reaped = await withDomainLock(resolved.domain.domain_name, () => deleteEntry(resolved.domain.domain_name, query.data.path!, fastify.pg, resolved.domain.id));
       // Durdurulan süreçler loglanır: silinen bir klasörden sunucu çalışıyor
       // olması beklenen bir durum değil, sonradan izi sürülebilmeli.
       if (reaped.length > 0) {
@@ -178,7 +177,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
       return invalidInput(body.error.issues);
     }
     try {
-      const result = await deleteEntries(resolved.domain.domain_name, body.data.paths);
+      const result = await withDomainLock(resolved.domain.domain_name, () => deleteEntries(resolved.domain.domain_name, body.data.paths!, fastify.pg, resolved.domain.id));
       if (result.reaped.length > 0) {
         request.log.warn(
           { domain: resolved.domain.domain_name, reaped: result.reaped },
@@ -267,17 +266,6 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
           part.file,
         );
 
-        // @fastify/multipart sınırı aşınca akışı KESER ve bayrağı kaldırır —
-        // hata fırlatmaz. Bayrak akış bittikten SONRA okunabildiği için
-        // kontrol yazmadan önce yapılamaz; diske düşen yarım dosyayı burada
-        // siliyoruz, aksi halde kullanıcı onu tam sanır.
-        if (part.file.truncated) {
-          await fsp.rm(written.absolutePath, { force: true }).catch(() => {});
-          reply.code(413);
-          return {
-            error: `"${relName}" çok büyük. Sınır ${Math.floor(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`,
-          };
-        }
         saved.push({ name: written.name, size: written.size });
       }
     } catch (err) {

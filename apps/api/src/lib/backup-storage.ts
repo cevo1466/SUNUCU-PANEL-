@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -29,15 +30,7 @@ export interface StoredBackup {
   createdAtMs: number;
 }
 
-/**
- * Yedek hedefi arayuzu.
- *
- * BUGUN YALNIZCA LocalTarget UYGULANIYOR. Dis kopya (scp / S3-uyumlu) sonradan
- * bu arayuzu uygulayacak; bugun ek tasiyici YAZILMIYOR (kullanici karari:
- * once yerel surumlu kopya). Arayuzun simdiden var olmasinin sebebi, yedek
- * alma kodunun "dosya yoluna yaz" varsayimini her yere dagitmasini onlemek —
- * dagilirsa dis kopya eklemek her dosyaya dokunmak demek olurdu.
- */
+/** Yerel sürüm deposu. İsteğe bağlı uzak kopyayı backup-jobs yönetir. */
 export interface BackupTarget {
   put(domainName: string, archiveTmpPath: string, manifest: unknown, finalName: string): Promise<StoredBackup>;
   list(domainName: string): Promise<StoredBackup[]>;
@@ -52,7 +45,7 @@ function domainDir(domainName: string): string {
 
 /** Arsiv adi: zaman damgasi. Dosya sisteminde ':' sorunlu, '-' ile degistirildi. */
 export function backupNameForNow(now: Date = new Date()): string {
-  return `${now.toISOString().replace(/[:.]/g, "-").replace(/-\d{3}Z$/, "Z")}.tar.gz`;
+  return `${now.toISOString().replace(/[:.]/g, "-")}-${randomUUID()}.tar.gz`;
 }
 
 function manifestPathFor(archivePath: string): string {

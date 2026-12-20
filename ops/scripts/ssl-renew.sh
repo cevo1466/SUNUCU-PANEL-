@@ -36,7 +36,7 @@ mkdir -p "$STATE_DIR"
 DOMAINS="$(certbot certificates 2>/dev/null | awk '/Certificate Name:/{print $3}')" \
   || fail "Sertifika listesi certbot'tan okunamadı"
 
-[ -n "$DOMAINS" ] || { echo "✓ Sunucuda Let's Encrypt sertifikası yok."; exit 0; }
+[ -n "$DOMAINS" ] || echo "Let's Encrypt sertifikası yok. Özel sertifikalar kontrol ediliyor."
 
 FAILED=0
 while IFS= read -r DOMAIN; do
@@ -131,8 +131,7 @@ EOF
 # her gece) Telegram'a bildirilir. Panel domains.ssl_expiry'yi yüklerken
 # sertifikadan okuduğu için tarih gerçektir.
 CUSTOM_ROWS="$(node "$DB_QUERY" \
-  "SELECT domain_name, EXTRACT(DAY FROM (ssl_expiry - now()))::int FROM domains WHERE ssl_type='custom' AND ssl_status=TRUE AND ssl_expiry IS NOT NULL" \
-  2>/dev/null || true)"
+  "SELECT domain_name, EXTRACT(DAY FROM (ssl_expiry - now()))::int FROM domains WHERE ssl_type='custom' AND ssl_status=TRUE AND ssl_expiry IS NOT NULL")" || fail "Ücretli sertifikaların bitiş tarihleri sorgulanamadı"
 while IFS=$'\t' read -r CDOMAIN CDAYS; do
   [ -n "${CDOMAIN:-}" ] && [ -n "${CDAYS:-}" ] || continue
   if [ "$CDAYS" -le 0 ] || [ "$CDAYS" = "7" ] || [ "$CDAYS" = "14" ] || [ "$CDAYS" = "30" ]; then

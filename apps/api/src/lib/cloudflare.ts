@@ -122,6 +122,18 @@ export class CloudflareClient {
     });
   }
 
+  // Cloudflare commits deletes and inserts in a single transaction. Never
+  // retry a failed batch as individual deletes.
+  replaceRecords(zoneId: string, ids: string[], replacement?: DnsRecordInput) {
+    return this.request<{ posts?: CloudflareDnsRecord[] }>("/zones/" + zoneId + "/dns_records/batch", {
+      method: "POST",
+      body: JSON.stringify({
+        deletes: ids.map(id => ({ id })),
+        ...(replacement ? { posts: [replacement] } : {}),
+      }),
+    });
+  }
+
   updateDnsRecord(
     zoneId: string,
     recordId: string,

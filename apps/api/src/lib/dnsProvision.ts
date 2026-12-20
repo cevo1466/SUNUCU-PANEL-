@@ -3,8 +3,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import type { CloudflareClient, DnsRecordInput } from "./cloudflare.js";
-import { CloudflareError } from "./cloudflare.js";
-import { findDnsConflicts } from "./dns-conflicts.js";
+import { findDnsConflicts, normalizeContent } from "./dns-conflicts.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 import { isZoneDeployed, writeZoneFile, type ZoneRecord } from "./localDns.js";
 import { PROJECT_ROOT } from "../env.js";
@@ -189,7 +188,7 @@ interface DbDnsRecordRow {
 }
 
 export interface PushToCloudflareResult {
-  status: "not_configured" | "zone_not_found" | "ok";
+  status: "not_configured" | "zone_not_found" | "ok" | "partial" | "failed";
   zone?: { id: string; name: string };
   results: Array<{
     id: number;
@@ -240,89 +239,42 @@ export async function pushDomainDnsToCloudflare(
   for (const record of rows) {
     const { exists, conflicts } = findDnsConflicts(record, live, domainName);
 
-    // Devralinabilir engelleri kaldir (yalnizca posta kayitlari).
-    //
-    // `exists` OLSA BILE calisir: panelin MX'i yerindeyken eski saglayicinin
-    // MX'i de duruyorsa gelen postanin yarisi oraya gider.
-    const removed: string[] = [];
-    let takeoverError: string | null = null;
-    for (const conflict of conflicts.filter((item) => item.takeoverSafe && item.record.id)) {
-      try {
-        await client.deleteDnsRecord(zone.id, conflict.record.id!);
-        live = live.filter((item) => item.id !== conflict.record.id);
-        removed.push(`${conflict.record.type} ${conflict.record.name} → ${conflict.record.content}`);
-      } catch (err) {
-        takeoverError = `${conflict.message} Eski kayıt kaldırılamadı: ${(err as Error).message}`;
-        break;
-      }
-    }
-    if (takeoverError) {
-      results.push({ id: record.id, ok: false, error: takeoverError, removed });
+    const replaceIds = new Set(conflicts.filter(c => c.takeoverSafe && c.record.id).map(c => c.record.id!));
+    const keep = conflicts.filter(c => !replaceIds.has(c.record.id ?? ""));
+    const blocker = keep.find(c => c.blocking);
+    if (blocker && !exists) {
+      results.push({ id: record.id, ok: false, error: blocker.message });
       continue;
     }
 
-    // Ayni kayit bolgede zaten var: HATA DEGIL. Eskiden buraya POST edilir,
-    // Cloudflare "already exists" derdi ve cloudflare_id sonsuza dek NULL
-    // kalirdi — panel her denemede ayni kaydi yeniden gondermeye calisirdi.
-    if (exists) {
-      const match = live.find(
-        (item) =>
-          item.type === record.record_type &&
-          item.name.toLowerCase() === record.name.toLowerCase(),
-      );
-      if (match?.id) {
-        await pg.query(`UPDATE dns_records SET cloudflare_id = $1, synced_at = NOW() WHERE id = $2`, [
-          match.id,
-          record.id,
-        ]);
-      }
-      const leftover = conflicts.find((item) =>
-        live.some((current) => current.id === item.record.id),
-      );
-      results.push({
-        id: record.id,
-        ok: true,
-        cloudflareId: match?.id,
-        ...(leftover ? { warning: leftover.message } : {}),
-        ...(removed.length > 0 ? { removed } : {}),
-      });
-      continue;
-    }
-
-    // Kalan engel varsa (web kaydi) yazmayi denemeyiz: ham API hatasi yerine
-    // ne yapilacagini soyleyen mesaj doner.
-    const blocker = conflicts.find(
-      (item) => item.blocking && live.some((current) => current.id === item.record.id),
-    );
-    if (blocker) {
-      results.push({ id: record.id, ok: false, error: blocker.message, removed });
-      continue;
-    }
-
+    const previous = live.filter(r => replaceIds.has(r.id));
+    let removed: string[] = [];
     try {
-      const created = await client.createDnsRecord(zone.id, toCloudflarePayload(record));
-      await pg.query(`UPDATE dns_records SET cloudflare_id = $1, synced_at = NOW() WHERE id = $2`, [
-        created.id,
-        record.id,
-      ]);
-      live.push(created);
-      const leftover = conflicts.find((item) =>
-        live.some((current) => current.id === item.record.id),
-      );
-      results.push({
-        id: record.id,
-        ok: true,
-        cloudflareId: created.id,
-        ...(leftover ? { warning: leftover.message } : {}),
-        ...(removed.length > 0 ? { removed } : {}),
-      });
+      let match = live.find(r => r.type === record.record_type &&
+        r.name.toLowerCase() === record.name.toLowerCase() &&
+        normalizeContent(r.type, r.content) === normalizeContent(r.type, record.content));
+      if (previous.length) {
+        await pg.query("INSERT INTO dns_change_history(domain_id, zone_id, previous_records) VALUES ($1,$2,$3)",
+          [domainId, zone.id, JSON.stringify(previous)]);
+        const batch = await client.replaceRecords(zone.id, [...replaceIds], exists ? undefined : toCloudflarePayload(record));
+        removed = previous.map(r => [r.type, r.name, r.content].join(" "));
+        live = live.filter(r => !replaceIds.has(r.id));
+        if (!exists) match = batch.posts?.[0];
+      } else if (!exists) {
+        match = await client.createDnsRecord(zone.id, toCloudflarePayload(record));
+      }
+      if (!match?.id) throw new Error("Aktarım sonucu belirsiz. Cloudflare kayıtlarını yeniden okuyun.");
+      if (!exists) live.push(match);
+      await pg.query("UPDATE dns_records SET cloudflare_id = $1, synced_at = NOW() WHERE id = $2", [match.id, record.id]);
+      results.push({ id: record.id, ok: true, cloudflareId: match.id, warning: keep[0]?.message, removed });
     } catch (err) {
-      const message = err instanceof CloudflareError ? err.message : (err as Error).message;
-      results.push({ id: record.id, ok: false, error: message, removed });
+      results.push({ id: record.id, ok: false, error: (err as Error).message, removed });
     }
   }
 
-  return { status: "ok", zone: { id: zone.id, name: zone.name }, results };
+  const failed = results.filter(r => !r.ok).length;
+  return { status: !failed ? "ok" : failed === results.length ? "failed" : "partial",
+    zone: { id: zone.id, name: zone.name }, results };
 }
 
 /** deploy-vhost.sh ile AYNI desen: dar kapsamlı sudo, script kendi içinde doğrulama+rollback yapar. */

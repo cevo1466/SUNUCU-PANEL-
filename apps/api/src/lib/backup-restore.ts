@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import type { Pool } from "pg";
-import { env } from "../env.js";
+import { stageDatabase, type DatabaseStage } from "./stage-database.js";
 import { assertValidDomainName, domainRootPath, VHOSTS_ROOT } from "./domain.js";
-import { psqlBinary } from "./backup-pg.js";
+import { sha256File } from "./backup-verify.js";
 import { BACKUP_ROOT, localTarget } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 import { BackupError } from "./backup-snapshot.js";
@@ -23,9 +24,7 @@ const execFileAsync = promisify(execFile);
  * Ayni desen domain silmede zaten kullaniliyor (routes/domains.ts
  * .studio-panel-trash karantinasi).
  *
- * VARSAYILAN KURU CALISTIRMA: `restoreBackup` cagirani acikca `confirm`
- * demedikce hicbir seye dokunmaz, yalnizca ne yapacagini anlatir. Geri
- * yukleme geri alinamaz bir islemdir; varsayilanin guvenli olmasi gerekir.
+ * Önizleme planRestore çağrısıdır. HTTP katmanı geri yükleme öncesi domain adını doğrular.
  */
 
 export interface RestorePlan {
@@ -48,6 +47,7 @@ export interface RestorePlan {
 
 export interface RestoreResult extends RestorePlan {
   restored: true;
+  recovery_databases: Record<string,string>;
   /** Eski icerigin tasindigi yer — geri donmek gerekirse. */
   quarantine_dir: string;
   databases_restored: string[];
@@ -95,37 +95,6 @@ export async function planRestore(domainName: string, archiveName: string): Prom
   };
 }
 
-async function restorePostgresDump(dumpPath: string, dbName: string): Promise<void> {
-  const psql = psqlBinary();
-  const url = new URL(env.DATABASE_URL);
-  const base = ["-h", url.hostname, "-p", url.port || "5432", "-U", decodeURIComponent(url.username)];
-  const pgEnv = { ...process.env, PGPASSWORD: decodeURIComponent(url.password) };
-  // Once bosalt: yarim bir sema uzerine yuklemek catisma uretir.
-  await execFileAsync(psql, [...base, "-d", "postgres", "-c", `DROP DATABASE IF EXISTS "${dbName}"`], { env: pgEnv });
-  await execFileAsync(psql, [...base, "-d", "postgres", "-c", `CREATE DATABASE "${dbName}"`], { env: pgEnv });
-  await execFileAsync(psql, [...base, "-d", dbName, "-v", "ON_ERROR_STOP=1", "-f", dumpPath], {
-    env: pgEnv,
-    maxBuffer: 1024 * 1024,
-    timeout: 300_000,
-  });
-}
-
-async function restoreMysqlDump(dumpPath: string, dbName: string): Promise<void> {
-  const user = process.env.MYSQL_ADMIN_USER ?? "root";
-  const password = process.env.MYSQL_ADMIN_PASSWORD ?? "";
-  if (!password) throw new Error("MYSQL_ADMIN_PASSWORD tanımlı değil.");
-  const mysqlEnv = { ...process.env, MYSQL_PWD: password };
-  const base = ["-h", process.env.MYSQL_HOST ?? "127.0.0.1", "-P", process.env.MYSQL_PORT ?? "3306", "-u", user];
-  await execFileAsync("mysql", [...base, "-e", `DROP DATABASE IF EXISTS \`${dbName}\`; CREATE DATABASE \`${dbName}\``], {
-    env: mysqlEnv,
-  });
-  await execFileAsync("mysql", [...base, dbName, "-e", `SOURCE ${dumpPath}`], {
-    env: mysqlEnv,
-    maxBuffer: 1024 * 1024,
-    timeout: 300_000,
-  });
-}
-
 /**
  * Geri yukler.
  *
@@ -146,71 +115,73 @@ export async function restoreBackup(
 
   await fs.mkdir(path.join(BACKUP_ROOT, ".restore"), { recursive: true, mode: 0o750 });
   const work = await fs.mkdtemp(path.join(BACKUP_ROOT, ".restore", "run-"));
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const quarantine = path.join(VHOSTS_ROOT.resolved, `.studio-panel-trash`, `${domainName}-restore-${stamp}`);
+  const stamp = randomUUID();
+  const quarantine = path.join(VHOSTS_ROOT.resolved, `.studio-panel-trash`, `restore-${stamp}`);
 
+  const stages: DatabaseStage[] = [];
+  const active: DatabaseStage[] = [];
+  const recovery_databases: Record<string,string> = {};
+  const databases_restored: string[] = [];
+  let quarantined = false;
+  let switched = false;
+  const run = await pg.query(
+    "INSERT INTO backup_runs(domain_name,kind,archive_name,status) VALUES ($1,'domain',$2,'running') RETURNING id",
+    [domainName, "RESTORE:" + stored.name]);
   try {
-    // 1) Arsivi calisma alanina ac. Hedefe DOGRUDAN acmiyoruz: arsiv bozuksa
-    //    canli dizini yarim icerikle karistirmis olurduk.
-    await execFileAsync("tar", ["-xzf", stored.absolutePath, "-C", work], { maxBuffer: 1024 * 1024 });
+    await execFileAsync("tar", ["-xzf", stored.absolutePath, "-C", work]);
     const extracted = path.join(work, domainName);
-    if (!fsSync.existsSync(extracted)) {
-      throw new BackupError("Arşivde domain dizini yok; yedek bozuk görünüyor.", 422);
-    }
+    const manifest = await readManifest(path.join(work, "_studio-panel/manifest.json"));
+    if (manifest.domain_name !== domainName ||
+        JSON.stringify(manifest) !== JSON.stringify(await readManifest(stored.manifestPath)) ||
+        !(await fs.lstat(extracted)).isDirectory() || await countFiles(extracted) !== manifest.file_count)
+      throw new BackupError("Arşiv içeriği doğrulanamadı.", 422);
 
-    // 2) Mevcut durumu karantinaya al (tasima, kopyalama degil — anlik).
-    await fs.mkdir(path.dirname(quarantine), { recursive: true, mode: 0o750 });
-    if (fsSync.existsSync(targetDir)) {
-      await fs.rename(targetDir, quarantine);
-    }
-
-    // 3) Yeni icerigi yerine koy. Buradan sonra hata olursa karantinadan
-    //    GERI ALIYORUZ — kullanici hicbir zaman iki durumdan da yoksun kalmaz.
-    try {
-      await fs.rename(extracted, targetDir);
-    } catch (err) {
-      if (fsSync.existsSync(quarantine)) await fs.rename(quarantine, targetDir).catch(() => {});
-      throw new BackupError(`Geri yükleme başarısız, eski hal geri alındı: ${(err as Error).message}`, 500);
-    }
-
-    // 4) Veritabanlari — istenmisse.
-    const databases_restored: string[] = [];
-    const databases_failed: Array<{ name: string; error: string }> = [];
     if (options.restoreDatabases) {
-      const manifest = await readManifest(stored.manifestPath);
       for (const db of manifest.databases) {
-        const dumpPath = path.join(work, db.dump);
-        try {
-          if (db.engine === "postgres") await restorePostgresDump(dumpPath, db.name);
-          else if (db.engine === "mysql") await restoreMysqlDump(dumpPath, db.name);
-          else throw new Error(`bilinmeyen motor: ${db.engine}`);
-          databases_restored.push(`${db.engine}:${db.name}`);
-        } catch (err) {
-          // Dosyalar zaten geri yuklendi; veritabani hatasi tum islemi geri
-          // sarmaz ama SESSIZ de gecmez — cagiran sonucu gorur.
-          databases_failed.push({ name: `${db.engine}:${db.name}`, error: (err as Error).message });
-        }
+        const owned = await pg.query(
+          "SELECT p.db_user FROM panel_databases p JOIN domains d ON d.id=p.domain_id WHERE d.domain_name=$1 AND p.engine=$2 AND p.db_name=$3",
+          [domainName, db.engine, db.name]);
+        const dump = path.join(work, db.dump);
+        const part = manifest.parts.find(p => p.path === db.dump);
+        if (!owned.rowCount || !part || db.dump !== "_studio-panel/db-" + db.engine + "-" + db.name + ".sql" ||
+            await sha256File(dump) !== part.sha256)
+          throw new BackupError("Veritabanı eşleşmedi veya döküm bozuk: " + db.name, 422);
+        const stage = await stageDatabase(db.engine, dump, { name: db.name, owner: owned.rows[0].db_user });
+        stages.push(stage);
+        const key = db.engine + ":" + db.name;
+        databases_restored.push(key);
+        recovery_databases[key] = stage.recovery;
       }
     }
-
-    await pg.query(
-      `INSERT INTO backup_runs (domain_name, kind, archive_name, status, started_at, finished_at, manifest)
-       VALUES ($1, 'domain', $2, 'ok', NOW(), NOW(), $3)`,
-      [
-        domainName,
-        `RESTORE:${stored.name}`,
-        JSON.stringify({ action: "restore", databases_restored, databases_failed, quarantine }),
-      ],
-    ).catch(() => {});
-
-    return {
-      ...plan,
-      restored: true,
-      quarantine_dir: quarantine,
-      databases_restored,
-      databases_failed,
-    };
+    const detail = JSON.stringify({ action: "restore", quarantine, recovery_databases });
+    await pg.query("UPDATE backup_runs SET manifest=$1 WHERE id=$2", [detail, run.rows[0].id]);
+    await fs.mkdir(path.dirname(quarantine), { recursive: true, mode: 0o700 });
+    for (const stage of stages) {
+      await stage.activate();
+      active.push(stage);
+    }
+    if (fsSync.existsSync(targetDir)) {
+      await fs.rename(targetDir, quarantine);
+      quarantined = true;
+    }
+    await fs.rename(extracted, targetDir);
+    switched = true;
+    await pg.query("UPDATE backup_runs SET status='ok', finished_at=NOW() WHERE id=$1", [run.rows[0].id]);
+    return { ...plan, restored: true, quarantine_dir: quarantine, recovery_databases,
+      databases_restored, databases_failed: [] };
+  } catch (error) {
+    const failed: string[] = [];
+    if (switched) await fs.rename(targetDir, path.join(work, domainName)).catch(() => failed.push(targetDir));
+    if (quarantined) await fs.rename(quarantine, targetDir).catch(() => failed.push(quarantine));
+    for (const stage of active.reverse()) await stage.undo().catch(() => failed.push(stage.recovery));
+    const message = failed.length ? "Kısmi geri dönüş. Yönetici kontrolü gerekli: " + failed.join(", ")
+      : "Geri yükleme tamamlanamadı. Canlı dizin ve veritabanlarını kontrol edin.";
+    await pg.query("UPDATE backup_runs SET status='failed', error=$1, finished_at=NOW() WHERE id=$2",
+      [message, run.rows[0].id]).catch(console.error);
+    console.error("Restore failed", error);
+    throw failed.length || !(error instanceof BackupError) ? new BackupError(message, failed.length ? 500 : 409) : error;
   } finally {
+    for (const stage of stages) await stage.close().catch(console.error);
     await fs.rm(work, { recursive: true, force: true }).catch(() => {});
   }
 }

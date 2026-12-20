@@ -161,6 +161,12 @@ function DomainsView() {
       if (dnsProvider === "cloudflare") {
         if (deployment?.status === "ok") {
           toast.ok("DNS Cloudflare'e gönderildi", "Öneri kayıtları gerçek Cloudflare hesabına yazıldı.");
+        } else if (deployment?.status === "partial" || deployment?.status === "failed") {
+          const items = deployment.results ?? [];
+          const failed = items.filter(r => !r.ok);
+          toast.error(deployment.status === "partial" ? "DNS kısmen aktarıldı" : "DNS aktarılamadı",
+            items.length ? [items.length - failed.length, "/", items.length, "kayıt aktarıldı.", failed[0]?.error].join(" ")
+              : "Domain kaydedildi. Cloudflare bağlantısını kontrol edip DNS ekranından tekrar deneyin.");
         } else if (deployment?.status === "zone_not_found") {
           toast.error("Cloudflare zone bulunamadı", "Kayıtlar panelde bekliyor — zone'u Cloudflare'de oluşturup elle gönderin.");
         } else if (deployment?.status === "not_configured") {
@@ -188,9 +194,9 @@ function DomainsView() {
       const result = await api.deleteDomain(domain.id, domain.domain_name);
       await reloadDomains();
       if (result.cleanup_status === "pending") {
-        toast.info("Domain kaydı silindi", "Bazı dosyalar temizleme kuyruğuna alındı; operatör kaydı oluşturuldu.");
+        toast.info("Domain kaydı silindi", "Bazı temizleme adımları başarısız. Yönetici işlem kaydını ve kurtarma kopyasını kontrol edin.");
       } else {
-        toast.ok("Domain silindi", `${result.domain_root_path} ve ona bağlı tüm kayıtlar kaldırıldı.`);
+        toast.ok("Domain silindi", `${result.domain_root_path} kaldırıldı. Kurtarma arşivi Yedekler sayfasında.`);
       }
     } catch (err) {
       toast.error("Domain silinemedi", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
@@ -370,9 +376,9 @@ function DomainsView() {
         confirmPhrase={deleting?.domain_name}
         description={
           <>
-            Bu işlem <strong>{deleting?.domain_name}</strong> için şunları kalıcı olarak siler: veritabanı
+            Bu işlem <strong>{deleting?.domain_name}</strong> için önce doğrulanmış bir arşiv oluşturulur. Ardından veritabanı
             kaydı, <span className="sp-mono">{deleting ? deleting.directory_path.replace(/\/public$/, "") : ""}</span> dizini ve içindeki tüm
-            dosyalar, DNS kayıtları, yedek arşivi ve üretilmiş Nginx config&apos;i. Geri alınamaz.
+            dosyalar, bağlı veritabanları, paneldeki DNS kayıtları ve web yapılandırması kaldırılır. Yönetici arşivi 30 gün boyunca Yedekler sayfasından indirebilir.
           </>
         }
       />

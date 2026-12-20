@@ -34,7 +34,7 @@ Mevcut kurulumu, domainleri ve veritabanını koruyarak yeni panel sürümüne g
 sudo bash -c 'cd /opt/studio-panel-installer && git pull --ff-only origin main && bash update.sh'
 ```
 
-Bu işlem önce yeni Docker imajını oluşturur, sonra paneli kısa süre durdurup kaynak kodunu günceller. `.env.loopkit`, PostgreSQL verileri, üretilmiş ayarlar, yedekler ve günlükler korunur. Üzerine yazılan eski kaynak dosyaları `data/upgrade-backups` altına alınır; sağlık kontrolü başarısız olursa otomatik geri yükleme denenir.
+Bu işlem önce yeni Docker imajını oluşturur, sonra paneli kısa süre durdurup kaynak kodunu günceller. `.env.loopkit`, PostgreSQL verileri, üretilmiş ayarlar, yedekler ve günlükler korunur. Güncelleme betiği yönetilen kod dizinlerini `data/upgrade-backups` altına kopyalar. Açılış işareti, API, web ve Nginx kontrolleri başarısız olursa önceki kodu ve imajı geri yüklemeyi dener. Şema değişikliklerini geri almaz. Güncellemeden önce panel veritabanının ve kalıcı verilerin ayrı bir kopyasını alın. Yönetilen dizinlere elle eklenen dosyalar eşitleme sırasında kaldırılabilir.
 
 Depo özel tutulursa anonim `curl` komutu çalışmaz. Bu durumda önce yeni VDS'ye GitHub erişimi tanımlayıp depoyu klonlamak, ardından `sudo bash install.sh` çalıştırmak gerekir.
 
@@ -54,7 +54,27 @@ Depo özel tutulursa anonim `curl` komutu çalışmaz. Bu durumda önce yeni VDS
 
 Next.js web ve webmail, Fastify API, PostgreSQL 16, MariaDB, Redis, PHP-FPM 8.4, Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot, OpenDKIM, Pure-FTPd, Certbot ve cron. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
 
-Dosya yöneticisinde `.zip`, `.tar.gz` ve `.tgz` arşivleri yüklenip bulundukları klasöre çıkartılabilir. Yedekleme her domainin dosyalarını, paneldeki domain ayarlarını, posta/FTP hesap özetlerini ve tanımlı veritabanlarının dökümlerini kapsar. Yedekler aynı VDS üzerinde tutulur; başka VDS'ye kopyalama için ayrıca uzak yedek hedefi gerekir.
+Dosya yöneticisinde `.zip`, `.tar.gz` ve `.tgz` arşivleri yüklenip bulundukları klasöre çıkartılabilir. Yedekleme her domainin dosyalarını, paneldeki domain ayarlarını, posta/FTP hesap özetlerini ve tanımlı veritabanlarının dökümlerini kapsar. Panel sürümlü yedekleri aynı VDS üzerinde tutar. Sunucunun kaybına karşı ayrı bir hedef kullanın.
+
+### Yedekleme ve kurtarma
+
+- Yönetici **Yedekler** sayfasından yedek almayı sıraya koyabilir. Görevler PostgreSQL'de saklanır. API yeniden başladığında yarıda kalmış bir işlem başarısız olarak işaretlenir. Yeniden denemeden önce sonucu kontrol edin.
+- Geri yüklemede veritabanları isteğe bağlıdır. Panel önce SQL dökümlerini geçici veritabanlarına yükler. PostgreSQL'de etkin bağlantılar geçişi engelleyebilir. MariaDB otomatik geçişi yalnızca InnoDB tablolarından oluşan, görünüm, tetikleyici, yordam ve zamanlanmış olay içermeyen şemalar için tasarlandı. Dosya sistemi ve iki motor arasında ortak bir işlem garantisi yoktur. Geri yüklemeyi yazma trafiği durduğunda yapın.
+- **Geri yüklemeler** sekmesinde eski site dizinini ve `sp_old_*` veritabanlarını inceleyin. Bunlar kendiliğinden silinmez. Yeni sürümü doğruladıktan sonra disk kullanımını kontrol edip gereksiz kopyaları kaldırın.
+- **Çöp kutusu** silinen dosyaları ve alan adı kurtarma arşivlerini 30 gün tutar. Temizlik bekleyen kayıtlar bu sürenin dışında kalır. Dosyaları aynı domainin boş hedefine geri alabilirsiniz. Silinen domainin kurtarma arşivini ayrı bir ortamda açıp dosyaları, veritabanlarını ve hesap ayarlarını elle geri yükleyin. Alan adını yeniden oluşturmak eski hesapları geri getirmez.
+- **Kaynaklar** sekmesindeki CPU ve bellek değerleri yalnızca çalışma dizini ilgili site altında olan süreçlerin tahminidir. İşlem geçmişi son 50 değişiklik isteğini gösterir. Panel işlem geçmişini, tamamlanmış görevleri ve DNS değişiklik kayıtlarını 90 gün saklar.
+
+### İsteğe bağlı S3 veya R2 kopyası
+
+Varsayılan olarak kapalıdır. Etkinleştirmek için kurulumun `.env` dosyasına `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY`, `BACKUP_S3_SECRET_KEY` ve `BACKUP_S3_REGION` ekleyin. AWS için bucket bölgesini kullanın. R2 için bölgeyi `auto` seçin ve `BACKUP_S3_ENDPOINT` değerini hesabın HTTPS uç noktasına ayarlayın. Kurulum dizininde `docker compose --env-file .env up -d` ile ayarları uygulayın.
+
+Arşivler posta içeriği, SQL ve DKIM özel anahtarı içerebilir. Erişimi kısıtlı bir hedef seçin ve uzak saklama süresini hedefte ayarlayın. Panel kopyayı geri okuyup SHA-256 değerini karşılaştırır. **Uzak kopyalar → Geri yüklemeyi sına** arşivi tekrar indirir ve SQL dökümlerini geçici ortamda dener. Uzak sonuç başarısız olduğunda yerel kopya kalır.
+
+### Yerel doğrulama
+
+`npm ci` ve `npm run build -w apps/api` sonrasında `npm run test:reliability -w apps/api`, `node test/release.mjs` ve `npm test -w apps/web` çalıştırılabilir. İki motorlu test yalnızca geçici panel veritabanı, MariaDB, istemci araçları ve uygulanmış şema ile çalıştırılmalıdır. Bu izole ortamda `PANEL_TEST_DATABASES=1` kullanın. Test iş kuyruğunu işler ve geçici veritabanları oluşturup kaldırır.
+
+### Cloudflare
 
 Cloudflare DNS aktarımı mevcut panel kaynak koduyla birlikte gelir. Yeni sunucuda `/opt/studio-panel-installer/.env` dosyasına `CLOUDFLARE_API_TOKEN` eklendikten sonra kurulum dizininde `docker compose --env-file .env up -d` çalıştırılır. Canlı sunucudaki token ve DNS kayıtları pakete alınmaz; Cloudflare hesabında ilgili zone ve uygun DNS yetkileri gereklidir.
 

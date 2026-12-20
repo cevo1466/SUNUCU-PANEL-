@@ -77,7 +77,7 @@ export async function runBackupSelfTest(): Promise<void> {
     const generated = backupNameForNow(new Date("2026-09-01T07:16:03.455Z"));
     assert.ok(!generated.includes(":"), "ad iki nokta icermemeli");
     assert.ok(generated.endsWith(".tar.gz"), "ad .tar.gz ile bitmeli");
-    assert.ok(/^2026-09-01T07-16-03Z\.tar\.gz$/.test(generated), `beklenmeyen ad: ${generated}`);
+    assert.ok(/^2026-09-01T07-16-03-455Z-[0-9a-f-]+\.tar\.gz$/.test(generated), `beklenmeyen ad: ${generated}`);
 
     console.log(
       "✓ yedekleme self-test geçti (rotasyon en eskiden siler, DOĞRULANMIŞ yedeği asla silmez, yol ayıracı reddedilir)",

@@ -180,7 +180,7 @@ export async function createDomainSnapshot(
   // sistemi sinirini gecemez. /tmp ayri bir fs olabilir, bu yuzden staging
   // yedek agacinin yaninda tutuluyor.
   await fs.mkdir(path.join(BACKUP_ROOT, ".staging"), { recursive: true, mode: 0o750 });
-  const stage = await fs.mkdtemp(path.join(BACKUP_ROOT, ".staging", `${domainName}-`));
+  const stage = await fs.mkdtemp(path.join(BACKUP_ROOT, ".staging", "domain-"));
   const metaDir = path.join(stage, "_studio-panel");
   await fs.mkdir(metaDir, { recursive: true });
 
@@ -283,11 +283,12 @@ export async function createDomainSnapshot(
         WHERE d.domain_name = $1 ORDER BY f.username`,
       [domainName],
     );
+    const accounts = await pg.query("SELECT engine,db_name,db_user FROM panel_databases p JOIN domains d ON d.id=p.domain_id WHERE d.domain_name=$1", [domainName]);
     const stateJson = path.join(metaDir, "panel-records.json");
     await fs.writeFile(
       stateJson,
       JSON.stringify(
-        { domain: domainRow.rows[0] ?? null, mail_accounts: mailRows.rows, ftp_accounts: ftpRows.rows },
+        { domain: domainRow.rows[0] ?? null, mail_accounts: mailRows.rows, ftp_accounts: ftpRows.rows, database_accounts: accounts.rows },
         null,
         2,
       ),
@@ -299,12 +300,7 @@ export async function createDomainSnapshot(
     );
 
     // --- Veritabanlari ---
-    const dbRows = await pg.query<{ engine: string; db_name: string }>(
-      `SELECT pd.engine, pd.db_name FROM panel_databases pd
-         JOIN domains d ON d.id = pd.domain_id
-        WHERE d.domain_name = $1 ORDER BY pd.db_name`,
-      [domainName],
-    );
+    const dbRows = accounts;
     for (const db of dbRows.rows) {
       const dumpName = `db-${db.engine}-${db.db_name}.sql`;
       const dumpPath = path.join(metaDir, dumpName);

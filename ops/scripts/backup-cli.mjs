@@ -26,78 +26,21 @@ if (!action || !domain) {
 }
 
 const distDir = path.join(projectRoot, "apps", "api", "dist");
-const { Client } = require_(path.join(projectRoot, "node_modules", "pg"));
-
-// DATABASE_URL'i env.js kendi okur (.env.loopkit), cron ortaminda da calisir.
+const { Pool } = require_("pg");
 const { env } = await import(path.join(distDir, "env.js"));
-
-const client = new Client(env.DATABASE_URL);
-await client.connect();
+const { runSnapshot, runVerification } = await import(path.join(distDir, "lib", "backup-jobs.js"));
+const client = new Pool({ connectionString: env.DATABASE_URL });
 
 try {
   if (action === "snapshot") {
-    const { createDomainSnapshot } = await import(path.join(distDir, "lib", "backup-snapshot.js"));
-    const { rotateBackups } = await import(path.join(distDir, "lib", "backup-storage.js"));
-
-    const { rows } = await client.query(
-      `INSERT INTO backup_runs (domain_name, kind, archive_name, status)
-       VALUES ($1,'domain','(devam ediyor)','running') RETURNING id`,
-      [domain],
-    );
-    const runId = rows[0].id;
-    try {
-      const { stored, manifest } = await createDomainSnapshot(client, domain);
-      await client.query(
-        `UPDATE backup_runs SET archive_name=$1, size_bytes=$2, manifest=$3, status='ok', finished_at=NOW() WHERE id=$4`,
-        [stored.name, stored.sizeBytes, JSON.stringify(manifest), runId],
-      );
-
-      // Rotasyon — dogrulanmis yedek korunur.
-      const verified = await client.query(
-        `SELECT archive_name FROM backup_runs WHERE domain_name=$1 AND verify_status='ok'`,
-        [domain],
-      );
-      const removed = await rotateBackups(
-        domain,
-        env.BACKUP_KEEP,
-        new Set(verified.rows.map((r) => r.archive_name)),
-      );
-
-      console.log(
-        `  ${stored.name} · ${(stored.sizeBytes / 1024 / 1024).toFixed(1)} MB · ` +
-          `${manifest.file_count} dosya · ${manifest.databases.length} veritabani` +
-          (manifest.complete ? "" : ` · EKSIK: ${manifest.warnings.join("; ")}`) +
-          (removed.length ? ` · rotasyon: ${removed.length} eski surum silindi` : ""),
-      );
-      // Eksik yedek BASARILI SAYILMAZ: cagiran script bildirim gonderir.
-      if (!manifest.complete) process.exitCode = 1;
-    } catch (err) {
-      await client.query(
-        `UPDATE backup_runs SET status='failed', error=$1, finished_at=NOW() WHERE id=$2`,
-        [err.message, runId],
-      );
-      throw err;
-    }
+    const result = await runSnapshot(client, domain);
+    console.log(result.name, result.size_bytes, ...result.warnings);
+    if (!result.complete) process.exitCode = 1;
   } else if (action === "verify") {
-    const { verifyLatestBackup } = await import(path.join(distDir, "lib", "backup-verify.js"));
-    const outcome = await verifyLatestBackup(client, domain);
-    if (!outcome) {
-      console.log("  yedek yok, dogrulanacak bir sey bulunamadi");
-    } else if (outcome.result.ok) {
-      const d = outcome.result.detail;
-      console.log(
-        `  ${outcome.archive} · ${d.parts_checked} parca saglam · ` +
-          `${d.file_count_actual}/${d.file_count_expected} dosya · ` +
-          `${d.databases_loaded.length} veritabani gercekten yuklendi`,
-      );
-    } else {
-      console.error(`  ${outcome.archive}: ${outcome.result.error}`);
-      process.exitCode = 1;
-    }
-  } else {
-    console.error(`Bilinmeyen eylem: ${action}`);
-    process.exitCode = 2;
-  }
+    const result = await runVerification(client, domain);
+    console.log(result.name, result.error ?? "doğrulandı");
+    if (!result.ok) process.exitCode = 1;
+  } else throw Error("Bilinmeyen eylem: " + action);
 } catch (err) {
   console.error(`  HATA: ${err.message}`);
   process.exitCode = 1;

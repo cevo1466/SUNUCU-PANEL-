@@ -7,6 +7,7 @@ import { api, ApiError, type BackupSchedule, type BackupVersion, type Domain } f
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import { useElapsedSeconds } from "@/lib/useElapsedSeconds";
 import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { OperationsPanel } from "./OperationsPanel";
 import { DomainGate } from "@/components/domain/DomainPicker";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -31,10 +32,17 @@ function BackupRow({
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const elapsed = useElapsedSeconds(busy);
+  const { user } = useShell();
 
   async function create() {
     setBusy(true);
     try {
+      if (user?.role === "admin") {
+        const job = await api.queue(domain.id, "snapshot");
+        toast.info("Yedekleme sırada", "Görev #" + job.id + " · Bu sayfayı kapatabilirsiniz.");
+        window.dispatchEvent(new Event("panel-jobs"));
+        return;
+      }
       const result = await api.createBackup(domain.id);
       onCreated();
       if (result.complete) {
@@ -61,6 +69,8 @@ function BackupRow({
           <span className="sp-hint">okunuyor…</span>
         ) : info === null ? (
           <Badge tone="neutral">Yedek yok</Badge>
+        ) : info.complete === false ? (
+          <Badge tone="warn">Eksik yedek</Badge>
         ) : info.verify_status === "ok" ? (
           // YESIL YALNIZCA DOGRULANMISA: yedegin var olmasi degil, geri
           // yuklenebildiginin KANITLANMIS olmasi guven verir.
@@ -151,6 +161,7 @@ function BackupsView() {
     }
   }
 
+  const refresh = useCallback(() => { if (domains) void loadAll(domains); }, [domains, loadAll]);
   const total = Object.values(infos).reduce((sum, info) => sum + (info?.size_bytes ?? 0), 0);
   const withBackup = Object.values(infos).filter((info) => info !== null).length;
 
@@ -230,12 +241,12 @@ function BackupsView() {
             </Panel>
 
             <Note>
-              Her domain için son sürümler saklanır; doğrulanmış sürümler otomatik silinmez. Yedekler
-              sunucunun kendi diskinde durur — kalıcı saklama için indirip dışarı alın.
+              Her domain için son sürümler saklanır; son doğrulanmış sürüm korunur. Sunucu kaybına karşı uzak kopyaları da doğrulayın.
             </Note>
           </div>
         )}
       </DomainGate>
+      {user?.role === "admin" && <OperationsPanel refresh={refresh} />}
     </>
   );
 }

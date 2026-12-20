@@ -445,7 +445,21 @@ export type UptimeMetrics =
   | { status: "error"; httpStatus: number; message: string }
   | { status: "ok"; monitors: UptimeMonitor[] };
 
+export type Operations = {
+  enabled: boolean;
+  jobs: Array<{id:number; domain_name:string; task:string; state:string; detail:string | null; created_at:string}>;
+  remote: Array<{id:number;domain_id:number;domain_name:string;archive:string;verified_at:string}>;
+  trash: Array<{id:string;domain_name:string;kind:string;item:string;state:string;created_at:string}>;
+  activity: Array<{id:number;username:string|null;actor:number;domain_id:number|null;action:string;status:number;created_at:string}>;
+  recoveries: Array<{domain_name:string;started_at:string;status:string;manifest:{quarantine:string;recovery_databases:Record<string,string>}}>;
+};
+
 export const api = {
+  operations: () => request<Operations>("/api/operations"),
+  processUsage: () => request<{items:Array<DomainDiskUsage & {processes:number;rss:number;cpu:number}>}>("/api/operations/usage"),
+  queue: (id:number, task:"snapshot"|"verify"|"remote", archive?:string) =>
+    request<{id:number}>("/api/operations/jobs", {method:"POST",body:JSON.stringify({id,task,archive})}),
+  restoreFile: (id:string) => request<{ok:true}>("/api/operations/trash/"+id+"/restore",{method:"POST"}),
   login: (input: { email: string; password: string }) =>
     request<{ user: CurrentUser }>("/api/auth/login", {
       method: "POST",
@@ -472,7 +486,7 @@ export const api = {
     request<{
       domain: Domain;
       dns_warnings: string[];
-      dns_deployment: { status?: string; applied?: boolean; apply_error?: string } | null;
+      dns_deployment: { status?: string; results?: Array<{ok: boolean; error?: string}>; applied?: boolean; apply_error?: string } | null;
     }>("/api/domains", {
       method: "POST",
       body: JSON.stringify(input),
@@ -734,7 +748,7 @@ export const api = {
     request<{ ok: boolean; deletedCount: number }>(`/api/domains/${id}/dns`, { method: "DELETE" }),
   pushDnsToCloudflare: (id: number) =>
     request<{
-      status: "not_configured" | "zone_not_found" | "ok";
+      status: "not_configured" | "zone_not_found" | "ok" | "partial" | "failed";
       zone?: { id: string; name: string };
       results: Array<{ id: number; ok: boolean; cloudflareId?: string; error?: string }>;
     }>(`/api/domains/${id}/dns/push-to-cloudflare`, { method: "POST" }),
