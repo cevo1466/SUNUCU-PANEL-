@@ -31,7 +31,6 @@ import { applyDomainLocalDns, buildDefaultDnsRecords, pushDomainDnsToCloudflare 
 import { getCloudflareClient } from "../lib/cloudflare.js";
 import { domainsDiskUsage } from "../lib/disk-usage.js";
 import { initializeClaudeMemory } from "../lib/claude-mem.js";
-import { initializeHeadroom } from "../lib/headroom-init.js";
 import { z } from "zod";
 import { invalidInput } from "../lib/validation.js";
 
@@ -285,9 +284,6 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       // Claude-mem hafıza dizinini otomatik oluştur
       const memoryInit = await initializeClaudeMemory(domain_name);
 
-      // Headroom template'ini setup et
-      const headroomInit = await initializeHeadroom(domain_name, directoryPath);
-
       const dnsResult = await provisionDefaultDns(fastify.pg, rows[0].id, domain_name);
 
       // Admin'in formda az önce seçtiği DNS otoritesine göre öneri
@@ -313,12 +309,6 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         dns_warnings: dnsResult.warnings,
         dns_deployment: dnsDeployment,
         claude_mem: { path: memoryInit.path, initialized: memoryInit.created },
-        headroom: {
-          initialized: headroomInit.initialized,
-          path: headroomInit.details?.headroom_path ?? null,
-          repo_cloned: headroomInit.details?.repo_cloned ?? false,
-          error: headroomInit.error ?? null,
-        },
       };
     } catch (err) {
       const pgErr = err as { code?: string };

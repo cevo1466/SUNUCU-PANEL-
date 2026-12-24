@@ -81,13 +81,13 @@ export function assertValidIdentifier(value: string, label: string): void {
  * gevşetilirse diye duruyor. PostgreSQL çift tırnak, MySQL backtick kullanır;
  * her ikisinde de kaçış, karakteri ikizlemektir.
  */
-function quoteIdent(value: string, engine: DbEngine): string {
+export function quoteIdent(value: string, engine: DbEngine): string {
   if (engine === "postgres") return `"${value.replace(/"/g, '""')}"`;
   return `\`${value.replace(/`/g, "``")}\``;
 }
 
 /** Parola string literal olarak gider; tek tırnak ikizlenerek kaçırılır. */
-function quoteLiteral(value: string): string {
+export function quoteLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
@@ -266,7 +266,7 @@ function postgresOps(pg: Pool): EngineOps {
  * olarak var, ama modülü sunucuya hiç ihtiyaç duyulmayan bir açılışta
  * yüklemenin gereği yok.
  */
-async function withMysql<T>(fn: (conn: MysqlConnectionLike) => Promise<T>): Promise<T> {
+export async function withMysql<T>(fn: (conn: MysqlConnectionLike) => Promise<T>): Promise<T> {
   const { host, port } = mysqlConnection();
   const user = process.env.MYSQL_ADMIN_USER ?? "root";
   const password = process.env.MYSQL_ADMIN_PASSWORD ?? "";
@@ -303,7 +303,7 @@ async function withMysql<T>(fn: (conn: MysqlConnectionLike) => Promise<T>): Prom
   }
 }
 
-interface MysqlConnectionLike {
+export interface MysqlConnectionLike {
   query(sql: string): Promise<unknown>;
   end(): Promise<void>;
 }

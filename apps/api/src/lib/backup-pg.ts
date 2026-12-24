@@ -14,22 +14,19 @@ import { PROJECT_ROOT } from "../env.js";
  * ile duser. Ilk surumde tam olarak bu yasandi ve yalnizca API yeniden
  * baslatildiginda ortaya cikacakti — derleme sessizce gecmisti.
  *
- * Bu yuzden yol burada YENIDEN hesaplaniyor. Tek gercek kaynak olmamasi bir
- * bedel; karsiliginda apps/api'nin derlenmis hali bagimsiz kaliyor. Paket
- * surumu degisirse buradaki dizin adi da guncellenmeli
- * (packages/db/src/runtime.ts PACKAGES listesi).
- *
- * Bu sunucuda sistem genelinde pg_dump/psql YOKTUR — panelin PostgreSQL'i
- * yalnizca packages/db/.pg-runtime altinda. Sistem PATH'ine guvenilemez.
+ * Bu yuzden yol burada YENIDEN hesaplaniyor; packages/db/src/runtime.ts ile
+ * ayni yerlere bakilir. PostgreSQL 16 imajin icindedir. `.pg-runtime` yalnizca
+ * cok eski kurulumlarda vardir ve SON secenektir: uzun sure tek aday oydu,
+ * imaj degisince yeni kurulumlarda PostgreSQL yedegi hic alinamadi.
  */
-const RUNTIME_DIR = path.join(PROJECT_ROOT, "packages", "db", ".pg-runtime");
+const LEGACY_RUNTIME = path.join(PROJECT_ROOT, "packages", "db", ".pg-runtime", "usr");
 
 function findBinary(name: string): string {
-  // Alpine sunucu paketi /usr/libexec/postgresql16 altina, istemci paketi
-  // /usr/bin altina koyuyor; ikisine de bakilir.
   const candidates = [
-    path.join(RUNTIME_DIR, "usr", "libexec", "postgresql16", name),
-    path.join(RUNTIME_DIR, "usr", "bin", name),
+    path.join("/usr/libexec/postgresql16", name),
+    path.join("/usr/bin", name),
+    path.join(LEGACY_RUNTIME, "libexec", "postgresql16", name),
+    path.join(LEGACY_RUNTIME, "bin", name),
   ];
   return candidates.find((c) => fsSync.existsSync(c)) ?? candidates[0];
 }

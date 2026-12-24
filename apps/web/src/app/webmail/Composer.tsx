@@ -46,12 +46,10 @@ const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;
  */
 export function Composer({
   seed,
-  address,
   onClose,
   onSent,
 }: {
   seed: ComposerSeed;
-  address: string;
   onClose: () => void;
   onSent: () => void;
 }) {

@@ -23,6 +23,8 @@ import { decideUptime, initialUptimeState } from "./lib/uptime-policy.js";
 import { autoconfigLeftovers, findDnsConflicts } from "./lib/dns-conflicts.js";
 import { runWebmailSelfTest } from "./lib/webmail-self-test.js";
 import { runBackupSelfTest } from "./lib/backup-self-test.js";
+import { runArchiveSelfTest } from "./lib/archive-self-test.js";
+import { runDbSafetySelfTest } from "./lib/db-safety-self-test.js";
 
 // Gerçek gömülü PostgreSQL + gerçek Fastify server (fastify.inject) ile
 // uçtan uca doğrulama. Mock yok.
@@ -1705,29 +1707,13 @@ async function main() {
         );
       }
 
-      // --- Disaridan SQL yukleme SESSIZCE BASARILI GORUNMEMELI ---
-      //
-      // 2026-09-01, kendi testimde bulundu: `mysql -e "SOURCE dosya"` hatali
-      // bir ifadede DURMAZ, hatayi stderr'e yazip devam eder ve 0 ILE CIKAR.
-      // Tamamen gecersiz bir dosya "basariyla yuklendi" donuyordu. Yarim
-      // yuklenmis bir veritabanini "tamam" diye raporlamak, hic yuklememekten
-      // daha kotudur — kullanici veriye guvenir.
+      // --- Disaridan SQL yukleme ---
+      // Hatali SQL'in basarisiz sayilmasi ve yetki siniri gercek sunucularla
+      // runDbSafetySelfTest icinde sinaniyor.
       {
         const importSource = await fs.readFile(
           path.join(PROJECT_ROOT, "apps", "api", "src", "lib", "db-import.ts"),
           "utf8",
-        );
-        assert.ok(
-          importSource.includes("--abort-source-on-error"),
-          "mysql yuklemesi --abort-source-on-error kullanmali (yoksa hatali dokum 'basarili' doner)",
-        );
-        assert.ok(
-          importSource.includes("assertNoSqlError"),
-          "cikis kodu 0 olsa bile stderr'deki SQL hatasi basarisizlik sayilmali",
-        );
-        assert.ok(
-          importSource.includes("ON_ERROR_STOP=1"),
-          "psql yuklemesi ON_ERROR_STOP=1 kullanmali",
         );
         // Bicim UZANTIDAN degil ICERIKTEN anlasilmali: `.sql` adiyla gelen bir
         // gzip dosyasi psql'e ham verilse "syntax error" ile duserdi.
@@ -3819,6 +3805,10 @@ async function main() {
 
     // --- Yedekleme: rotasyon kurallari ---
     await runBackupSelfTest();
+
+    // --- Arsiv baglantilari, SQL ice aktarma ve geri yukleme ---
+    await runArchiveSelfTest();
+    await runDbSafetySelfTest(server.pg);
 
     console.log("✓ apps/api self-test geçti (gerçek DB + gerçek HTTP + gerçek cgroup/HetrixTools)");
   } finally {

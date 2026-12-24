@@ -1,15 +1,16 @@
 import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import type { Pool } from "pg";
-import { env } from "../env.js";
 import { assertValidDomainName, domainRootPath, VHOSTS_ROOT } from "./domain.js";
-import { psqlBinary } from "./backup-pg.js";
+import { quoteIdent, withMysql } from "./databases.js";
+import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 import { BACKUP_ROOT, localTarget } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
-import { BackupError } from "./backup-snapshot.js";
+import { BackupError, dumpDatabase } from "./backup-snapshot.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -95,35 +96,98 @@ export async function planRestore(domainName: string, archiveName: string): Prom
   };
 }
 
-async function restorePostgresDump(dumpPath: string, dbName: string): Promise<void> {
-  const psql = psqlBinary();
-  const url = new URL(env.DATABASE_URL);
-  const base = ["-h", url.hostname, "-p", url.port || "5432", "-U", decodeURIComponent(url.username)];
-  const pgEnv = { ...process.env, PGPASSWORD: decodeURIComponent(url.password) };
-  // Once bosalt: yarim bir sema uzerine yuklemek catisma uretir.
-  await execFileAsync(psql, [...base, "-d", "postgres", "-c", `DROP DATABASE IF EXISTS "${dbName}"`], { env: pgEnv });
-  await execFileAsync(psql, [...base, "-d", "postgres", "-c", `CREATE DATABASE "${dbName}"`], { env: pgEnv });
-  await execFileAsync(psql, [...base, "-d", dbName, "-v", "ON_ERROR_STOP=1", "-f", dumpPath], {
-    env: pgEnv,
-    maxBuffer: 1024 * 1024,
-    timeout: 300_000,
+/** Buyuk veritabanlari icin genis tutuldu; istemci asilirsa surec durdurulur. */
+const RESTORE_TIMEOUT_MS = Number(process.env.DB_RESTORE_TIMEOUT_MS ?? 900_000);
+
+/**
+ * PostgreSQL: dokum YENI bir veritabanina yuklenir, ancak tamamen basariliysa
+ * canlinin yerine gecer. Hata olursa canli veritabanina hic dokunulmamistir.
+ */
+async function restorePostgresDump(dumpPath: string, dbName: string, dbUser: string): Promise<void> {
+  const ident = (value: string) => quoteIdent(value, "postgres");
+  const suffix = crypto.randomBytes(6).toString("hex");
+  const fresh = `sp_restore_${suffix}`;
+  const previous = `sp_previous_${suffix}`;
+  await withPostgresAdmin("postgres", async (client) => {
+    // Sahip musterinin hesabi: panelin hesabi olsaydi site geri yuklenen
+    // veritabaninda yeni tablo acamazdi.
+    await client.query(`CREATE DATABASE ${fresh} OWNER ${ident(dbUser)}`);
+    try {
+      await runPostgresFile({
+        ...adminCredentials("postgres"), database: fresh, sourcePath: dumpPath, timeoutMs: RESTORE_TIMEOUT_MS,
+      });
+      const live = await client.query("SELECT 1 FROM pg_database WHERE datname = $1", [dbName]);
+      if (live.rowCount) {
+        // Site surekli yeniden baglanir; once yeni baglanti kapatilir.
+        await client.query(`ALTER DATABASE ${ident(dbName)} ALLOW_CONNECTIONS false`);
+        try {
+          await client.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1", [dbName]);
+          await client.query(`ALTER DATABASE ${ident(dbName)} RENAME TO ${previous}`);
+        } catch (err) {
+          await client.query(`ALTER DATABASE ${ident(dbName)} ALLOW_CONNECTIONS true`);
+          throw err;
+        }
+      }
+      try {
+        await client.query(`ALTER DATABASE ${fresh} RENAME TO ${ident(dbName)}`);
+      } catch (err) {
+        if (live.rowCount) {
+          await client.query(`ALTER DATABASE ${previous} RENAME TO ${ident(dbName)}`);
+          await client.query(`ALTER DATABASE ${ident(dbName)} ALLOW_CONNECTIONS true`);
+        }
+        throw err;
+      }
+    } catch (err) {
+      await client.query(`DROP DATABASE IF EXISTS ${fresh}`).catch(() => {});
+      throw err;
+    }
+    // Buradan sonrasi temizlik; basarisizligi geri yuklemeyi basarisiz yapmaz.
+    await client.query(`DROP DATABASE IF EXISTS ${previous}`).catch((err: Error) => {
+      console.error(`[restore] eski veritabani silinemedi (${previous}): ${err.message}`);
+    });
   });
 }
 
+/**
+ * MySQL'de veritabani yeniden adlandirilamaz. Bu yuzden dokum once gecici bir
+ * veritabaninda denenir; canli, ancak dokumun yuklendigi goruldukten ve son
+ * hali yedeklendikten sonra degistirilir.
+ */
 async function restoreMysqlDump(dumpPath: string, dbName: string): Promise<void> {
-  const user = process.env.MYSQL_ADMIN_USER ?? "root";
-  const password = process.env.MYSQL_ADMIN_PASSWORD ?? "";
-  if (!password) throw new Error("MYSQL_ADMIN_PASSWORD tanımlı değil.");
-  const mysqlEnv = { ...process.env, MYSQL_PWD: password };
-  const base = ["-h", process.env.MYSQL_HOST ?? "127.0.0.1", "-P", process.env.MYSQL_PORT ?? "3306", "-u", user];
-  await execFileAsync("mysql", [...base, "-e", `DROP DATABASE IF EXISTS \`${dbName}\`; CREATE DATABASE \`${dbName}\``], {
-    env: mysqlEnv,
-  });
-  await execFileAsync("mysql", [...base, dbName, "-e", `SOURCE ${dumpPath}`], {
-    env: mysqlEnv,
-    maxBuffer: 1024 * 1024,
-    timeout: 300_000,
-  });
+  const admin = adminCredentials("mysql");
+  const live = quoteIdent(dbName, "mysql");
+  const trial = `sp_restore_${crypto.randomBytes(6).toString("hex")}`;
+  const create = (name: string) => `CREATE DATABASE ${name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`;
+  const load = (database: string, sourcePath: string) =>
+    runMysqlFile({ ...admin, database, sourcePath, timeoutMs: RESTORE_TIMEOUT_MS });
+  const run = (sql: string) => withMysql((conn) => conn.query(sql));
+
+  await run(create(trial));
+  try {
+    await load(trial, dumpPath);
+  } finally {
+    await run(`DROP DATABASE IF EXISTS ${trial}`);
+  }
+
+  const current = `${dumpPath}.canli.sql`;
+  await dumpDatabase("mysql", dbName, current);
+  const replaceLive = async (sourcePath: string) => {
+    await run(`DROP DATABASE IF EXISTS ${live}`);
+    await run(create(live));
+    await load(dbName, sourcePath);
+  };
+  try {
+    await replaceLive(dumpPath);
+  } catch (err) {
+    try {
+      await replaceLive(current);
+    } catch (rollbackError) {
+      throw new Error(
+        `${(err as Error).message} — eski hal de geri alınamadı: ${(rollbackError as Error).message}`,
+      );
+    }
+    throw new Error(`${(err as Error).message} — veritabanının eski hali geri alındı`);
+  }
 }
 
 /**
@@ -181,7 +245,16 @@ export async function restoreBackup(
       for (const db of manifest.databases) {
         const dumpPath = path.join(work, db.dump);
         try {
-          if (db.engine === "postgres") await restorePostgresDump(dumpPath, db.name);
+          // Yalnizca panelde BU alan adina kayitli veritabani degistirilir.
+          const { rows } = await pg.query<{ db_user: string }>(
+            `SELECT pd.db_user FROM panel_databases pd JOIN domains d ON d.id = pd.domain_id
+              WHERE d.domain_name = $1 AND pd.engine = $2 AND pd.db_name = $3`,
+            [domainName, db.engine, db.name],
+          );
+          if (!rows[0]) {
+            throw new Error("Bu veritabanı panelde artık kayıtlı değil; önce aynı adla yeniden oluşturun.");
+          }
+          if (db.engine === "postgres") await restorePostgresDump(dumpPath, db.name, rows[0].db_user);
           else if (db.engine === "mysql") await restoreMysqlDump(dumpPath, db.name);
           else throw new Error(`bilinmeyen motor: ${db.engine}`);
           databases_restored.push(`${db.engine}:${db.name}`);
@@ -194,12 +267,14 @@ export async function restoreBackup(
     }
 
     await pg.query(
-      `INSERT INTO backup_runs (domain_name, kind, archive_name, status, started_at, finished_at, manifest)
-       VALUES ($1, 'domain', $2, 'ok', NOW(), NOW(), $3)`,
+      `INSERT INTO backup_runs (domain_name, kind, archive_name, started_at, finished_at, manifest, status, error)
+       VALUES ($1, 'domain', $2, NOW(), NOW(), $3, $4, $5)`,
       [
         domainName,
         `RESTORE:${stored.name}`,
         JSON.stringify({ action: "restore", databases_restored, databases_failed, quarantine }),
+        databases_failed.length > 0 ? "failed" : "ok",
+        databases_failed.map((db) => `${db.name}: ${db.error}`).join("; ") || null,
       ],
     ).catch(() => {});
 
