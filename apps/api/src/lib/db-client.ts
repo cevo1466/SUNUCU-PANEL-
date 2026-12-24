@@ -104,16 +104,50 @@ async function runClient(
 /**
  * MariaDB dokumlerindeki `DEFINER=eski_kullanici@sunucu` ibaresi.
  *
- * Yalnizca mysqldump/phpMyAdmin'in urettigi satir BASI kaliplari eslenir;
- * veri satirlari (`INSERT ...`) degismez. Kalibi atlatan bir satir yetki
+ * Yalnizca mysqldump/phpMyAdmin'in urettigi satir BASI kaliplari eslenir.
+ * Kalibi atlatan bir satir yetki
  * kazandirmaz: hesabin baska bir DEFINER atama yetkisi yoktur, MariaDB reddeder.
  */
 const DEFINER =
   /^(CREATE (?:OR REPLACE )?(?:ALGORITHM=\w+ )?|\/\*![0-9]+ (?:CREATE\*\/ \/\*![0-9]+ )?)DEFINER\s*=\s*(?:`[^`]*`|'[^']*'|\w+)@(?:`[^`]*`|'[^']*'|[\w.%-]+) ?/i;
 
+/**
+ * DEFINER ibaresini yalnizca SQL TANIMINDAN siler.
+ *
+ * Ayni metin cok satirli bir metin degerinin icinde de gecebilir; orada
+ * musterinin VERISIDIR ve degismemelidir. Bu yuzden satirin bir metin ya da
+ * yorum icinde baslayip baslamadigi izlenir. (`/*!` MariaDB'de yorum degil,
+ * calistirilan SQL'dir.)
+ */
+function definerStripper(): (line: string) => string {
+  let open: "'" | '"' | "`" | "*/" | null = null;
+  return (line) => {
+    const result = open === null ? line.replace(DEFINER, "$1") : line;
+    let at = 0;
+    while (at < line.length) {
+      if (open === null) {
+        const token = /['"`#]|--(?=\s|$)|\/\*(?!M?!)/g;
+        token.lastIndex = at;
+        const found = token.exec(line);
+        if (!found || found[0] === "#" || found[0] === "--") break;
+        open = found[0] === "/*" ? "*/" : (found[0] as "'" | '"' | "`");
+        at = token.lastIndex;
+      } else {
+        const close: RegExp = open === "*/" ? /\*\//g : open === "`" ? /`/g : open === "'" ? /\\.|'/g : /\\.|"/g;
+        close.lastIndex = at;
+        const found = close.exec(line);
+        if (!found) break;
+        at = close.lastIndex;
+        if (found[0] === open) open = null;
+      }
+    }
+    return result;
+  };
+}
+
 export function runMysqlFile(run: SqlRun, options: { dropDefiners?: boolean } = {}): Promise<string> {
   const { host, port } = mysqlConnection();
-  const rewrite = options.dropDefiners ? (line: string) => line.replace(DEFINER, "$1") : (line: string) => line;
+  const rewrite = options.dropDefiners ? definerStripper() : (line: string) => line;
   // stdin ile toplu kip: ilk SQL hatasinda durur ve sifirdan farkli kodla cikar.
   return runClient(
     "mysql",

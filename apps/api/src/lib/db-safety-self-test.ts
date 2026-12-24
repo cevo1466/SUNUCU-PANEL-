@@ -186,6 +186,16 @@ export async function runDbSafetySelfTest(pg: Pool): Promise<void> {
           assert.deepEqual(await queryAsOwner(mine, `SELECT ${fn}()`), ["\n\\restrict govde\n"], `${fn}: metin içeriği değişti`);
         }
       } else {
+        // DEFINER yalnız tanımdan silinir; çok satırlı metnin içindeki veri aynen
+        // kalır. Yorumdaki tek tırnak metin başlangıcı sanılmamalı.
+        const literal = "ilk 'a'\nCREATE DEFINER=`x`@`y` PROCEDURE p() SELECT 1;\nson";
+        await importSql(
+          `-- don't\n/* it's */\nCREATE TABLE metin (v TEXT);\nINSERT INTO metin VALUES ('${literal.replace(/'/g, "\\'")}');\n` +
+            "CREATE DEFINER=`eski_sunucu`@`%` PROCEDURE `say2`() SELECT 1;\n",
+        );
+        assert.deepEqual(await queryAsOwner(mine, "SELECT v FROM metin"), [literal], "mysql: metin içeriği değişti");
+        await queryAsOwner(mine, "CALL say2()");
+
         // İçe aktarma hesabı hazırlarken gelen parola sıfırlama kaybolmamalı.
         const adminConnection = await (await import("mysql2/promise")).createConnection({
           host: my.host, port: my.port,
@@ -221,6 +231,20 @@ export async function runDbSafetySelfTest(pg: Pool): Promise<void> {
       assert.deepEqual(await queryAsOwner(mine, "SELECT count(*) FROM siparis"), ["3"]);
       await queryAsOwner(mine, "ALTER TABLE siparis ADD COLUMN geri int");
 
+      // --- Veritabanı panel dışında silinmişse de yedekten dönebilmeli ---
+      const engineAdmin = async (sql: string) => {
+        if (engine === "postgres") return void (await pg.query(sql));
+        const connection = await (await import("mysql2/promise")).createConnection({
+          host: my.host, port: my.port,
+          user: process.env.MYSQL_ADMIN_USER ?? "root", password: process.env.MYSQL_ADMIN_PASSWORD,
+        });
+        await connection.query(sql).finally(() => connection.end());
+      };
+      await engineAdmin(`DROP DATABASE ${mine.row.db_name}`);
+      const recovered = await restoreBackup(pg, own.name, stored.name, { restoreDatabases: true });
+      assert.deepEqual(recovered.databases_failed, [], `${engine}: silinmiş veritabanı geri yüklenemedi`);
+      await queryAsOwner(mine, "ALTER TABLE siparis ADD COLUMN geri int");
+
       // --- Bozuk döküm: canlı veri yerinde kalmalı, sonuç "başarısız" olmalı ---
       const tree = await fs.mkdtemp(path.join(work, "arsiv-"));
       await execFileAsync("tar", ["-xzf", stored.absolutePath, "-C", tree]);
@@ -244,7 +268,7 @@ export async function runDbSafetySelfTest(pg: Pool): Promise<void> {
         "SELECT status FROM backup_runs WHERE domain_name = $1 AND archive_name LIKE 'RESTORE:%' ORDER BY id",
         [own.name],
       );
-      assert.deepEqual(runs.map((run) => run.status), ["ok", "failed"], "kısmi geri yükleme başarısız kaydedilmeli");
+      assert.deepEqual(runs.map((run) => run.status), ["ok", "ok", "failed"], "kısmi geri yükleme başarısız kaydedilmeli");
       console.log(`✓ ${engine}: SQL içe aktarma yetki sınırı + yedek/doğrulama/geri yükleme self-test geçti`);
     }
   } finally {

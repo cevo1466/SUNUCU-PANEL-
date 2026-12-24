@@ -6,7 +6,7 @@ import fsSync from "node:fs";
 import path from "node:path";
 import type { Pool } from "pg";
 import { assertValidDomainName, domainRootPath, VHOSTS_ROOT } from "./domain.js";
-import { quoteIdent, withMysql } from "./databases.js";
+import { quoteIdent, quoteLiteral, withMysql } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 import { BACKUP_ROOT, localTarget } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
@@ -169,8 +169,10 @@ async function restoreMysqlDump(dumpPath: string, dbName: string): Promise<void>
     await run(`DROP DATABASE IF EXISTS ${trial}`);
   }
 
-  const current = `${dumpPath}.canli.sql`;
-  await dumpDatabase("mysql", dbName, current);
+  // Veritabani panel disinda silinmis olabilir; o durumda korunacak eski hal yok.
+  const [found] = (await run(`SHOW DATABASES WHERE \`Database\` = ${quoteLiteral(dbName)}`)) as [unknown[], unknown];
+  const current = found.length > 0 ? `${dumpPath}.canli.sql` : null;
+  if (current) await dumpDatabase("mysql", dbName, current);
   const replaceLive = async (sourcePath: string) => {
     await run(`DROP DATABASE IF EXISTS ${live}`);
     await run(create(live));
@@ -179,6 +181,7 @@ async function restoreMysqlDump(dumpPath: string, dbName: string): Promise<void>
   try {
     await replaceLive(dumpPath);
   } catch (err) {
+    if (!current) throw err;
     try {
       await replaceLive(current);
     } catch (rollbackError) {
