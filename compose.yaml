@@ -5,6 +5,7 @@ services:
       args:
         PANEL_DISPLAY_NAME: ${PANEL_DISPLAY_NAME}
         PANEL_SHELL_USER: ${PANEL_SHELL_USER}
+        PANEL_RELEASE: ${PANEL_RELEASE:-dev}
     image: ${PANEL_CONTAINER_NAME}:local
     container_name: ${PANEL_CONTAINER_NAME}
     privileged: true

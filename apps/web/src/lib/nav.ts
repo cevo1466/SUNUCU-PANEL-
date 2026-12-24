@@ -104,7 +104,8 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ServerStackIcon,
         keywords: [
           "sunucu", "servis", "saglik", "sağlık", "durum", "sertifika", "cron",
-          "zamanlanmis", "zamanlanmış", "uptime", "izleme", "hetrix",
+          "zamanlanmis", "zamanlanmış", "uptime", "izleme", "hetrix", "surum", "sürüm",
+          "guncelle", "güncelle", "guncelleme", "güncelleme",
         ],
       },
     ],

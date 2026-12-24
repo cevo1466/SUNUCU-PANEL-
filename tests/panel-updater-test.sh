@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+# panel-updater.sh davranış testi: gerçek git deposu, sahte GitHub API'si ve
+# sahte update.sh ile. Docker veya systemd gerektirmez, sunucuya dokunmaz.
+set -Eeuo pipefail
+
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
+git config --global user.name test
+git config --global user.email test@example.invalid
+git config --global init.defaultBranch main
+git config --global advice.detachedHead false
+git config --global commit.gpgsign false
+
+fail() { printf '✗ %s\n' "$*" >&2; [[ -f "$STATUS" ]] && cat "$STATUS" >&2; exit 1; }
+pass() { printf '✓ %s\n' "$*"; }
+
+UPSTREAM="$WORK/upstream"
+HOST="$WORK/host"
+STATUS="$HOST/data/state/update/status.json"
+REQUESTS="$HOST/data/state/update/requests"
+
+# --- sahte GitHub: curl yerine yerel dosya okur ------------------------------
+mkdir -p "$WORK/bin"
+cat > "$WORK/bin/curl" <<EOF
+#!/usr/bin/env bash
+[[ -f "$WORK/release.json" ]] || exit 22
+cat "$WORK/release.json"
+EOF
+chmod +x "$WORK/bin/curl"
+export PATH="$WORK/bin:$PATH"
+
+publish() { # publish <etiket> <update.sh çıkış kodu>
+  cat > "$UPSTREAM/update.sh" <<EOF
+#!/usr/bin/env bash
+echo "» Sahte adım $1"
+echo "$1" >> data/update-calls
+exit $2
+EOF
+  echo "$1" > "$UPSTREAM/content"
+  git -C "$UPSTREAM" add -A
+  # Sürüm zamanı kurulu kaynaktan yeni olmalı.
+  stamp=$((stamp + 100))
+  GIT_AUTHOR_DATE="@$stamp +0000" GIT_COMMITTER_DATE="@$stamp +0000" git -C "$UPSTREAM" commit -qm "$1"
+  git -C "$UPSTREAM" tag "$1"
+  release "$1"
+}
+release() {
+  jq -n --arg tag "$1" '{tag_name:$tag,name:("Sürüm "+$tag),body:"Notlar",published_at:"2026-12-25T00:00:00Z",html_url:"https://example.invalid"}' > "$WORK/release.json"
+}
+updater() { bash "$HOST/panel-updater.sh" "$@"; }
+field() { jq -r "$1" "$STATUS"; }
+expect() { local got; got=$(field "$1"); [[ "$got" == "$2" ]] || fail "$3 (beklenen: $2, gelen: $got)"; }
+request() { printf '%s' "$2" > "$REQUESTS/$1"; }
+
+stamp=1800000000
+git init -q "$UPSTREAM"
+cp "$SOURCE/panel-updater.sh" "$UPSTREAM/"
+printf 'data/\n.env\n' > "$UPSTREAM/.gitignore"
+publish v1.0.0 0
+# Gerçek kurulum gibi: main dalından sığ klon.
+git clone -q --depth 1 --branch main "file://$UPSTREAM" "$HOST"
+mkdir -p "$HOST/data/state"
+export PANEL_UPDATER_TEST=1
+
+updater prepare
+updater check
+expect .state idle 'denetimden sonra durum'
+expect .latest.version v1.0.0 'son sürüm'
+expect .current.version v1.0.0 'kurulu sürüm yayın etiketinden tanınmalı'
+expect .update_available false 'aynı sürüm güncelleme sayılmamalı'
+pass 'kurulu sürüm güncelse güncelleme önerilmiyor'
+
+publish v1.1.0 0
+updater check
+expect .update_available true 'yeni sürüm görünmeli'
+[[ ! -e "$HOST/data/update-calls" ]] || fail 'denetim kendiliğinden kurulum yaptı'
+pass 'yeni sürüm yalnız bildiriliyor, kendiliğinden kurulmuyor'
+
+rm "$WORK/release.json"
+updater check || true
+expect .latest.version v1.1.0 'erişim hatası bilinen sürümü silmemeli'
+[[ "$(field .check_error)" != null ]] || fail 'erişim hatası gizlendi'
+release v1.1.0
+pass 'GitHub erişilemezse hata görünüyor, bilinen sürüm korunuyor'
+
+request update 'v9.9.9'
+updater handle || true
+expect .last_update.status failed 'yayınlanmamış sürüm reddedilmeli'
+[[ ! -e "$HOST/data/update-calls" ]] || fail 'yayınlanmamış sürüm için kurulum çalıştı'
+[[ ! -e "$REQUESTS/update" ]] || fail 'istek dosyası temizlenmedi'
+pass 'istek yalnız yayınlanan son sürümü kurdurabiliyor'
+
+secret="$WORK/secret"; echo 'gizli-deger' > "$secret"
+ln -s "$secret" "$REQUESTS/update"
+updater handle || true
+[[ -f "$secret" ]] || fail 'bağın hedefi silindi'
+! grep -q gizli-deger "$STATUS" || fail 'bağın hedefi durum dosyasına sızdı'
+[[ ! -L "$REQUESTS/update" ]] || fail 'bağ temizlenmedi'
+[[ ! -e "$HOST/data/update-calls" ]] || fail 'bağlı istek kurulum başlattı'
+pass 'sembolik bağlı istek reddediliyor'
+
+echo elle >> "$HOST/content"
+request update v1.1.0
+updater handle || true
+expect .last_update.status failed 'yerel değişiklik varken durmalı'
+grep -q elle "$HOST/content" || fail 'yerel değişiklik silindi'
+[[ ! -e "$HOST/data/update-calls" ]] || fail 'yerel değişiklik varken kurulum çalıştı'
+git -C "$HOST" checkout -q -- content
+pass 'elle değiştirilmiş dosyalar korunuyor'
+
+request update v1.1.0
+updater handle
+expect .last_update.status success 'güncelleme başarılı olmalı'
+expect .current.version v1.1.0 'kurulu sürüm ilerlemeli'
+expect .update_available false 'kurulan sürüm tekrar önerilmemeli'
+[[ "$(cat "$HOST/content")" == v1.1.0 ]] || fail 'kaynak yeni sürüme geçmedi'
+pass 'yayınlanan sürüm kuruluyor'
+
+publish v1.2.0 1
+request update v1.2.0
+updater handle || true
+expect .last_update.status failed 'başarısız kurulum gizlenmemeli'
+expect .current.version v1.1.0 'başarısızlıkta eski sürüm yazmalı'
+expect .state idle 'başarısızlıktan sonra yeniden denenebilmeli'
+[[ "$(cat "$HOST/content")" == v1.1.0 ]] || fail 'kurulum kaynağı eski sürüme dönmedi'
+pass 'kurulum başarısız olursa kaynak eski sürüme dönüyor'
+
+publish v1.3.0 3
+request update v1.3.0
+updater handle || true
+expect .last_update.status broken 'geri dönüş de başarısızsa ayrı bildirilmeli'
+pass 'geri dönüş başarısızlığı ayrı bildiriliyor'
+
+release v1.0.0
+updater check
+expect .update_available false 'eski sürüme düşürme önerilmemeli'
+pass 'eski sürüm güncelleme olarak önerilmiyor'
+
+# Etiket sonradan başka koda taşınırsa kurulmamalı.
+publish v1.4.0 0
+updater check
+echo degisti > "$UPSTREAM/content"; git -C "$UPSTREAM" commit -qam tasindi; git -C "$UPSTREAM" tag -f v1.4.0 >/dev/null
+calls=$(wc -l < "$HOST/data/update-calls")
+request update v1.4.0
+updater handle || true
+expect .last_update.status failed 'taşınmış etiket reddedilmeli'
+[[ "$(wc -l < "$HOST/data/update-calls")" == "$calls" ]] || fail 'taşınmış etiket kuruldu'
+pass 'yayından sonra taşınan etiket kurulmuyor'
+
+jq '.state="updating"' "$STATUS" > "$STATUS.t" && mv "$STATUS.t" "$STATUS"
+updater check || true
+expect .state idle 'yarıda kesilen güncelleme kilitli kalmamalı'
+expect .last_update.status interrupted 'yarıda kesilme bildirilmeli'
+pass 'yarıda kesilen güncelleme bildiriliyor'
+
+echo 'panel-updater testleri geçti'

@@ -18,6 +18,8 @@ import assert from "node:assert/strict";
 import { overallUploadedBytes } from "./upload.js";
 import { formatBytes, formatBytesPerSecond, formatDuration } from "./format.js";
 import { readFileSync } from "node:fs";
+import { panelUpdateView } from "./panel-update.js";
+import type { PanelUpdateInfo } from "./api.js";
 import { passwordProblem } from "@studio-panel/shared";
 
 let failures = 0;
@@ -177,6 +179,34 @@ test("parola kurali makul parolayi kabul, zayifi reddeder", () => {
   // Sebep ayirt edilmeli — kullanici neyi duzeltecegini bilmeli.
   assert.match(passwordProblem("Melih1") ?? "", /en az 8 karakter/);
   assert.match(passwordProblem("melih135") ?? "", /en az 3/);
+});
+
+// --- Panel guncellemesi: panel kapanirken hata gosterilmemeli ---
+test("guncelleme ekrani kapanan paneli hata sanmaz, gercek hatayi gizlemez", () => {
+  const info = (state: "idle" | "updating", patch: Partial<PanelUpdateInfo> = {}): PanelUpdateInfo => ({
+    available: true,
+    pending: false,
+    status: {
+      state,
+      step: state === "updating" ? "Veritabanlari yedekleniyor" : null,
+      current: { version: "v1.0.0", commit: "abc" },
+      latest: null,
+      update_available: false,
+      checked_at: null,
+      check_error: null,
+      last_update: null,
+    },
+    ...patch,
+  });
+  assert.equal(panelUpdateView(null, false).kind, "loading");
+  assert.equal(panelUpdateView(null, true).kind, "error");
+  assert.equal(panelUpdateView(info("idle"), true).kind, "error");
+  assert.equal(panelUpdateView(info("updating"), true).kind, "restarting");
+  assert.equal(panelUpdateView(info("idle", { pending: true }), true).kind, "restarting");
+  assert.deepEqual(panelUpdateView(info("updating"), false), { kind: "busy", label: "Veritabanlari yedekleniyor" });
+  assert.equal(panelUpdateView(info("idle", { pending: true }), false).kind, "busy");
+  assert.equal(panelUpdateView(info("idle"), false).kind, "ready");
+  assert.equal(panelUpdateView({ available: false, pending: false, status: null }, false).kind, "not-installed");
 });
 
 if (failures > 0) {

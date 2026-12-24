@@ -14,6 +14,7 @@ import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
+import { PanelUpdate } from "@/components/features/PanelUpdate";
 
 /**
  * Sunucu sağlığı.
@@ -371,6 +372,7 @@ export default function ServerPage() {
             <span className="sp-mono">sudo ops/scripts/ssl-renew.sh</span>.
           </Note>
         )}
+        <PanelUpdate />
         <ServicesPanel health={health} />
         <CertificatesPanel health={health} />
         <JobsPanel health={health} />

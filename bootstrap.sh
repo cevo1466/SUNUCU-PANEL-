@@ -15,13 +15,25 @@ if ! command -v git >/dev/null 2>&1; then
   fi
 fi
 target=/opt/studio-panel-installer
+# Yeni müşteri de testten geçip yayınlanmış sürümü alır. Henüz yayın yoksa main kurulur.
+use_latest_release() {
+  local tag
+  tag=$(curl -fsSL --max-time 20 https://api.github.com/repos/cevo1466/SUNUCU-PANEL-/releases/latest 2>/dev/null \
+    | sed -nE 's/^ *"tag_name": *"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' | head -1) || true
+  if [[ -z "$tag" ]]; then echo 'Yayınlanmış sürüm bulunamadı; main dalı kuruluyor.' >&2; return 0; fi
+  git -C "$target" fetch --quiet --depth 1 --no-tags origin "refs/tags/$tag:refs/tags/$tag"
+  git -C "$target" -c advice.detachedHead=false checkout --quiet --detach "refs/tags/$tag"
+  echo "Kurulacak sürüm: $tag"
+}
 if [[ -d "$target/.git" ]]; then
   [[ ! -f "$target/.env" ]] || { echo "$target içinde kurulum ayarları var; mevcut kurulum korunuyor." >&2; exit 1; }
   [[ "$(git -C "$target" remote get-url origin)" == https://github.com/cevo1466/SUNUCU-PANEL-.git ]] \
     || { echo "$target farklı bir depoya bağlı; otomatik güncelleme durduruldu." >&2; exit 1; }
   git -C "$target" pull --ff-only origin main
+  use_latest_release
   exec bash "$target/install.sh"
 fi
 [[ ! -e "$target" ]] || { echo "$target zaten var ama Git deposu değil; mevcut dosyalar korunuyor." >&2; exit 1; }
 git clone --depth 1 --branch main https://github.com/cevo1466/SUNUCU-PANEL-.git "$target"
+use_latest_release
 exec bash "$target/install.sh"

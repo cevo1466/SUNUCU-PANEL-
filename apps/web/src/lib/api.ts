@@ -357,6 +357,35 @@ export interface MailAccount {
   usage_error: string | null;
 }
 
+/** Host'taki güncelleme servisinin durumu (panel-updater.sh yazar). */
+export interface PanelUpdateInfo {
+  /** false: servis bu sunucuda kurulu değil. */
+  available: boolean;
+  /** Bırakılan istek henüz host tarafından alınmadı. */
+  pending: boolean;
+  status: {
+    state: "idle" | "updating";
+    step: string | null;
+    current: { version: string | null; commit: string } | null;
+    latest: {
+      version: string;
+      name: string;
+      notes: string;
+      published_at: string | null;
+      url: string | null;
+    } | null;
+    update_available: boolean;
+    checked_at: string | null;
+    check_error: string | null;
+    last_update: {
+      status: "success" | "failed" | "broken" | "interrupted";
+      version: string;
+      message: string;
+      finished_at: string;
+    } | null;
+  } | null;
+}
+
 export interface ServerHealth {
   services: Array<{
     name: string;
@@ -852,6 +881,13 @@ export const api = {
   },
   /** Sunucu sağlığı: servisler, sertifika envanteri, zamanlanmış işler. */
   serverHealth: () => request<ServerHealth>("/api/server/health"),
+  panelUpdate: () => request<PanelUpdateInfo>("/api/server/update"),
+  checkPanelUpdate: () => request<{ ok: boolean }>("/api/server/update/check", { method: "POST" }),
+  installPanelUpdate: (version: string) =>
+    request<{ ok: boolean }>("/api/server/update", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    }),
   listFtpAccounts: (id: number) =>
     request<{ accounts: FtpAccount[]; suggestedUsername: string; service: FtpServiceStatus }>(
       `/api/domains/${id}/ftp`,

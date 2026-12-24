@@ -16,6 +16,7 @@ import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
 import { ResourceCharts } from "@/components/chart/ResourceCharts";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
+import { PanelUpdateNotice } from "@/components/features/PanelUpdate";
 import { DomainStatusBadges } from "@/components/domain/DomainCard";
 
 /** 30 günden az kalmış veya süresi dolmuş sertifikalar. */
@@ -129,6 +130,7 @@ function DashboardView() {
       />
 
       <div className="sp-stack">
+        <PanelUpdateNotice />
         {(error || domainsError) && <Note tone="warn">{error ?? domainsError}</Note>}
 
         {expiring.length > 0 && (
