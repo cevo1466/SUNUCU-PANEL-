@@ -129,16 +129,23 @@ export function runPostgresFile(run: SqlRun): Promise<string> {
   const psql = psqlBinary();
   if (!fsSync.existsSync(psql)) throw new SqlClientError("psql bulunamadı (PostgreSQL istemcisi).");
   // pg_dump kendi `\restrict` satirini yazar. Bizimki zaten acik oldugundan
-  // o cift ayiklanir; bizim rastgele anahtarimizi dosya bilemez.
+  // o cift ayiklanir; bizim rastgele anahtarimizi dosya bilemez. Acilis satiri
+  // yalnizca dokumun basinda, ilk SQL'den ONCE aranir: ayni metin bir
+  // fonksiyon govdesinde de gecebilir ve orada icerik sayilir.
   let dumpKey: string | null = null;
+  let inHeader = true;
   const rewrite = (line: string): string => {
-    const match = /^\\(un)?restrict ([A-Za-z0-9]+)\r?$/.exec(line);
-    if (!match) return line;
-    if (!match[1] && dumpKey === null) {
-      dumpKey = match[2];
-      return "";
+    if (inHeader) {
+      const opening = /^\\restrict ([A-Za-z0-9]+)\s*$/.exec(line);
+      if (opening) {
+        dumpKey = opening[1];
+        inHeader = false;
+        return "";
+      }
+      if (line.trim() !== "" && !line.startsWith("--")) inHeader = false;
+      return line;
     }
-    return match[1] && match[2] === dumpKey ? "" : line;
+    return dumpKey !== null && line.trimEnd() === `\\unrestrict ${dumpKey}` ? "" : line;
   };
   return runClient(
     psql,

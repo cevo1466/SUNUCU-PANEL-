@@ -213,6 +213,20 @@ export async function engineStatuses(pg: Pool): Promise<EngineStatus[]> {
 /* Motor işlemleri                                                     */
 /* ------------------------------------------------------------------ */
 
+/** Bir MySQL hesabinin parolasini degistiren islemler birbirinin ustune yazmasin. */
+const mysqlAccountLocks = new Map<string, Promise<unknown>>();
+
+export async function withAccountLock<T>(account: string, fn: () => Promise<T>): Promise<T> {
+  const previous = mysqlAccountLocks.get(account) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(fn);
+  mysqlAccountLocks.set(account, current);
+  try {
+    return await current;
+  } finally {
+    if (mysqlAccountLocks.get(account) === current) mysqlAccountLocks.delete(account);
+  }
+}
+
 interface EngineOps {
   create(dbName: string, dbUser: string, password: string): Promise<void>;
   setPassword(dbUser: string, password: string): Promise<void>;
@@ -335,12 +349,12 @@ function mysqlOps(): EngineOps {
     },
 
     async setPassword(dbUser, password) {
-      await withMysql(async (conn) => {
+      await withAccountLock(dbUser, () => withMysql(async (conn) => {
         await conn.query(
           `ALTER USER ${ident(dbUser)}@'localhost' IDENTIFIED BY ${quoteLiteral(password)}`,
         );
         await conn.query("FLUSH PRIVILEGES");
-      });
+      }));
     },
 
     async drop(dbName, dbUser) {

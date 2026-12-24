@@ -17,6 +17,7 @@ import {
   createDatabase,
   dropDatabasesForDomain,
   mysqlConnection,
+  resetDatabasePassword,
   type CreatedDatabase,
   type DbEngine,
 } from "./databases.js";
@@ -155,6 +156,9 @@ export async function runDbSafetySelfTest(pg: Pool): Promise<void> {
               "3\tc",
               "\\.",
               "CREATE VIEW v_siparis AS SELECT id FROM siparis;",
+              "CREATE FUNCTION metin() RETURNS text LANGUAGE sql AS $$ SELECT '",
+              "\\restrict govde",
+              "'::text $$;",
               "\\unrestrict pgdumpanahtari",
               "",
             ].join("\n");
@@ -172,6 +176,37 @@ export async function runDbSafetySelfTest(pg: Pool): Promise<void> {
         await queryAsOwner(mine, "ALTER TABLE siparis ADD COLUMN sahibim int");
         const { rows } = await pg.query("SELECT rolname FROM pg_roles WHERE rolname LIKE 'sp_import_%'");
         assert.deepEqual(rows, [], "geçici içe aktarma rolü geride kaldı");
+      }
+
+      if (engine === "postgres") {
+        // pg_dump'ın kısıt satırı olmayan (eski sürüm) dökümde de fonksiyon
+        // gövdesindeki benzer satır komut sanılıp silinmemeli.
+        await importSql("CREATE FUNCTION metin2() RETURNS text LANGUAGE sql AS $$ SELECT '\n\\restrict govde\n'::text $$;\n");
+        for (const fn of ["metin", "metin2"]) {
+          assert.deepEqual(await queryAsOwner(mine, `SELECT ${fn}()`), ["\n\\restrict govde\n"], `${fn}: metin içeriği değişti`);
+        }
+      } else {
+        // İçe aktarma hesabı hazırlarken gelen parola sıfırlama kaybolmamalı.
+        const adminConnection = await (await import("mysql2/promise")).createConnection({
+          host: my.host, port: my.port,
+          user: process.env.MYSQL_ADMIN_USER ?? "root", password: process.env.MYSQL_ADMIN_PASSWORD,
+        });
+        try {
+          for (let round = 0; round < 15; round += 1) {
+            let running = true;
+            const importing = importSql("SELECT 1;\n").finally(() => { running = false; });
+            while (running) {
+              const [rows] = await adminConnection.query(`SHOW CREATE USER '${mine.row.db_user}'@'localhost'`);
+              if (/ OR /.test(JSON.stringify(rows))) break;
+            }
+            const reset = await resetDatabasePassword(pg, mine.row);
+            await importing.catch(() => {}); // hesap elinden alınan yükleme düşebilir
+            mine.password = reset.password;
+            await assert.doesNotReject(queryAsOwner(mine, "SELECT 1"), `mysql: sıfırlanan parola geri alındı (tur ${round})`);
+          }
+        } finally {
+          await adminConnection.end();
+        }
       }
 
       // --- Yedek + doğrulama ---

@@ -10,6 +10,7 @@ import {
   generateDbPassword,
   quoteIdent,
   quoteLiteral,
+  withAccountLock,
   withMysql,
   type DbEngine,
   type PanelDatabaseRow,
@@ -126,20 +127,6 @@ async function importPostgres(row: PanelDatabaseRow, sourcePath: string): Promis
   });
 }
 
-/** Ayni hesaba es zamanli iki yukleme birbirinin gecici parolasini bozmasin. */
-const mysqlAccountLocks = new Map<string, Promise<unknown>>();
-
-async function withAccountLock<T>(account: string, fn: () => Promise<T>): Promise<T> {
-  const previous = mysqlAccountLocks.get(account) ?? Promise.resolve();
-  const current = previous.catch(() => {}).then(fn);
-  mysqlAccountLocks.set(account, current);
-  try {
-    return await current;
-  } finally {
-    if (mysqlAccountLocks.get(account) === current) mysqlAccountLocks.delete(account);
-  }
-}
-
 /**
  * MariaDB tarafinda gecici HESAP acilamaz: gorunum, tetikleyici ve yordamlar
  * onlari olusturan hesaba bagli kalir ve hesap silinince calismaz. Bunun
@@ -148,25 +135,30 @@ async function withAccountLock<T>(account: string, fn: () => Promise<T>): Promis
  */
 async function importMysql(row: PanelDatabaseRow, sourcePath: string): Promise<string[]> {
   const account = `${quoteIdent(row.db_user, "mysql")}@'localhost'`;
-  return withAccountLock(row.db_user, async () => {
+  // Ayni hesaba iki yukleme sirayla girer. Hesabi degistiren adimlar ayrica
+  // parola sifirlama ile AYNI kilidi kullanir; yukleme suresince ise o kilit
+  // bostur, musteri parolasini beklemeden sifirlayabilir.
+  return withAccountLock(`import:${row.db_user}`, async () => {
     const password = generateDbPassword();
     const readAccount = () => withMysql(async (conn) => {
       const [rows] = (await conn.query(`SHOW CREATE USER ${account}`)) as [Array<Record<string, string>>];
       return Object.values(rows[0])[0];
     });
-    // Ilk parola ozeti sitenin parolasidir. Onceki bir yukleme yarida
-    // kesildiyse ikinci ozet artiktir; asagidaki geri alma onu da temizler.
-    const siteHash = /'(\*[0-9A-F]{40})'/.exec(await readAccount())?.[1];
-    if (!siteHash) {
-      throw new DatabaseError("Veritabanı hesabının parola türü içe aktarmayı desteklemiyor.", 409);
-    }
-    await withMysql((conn) =>
-      conn.query(
-        `ALTER USER ${account} IDENTIFIED VIA mysql_native_password USING '${siteHash}' ` +
-          `OR mysql_native_password USING PASSWORD(${quoteLiteral(password)})`,
-      ),
-    );
-    const during = await readAccount();
+    const { siteHash, during } = await withAccountLock(row.db_user, async () => {
+      // Ilk parola ozeti sitenin parolasidir. Onceki bir yukleme yarida
+      // kesildiyse ikinci ozet artiktir; asagidaki geri alma onu da temizler.
+      const hash = /'(\*[0-9A-F]{40})'/.exec(await readAccount())?.[1];
+      if (!hash) {
+        throw new DatabaseError("Veritabanı hesabının parola türü içe aktarmayı desteklemiyor.", 409);
+      }
+      await withMysql((conn) =>
+        conn.query(
+          `ALTER USER ${account} IDENTIFIED VIA mysql_native_password USING '${hash}' ` +
+            `OR mysql_native_password USING PASSWORD(${quoteLiteral(password)})`,
+        ),
+      );
+      return { siteHash: hash, during: await readAccount() };
+    });
     try {
       const stderr = await runMysqlFile(
         { user: row.db_user, password, database: row.db_name, sourcePath, timeoutMs: IMPORT_TIMEOUT_MS },
@@ -175,9 +167,11 @@ async function importMysql(row: PanelDatabaseRow, sourcePath: string): Promise<s
       return clientNotices(stderr);
     } finally {
       // Yukleme surerken parola sifirlandiysa yeni parolanin uzerine yazma.
-      if ((await readAccount()) === during) {
-        await withMysql((conn) => conn.query(`ALTER USER ${account} IDENTIFIED BY PASSWORD '${siteHash}'`));
-      }
+      await withAccountLock(row.db_user, async () => {
+        if ((await readAccount()) === during) {
+          await withMysql((conn) => conn.query(`ALTER USER ${account} IDENTIFIED BY PASSWORD '${siteHash}'`));
+        }
+      });
     }
   });
 }
