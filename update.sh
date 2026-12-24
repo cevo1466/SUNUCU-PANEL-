@@ -30,6 +30,11 @@ free_kib=$(df -Pk "$ROOT" | awk 'NR == 2 {print $4}')
 (( free_kib >= needed_kib )) \
   || err "Boş disk yetersiz: $(( needed_kib / 1048576 + 1 )) GB gerekli, $(( free_kib / 1048576 )) GB var."
 
+# Docker'ın containerd imaj deposu, etiketi yeni imaja geçen eskisini siler.
+# Geri dönüş için eski imaj derlemeden ÖNCE ikinci bir etiketle korunur.
+older_image=$(docker image inspect "$container_name:previous" --format '{{.Id}}' 2>/dev/null || true)
+docker tag "$previous_image" "$container_name:previous"
+
 say "Yeni panel imajı oluşturuluyor; mevcut panel bu sırada çalışmaya devam eder"
 docker compose --env-file .env build
 
@@ -86,7 +91,7 @@ rollback() {
         cp -a /upgrade-backup/pgdata packages/db/.pgdata
       fi
     ' || printf 'Kaynakları otomatik geri yükleme başarısız: %s\n' "$backup_dir" >&2
-    docker tag "$previous_image" "$image" || true
+    docker tag "$container_name:previous" "$image" || true
     docker compose --env-file .env up -d --no-build --force-recreate || true
     if panel_healthy; then status=1; else status=3; fi
   fi
@@ -130,8 +135,6 @@ trap - EXIT
 # Disk dolmasın: son üç güncelleme yedeği ve yalnız bir önceki imaj kalır.
 find "$upgrades" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
   -regex '.*/[0-9]{8}T[0-9]{6}Z-[0-9]+' | sort -r | tail -n +4 | xargs -r -d '\n' rm -rf --
-older_image=$(docker image inspect "$container_name:previous" --format '{{.Id}}' 2>/dev/null || true)
-docker tag "$previous_image" "$container_name:previous" || true
 if [[ -n "$older_image" && "$older_image" != "$previous_image" ]]; then docker rmi "$older_image" >/dev/null 2>&1 || true; fi
 docker builder prune -f --filter until=336h >/dev/null 2>&1 || true
 

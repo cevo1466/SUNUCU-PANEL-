@@ -108,7 +108,8 @@ expected_proxy=$(sed -n 's/^FROM //p' "$NEW/deploy/proxy/Dockerfile")
 [[ "$(panel docker inspect -f '{{.Config.Image}}' proxy-server)" == "$expected_proxy" ]] || fail 'Nginx yenilenmedi'
 panel curl -fsS http://127.0.0.1/login -o /dev/null || fail 'panel Nginx üzerinden açılmıyor'
 newest=$(find data/upgrade-backups -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
-gzip -dc "$newest/mysql-all.sql.gz" | grep 'INSERT INTO `t`' | grep -q 42 || fail 'MariaDB yedeğinde müşteri verisi yok'
+gzip -dc "$newest/mysql-all.sql.gz" > "$WORK/dump.sql"
+grep -A1 'INSERT INTO `t`' "$WORK/dump.sql" | grep -c '(42)' >/dev/null || fail 'MariaDB yedeğinde müşteri verisi yok'
 [[ -f "$newest/pgdata/PG_VERSION" ]] || fail 'PostgreSQL yedeği yok'
 pass 'güncelleme tamamlandı; veriler, ayarlar ve yedekler yerinde'
 
