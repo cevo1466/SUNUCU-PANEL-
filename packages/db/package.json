@@ -16,12 +16,12 @@
     "test": "tsx src/self-test.ts"
   },
   "dependencies": {
-    "node-pg-migrate": "^9.0.0",
-    "pg": "^8.13.1"
+    "node-pg-migrate": "^9.0.1",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/pg": "^8.11.10",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.0"
   }
 }
