@@ -202,4 +202,22 @@ updater handle
 expect .last_update.status success 'işaretten sonra güncelleme'
 pass 'denetim sürdüğü sürece durumda görünüyor'
 
+# Kurulum .env yazılmadan bırakılırsa bootstrap yeniden çalıştırılabilmeli.
+git init -q "$WORK/first"
+printf 'cat "$(dirname "$0")/content"\n' > "$WORK/first/install.sh"
+for version in yayin main; do
+  echo "$version" > "$WORK/first/content"
+  git -C "$WORK/first" add -A
+  git -C "$WORK/first" commit -qm "$version"
+  [[ "$version" != yayin ]] || git -C "$WORK/first" tag v2.0.0
+done
+release v2.0.0
+printf '#!/bin/sh\ncat "%s/release.json"\n' "$WORK" > "$WORK/bin/curl"
+sed -e "s#^target=.*#target=$WORK/installer#" -e "s#https://github.com/cevo1466/SUNUCU-PANEL-.git#file://$WORK/first#" \
+  -e '/EUID/d' "$SOURCE/bootstrap.sh" > "$WORK/bootstrap.sh"
+[[ "$(bash "$WORK/bootstrap.sh" 2>/dev/null | tail -1)" == yayin ]] || fail 'ilk kurulum yayınlanan sürümü almalı'
+echo daha-yeni > "$WORK/first/content"; git -C "$WORK/first" commit -qam daha-yeni
+[[ "$(bash "$WORK/bootstrap.sh" 2>/dev/null | tail -1)" == yayin ]] || fail 'yarım bırakılan kurulum yeniden başlatılamadı'
+pass 'yarım bırakılan ilk kurulum yeniden başlatılabiliyor'
+
 echo 'panel-updater testleri geçti'

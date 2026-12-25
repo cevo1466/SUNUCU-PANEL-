@@ -37,17 +37,16 @@ if [[ "$mode" == --recover ]]; then flock 8; else flock -n 8 || err "Başka bir 
 # Güncellemenin hangi adımda olduğu diske yazılır. Sunucu o sırada kapanırsa
 # sonraki çalıştırma neyin geri alınacağını buradan bilir.
 #   building    imaj derleniyor; çalışan panele dokunulmadı
-#   switching   panel durduruldu, dosyalar değişiyor
+#   switching   panel durduruldu; dosyalar değişiyor veya geri alınıyor
 #   starting    dosyalar tamam, yeni sürüm açılıyor
+#   restored    eski dosyalar yerinde, eski sürüm açılıyor
 #   done        yeni sürüm sağlıklı açıldı
 #   rolled-back eski sürüme dönüldü
 phase="" phase_release="" backup_dir="" older_image=""
 mark() {
   phase="$1"
-  printf '%s\n' "$phase" "$PANEL_RELEASE" "${backup_dir##*/}" > "$progress.new"
-  sync "$progress.new"
-  mv -f "$progress.new" "$progress"
-  sync "$upgrades"
+  printf '%s\n' "$phase" "$PANEL_RELEASE" "${backup_dir##*/}" > "$progress.new" \
+    && sync "$progress.new" && mv -f "$progress.new" "$progress" && sync "$upgrades"
 }
 read_progress() {
   local name=""
@@ -55,6 +54,8 @@ read_progress() {
   { read -r phase; read -r phase_release; read -r name; } < "$progress" || true
   if [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then backup_dir="$upgrades/$name"; fi
 }
+
+unfinished() { [[ "$phase" =~ ^(building|switching|starting|restored)$ ]]; }
 
 # in_panel_files <betik>: veri dizinlerini panel imajının içinden yönetir.
 in_panel_files() {
@@ -83,8 +84,12 @@ panel_healthy() {
 # Eski dosyaları, gerekirse eski veritabanını ve eski imajı geri koyar. Kendisi
 # de kesilebileceği için baştan yeniden çalıştırılabilir.
 restore_previous() {
+  # Geri dönüş kararı önce diske yazılır: burada kesilirse, açılan eski sürüm
+  # sonraki çalıştırmada başarıyla kurulmuş yeni sürüm sanılmamalı.
+  # Disk doluysa kayıt yazılamaz; geri dönüş yine de sürer.
+  mark switching || true
   docker compose --env-file .env stop panel >/dev/null 2>&1 || true
-  in_panel_files '
+  if in_panel_files '
     # "ready" yoksa yedek tamamlanmadan durulmuştur; dosyalara dokunulmadı.
     [ -f /upgrade-backup/ready ] || exit 0
     if [ -d /upgrade-backup/overwritten ]; then
@@ -108,14 +113,18 @@ restore_previous() {
       mv .pgdata.failed /upgrade-backup/pgdata-failed
     fi
     sync
-  ' || printf 'Kaynakları otomatik geri yükleme başarısız: %s\n' "$backup_dir" >&2
+  '; then
+    mark restored || true
+  else
+    printf 'Kaynakları otomatik geri yükleme başarısız: %s\n' "$backup_dir" >&2
+  fi
   docker tag "$container_name:previous" "$image" || true
   docker compose --env-file .env up -d --no-build --force-recreate || true
 }
 
 # Yeni sürüm sağlıklı açıldıktan sonraki işler.
 complete() {
-  mark done
+  mark done || true
   # Disk dolmasın: son üç güncelleme yedeği ve yalnız bir önceki imaj kalır.
   find "$upgrades" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
     -regex '.*/[0-9]{8}T[0-9]{6}Z-[0-9]+' | sort -r | tail -n +4 | xargs -r -d '\n' rm -rf --
@@ -150,6 +159,10 @@ recover() {
       say "Yarıda kalan güncelleme geri alınıyor"
       restore_previous
       ;;
+    restored)
+      docker tag "$container_name:previous" "$image" || true
+      docker compose --env-file .env up -d --no-build || true
+      ;;
     building)
       docker tag "$container_name:previous" "$image" || true
       ;;
@@ -159,7 +172,7 @@ recover() {
   esac
   panel_running || docker compose --env-file .env up -d --no-build || true
   panel_healthy || return 3
-  if [[ "$phase" == starting || "$phase" == switching || "$phase" == building ]]; then mark rolled-back; fi
+  if unfinished; then mark rolled-back || true; fi
   return 1
 }
 
@@ -170,7 +183,7 @@ if [[ "$mode" == --recover ]]; then
 fi
 
 read_progress
-if [[ "$phase" == building || "$phase" == switching || "$phase" == starting ]]; then
+if unfinished; then
   # Toparlanmadan başlansa yarım kalan sürüm "önceki sürüm" sanılırdı.
   rc=0
   recover || rc=$?
@@ -196,13 +209,13 @@ rollback() {
     building)
       # Çalışan panele dokunulmadı; yalnız etiket eski imaja döner.
       docker tag "$container_name:previous" "$image" || true
-      mark rolled-back
+      mark rolled-back || true
       ;;
     switching|starting)
       printf '» Güncelleme tamamlanamadı; önceki sürüm geri yükleniyor\n' >&2
       docker logs --tail 60 "$container_name" >&2 2>&1 || true
       restore_previous
-      if panel_healthy; then mark rolled-back; status=1; else status=3; fi
+      if panel_healthy; then mark rolled-back || true; status=1; else status=3; fi
       ;;
   esac
   exit "$status"

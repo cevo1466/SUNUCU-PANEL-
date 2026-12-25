@@ -43,12 +43,13 @@ pass() { printf '✓ %s\n' "$*"; }
 mkdir -p "$WORK/bin" "$ROOT"
 cat > "$WORK/bin/docker" <<'EOF'
 #!/usr/bin/env bash
-# "before:<desen>" komuttan önce, "after:<desen>" komut bittikten sonra keser.
+# "after:<desen>" ilk, "second:<desen>" ikinci eşleşen komut bitince keser.
 crash=$(cat "$WORK/crash" 2>/dev/null || true)
-if [[ "$crash" == before:* && "$*" == *"${crash#*:}"* ]]; then rm "$WORK/crash"; kill -9 0; fi
 "$REAL_DOCKER" "$@"
 status=$?
-if [[ "$crash" == after:* && "$*" == *"${crash#*:}"* ]]; then rm "$WORK/crash"; kill -9 0; fi
+if [[ -n "$crash" && "$*" == *"${crash#*:}"* ]]; then
+  if [[ "$crash" == second:* ]]; then printf 'after:%s' "${crash#*:}" > "$WORK/crash"; else rm "$WORK/crash"; kill -9 0; fi
+fi
 exit "$status"
 EOF
 chmod +x "$WORK/bin/docker"
@@ -201,6 +202,27 @@ scenario_bozuk_surum() {
   [[ $rc == 1 ]] || fail "bozuk sürüm: çıkış kodu $rc"
   expect_version v1.0.0 'bozuk sürüm açılırken kesilme'
   pass 'bozuk sürüm açılırken kesilme: eski sürüme dönüldü'
+}
+# Geri dönüş biterken kesilme: çalışan eski sürüm, yeni sürüm sanılmamalı.
+scenario_geri_donus() {
+  install_old; source_version v1.1.0 bozuk
+  crash_during_update 'second:up -d'
+  healthy || fail 'geri dönüşte eski sürüm açılmadı'
+  echo sonradan > "$APP/packages/db/.pgdata/sonradan"
+  rc=0; recover || rc=$?
+  [[ $rc == 1 ]] || fail "geri dönüşte kesilme: çıkış kodu $rc"
+  expect_version v1.0.0 'geri dönüşte kesilme'
+  [[ -e "$APP/packages/db/.pgdata/sonradan" ]] || fail 'eski sürüm açıldıktan sonra yazılan veri silindi'
+  pass 'geri dönüş biterken kesilme: eski sürüm korunuyor'
+}
+# İlerleme kaydı yazılamasa da (disk dolu) eski sürüme dönülmeli.
+scenario_kayit_yazilamiyor() {
+  install_old; source_version v1.1.0 bozuk
+  sed -i 's/^panel_healthy || err/mkdir "$progress.new"; panel_healthy || err/' "$ROOT/update.sh"
+  rc=0; (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 || rc=$?
+  [[ $rc == 1 ]] || fail "kayıt yazılamayınca: çıkış kodu $rc"
+  expect_version v1.0.0 'kayıt yazılamayınca'
+  pass 'ilerleme kaydı yazılamasa da eski sürüme dönülüyor'
 }
 # Elle yeniden çalıştırma: önce toparlanır, sonra baştan günceller.
 scenario_elle_yeniden() {

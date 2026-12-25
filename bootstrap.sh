@@ -29,6 +29,8 @@ if [[ -d "$target/.git" ]]; then
   [[ ! -f "$target/.env" ]] || { echo "$target içinde kurulum ayarları var; mevcut kurulum korunuyor." >&2; exit 1; }
   [[ "$(git -C "$target" remote get-url origin)" == https://github.com/cevo1466/SUNUCU-PANEL-.git ]] \
     || { echo "$target farklı bir depoya bağlı; otomatik güncelleme durduruldu." >&2; exit 1; }
+  # Yarım kalan ilk deneme kaynağı yayın etiketinde bırakmış olabilir.
+  git -C "$target" checkout --quiet main
   git -C "$target" pull --ff-only origin main
   use_latest_release
   exec bash "$target/install.sh"
