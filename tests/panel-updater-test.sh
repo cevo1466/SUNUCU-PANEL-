@@ -161,7 +161,10 @@ interrupt() { # interrupt <--recover çıkış kodu>
   jq --arg p "$(git -C "$HOST" rev-parse v1.1.0)" --arg t v1.3.0 \
     '.state="updating" | .previous_ref=$p | .target=$t' "$STATUS" > "$STATUS.t" && mv "$STATUS.t" "$STATUS"
   git -C "$HOST" checkout -q v1.3.0
-  updater check || true
+  # Açılışta çalışan komut; GitHub'a erişmeden toparlamalı.
+  mv "$WORK/bin/curl" "$WORK/curl-off"
+  updater recover || fail 'açılışta toparlanma çalışmadı'
+  mv "$WORK/curl-off" "$WORK/bin/curl"
   [[ "$(cat "$HOST/data/recover-calls" 2>/dev/null)" == v1.3.0 ]] \
     || fail 'yarım güncelleme, onu başlatan sürümün betiğiyle toparlanmalı'
   expect .state idle 'yarıda kesilen güncelleme kilitli kalmamalı'

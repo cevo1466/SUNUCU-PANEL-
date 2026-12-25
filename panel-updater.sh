@@ -10,6 +10,7 @@
 #   panel-updater.sh check     yeni sürüm var mı bakar, hiçbir şey kurmaz
 #   panel-updater.sh update    yayınlanan son sürümü kurar
 #   panel-updater.sh handle    panelden gelen istekleri işler (systemd çağırır)
+#   panel-updater.sh recover   yarıda kalan güncellemeyi toparlar (açılışta çalışır)
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -215,6 +216,20 @@ Wants=network-online.target
 Type=oneshot
 ExecStart=/usr/bin/env bash "$ROOT/panel-updater.sh" handle
 EOF
+  # Zamanlayıcının rastgele gecikmesi toparlanmayı saatlerce bekletmesin diye ayrı.
+  cat > /etc/systemd/system/studio-panel-recover.service <<EOF
+[Unit]
+Description=Yarida kalan Studio Panel guncellemesini acilista toparlar
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/env bash "$ROOT/panel-updater.sh" recover
+
+[Install]
+WantedBy=multi-user.target
+EOF
   cat > /etc/systemd/system/studio-panel-update.path <<EOF
 [Unit]
 Description=Panelden gelen guncelleme isteklerini izler
@@ -231,7 +246,7 @@ EOF
 Description=Yeni panel surumunu gunde bir denetler
 
 [Timer]
-OnBootSec=1min
+OnBootSec=5min
 OnCalendar=daily
 RandomizedDelaySec=3h
 Persistent=true
@@ -241,6 +256,8 @@ WantedBy=timers.target
 EOF
   systemctl daemon-reload
   systemctl enable --now studio-panel-update.path studio-panel-update.timer
+  # Şimdi başlatılmaz: kurulum, süren bir güncellemenin içinden de çağrılır.
+  systemctl enable studio-panel-recover.service
 }
 
 # Güncelleme bu dosyanın kendisini de değiştirir. Bash betiği parça parça
@@ -253,13 +270,13 @@ main() {
   case "$command" in
     prepare) return 0 ;;
     install) install_units; return 0 ;;
-    check|update|handle) ;;
-    *) err 'Kullanım: panel-updater.sh install|check|update|handle' ;;
+    check|update|handle|recover) ;;
+    *) err 'Kullanım: panel-updater.sh install|check|update|handle|recover' ;;
   esac
   exec 9> "$BRIDGE/.lock"
   # Panelden gelen istek kaybolmasın diye bekler; elle çalıştırma hemen söyler.
-  if [[ "$command" == handle ]]; then flock 9; else flock -n 9 || err 'Başka bir güncelleme işlemi sürüyor.'; fi
+  if [[ "$command" == handle || "$command" == recover ]]; then flock 9; else flock -n 9 || err 'Başka bir güncelleme işlemi sürüyor.'; fi
   recover
-  "$command"
+  [[ "$command" == recover ]] || "$command"
 }
 main "$@"; exit $?

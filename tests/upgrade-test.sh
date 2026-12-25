@@ -32,7 +32,7 @@ cleanup() {
   local status=$?
   (( status == 0 )) || docker logs --tail 80 "$NAME" 2>&1 || true
   (cd "$ROOT" && docker compose --env-file .env down --timeout 5) >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/studio-panel-update.{service,path,timer}
+  rm -f /etc/systemd/system/studio-panel-update.{service,path,timer} /etc/systemd/system/studio-panel-recover.service
   rm -rf "$WORK"
   exit "$status"
 }
@@ -137,6 +137,11 @@ grep -A1 'INSERT INTO `t`' "$WORK/dump.sql" | grep -c '(42)' >/dev/null || fail 
 pass 'güncelleme tamamlandı; veriler, ayarlar ve yedekler yerinde'
 
 grep -q 'enable --now studio-panel-update.path' "$WORK/systemctl.log" || fail 'güncelleme servisi kurulmadı'
+grep -qx 'enable studio-panel-recover.service' "$WORK/systemctl.log" || fail 'açılışta toparlanma servisi etkin değil'
+if command -v systemd-analyze >/dev/null; then
+  systemd-analyze verify /etc/systemd/system/studio-panel-{update,recover}.service \
+    /etc/systemd/system/studio-panel-update.{path,timer} || fail 'systemd birimleri geçersiz'
+fi
 panel su - panelops -c 'printf v9.9.9 > /var/lib/panel-state/update/requests/update' || fail 'panel istek bırakamıyor'
 ! panel su - panelops -c 'printf x >> /var/lib/panel-state/update/status.json' 2>/dev/null || fail 'panel durum dosyasını değiştirebiliyor'
 pass 'panel host servisine yalnız istek bırakabiliyor'
