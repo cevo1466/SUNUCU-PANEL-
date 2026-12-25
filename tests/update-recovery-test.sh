@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# update.sh yarıda kesilirse (elektrik, yeniden başlatma) toparlanma testi.
+# Gerçek Docker ve küçük bir sahte panel imajıyla her kesilme noktasını sınar.
+# Gerçek panel imajıyla deneme: tests/upgrade-test.sh.
+set -Eeuo pipefail
+
+SOURCE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ $EUID -eq 0 ]] || { echo 'root gerekli' >&2; exit 1; }
+
+# Parametresiz çağrı bütün durumları aynı anda, ayrı dizin ve konteynerde koşar.
+if [[ $# -eq 0 ]]; then
+  pids=() failed=0
+  for scenario in $(sed -nE 's/^scenario_([a-z_]+)\(\).*/\1/p' "${BASH_SOURCE[0]}"); do
+    bash "${BASH_SOURCE[0]}" "$scenario" & pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  (( failed == 0 )) || { echo 'update.sh toparlanma testi başarısız' >&2; exit 1; }
+  echo 'update.sh toparlanma testi geçti'
+  exit 0
+fi
+
+WORK="$(mktemp -d)"
+NAME="panel-recovery-${1//_/-}"
+# Compose proje adı dizin adından gelir; durumlar birbirinin konteynerine dokunmasın.
+ROOT="$WORK/$NAME"
+APP="$ROOT/data/vhosts/studio-panel"
+REAL_DOCKER="$(command -v docker)"
+export REAL_DOCKER WORK
+
+cleanup() {
+  local status=$?
+  (( status == 0 )) || tail -40 "$WORK/log" 2>/dev/null || true
+  "$REAL_DOCKER" rm -f "$NAME" >/dev/null 2>&1 || true
+  "$REAL_DOCKER" rmi -f "$NAME:local" "$NAME:previous" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+  exit "$status"
+}
+trap cleanup EXIT
+fail() { printf '✗ %s\n' "$*" >&2; exit 1; }
+pass() { printf '✓ %s\n' "$*"; }
+
+# --- kesilme: docker çağrısı desene uyunca update.sh'ın tüm süreç grubu ölür --
+mkdir -p "$WORK/bin" "$ROOT"
+cat > "$WORK/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+# "after:<desen>" ilk, "second:<desen>" ikinci eşleşen komut bitince keser.
+crash=$(cat "$WORK/crash" 2>/dev/null || true)
+"$REAL_DOCKER" "$@"
+status=$?
+if [[ -n "$crash" && "$*" == *"${crash#*:}"* ]]; then
+  if [[ "$crash" == second:* ]]; then printf 'after:%s' "${crash#*:}" > "$WORK/crash"; else rm "$WORK/crash"; kill -9 0; fi
+fi
+exit "$status"
+EOF
+chmod +x "$WORK/bin/docker"
+export PATH="$WORK/bin:$PATH"
+
+# --- sahte panel -------------------------------------------------------------
+cat > "$ROOT/Dockerfile" <<'EOF'
+FROM alpine:3.22
+RUN apk add --no-cache bash rsync
+COPY template /opt/panel-template
+COPY stubs /usr/local/bin
+CMD ["bash", "/usr/local/bin/start-panel"]
+EOF
+cat > "$ROOT/compose.yaml" <<'EOF'
+services:
+  panel:
+    image: ${PANEL_CONTAINER_NAME}:local
+    build: .
+    container_name: ${PANEL_CONTAINER_NAME}
+    init: true
+    restart: unless-stopped
+    volumes: ["./data/vhosts:/var/www/vhosts"]
+EOF
+echo "PANEL_CONTAINER_NAME=$NAME" > "$ROOT/.env"
+mkdir -p "$ROOT/stubs" "$ROOT/data/state/mysql"
+cat > "$ROOT/stubs/start-panel" <<'EOF'
+#!/bin/bash
+cd /var/www/vhosts/studio-panel || exit 1
+# Gerçek panel gibi: kendi göçlerini uygular, tanımadığı göç görürse açılmaz.
+for file in packages/db/migrations/*; do touch "packages/db/.pgdata/applied-${file##*/}"; done
+for done in packages/db/.pgdata/applied-*; do [ -e "packages/db/migrations/${done##*applied-}" ] || exit 1; done
+[ ! -e bozuk ] || exit 1
+[ "$(cat image-version)" = "$(cat /opt/panel-template/image-version)" ] || exit 1
+touch /tmp/healthy
+exec sleep infinity
+EOF
+printf '#!/bin/sh\ntest -e /tmp/healthy\n' > "$ROOT/stubs/curl"
+printf '#!/bin/sh\nexit 0\n' > "$ROOT/stubs/docker"
+printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/mariadb-dump"
+chmod +x "$ROOT"/stubs/*
+printf 'detect_host_os() { :; }\ninstall_updater_tools() { :; }\n' > "$ROOT/host-packages.sh"
+printf 'exit 0\n' > "$ROOT/panel-updater.sh"
+cp "$SOURCE/update.sh" "$ROOT/"
+git -C "$ROOT" init -q
+printf 'data/\n.env\n' > "$ROOT/.gitignore"
+
+source_version() { # source_version <sürüm> [bozuk]
+  rm -rf "$ROOT/template"
+  mkdir -p "$ROOT/template/packages/db/migrations"
+  echo "$1" > "$ROOT/template/image-version"
+  echo "$1" > "$ROOT/template/code"
+  touch "$ROOT/template/packages/db/migrations/001"
+  if [[ "$1" != v1.0.0 ]]; then
+    touch "$ROOT/template/packages/db/migrations/$1" "$ROOT/template/yeni [dosya] ğ"
+  fi
+  [[ -z "${2:-}" ]] || touch "$ROOT/template/bozuk"
+  git -C "$ROOT" add -A
+  git -C "$ROOT" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -qm "$1" --allow-empty
+  git -C "$ROOT" tag -f "$1" >/dev/null
+}
+install_old() {
+  rm -f "$WORK/crash"
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  rm -rf "$ROOT/data/vhosts" "$ROOT/data/upgrade-backups"
+  source_version v1.0.0
+  mkdir -p "$APP/packages/db/.pgdata"
+  cp -a "$ROOT/template/." "$APP/"
+  echo korunan > "$APP/packages/db/.pgdata/veri"
+  chown -R 1001:1001 "$APP"
+  (cd "$ROOT" && docker compose --env-file .env build -q && docker compose --env-file .env up -d) >> "$WORK/log" 2>&1
+}
+healthy() {
+  local _
+  for _ in {1..20}; do if docker exec "$NAME" curl >/dev/null 2>&1; then return 0; fi; sleep 0.5; done
+  return 1
+}
+crash_during_update() { # crash_during_update <kesilme noktası>
+  printf '%s' "$1" > "$WORK/crash"
+  (cd "$ROOT" && setsid --wait bash update.sh) >> "$WORK/log" 2>&1 && fail "güncelleme '$1' noktasında kesilmedi" || true
+  [[ ! -e "$WORK/crash" ]] || fail "'$1' noktasına hiç gelinmedi"
+}
+recover() { (cd "$ROOT" && bash update.sh --recover) >> "$WORK/log" 2>&1; }
+expect_version() { # expect_version <sürüm> <açıklama>
+  healthy || fail "$2: panel açılmadı"
+  [[ "$(cat "$APP/code")" == "$1" ]] || fail "$2: dosyalar $1 değil"
+  [[ "$(docker exec "$NAME" cat /opt/panel-template/image-version)" == "$1" ]] || fail "$2: imaj $1 değil"
+  [[ "$(docker run --rm "$NAME:local" cat /opt/panel-template/image-version)" == "$1" ]] || fail "$2: yerel imaj etiketi $1 değil"
+  [[ "$(cat "$APP/packages/db/.pgdata/veri")" == korunan ]] || fail "$2: veri kayboldu"
+  if [[ "$1" == v1.0.0 ]]; then
+    [[ ! -e "$APP/yeni [dosya] ğ" ]] || fail "$2: yeni sürümün dosyası kaldı"
+    [[ ! -e "$APP/packages/db/.pgdata/applied-v1.1.0" ]] || fail "$2: yeni şema kaldı"
+  fi
+}
+back_to_old() { # back_to_old <kesilme noktası> <açıklama>
+  local rc=0
+  install_old; source_version v1.1.0
+  crash_during_update "$1"
+  recover || rc=$?
+  [[ $rc == 1 ]] || fail "$2: çıkış kodu 1 olmalı, $rc geldi"
+  expect_version v1.0.0 "$2"
+  pass "$2: eski sürüme dönüldü"
+}
+
+scenario_derleme() {
+  back_to_old 'after:compose --env-file .env build' 'imaj derlendikten sonra kesilme'
+}
+scenario_durdurma() {
+  back_to_old 'after:stop panel' 'panel durdurulduktan sonra kesilme'
+}
+scenario_kopya() {
+  back_to_old 'after:/opt/panel-template/ ./' 'dosyalar kopyalandıktan sonra kesilme'
+}
+# Kopyanın ortası: yeni kod gelmiş, veritabanı ve kalan dosyalar eski.
+scenario_yarim_kopya() {
+  install_old; source_version v1.1.0
+  crash_during_update 'after:/opt/panel-template/ ./'
+  echo v1.0.0 > "$APP/image-version"
+  rc=0; recover || rc=$?
+  [[ $rc == 1 ]] || fail "yarım kopya: çıkış kodu $rc"
+  expect_version v1.0.0 'yarım kopya'
+  pass 'yarım kopyalanan dosyalar eski sürüme döndü'
+}
+# Toparlanmanın kendisi de kesilebilir.
+scenario_kesilen_toparlanma() {
+  install_old; source_version v1.1.0
+  crash_during_update 'after:/opt/panel-template/ ./'
+  printf 'after:overwritten/ ./' > "$WORK/crash"
+  (cd "$ROOT" && setsid --wait bash update.sh --recover) >> "$WORK/log" 2>&1 && fail 'toparlanma kesilmedi' || true
+  rc=0; recover || rc=$?
+  [[ $rc == 1 ]] || fail "kesilen toparlanma: çıkış kodu $rc"
+  expect_version v1.0.0 'kesilen toparlanma'
+  pass 'toparlanma sırasında ikinci kesilme'
+}
+# Yeni sürüm açıldıysa veriyi geri almak yerine güncelleme tamamlanır.
+scenario_yeni_surum_acik() {
+  install_old; source_version v1.1.0
+  crash_during_update 'after:up -d'
+  healthy || fail 'yeni sürüm açılmadı'
+  echo sonradan > "$APP/packages/db/.pgdata/sonradan"
+  recover || fail 'çalışan yeni sürüm tamamlanmadı'
+  expect_version v1.1.0 'yeni sürüm açıldıktan sonra kesilme'
+  [[ -e "$APP/packages/db/.pgdata/sonradan" ]] || fail 'güncellemeden sonra yazılan veri geri alındı'
+  recover || fail 'tamamlanmış güncelleme yeniden toparlanınca hata verdi'
+  pass 'yeni sürüm açıldıktan sonra kesilme: güncelleme tamamlandı'
+}
+scenario_bozuk_surum() {
+  install_old; source_version v1.1.0 bozuk
+  crash_during_update 'after:up -d'
+  rc=0; recover || rc=$?
+  [[ $rc == 1 ]] || fail "bozuk sürüm: çıkış kodu $rc"
+  expect_version v1.0.0 'bozuk sürüm açılırken kesilme'
+  pass 'bozuk sürüm açılırken kesilme: eski sürüme dönüldü'
+}
+# Geri dönüş biterken kesilme: çalışan eski sürüm, yeni sürüm sanılmamalı.
+scenario_geri_donus() {
+  install_old; source_version v1.1.0 bozuk
+  crash_during_update 'second:up -d'
+  healthy || fail 'geri dönüşte eski sürüm açılmadı'
+  echo sonradan > "$APP/packages/db/.pgdata/sonradan"
+  rc=0; recover || rc=$?
+  [[ $rc == 1 ]] || fail "geri dönüşte kesilme: çıkış kodu $rc"
+  expect_version v1.0.0 'geri dönüşte kesilme'
+  [[ -e "$APP/packages/db/.pgdata/sonradan" ]] || fail 'eski sürüm açıldıktan sonra yazılan veri silindi'
+  pass 'geri dönüş biterken kesilme: eski sürüm korunuyor'
+}
+# İlerleme kaydı yazılamasa da (disk dolu) eski sürüme dönülmeli.
+scenario_kayit_yazilamiyor() {
+  install_old; source_version v1.1.0 bozuk
+  sed -i 's/^panel_healthy || err/mkdir "$progress.new"; panel_healthy || err/' "$ROOT/update.sh"
+  rc=0; (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 || rc=$?
+  [[ $rc == 1 ]] || fail "kayıt yazılamayınca: çıkış kodu $rc"
+  expect_version v1.0.0 'kayıt yazılamayınca'
+  pass 'ilerleme kaydı yazılamasa da eski sürüme dönülüyor'
+}
+# Elle yeniden çalıştırma: önce toparlanır, sonra baştan günceller.
+scenario_elle_yeniden() {
+  install_old; source_version v1.1.0
+  crash_during_update 'after:/opt/panel-template/ ./'
+  (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 || fail 'kesilen güncelleme yeniden çalıştırılamadı'
+  expect_version v1.1.0 'elle yeniden çalıştırma'
+  pass 'kesilen güncelleme elle yeniden çalıştırılabiliyor'
+}
+# Derlemeden sonra duran güncelleme, eski etiketi yeni imajda bırakmamalı.
+scenario_yedek_yok() {
+  install_old; source_version v1.1.0
+  printf '#!/bin/sh\nexit 1\n' > "$WORK/dump"; docker cp "$WORK/dump" "$NAME:/usr/local/bin/mariadb-dump" >/dev/null
+  docker exec "$NAME" chmod +x /usr/local/bin/mariadb-dump
+  (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 && fail 'yedek alınamadan güncelleme sürdü' || true
+  expect_version v1.0.0 'yedek alınamayınca'
+  pass 'yedek alınamazsa eski sürüm ve imaj etiketi yerinde'
+}
+
+"scenario_$1"

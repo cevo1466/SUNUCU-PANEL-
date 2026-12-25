@@ -30,12 +30,24 @@ install_host_tools() {
   if [[ $PANEL_PACKAGE_MANAGER == apt ]]; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq ca-certificates curl git openssl iproute2
+    apt-get install -y -qq ca-certificates curl git jq openssl iproute2
   else
-    dnf install -y ca-certificates git openssl iproute dnf-plugins-core
+    dnf install -y ca-certificates git jq openssl iproute dnf-plugins-core
     if ! command -v curl >/dev/null 2>&1; then
       dnf install -y curl-minimal
     fi
+  fi
+}
+
+# Eski kurulumlarda jq yok; paneldeki güncelleme servisi için sonradan eklenir.
+install_updater_tools() {
+  if command -v jq >/dev/null 2>&1; then return 0; fi
+  if [[ $PANEL_PACKAGE_MANAGER == apt ]]; then
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq
+    apt-get install -y -qq jq
+  else
+    dnf install -y jq
   fi
 }
 

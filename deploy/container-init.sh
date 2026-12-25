@@ -309,12 +309,54 @@ trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || 
 for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid" || die "İç Docker açılmadı"; sleep 1; done
 docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
 docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
-if ! docker container inspect proxy-server >/dev/null 2>&1; then
-  docker run -d --name proxy-server --restart unless-stopped --network routing-net --ip 172.19.0.2 \
+proxy_image=$(sed -n 's/^FROM //p' /usr/local/share/panel/proxy.Dockerfile)
+create_proxy() {
+  docker create --name proxy-server --restart unless-stopped --network routing-net --ip 172.19.0.2 \
     -p 80:80 -p 443:443 \
     -v /etc/nginx/conf.d:/etc/nginx/conf.d \
     -v /var/www/vhosts:/var/www/vhosts \
-    nginx:alpine >/dev/null
+    "$proxy_image" >/dev/null || return 1
+  # HTTPS siteleri sertifikasız açılmaz; dosyalar ilk başlatmadan önce konur.
+  local certs=() cert_dir
+  for cert_dir in /etc/letsencrypt/live/* /etc/letsencrypt/custom/*; do
+    if [[ -f "$cert_dir/fullchain.pem" && -f "$cert_dir/privkey.pem" ]]; then
+      certs+=("${cert_dir#/}/fullchain.pem" "${cert_dir#/}/privkey.pem")
+    fi
+  done
+  if (( ${#certs[@]} )); then
+    tar -C / -chf - "${certs[@]}" | docker cp - proxy-server:/ || return 1
+  fi
+  docker start proxy-server >/dev/null || return 1
+  sleep 2
+  docker exec proxy-server nginx -t || return 1
+  # Sürüm başlığını gizleyen ayar konteynerin içinde durur, yenilenince kaybolur.
+  "$PANEL/ops/scripts/nginx-harden.sh" || log "UYARI: Nginx sıkılaştırması uygulanamadı"
+}
+# Nginx sürümü panel sürümüyle birlikte yenilenir. Yeni sürüm mevcut site
+# ayarlarıyla açılamazsa eskisi geri konur; siteler Nginx'siz kalmaz.
+if ! docker container inspect proxy-server >/dev/null 2>&1; then
+  if docker container inspect proxy-server-old >/dev/null 2>&1; then
+    docker rename proxy-server-old proxy-server
+    docker start proxy-server >/dev/null || true
+  else
+    create_proxy || die "Nginx açılamadı"
+  fi
+elif [[ "$(docker inspect -f '{{.Config.Image}}' proxy-server)" != "$proxy_image" ]] \
+  && docker pull -q "$proxy_image" >/dev/null; then
+  docker rm -f proxy-server-old >/dev/null 2>&1 || true
+  docker stop proxy-server >/dev/null || true
+  docker rename proxy-server proxy-server-old
+  old_proxy_image=$(docker inspect -f '{{.Image}}' proxy-server-old)
+  if create_proxy; then
+    docker rm -f proxy-server-old >/dev/null
+    docker rmi "$old_proxy_image" >/dev/null 2>&1 || true
+    log "Nginx yenilendi: $proxy_image"
+  else
+    log "UYARI: $proxy_image mevcut ayarlarla açılmadı; eski Nginx kullanılıyor"
+    docker rm -f proxy-server >/dev/null 2>&1 || true
+    docker rename proxy-server-old proxy-server
+    docker start proxy-server >/dev/null
+  fi
 else
   docker start proxy-server >/dev/null || true
 fi

@@ -18,6 +18,7 @@ import mailRoutes from "./routes/mail.js";
 import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
+import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startTelegramBot } from "./lib/telegram-bot.js";
@@ -148,6 +149,7 @@ export async function buildServer() {
   await fastify.register(databasesRoutes);
   await fastify.register(runtimeRoutes);
   await fastify.register(adminerRoutes);
+  await fastify.register(panelUpdateRoutes);
 
   return fastify;
 }

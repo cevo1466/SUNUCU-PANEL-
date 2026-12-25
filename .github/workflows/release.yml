@@ -1,0 +1,44 @@
+# Actions > Sürüm yayınla > Run workflow. Testler geçmezse sürüm yayınlanmaz.
+# Yayınlanan sürüm müşteri panellerinde "Yeni sürüm var" olarak görünür.
+name: Sürüm yayınla
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Sürüm (örnek: v1.2.0)'
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Sürüm numarası
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Sürüm yalnız main dalından yayınlanır.'; exit 1; }
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Sürüm v1.2.3 biçiminde olmalı.'; exit 1; }
+          last=$(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+          if [[ -n "$last" && ( "$last" == "$VERSION" || "$(printf '%s\n%s\n' "$last" "$VERSION" | sort -V | tail -1)" != "$VERSION" ) ]]; then
+            echo "::error::Sürüm $last değerinden büyük olmalı."; exit 1
+          fi
+  test:
+    needs: check
+    uses: ./.github/workflows/build.yml
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest

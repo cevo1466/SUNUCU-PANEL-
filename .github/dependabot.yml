@@ -1,0 +1,29 @@
+# Yeni paket sürümleri PR olarak gelir, build.yml testlerinden geçer.
+# Birleştirmek müşterileri güncellemez; onlar yalnız yayınlanan sürümü alır
+# (.github/workflows/release.yml).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      uyumlu-paketler:
+        update-types: [minor, patch]
+    ignore:
+      # Büyük sürüm atlamaları ayrı karar ister. Bu kural güvenlik PR'larını
+      # engellemez; Dependabot onları yine açar.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: docker
+    directories: [/, /deploy/proxy]
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

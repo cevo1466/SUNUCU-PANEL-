@@ -24,6 +24,7 @@ import { autoconfigLeftovers, findDnsConflicts } from "./lib/dns-conflicts.js";
 import { runWebmailSelfTest } from "./lib/webmail-self-test.js";
 import { runBackupSelfTest } from "./lib/backup-self-test.js";
 import { runArchiveSelfTest } from "./lib/archive-self-test.js";
+import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
 import { runDbSafetySelfTest } from "./lib/db-safety-self-test.js";
 
 // Gerçek gömülü PostgreSQL + gerçek Fastify server (fastify.inject) ile
@@ -3809,6 +3810,9 @@ async function main() {
     // --- Arsiv baglantilari, SQL ice aktarma ve geri yukleme ---
     await runArchiveSelfTest();
     await runDbSafetySelfTest(server.pg);
+
+    // --- Panel guncelleme istekleri ---
+    await runPanelUpdateSelfTest(server);
 
     console.log("✓ apps/api self-test geçti (gerçek DB + gerçek HTTP + gerçek cgroup/HetrixTools)");
   } finally {

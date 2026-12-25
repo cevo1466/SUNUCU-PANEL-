@@ -30,11 +30,26 @@ Kurulum sorularından çıkıldıysa ve `.env` henüz oluşmadıysa aynı GitHub
 
 Mevcut kurulumu, domainleri ve veritabanını koruyarak yeni panel sürümüne geçirmek için:
 
+1. Panelde yönetici hesabıyla **Sunucu sağlığı** ekranını aç.
+2. **Panel sürümü** kutusunda yeni sürüm görünüyorsa **Güncelle**'ye bas.
+
+Aynı işi sunucudan yapmak için: `sudo bash /opt/studio-panel-installer/panel-updater.sh update`
+
+Güncelle butonu olmayan eski kurulumlarda bir kez şu komutu çalıştır; sonraki güncellemeler panelden yapılır:
+
 ```bash
 sudo bash -c 'cd /opt/studio-panel-installer && git pull --ff-only origin main && bash update.sh'
 ```
 
-Bu işlem önce yeni Docker imajını oluşturur, sonra paneli kısa süre durdurup kaynak kodunu günceller. `.env.loopkit`, PostgreSQL verileri, üretilmiş ayarlar, yedekler ve günlükler korunur. Üzerine yazılan eski kaynak dosyaları `data/upgrade-backups` altına alınır; sağlık kontrolü başarısız olursa otomatik geri yükleme denenir.
+Güncelleme önce yeni Docker imajını oluşturur; bu sırada her şey çalışır. Ardından veritabanlarını yedekler, paneli, siteleri ve postayı birkaç dakika durdurup yeni sürümü açar. `.env.loopkit`, üretilmiş ayarlar, site yedekleri ve günlükler korunur. Yeni sürüm sağlıklı açılmazsa eski imaja ve kaynak koda dönülür; sürüm veritabanı şemasını değiştirdiyse PostgreSQL de güncelleme öncesi kopyasına döner. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
+
+### Yeni sürüm yayınlama
+
+1. Dependabot'un ve kendi değişikliklerinin PR'larını testler geçince `main` dalına birleştir. Bu, müşterileri değiştirmez.
+2. GitHub'da **Actions > Sürüm yayınla > Run workflow** ile `v1.2.0` gibi bir numara gir. Testler geçerse sürüm yayınlanır.
+3. Müşteri panelleri günde bir denetler ve **Yeni sürüm var** gösterir. Kurulum yalnız yöneticinin onayıyla başlar.
+
+Yayınlanan sürüm müşteri sunucularında root yetkisiyle çalışır. Bu yüzden GitHub hesabında iki adımlı doğrulamayı açık tut ve depoya yazma yetkisini sınırlı ver.
 
 Depo özel tutulursa anonim `curl` komutu çalışmaz. Bu durumda önce yeni VDS'ye GitHub erişimi tanımlayıp depoyu klonlamak, ardından `sudo bash install.sh` çalıştırmak gerekir.
 

@@ -157,6 +157,9 @@ mkdir -p "$ROOT/data/docker" "$ROOT/data/vhosts" "$ROOT/data/state"
 chmod 0700 "$ROOT/data"
 
 say "Panel imajı oluşturuluyor (ilk kurulum birkaç dakika sürebilir)"
+PANEL_RELEASE=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null \
+  || git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d)
+export PANEL_RELEASE
 docker compose --env-file "$ROOT/.env" build
 docker compose --env-file "$ROOT/.env" up -d
 
@@ -183,6 +186,9 @@ else
   docker exec "$container_name" "$PANEL_SCRIPT_ROOT/ops/scripts/ssl-bootstrap.sh" \
     || say "SSL henüz tamamlanmadı; DNS/80 portu hazır olunca zamanlayıcı yeniden deneyecek."
 fi
+
+bash "$ROOT/panel-updater.sh" install \
+  || say "UYARI: Paneldeki güncelleme servisi kurulamadı; güncelleme elle yapılabilir."
 
 say "Kurulum tamamlandı. Servisleri kontrol et: docker exec -it $container_name sh"
 if (( domain_pending )); then

@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+permissions:
+  contents: read
 jobs:
   build:
     strategy:
@@ -14,9 +17,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Shell syntax
         run: |
-          bash -n bootstrap.sh install.sh update.sh host-packages.sh configure-domain.sh configure-panel-host.sh deploy/container-init.sh
+          for script in *.sh deploy/*.sh tests/*.sh; do bash -n "$script"; done
           for script in ops/scripts/*.sh; do bash -n "$script"; done
           bash install.sh --check-os
+      - name: Panel updater tests
+        run: tests/panel-updater-test.sh
       - name: Compose configuration
         run: |
           cat > "$RUNNER_TEMP/panel.env" <<'EOF'
@@ -151,6 +156,27 @@ jobs:
           printf '%s\n' "$headers" | grep -q 'HTTP/1.1 301'
           printf '%s\n' "$headers" | grep -qi '^Location: https://panel.invalid/login'
           docker exec panel-smoke curl -fsS -H 'Host: unrelated.invalid' http://127.0.0.1/login -o /dev/null
+  # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş.
+  upgrade:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Previous version
+        run: |
+          # Yayın varsa müşterilerdeki kod odur; yoksa bir önceki main.
+          previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
+          if [ -z "$previous" ]; then
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then previous="origin/$GITHUB_BASE_REF"; else previous=HEAD^; fi
+          fi
+          echo "Eski sürüm: $previous"
+          mkdir "$RUNNER_TEMP/old"
+          git archive "$previous" | tar -x -C "$RUNNER_TEMP/old"
+      - name: Interrupted update recovery
+        run: sudo tests/update-recovery-test.sh
+      - name: Upgrade and rollback
+        run: sudo tests/upgrade-test.sh "$RUNNER_TEMP/old"
   host-packages:
     strategy:
       fail-fast: false

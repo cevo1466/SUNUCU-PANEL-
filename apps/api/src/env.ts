@@ -54,6 +54,8 @@ export const env = {
   // set edilmez, gerçek Cloudflare API'si kullanılır.
   CLOUDFLARE_API_BASE: optional("CLOUDFLARE_API_BASE") ?? "https://api.cloudflare.com/client/v4",
   VHOSTS_ROOT: optional("VHOSTS_ROOT") ?? "/var/www/vhosts",
+  // Host'taki panel-updater.sh ile paylaşılan dizin (data/state/update).
+  UPDATE_BRIDGE_DIR: optional("UPDATE_BRIDGE_DIR") ?? "/var/lib/panel-state/update",
   // Yeni kullanıcı kabulü kapalıdır. Self-test bunu package script üzerinden
   // açıkça etkinleştirir; çalışan panel hiçbir zaman public kayıt açmaz.
   ALLOW_PUBLIC_REGISTRATION: boolean("ALLOW_PUBLIC_REGISTRATION", false),

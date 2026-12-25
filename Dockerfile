@@ -1,6 +1,9 @@
 FROM docker:29.8.0-dind-alpine3.24
 
-RUN apk add --no-cache \
+# Değer değişince aşağıdaki katman yeniden kurulur; böylece her sürüm Alpine'ın
+# güncel güvenlik paketlerini alır.
+ARG PANEL_RELEASE=dev
+RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
     bash bind bind-tools certbot cronie curl dovecot dovecot-lmtpd dovecot-pop3d \
     mariadb mariadb-client net-tools nodejs npm opendkim openssl \
     php84 php84-fpm php84-mbstring php84-mysqli php84-openssl php84-pdo \
@@ -41,6 +44,7 @@ RUN npm run build --workspace=apps/web \
     && /opt/panel-template/ops/scripts/install-adminer.sh
 
 COPY deploy/container-init.sh /usr/local/sbin/panel-container-init
+COPY deploy/proxy/Dockerfile /usr/local/share/panel/proxy.Dockerfile
 RUN chmod 0755 /usr/local/sbin/panel-container-init
 
 ENTRYPOINT ["/usr/local/sbin/panel-container-init"]
