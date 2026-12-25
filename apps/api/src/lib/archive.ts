@@ -16,6 +16,19 @@ import zlib from "node:zlib";
 
 const TAR_BLOCK = 512;
 
+export interface ArchiveMember {
+  name: string;
+  /**
+   * Sembolik/sabit bag, aygit veya FIFO. Bunlar acilmaz: baska bir dizini
+   * gosteren bir bag, icinden gecilerek domain disina yazmaya yarar.
+   */
+  special: boolean;
+}
+
+/** Tar tur isaretleri: normal dosya, klasor ve yalnizca ust veri tasiyanlar. */
+const TAR_PLAIN_TYPES = new Set(["0", "\0", "7", "5"]);
+const TAR_METADATA_TYPES = new Set(["L", "x", "g"]);
+
 function readNulString(buffer: Buffer, start: number, length: number): string {
   const slice = buffer.subarray(start, start + length);
   const end = slice.indexOf(0);
@@ -29,10 +42,10 @@ function readOctal(buffer: Buffer, start: number, length: number): number {
   return Number.isFinite(value) ? value : 0;
 }
 
-/** gzip'lenmiş tar içindeki üye adları. */
-export function listTarGzMembers(gzipped: Buffer): string[] {
+/** gzip'lenmiş tar içindeki üyeler. */
+export function listTarGzMembers(gzipped: Buffer): ArchiveMember[] {
   const tar = zlib.gunzipSync(gzipped);
-  const names: string[] = [];
+  const members: ArchiveMember[] = [];
 
   for (let offset = 0; offset + TAR_BLOCK <= tar.length; ) {
     const header = tar.subarray(offset, offset + TAR_BLOCK);
@@ -44,22 +57,27 @@ export function listTarGzMembers(gzipped: Buffer): string[] {
     const size = readOctal(header, 124, 12);
     const typeflag = String.fromCharCode(header[156]);
 
-    if (name) names.push(prefix ? `${prefix}/${name}` : name);
+    if (name) {
+      members.push({
+        name: prefix ? `${prefix}/${name}` : name,
+        special: !TAR_PLAIN_TYPES.has(typeflag) && !TAR_METADATA_TYPES.has(typeflag),
+      });
+    }
 
     // GNU uzun-ad girdisi ('L'): adı bir sonraki veri bloğunda taşır.
     if (typeflag === "L") {
       const longName = readNulString(tar, offset + TAR_BLOCK, size);
-      if (longName) names.push(longName);
+      if (longName) members.push({ name: longName, special: false });
     }
 
     offset += TAR_BLOCK + Math.ceil(size / TAR_BLOCK) * TAR_BLOCK;
   }
 
-  return names;
+  return members;
 }
 
-/** ZIP merkezi dizininden üye adları. */
-export function listZipMembers(zip: Buffer): string[] {
+/** ZIP merkezi dizininden üyeler. */
+export function listZipMembers(zip: Buffer): ArchiveMember[] {
   // End of Central Directory imzasını sondan geriye doğru ara (yorum alanı
   // 64 KB'a kadar olabilir).
   const EOCD_SIGNATURE = 0x06054b50;
@@ -75,7 +93,7 @@ export function listZipMembers(zip: Buffer): string[] {
 
   const entryCount = zip.readUInt16LE(eocd + 10);
   let offset = zip.readUInt32LE(eocd + 16);
-  const names: string[] = [];
+  const members: ArchiveMember[] = [];
 
   for (let i = 0; i < entryCount; i++) {
     if (offset + 46 > zip.length) break;
@@ -85,17 +103,23 @@ export function listZipMembers(zip: Buffer): string[] {
     const extraLength = zip.readUInt16LE(offset + 30);
     const commentLength = zip.readUInt16LE(offset + 32);
 
-    names.push(zip.subarray(offset + 46, offset + 46 + nameLength).toString("utf8"));
+    // Dis ozniteligin ust 16 biti Unix kipidir; tur bitleri 0 ise (Windows'ta
+    // uretilmis ZIP) girdi normal dosya veya klasordur.
+    const fileType = (zip.readUInt32LE(offset + 38) >>> 16) & 0o170000;
+    members.push({
+      name: zip.subarray(offset + 46, offset + 46 + nameLength).toString("utf8"),
+      special: fileType !== 0 && fileType !== 0o100000 && fileType !== 0o040000,
+    });
     offset += 46 + nameLength + extraLength + commentLength;
   }
 
-  return names;
+  return members;
 }
 
 export async function listArchiveMembers(
   kind: "zip" | "tar.gz",
   archivePath: string,
-): Promise<string[]> {
+): Promise<ArchiveMember[]> {
   const buffer = await fs.readFile(archivePath);
   return kind === "zip" ? listZipMembers(buffer) : listTarGzMembers(buffer);
 }

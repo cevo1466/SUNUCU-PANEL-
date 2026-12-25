@@ -6,7 +6,8 @@ import fsSync from "node:fs";
 import path from "node:path";
 import type { Pool } from "pg";
 import { env } from "../env.js";
-import { psqlBinary } from "./backup-pg.js";
+import { withMysql } from "./databases.js";
+import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 import { BACKUP_ROOT, localTarget, type StoredBackup } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 
@@ -66,54 +67,27 @@ async function sha256File(filePath: string): Promise<string> {
  * bir dokum de dosya olarak gayet saglikli gorunur.
  */
 async function loadPostgresDump(dumpPath: string, tempDbName: string): Promise<void> {
-  const psql = psqlBinary();
-  if (!fsSync.existsSync(psql)) throw new Error("psql bulunamadı (gömülü PostgreSQL runtime).");
-  const url = new URL(env.DATABASE_URL);
-  const base = ["-h", url.hostname, "-p", url.port || "5432", "-U", decodeURIComponent(url.username)];
-  const pgEnv = { ...process.env, PGPASSWORD: decodeURIComponent(url.password) };
-
-  await execFileAsync(psql, [...base, "-d", "postgres", "-c", `CREATE DATABASE "${tempDbName}"`], { env: pgEnv });
-  try {
-    // ON_ERROR_STOP: SQL icindeki ilk hata testi DUSURSUN. Aksi halde psql
-    // hatalari atlayip 0 ile cikar ve bozuk dokum "yuklendi" sayilirdi.
-    await execFileAsync(
-      psql,
-      [...base, "-d", tempDbName, "-v", "ON_ERROR_STOP=1", "-f", dumpPath],
-      { env: pgEnv, maxBuffer: 1024 * 1024, timeout: 120_000 },
-    );
-  } finally {
-    await execFileAsync(psql, [...base, "-d", "postgres", "-c", `DROP DATABASE IF EXISTS "${tempDbName}"`], {
-      env: pgEnv,
-    }).catch(() => {});
-  }
+  const admin = adminCredentials("postgres");
+  await withPostgresAdmin("postgres", async (client) => {
+    await client.query(`CREATE DATABASE "${tempDbName}"`);
+    try {
+      await runPostgresFile({ ...admin, database: tempDbName, sourcePath: dumpPath, timeoutMs: 120_000 });
+    } finally {
+      await client.query(`DROP DATABASE IF EXISTS "${tempDbName}"`).catch(() => {});
+    }
+  });
 }
 
 async function loadMysqlDump(dumpPath: string, tempDbName: string): Promise<void> {
-  const user = process.env.MYSQL_ADMIN_USER ?? "root";
-  const password = process.env.MYSQL_ADMIN_PASSWORD ?? "";
-  if (!password) throw new Error("MYSQL_ADMIN_PASSWORD tanımlı değil.");
-  const host = process.env.MYSQL_HOST ?? "127.0.0.1";
-  const port = process.env.MYSQL_PORT ?? "3306";
-  const mysqlEnv = { ...process.env, MYSQL_PWD: password };
-  const base = ["-h", host, "-P", port, "-u", user];
-
-  await execFileAsync("mysql", [...base, "-e", `CREATE DATABASE \`${tempDbName}\``], { env: mysqlEnv });
-  try {
-    // DIKKAT — `execFile`'in `input` SECENEGI YOKTUR (o, execFileSync/spawnSync
-    // icindir). Once oyle yazilmisti: `mysql` stdin'den veri bekledi, hicbir
-    // sey gelmedi ve surec SONSUZA KADAR ASILI KALDI (dogrulama 10 dakikada
-    // zaman asimina ugradi). Dokum `SOURCE` ile okutuluyor; yol bizim
-    // uretimimiz ve gecici dizinde, kabuk yorumuna girmiyor.
-    await execFileAsync(
-      "mysql",
-      [...base, tempDbName, "-e", `SOURCE ${dumpPath}`],
-      { env: mysqlEnv, maxBuffer: 1024 * 1024, timeout: 120_000 },
-    );
-  } finally {
-    await execFileAsync("mysql", [...base, "-e", `DROP DATABASE IF EXISTS \`${tempDbName}\``], {
-      env: mysqlEnv,
-    }).catch(() => {});
-  }
+  const admin = adminCredentials("mysql");
+  await withMysql(async (conn) => {
+    await conn.query(`CREATE DATABASE \`${tempDbName}\``);
+    try {
+      await runMysqlFile({ ...admin, database: tempDbName, sourcePath: dumpPath, timeoutMs: 120_000 });
+    } finally {
+      await conn.query(`DROP DATABASE IF EXISTS \`${tempDbName}\``).catch(() => {});
+    }
+  });
 }
 
 /** Tek bir yedegi dogrular. Canli veriye dokunmaz. */

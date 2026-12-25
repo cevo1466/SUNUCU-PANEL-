@@ -11,7 +11,7 @@ import {
   PathTraversalError,
 } from "./safe-path.js";
 import { domainRootPath } from "./domain.js";
-import { listArchiveMembers } from "./archive.js";
+import { listArchiveMembers, type ArchiveMember } from "./archive.js";
 import { reapProcessesUnder, describeReaped, type ReapedProcess } from "./process-reaper.js";
 
 // AGENTS.md § Modül 4: "Sadece /var/www/vhosts/domain.com altındaki
@@ -411,17 +411,24 @@ export async function extractArchive(
 
   const destination = path.dirname(target);
 
-  let entries: string[];
+  let members: ArchiveMember[];
   try {
     // Üye adları arşivin baytlarından okunur — harici aracın listesinden DEĞİL.
     // Gerekçe için bkz. lib/archive.ts: busybox tar/unzip listelerken bile
     // "../" önekini siliyor ve listeye bakan bir koruma kör kalıyor.
-    entries = await listArchiveMembers(kind, target);
+    members = await listArchiveMembers(kind, target);
   } catch {
     throw new FileOpError("Arşiv okunamadı; dosya bozuk olabilir.", 400);
   }
 
-  for (const entry of entries) {
+  for (const { name: entry, special } of members) {
+    if (special) {
+      throw new FileOpError(
+        `Arşivde sembolik bağ veya özel dosya var (${entry}). Güvenlik nedeniyle açılmadı; ` +
+          "arşivi bağlantılar olmadan yeniden oluşturun.",
+        403,
+      );
+    }
     if (!entry || entry.endsWith("/")) continue;
     if (path.isAbsolute(entry)) {
       throw new FileOpError(`Arşivde mutlak yol var (${entry}). Açılmadı.`, 403);
@@ -437,24 +444,73 @@ export async function extractArchive(
     }
   }
 
+  // Arşiv BOŞ bir dizine açılır, denetlenir, sonra yerine taşınır. Doğrudan
+  // hedefe açılsaydı busybox tar diskte duran bir sembolik bağın içinden geçip
+  // başka bir sitenin (veya panelin) dosyasını ezerdi. Dizin hedefin içinde:
+  // taşıma aynı dosya sisteminde kalsın, kopyalama olmasın.
+  const staging = await fs.mkdtemp(path.join(destination, ".sp-extract-")).catch((err) => {
+    throw fsErrorToFileOpError(err, "Arşiv açma");
+  });
   try {
-    if (kind === "zip") {
-      // busybox unzip: -o üzerine yaz, -q sessiz, -d hedefi sabitler.
-      await execFileAsync("unzip", ["-o", "-q", target, "-d", destination]);
-    } else {
-      await execFileAsync("tar", ["-xzf", target, "-C", destination]);
+    try {
+      if (kind === "zip") {
+        // busybox unzip: -o üzerine yaz, -q sessiz, -d hedefi sabitler.
+        await execFileAsync("unzip", ["-o", "-q", target, "-d", staging]);
+      } else {
+        await execFileAsync("tar", ["-xzf", target, "-C", staging]);
+      }
+    } catch (err) {
+      // Aracın stderr'i gerçek sebebi taşır (izin, bozuk arşiv, disk dolu);
+      // ham hatayı 500'e düşürmek yerine kullanıcıya geçiriyoruz.
+      const detail = String((err as { stderr?: string }).stderr ?? "").trim().slice(0, 300);
+      throw new FileOpError(
+        `Arşiv açılamadı${detail ? `: ${detail}` : "."} Hedef klasörün yazma izni olduğundan emin olun.`,
+        500,
+      );
     }
-  } catch (err) {
-    // Aracın stderr'i gerçek sebebi taşır (izin, bozuk arşiv, disk dolu);
-    // ham hatayı 500'e düşürmek yerine kullanıcıya geçiriyoruz.
-    const detail = String((err as { stderr?: string }).stderr ?? "").trim().slice(0, 300);
-    throw new FileOpError(
-      `Arşiv açılamadı${detail ? `: ${detail}` : "."} Hedef klasörün yazma izni olduğundan emin olun.`,
-      500,
-    );
+    await assertMergeable(staging, destination, "");
+    try {
+      await mergeTree(staging, destination);
+    } catch (err) {
+      throw fsErrorToFileOpError(err, "Arşiv açma");
+    }
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true });
   }
 
-  return { extracted: entries.filter((e) => e && !e.endsWith("/")).length, into: destination };
+  return { extracted: members.filter(({ name }) => name && !name.endsWith("/")).length, into: destination };
+}
+
+/**
+ * Taşımadan ÖNCE tüm ağacı denetler; tek bir çakışma bile varsa hiçbir şey
+ * taşınmaz. Hedefteki sembolik bağların içine girilmez.
+ */
+async function assertMergeable(from: string, to: string, prefix: string): Promise<void> {
+  for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+    const shown = path.join(prefix, entry.name);
+    if (!entry.isDirectory() && !entry.isFile()) {
+      throw new FileOpError(`Arşivden sembolik bağ veya özel dosya çıktı (${shown}). Açılmadı.`, 403);
+    }
+    const existing = await fs.lstat(path.join(to, entry.name)).catch(() => null);
+    if (existing?.isSymbolicLink()) {
+      throw new FileOpError(`Hedefte aynı adlı bir sembolik bağ var (${shown}). Arşiv açılmadı.`, 403);
+    }
+    if (existing && existing.isDirectory() !== entry.isDirectory()) {
+      throw new FileOpError(`Hedefte aynı adlı ama farklı türde bir öğe var (${shown}). Arşiv açılmadı.`, 409);
+    }
+    if (entry.isDirectory()) await assertMergeable(path.join(from, entry.name), path.join(to, entry.name), shown);
+  }
+}
+
+/** `assertMergeable` geçtikten sonra: klasörler birleşir, dosyalar üzerine yazar. */
+async function mergeTree(from: string, to: string): Promise<void> {
+  for (const entry of await fs.readdir(from, { withFileTypes: true })) {
+    const source = path.join(from, entry.name);
+    const target = path.join(to, entry.name);
+    const existing = await fs.lstat(target).catch(() => null);
+    if (entry.isDirectory() && existing?.isDirectory()) await mergeTree(source, target);
+    else await fs.rename(source, target);
+  }
 }
 
 /**

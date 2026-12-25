@@ -81,13 +81,13 @@ export function assertValidIdentifier(value: string, label: string): void {
  * gevşetilirse diye duruyor. PostgreSQL çift tırnak, MySQL backtick kullanır;
  * her ikisinde de kaçış, karakteri ikizlemektir.
  */
-function quoteIdent(value: string, engine: DbEngine): string {
+export function quoteIdent(value: string, engine: DbEngine): string {
   if (engine === "postgres") return `"${value.replace(/"/g, '""')}"`;
   return `\`${value.replace(/`/g, "``")}\``;
 }
 
 /** Parola string literal olarak gider; tek tırnak ikizlenerek kaçırılır. */
-function quoteLiteral(value: string): string {
+export function quoteLiteral(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
@@ -213,6 +213,20 @@ export async function engineStatuses(pg: Pool): Promise<EngineStatus[]> {
 /* Motor işlemleri                                                     */
 /* ------------------------------------------------------------------ */
 
+/** Bir MySQL hesabinin parolasini degistiren islemler birbirinin ustune yazmasin. */
+const mysqlAccountLocks = new Map<string, Promise<unknown>>();
+
+export async function withAccountLock<T>(account: string, fn: () => Promise<T>): Promise<T> {
+  const previous = mysqlAccountLocks.get(account) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(fn);
+  mysqlAccountLocks.set(account, current);
+  try {
+    return await current;
+  } finally {
+    if (mysqlAccountLocks.get(account) === current) mysqlAccountLocks.delete(account);
+  }
+}
+
 interface EngineOps {
   create(dbName: string, dbUser: string, password: string): Promise<void>;
   setPassword(dbUser: string, password: string): Promise<void>;
@@ -266,7 +280,7 @@ function postgresOps(pg: Pool): EngineOps {
  * olarak var, ama modülü sunucuya hiç ihtiyaç duyulmayan bir açılışta
  * yüklemenin gereği yok.
  */
-async function withMysql<T>(fn: (conn: MysqlConnectionLike) => Promise<T>): Promise<T> {
+export async function withMysql<T>(fn: (conn: MysqlConnectionLike) => Promise<T>): Promise<T> {
   const { host, port } = mysqlConnection();
   const user = process.env.MYSQL_ADMIN_USER ?? "root";
   const password = process.env.MYSQL_ADMIN_PASSWORD ?? "";
@@ -303,7 +317,7 @@ async function withMysql<T>(fn: (conn: MysqlConnectionLike) => Promise<T>): Prom
   }
 }
 
-interface MysqlConnectionLike {
+export interface MysqlConnectionLike {
   query(sql: string): Promise<unknown>;
   end(): Promise<void>;
 }
@@ -335,12 +349,12 @@ function mysqlOps(): EngineOps {
     },
 
     async setPassword(dbUser, password) {
-      await withMysql(async (conn) => {
+      await withAccountLock(dbUser, () => withMysql(async (conn) => {
         await conn.query(
           `ALTER USER ${ident(dbUser)}@'localhost' IDENTIFIED BY ${quoteLiteral(password)}`,
         );
         await conn.query("FLUSH PRIVILEGES");
-      });
+      }));
     },
 
     async drop(dbName, dbUser) {

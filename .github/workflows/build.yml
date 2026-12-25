@@ -81,7 +81,7 @@ jobs:
             netstat -lun | grep -Eq ":53[[:space:]]" || { echo "UDP 53 dinlemiyor" >&2; exit 1; }
           '
       - name: Panel feature tests
-        run: docker exec panel-smoke su - panelops -c 'cd /var/www/vhosts/studio-panel && SKIP_OPTIONAL_HEADROOM=1 npm test --workspace=apps/api'
+        run: docker exec panel-smoke su - panelops -c 'cd /var/www/vhosts/studio-panel && npm test --workspace=apps/api'
       - name: Short admin password is accepted
         run: |
           result=$(printf 'abc\n' | docker exec -i -w /var/www/vhosts/studio-panel panel-smoke \

@@ -371,10 +371,10 @@ export async function createDomainSnapshot(
 }
 
 /** Tek bir veritabanini dosyaya dokumler. */
-async function dumpDatabase(engine: string, dbName: string, destPath: string): Promise<void> {
+export async function dumpDatabase(engine: string, dbName: string, destPath: string): Promise<void> {
   if (engine === "postgres") {
     const pgDump = pgDumpBinary();
-    if (!fsSync.existsSync(pgDump)) throw new Error("pg_dump bulunamadı (gömülü PostgreSQL runtime).");
+    if (!fsSync.existsSync(pgDump)) throw new Error("pg_dump bulunamadı (PostgreSQL istemcisi).");
     const url = new URL(env.DATABASE_URL);
     await execFileAsync(
       pgDump,

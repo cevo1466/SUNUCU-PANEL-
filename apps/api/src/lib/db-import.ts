@@ -1,15 +1,21 @@
-import { execFile } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createGunzip } from "node:zlib";
 import { pipeline } from "node:stream/promises";
-import { promisify } from "node:util";
-import { DatabaseError, mysqlConnection, type DbEngine, type PanelDatabaseRow } from "./databases.js";
-import { psqlBinary } from "./backup-pg.js";
-
-const execFileAsync = promisify(execFile);
+import {
+  DatabaseError,
+  generateDbPassword,
+  quoteIdent,
+  quoteLiteral,
+  withAccountLock,
+  withMysql,
+  type DbEngine,
+  type PanelDatabaseRow,
+} from "./databases.js";
+import { runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 
 /**
  * Disaridan alinmis bir SQL dokumunu MEVCUT bir veritabanina yukler.
@@ -70,10 +76,9 @@ async function gunzipTo(sourcePath: string, targetPath: string): Promise<void> {
  * Dokumun ILK satirlarinda tehlikeli komut var mi.
  *
  * Tam bir SQL ayristiricisi degil ve oyle olmadigini soyluyor: amaci
- * kullaniciyi YANLISLIKLA baska bir veritabanini ezmekten korumak, kotu
- * niyetli bir dokumu durdurmak DEGIL (dosyayi zaten yetkili kullanici
- * yukluyor). `DROP DATABASE` gibi bir satir bulunursa islem reddedilir ve
- * sebebi soylenir.
+ * YANLISLIKLA alinmis bir dokum icin anlasilir bir sebep soylemek. Kotu
+ * niyetli dokumu durduran sey bu tarama DEGIL, yuklemenin musterinin kendi
+ * veritabani hesabiyla ve kisitli istemciyle calismasidir (db-client.ts).
  */
 async function scanForDangerousStatements(filePath: string): Promise<string[]> {
   const found: string[] = [];
@@ -93,69 +98,82 @@ async function scanForDangerousStatements(filePath: string): Promise<string[]> {
   return found;
 }
 
-async function importPostgres(dumpPath: string, dbName: string): Promise<string[]> {
-  const psql = psqlBinary();
-  if (!fsSync.existsSync(psql)) {
-    throw new DatabaseError(
-      "PostgreSQL istemcisi (psql) bulunamadı; içe aktarma yapılamıyor.",
-      500,
-    );
-  }
-  const url = new URL(process.env.DATABASE_URL ?? "postgres://studio:studio@127.0.0.1:5433/studio_panel");
-  const env = { ...process.env, PGPASSWORD: decodeURIComponent(url.password) };
-  const { stderr } = await execFileAsync(
-    psql,
-    [
-      "-h", url.hostname,
-      "-p", url.port || "5432",
-      "-U", decodeURIComponent(url.username),
-      "-d", dbName,
-      // ON_ERROR_STOP: hatada DURUR. Olmadan psql hatali satirlari atlayip
-      // 0 ile cikar; panel "yuklendi" der, veritabani yarim kalirdi.
-      "-v", "ON_ERROR_STOP=1",
-      "-f", dumpPath,
-    ],
-    { env, maxBuffer: 4 * 1024 * 1024, timeout: IMPORT_TIMEOUT_MS },
-  );
-  return clientNotices(stderr);
+/**
+ * Yuklemeyi MUSTERININ veritabani hesabinin yetkisiyle yapar.
+ *
+ * Panel bu hesabin parolasini saklamaz, bu yuzden yukleme suresince gecici bir
+ * rol acilir. `SET role` varsayilani sayesinde nesneler dogrudan musterinin
+ * hesabina ait olur; site onlari kullanabilir ve degistirebilir.
+ */
+async function importPostgres(row: PanelDatabaseRow, sourcePath: string): Promise<string[]> {
+  const role = `sp_import_${crypto.randomBytes(8).toString("hex")}`;
+  const password = generateDbPassword();
+  const ident = (value: string) => quoteIdent(value, "postgres");
+  const owner = ident(row.db_user);
+  return withPostgresAdmin(row.db_name, async (admin) => {
+    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD ${quoteLiteral(password)} IN ROLE ${owner}`);
+    try {
+      await admin.query(`ALTER ROLE ${role} SET role TO ${owner}`);
+      const stderr = await runPostgresFile({
+        user: role, password, database: row.db_name, sourcePath, timeoutMs: IMPORT_TIMEOUT_MS,
+      });
+      return clientNotices(stderr);
+    } finally {
+      // `RESET ROLE` iceren bir dokum nesneleri gecici role birakmis olabilir.
+      await admin.query(`REASSIGN OWNED BY ${role} TO ${owner}`);
+      await admin.query(`DROP OWNED BY ${role}`);
+      await admin.query(`DROP ROLE ${role}`);
+    }
+  });
 }
 
-async function importMysql(dumpPath: string, dbName: string): Promise<string[]> {
-  const { host, port } = mysqlConnection();
-  const user = process.env.MYSQL_ADMIN_USER ?? "root";
-  const password = process.env.MYSQL_ADMIN_PASSWORD ?? "";
-  if (!password) {
-    throw new DatabaseError("MYSQL_ADMIN_PASSWORD tanımlı değil; içe aktarma yapılamıyor.", 500);
-  }
-  // `SOURCE <yol>` kullaniliyor, stdin YONLENDIRMESI DEGIL: execFile'in
-  // `input` secenegi yoktur ve dosyayi stdin'e vermeye calismak mysql'i
-  // girdi beklerken asili birakir (bu daha once yasandi, 10 dakika bekledi).
-  //
-  // --abort-source-on-error ZORUNLU. Onsuz `SOURCE` hatali bir ifadede
-  // durmaz, hatayi stderr'e yazip DEVAM eder ve mysql 0 ILE CIKAR. Yani
-  // tamamen gecersiz bir dosya "basariyla yuklendi" gorunurdu — kendi
-  // testimde tam olarak bu oldu (2026-09-01). Yarim yuklenmis bir
-  // veritabanini "tamam" diye raporlamak, hic yuklememekten daha kotudur.
-  const { stderr } = await execFileAsync(
-    "mysql",
-    [
-      "-h", host,
-      "-P", String(port),
-      "-u", user,
-      "--abort-source-on-error",
-      dbName,
-      "-e", `SOURCE ${dumpPath}`,
-    ],
-    {
-      env: { ...process.env, MYSQL_PWD: password },
-      maxBuffer: 4 * 1024 * 1024,
-      timeout: IMPORT_TIMEOUT_MS,
-    },
-  );
-  // Ikinci kapi: bayrak bir istemci surumunde yok sayilirsa bile hata
-  // satirlarini yakala. Cikis kodu 0 diye "basarili" demiyoruz.
-  assertNoSqlError(stderr);
-  return clientNotices(stderr);
+/**
+ * MariaDB tarafinda gecici HESAP acilamaz: gorunum, tetikleyici ve yordamlar
+ * onlari olusturan hesaba bagli kalir ve hesap silinince calismaz. Bunun
+ * yerine musterinin kendi hesabina, yukleme suresince IKINCI bir parola
+ * eklenir (MariaDB 10.4+ coklu dogrulama). Sitenin parolasi calismaya devam eder.
+ */
+async function importMysql(row: PanelDatabaseRow, sourcePath: string): Promise<string[]> {
+  const account = `${quoteIdent(row.db_user, "mysql")}@'localhost'`;
+  // Ayni hesaba iki yukleme sirayla girer. Hesabi degistiren adimlar ayrica
+  // parola sifirlama ile AYNI kilidi kullanir; yukleme suresince ise o kilit
+  // bostur, musteri parolasini beklemeden sifirlayabilir.
+  return withAccountLock(`import:${row.db_user}`, async () => {
+    const password = generateDbPassword();
+    const readAccount = () => withMysql(async (conn) => {
+      const [rows] = (await conn.query(`SHOW CREATE USER ${account}`)) as [Array<Record<string, string>>];
+      return Object.values(rows[0])[0];
+    });
+    const { siteHash, during } = await withAccountLock(row.db_user, async () => {
+      // Ilk parola ozeti sitenin parolasidir. Onceki bir yukleme yarida
+      // kesildiyse ikinci ozet artiktir; asagidaki geri alma onu da temizler.
+      const hash = /'(\*[0-9A-F]{40})'/.exec(await readAccount())?.[1];
+      if (!hash) {
+        throw new DatabaseError("Veritabanı hesabının parola türü içe aktarmayı desteklemiyor.", 409);
+      }
+      await withMysql((conn) =>
+        conn.query(
+          `ALTER USER ${account} IDENTIFIED VIA mysql_native_password USING '${hash}' ` +
+            `OR mysql_native_password USING PASSWORD(${quoteLiteral(password)})`,
+        ),
+      );
+      return { siteHash: hash, during: await readAccount() };
+    });
+    try {
+      const stderr = await runMysqlFile(
+        { user: row.db_user, password, database: row.db_name, sourcePath, timeoutMs: IMPORT_TIMEOUT_MS },
+        { dropDefiners: true },
+      );
+      return clientNotices(stderr);
+    } finally {
+      // Yukleme surerken parola sifirlandiysa yeni parolanin uzerine yazma.
+      await withAccountLock(row.db_user, async () => {
+        if ((await readAccount()) === during) {
+          await withMysql((conn) => conn.query(`ALTER USER ${account} IDENTIFIED BY PASSWORD '${siteHash}'`));
+        }
+      });
+    }
+  });
 }
 
 /**
@@ -174,16 +192,6 @@ function clientNotices(stderr: string): string[] {
     .filter((line) => line.trim().length > 0)
     .filter((line) => !/ssl-verify-server-cert|Using a password on the command line/i.test(line))
     .slice(-10);
-}
-
-/** stderr'de SQL hatasi varsa cikis kodu 0 olsa bile basarisiz sayar. */
-function assertNoSqlError(stderr: string): void {
-  const errorLine = stderr
-    .split("\n")
-    .find((line) => /^\s*ERROR\s+\d+/i.test(line) || /^\s*ERROR\b/i.test(line));
-  if (errorLine) {
-    throw new DatabaseError(`İçe aktarma tamamlanamadı: ${errorLine.trim()}`, 409);
-  }
 }
 
 /**
@@ -235,26 +243,13 @@ export async function importSqlDump(
     let clientOutput: string[];
     try {
       clientOutput =
-        row.engine === "postgres"
-          ? await importPostgres(dumpPath, row.db_name)
-          : await importMysql(dumpPath, row.db_name);
+        row.engine === "postgres" ? await importPostgres(row, dumpPath) : await importMysql(row, dumpPath);
     } catch (err) {
       if (err instanceof DatabaseError) throw err;
-      const holder = err as { stderr?: string; killed?: boolean; message?: string };
-      if (holder.killed) {
-        throw new DatabaseError(
-          `İçe aktarma ${Math.round(IMPORT_TIMEOUT_MS / 1000)} saniyede tamamlanmadı ve durduruldu.`,
-          409,
-        );
-      }
-      // Istemcinin KENDI hata metni gosterilir: "satir 4213: syntax error"
+      // Istemcinin KENDI hata metni gosterilir: "line 4213: syntax error"
       // gibi bir mesaj, genel bir "içe aktarma başarısız"dan cok daha
       // kullanislidir.
-      const detail = (holder.stderr ?? holder.message ?? "").trim().split("\n").slice(-5).join(" ");
-      throw new DatabaseError(
-        `İçe aktarma tamamlanamadı: ${detail || "istemci hata verdi"}`,
-        409,
-      );
+      throw new DatabaseError(`İçe aktarma tamamlanamadı: ${(err as Error).message}`, 409);
     }
 
     warnings.push(...clientOutput.filter((line) => /warning/i.test(line)));
