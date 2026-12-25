@@ -173,6 +173,8 @@ jobs:
           echo "Eski sürüm: $previous"
           mkdir "$RUNNER_TEMP/old"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/old"
+      - name: Interrupted update recovery
+        run: sudo tests/update-recovery-test.sh
       - name: Upgrade and rollback
         run: sudo tests/upgrade-test.sh "$RUNNER_TEMP/old"
   host-packages:

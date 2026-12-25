@@ -40,7 +40,7 @@ prepare() {
   [[ -n "${PANEL_UPDATER_TEST:-}" ]] || chown "$PANEL_UID:$PANEL_UID" "$REQUESTS"
   if ! jq -e 'type == "object"' "$STATUS" >/dev/null 2>&1; then
     rm -f "$STATUS"
-    printf '%s\n' '{"state":"idle","step":null,"current":null,"latest":null,"update_available":false,"checked_at":null,"check_error":null,"last_update":null}' > "$STATUS"
+    printf '%s\n' '{"state":"idle","step":null,"current":null,"latest":null,"update_available":false,"checked_at":null,"check_error":null,"last_update":null,"checking":false}' > "$STATUS"
     chmod 0644 "$STATUS"
   fi
 }
@@ -129,8 +129,9 @@ update() { # update [beklenen sürüm]
   fi
 
   previous=$(git -C "$ROOT" symbolic-ref -q --short HEAD || git -C "$ROOT" rev-parse HEAD)
-  status '.state = "updating" | .step = "Yeni sürüm hazırlanıyor" | .started_at = $t | .previous_ref = $p' \
-    --arg t "$(now)" --arg p "$previous"
+  status '.state = "updating" | .checking = false | .step = "Yeni sürüm hazırlanıyor"
+    | .started_at = $t | .previous_ref = $p | .target = $v' \
+    --arg t "$(now)" --arg p "$previous" --arg v "$tag"
   if ! git -C "$ROOT" checkout --quiet --detach "refs/tags/$tag"; then
     finish failed "$tag" 'Güncelleme başlamadı: sürüm dosyaları açılamadı.'
     return 1
@@ -157,24 +158,37 @@ update() { # update [beklenen sürüm]
   return 1
 }
 
-# Güncelleme sırasında sunucu yeniden başladıysa durum "updating" kalır.
+# Güncelleme sırasında sunucu yeniden başladıysa durum "updating" kalır. İmajı,
+# dosyaları ve veritabanını, güncellemeyi başlatan sürümün update.sh'ı toparlar;
+# bu yüzden kaynak ancak ondan sonra eski sürüme döner.
 recover() {
-  local previous container
+  local previous target rc=0
+  if [[ "$(jq -r .checking "$STATUS")" == true ]]; then status '.checking = false'; fi
   [[ "$(jq -r .state "$STATUS")" == updating ]] || return 0
   previous=$(jq -r '.previous_ref // ""' "$STATUS")
-  [[ -z "$previous" ]] || git -C "$ROOT" checkout --quiet "$previous" || true
-  if [[ -f "$ROOT/.env" ]]; then
-    container=$(sed -n 's/^PANEL_CONTAINER_NAME=//p' "$ROOT/.env" | head -1)
-    if [[ "$(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null)" != true ]]; then
-      docker compose --project-directory "$ROOT" --env-file "$ROOT/.env" up -d --no-build || true
-    fi
+  target=$(jq -r '.target // ""' "$STATUS")
+  status '.step = "Yarıda kalan güncelleme toparlanıyor"'
+  (cd "$ROOT" && bash update.sh --recover </dev/null) || rc=$?
+  if (( rc == 0 )) && [[ -n "$target" && "$(current_version)" == "$target" ]]; then
+    write_current
+    status '.update_available = false'
+    finish success "$target" "Panel $target sürümüne güncellendi."
+    return 0
   fi
+  [[ -z "$previous" ]] || git -C "$ROOT" checkout --quiet "$previous" || true
   write_current
-  finish interrupted "" 'Son güncelleme yarıda kesildi. Güncellemeyi yeniden başlatın.'
+  if (( rc == 3 )); then
+    finish broken "$target" 'Son güncelleme yarıda kesildi ve panel sağlıklı açılmadı. Sunucuda kontrol gerekli: journalctl -u studio-panel-update'
+  else
+    finish interrupted "$target" 'Son güncelleme yarıda kesildi; panel eski sürümle çalışıyor. Güncellemeyi yeniden başlatabilirsiniz.'
+  fi
 }
 
 handle() {
   local request="$REQUESTS/update" wanted=""
+  # İstek dosyası silinince panel beklemeyi bırakır; iş sürerken bunu görsün.
+  status '.checking = true'
+  trap "status '.checking = false'" EXIT
   rm -f "$REQUESTS/check"
   if [[ -e "$request" || -L "$request" ]]; then
     if [[ -f "$request" && ! -L "$request" ]]; then wanted=$(head -c 32 "$request" | tr -d '\0\n'); fi
@@ -217,7 +231,7 @@ EOF
 Description=Yeni panel surumunu gunde bir denetler
 
 [Timer]
-OnBootSec=5min
+OnBootSec=1min
 OnCalendar=daily
 RandomizedDelaySec=3h
 Persistent=true

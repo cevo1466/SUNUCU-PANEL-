@@ -80,6 +80,12 @@ export async function runPanelUpdateSelfTest(server: FastifyInstance): Promise<v
     assert.equal((await install("v1.1.0", admin)).statusCode, 409, "çift tıklama ikinci istek açtı");
     await fs.rm(requestFile);
 
+    // Host isteği aldı ama denetim sürüyor: ekran beklemeyi bırakmamalı.
+    await write({ checking: true });
+    assert.equal((await get(admin)).json().pending, true, "süren denetim görünmeli");
+    await write({ checking: false });
+    assert.equal((await get(admin)).json().pending, false);
+
     await write({ state: "updating", step: "Panel durduruluyor" });
     assert.equal((await install("v1.1.0", admin)).statusCode, 409, "süren güncelleme üstüne istek açıldı");
     await write({ update_available: false });

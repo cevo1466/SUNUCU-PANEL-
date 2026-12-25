@@ -17,6 +17,15 @@ NAME=panel-upgrade
 mkdir -p "$WORK/bin" "$ROOT"
 printf '#!/bin/sh\necho "$@" >> "%s/systemctl.log"\n' "$WORK" > "$WORK/bin/systemctl"
 chmod +x "$WORK/bin/systemctl"
+# Sunucunun güncelleme ortasında kapanması: dosyalar kopyalanınca update.sh ölür.
+cat > "$WORK/bin/docker" <<EOF
+#!/usr/bin/env bash
+"$(command -v docker)" "\$@"
+status=\$?
+if [[ -e "$WORK/crash" && "\$*" == *'/opt/panel-template/ ./'* ]]; then rm "$WORK/crash"; kill -9 0; fi
+exit "\$status"
+EOF
+chmod +x "$WORK/bin/docker"
 export PATH="$WORK/bin:$PATH"
 
 cleanup() {
@@ -87,16 +96,30 @@ CREATE TABLE bozuk_surum (id INT);
 DROP TABLE bozuk_surum;
 EOF
 printf '#!/bin/sh\nexit 1\n' > ops/scripts/boot.sh
+old_version_works() {
+  [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$image_before" ]] || fail 'eski imaj geri gelmedi'
+  [[ "$(pg 'SELECT note FROM upgrade_marker')" == korunan ]] || fail 'panel verisi kayboldu'
+  [[ "$(pg 'SELECT count(*) FROM pgmigrations')" == "$migrations_before" ]] || fail 'şema eski haline dönmedi'
+  [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
+  ! panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'bozuk sürümün dosyası kaldı'
+  [[ "$(my 'SELECT a FROM musteri.t')" == 42 ]] || fail 'müşteri verisi kayboldu'
+}
 rc=0
 bash update.sh || rc=$?
 [[ $rc == 1 ]] || fail "geri dönüş sağlıklı bitmeliydi (çıkış kodu $rc)"
-[[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$image_before" ]] || fail 'eski imaj geri gelmedi'
-[[ "$(pg 'SELECT note FROM upgrade_marker')" == korunan ]] || fail 'panel verisi kayboldu'
-[[ "$(pg 'SELECT count(*) FROM pgmigrations')" == "$migrations_before" ]] || fail 'şema eski haline dönmedi'
-[[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
-! panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'bozuk sürümün dosyası kaldı'
-[[ "$(my 'SELECT a FROM musteri.t')" == 42 ]] || fail 'müşteri verisi kayboldu'
+old_version_works
 pass 'bozuk sürüm geri alındı; panel eski sürüm ve eski şemayla çalışıyor'
+
+echo '» Dosyalar değişirken sunucu kapanıyor'
+touch "$WORK/crash"
+setsid --wait bash update.sh && fail 'güncelleme kesilmedi' || true
+[[ ! -e "$WORK/crash" ]] || fail 'kesilme noktasına gelinmedi'
+panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'kesilme dosyalar değişmeden oldu'
+rc=0
+bash update.sh --recover || rc=$?
+[[ $rc == 1 ]] || fail "toparlanma sağlıklı bitmeliydi (çıkış kodu $rc)"
+old_version_works
+pass 'yarıda kesilen güncelleme toparlandı; panel eski sürümle çalışıyor'
 
 echo '» Gerçek güncelleme'
 place "$NEW"

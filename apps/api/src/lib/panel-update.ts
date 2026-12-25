@@ -18,6 +18,8 @@ const releaseVersion = z.string().regex(/^v\d+\.\d+\.\d+$/);
 const statusSchema = z.object({
   state: z.enum(["idle", "updating"]),
   step: z.string().nullable(),
+  /** Host isteği aldı, denetim sürüyor. */
+  checking: z.boolean().default(false),
   current: z.object({ version: z.string().nullable(), commit: z.string() }).nullable(),
   latest: z
     .object({
@@ -78,9 +80,11 @@ export async function getPanelUpdate(): Promise<{
   pending: boolean;
   status: PanelUpdateStatus | null;
 }> {
+  // Host önce "checking" yazar, sonra istek dosyasını siler. Ters sırada
+  // okunsaydı iki işaretin arasına düşen istek bitmiş görünürdü.
+  const requested = (await isPending("update")) || (await isPending("check"));
   const status = await readStatus();
-  const pending = status !== null && ((await isPending("update")) || (await isPending("check")));
-  return { available: status !== null, pending, status };
+  return { available: status !== null, pending: status !== null && (requested || status.checking), status };
 }
 
 /**

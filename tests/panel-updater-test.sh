@@ -34,6 +34,11 @@ export PATH="$WORK/bin:$PATH"
 publish() { # publish <etiket> <update.sh çıkış kodu>
   cat > "$UPSTREAM/update.sh" <<EOF
 #!/usr/bin/env bash
+if [[ "\${1:-}" == --recover ]]; then
+  cat content >> data/recover-calls
+  exit "\$(cat data/recover-status)"
+fi
+jq -c '{state, checking}' data/state/update/status.json > data/status-during-update
 echo "» Sahte adım $1"
 echo "$1" >> data/update-calls
 exit $2
@@ -149,10 +154,49 @@ expect .last_update.status failed 'taşınmış etiket reddedilmeli'
 [[ "$(wc -l < "$HOST/data/update-calls")" == "$calls" ]] || fail 'taşınmış etiket kuruldu'
 pass 'yayından sonra taşınan etiket kurulmuyor'
 
-jq '.state="updating"' "$STATUS" > "$STATUS.t" && mv "$STATUS.t" "$STATUS"
-updater check || true
-expect .state idle 'yarıda kesilen güncelleme kilitli kalmamalı'
+# Güncelleme sürerken sunucu kapandı: kaynak yeni sürümde, durum "updating".
+interrupt() { # interrupt <--recover çıkış kodu>
+  echo "$1" > "$HOST/data/recover-status"
+  rm -f "$HOST/data/recover-calls"
+  jq --arg p "$(git -C "$HOST" rev-parse v1.1.0)" --arg t v1.3.0 \
+    '.state="updating" | .previous_ref=$p | .target=$t' "$STATUS" > "$STATUS.t" && mv "$STATUS.t" "$STATUS"
+  git -C "$HOST" checkout -q v1.3.0
+  updater check || true
+  [[ "$(cat "$HOST/data/recover-calls" 2>/dev/null)" == v1.3.0 ]] \
+    || fail 'yarım güncelleme, onu başlatan sürümün betiğiyle toparlanmalı'
+  expect .state idle 'yarıda kesilen güncelleme kilitli kalmamalı'
+}
+interrupt 1
 expect .last_update.status interrupted 'yarıda kesilme bildirilmeli'
-pass 'yarıda kesilen güncelleme bildiriliyor'
+expect .current.version v1.1.0 'toparlanınca eski sürüm yazmalı'
+[[ "$(cat "$HOST/content")" == v1.1.0 ]] || fail 'kurulum kaynağı eski sürüme dönmedi'
+interrupt 3
+expect .last_update.status broken 'toparlanamayan panel ayrı bildirilmeli'
+interrupt 0
+expect .last_update.status success 'yeni sürüm açıldıysa güncelleme tamamlanmalı'
+expect .current.version v1.3.0 'çalışan yeni sürüm yazmalı'
+[[ "$(cat "$HOST/content")" == v1.3.0 ]] || fail 'kaynak çalışan sürümden geri alındı'
+pass 'yarıda kesilen güncelleme panelle birlikte toparlanıyor'
+
+# Panel yalnız istek dosyasına bakarsa, süren denetimi bitmiş sanır.
+release v1.3.0
+cat > "$WORK/bin/curl" <<EOF
+#!/usr/bin/env bash
+jq -c '{checking, pending: \$p}' --argjson p "\$([[ -e "$REQUESTS/check" ]] && echo true || echo false)" "$STATUS" > "$WORK/during-check"
+cat "$WORK/release.json"
+EOF
+request check ''
+updater handle
+[[ "$(cat "$WORK/during-check")" == '{"checking":true,"pending":false}' ]] || fail "süren denetim görünmüyor: $(cat "$WORK/during-check")"
+expect .checking false 'biten denetim işareti kalkmalı'
+jq '.checking=true' "$STATUS" > "$STATUS.t" && mv "$STATUS.t" "$STATUS"
+updater check
+expect .checking false 'yarıda kesilen denetimin işareti kalkmalı'
+publish v1.5.0 0
+request update v1.5.0
+updater handle
+[[ "$(cat "$HOST/data/status-during-update")" == '{"state":"updating","checking":false}' ]] || fail 'güncelleme başlayınca denetim işareti kalkmalı'
+expect .last_update.status success 'işaretten sonra güncelleme'
+pass 'denetim sürdüğü sürece durumda görünüyor'
 
 echo 'panel-updater testleri geçti'
