@@ -11,28 +11,28 @@
     "test": "ALLOW_PUBLIC_REGISTRATION=true tsx src/self-test.ts"
   },
   "dependencies": {
-    "@fastify/cookie": "^11.0.2",
+    "@fastify/cookie": "^11.1.6",
     "@fastify/cors": "^10.0.2",
-    "@fastify/multipart": "^10.1.1",
-    "@node-rs/argon2": "^2.1.0",
+    "@fastify/multipart": "^10.1.10",
+    "@node-rs/argon2": "^2.2.2",
     "@studio-panel/db": "*",
     "@studio-panel/shared": "*",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.0",
     "fastify-plugin": "^5.0.1",
-    "imapflow": "^1.7.7",
+    "imapflow": "^1.7.8",
     "mailparser": "^3.9.19",
     "mysql2": "^3.24.2",
     "nodemailer": "^10.6.11",
-    "pg": "^8.13.1",
+    "pg": "^8.23.1",
     "zod": "^4.0.0"
   },
   "devDependencies": {
-    "@types/mailparser": "^3.4.6",
-    "@types/node": "^22.10.2",
-    "@types/nodemailer": "^8.0.1",
+    "@types/mailparser": "^3.10.0",
+    "@types/node": "^22.20.8",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.11.10",
-    "tsx": "^4.19.2",
+    "tsx": "^4.23.16",
     "typescript": "^5.7.0"
   }
 }
