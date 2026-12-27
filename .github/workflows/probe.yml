@@ -1,0 +1,26 @@
+# Mimari denemeler; ürünün testleri build.yml dosyasındadır.
+name: Probe
+on:
+  push:
+    branches: ['gelistirme/**']
+    paths: ['tests/probes/**', '.github/workflows/probe.yml']
+permissions:
+  contents: read
+jobs:
+  apps-path:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          RESULTS: ${{ github.workspace }}/probe.tsv
+        run: tests/probes/apps-path.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: probe-${{ matrix.os }}
+          path: probe.tsv
