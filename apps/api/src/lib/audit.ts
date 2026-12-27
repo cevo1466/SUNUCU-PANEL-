@@ -75,6 +75,8 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/domains/:id/backups/restore": "Yedek geri yüklendi",
   "POST /api/domains/:id/backups/restore-plan": null,
   "POST /api/backups/recover": "Domain yedekten yeniden açıldı",
+  "POST /api/backups/panel": "Panel ayarları yedeklendi",
+  "POST /api/backups/panel/restore": "Panel ayarları yedekten yüklendi",
   "PUT /api/backups/offsite": "Dış yedek deposu bağlandı",
   "DELETE /api/backups/offsite": "Dış yedek deposu ayrıldı",
   "POST /api/backups/offsite/recovery-key": "Yedek kurtarma anahtarı görüntülendi",

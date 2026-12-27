@@ -6,7 +6,8 @@ import { invalidInput } from "../lib/validation.js";
 const querySchema = z.object({
   kind: z.enum(["auth", "change"]).optional(),
   problems: z.enum(["1"]).optional(),
-  before: z.coerce.number().int().positive().optional(),
+  /** Yedekten eklenen eski kayıtların numarası sıfırın altındadır. */
+  before: z.coerce.number().int().optional(),
 });
 const PAGE_SIZE = 50;
 

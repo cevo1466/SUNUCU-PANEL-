@@ -28,6 +28,9 @@ const EMPTY = {
   recovery_key: "",
 };
 
+/** Panelin kendi yedeği de domainlerle aynı listede gelir. */
+const scopeName = (scope: string) => (scope === "_panel" ? "Panel hesapları ve ayarları" : scope);
+
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : "Panele ulaşılamadı.");
 
 /** Yedeklerin şifreli kopyasını S3 uyumlu bir depoya gönderir. */
@@ -209,7 +212,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
               <>
                 {status.last && !status.last.ok && (
                   <Note tone="err">
-                    <strong>{status.last.domain_name}</strong> yedeği gönderilemedi: {status.last.error}
+                    <strong>{scopeName(status.last.domain_name)}</strong> yedeği gönderilemedi: {status.last.error}
                   </Note>
                 )}
                 <dl className="sp-kv">
@@ -221,13 +224,13 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
                   <dt>Adres</dt>
                   <dd className="sp-mono">{status.endpoint}</dd>
                   <dt>Saklanan</dt>
-                  <dd>Domain başına son {status.keep} sürüm</dd>
+                  <dd>Her yedeğin son {status.keep} sürümü</dd>
                   <dt>Son gönderim</dt>
                   <dd>
                     {status.sending
                       ? "Şu anda gönderiliyor"
                       : status.last?.ok
-                        ? `${formatDateTime(status.last.at)} · ${status.last.domain_name}`
+                        ? `${formatDateTime(status.last.at)} · ${scopeName(status.last.domain_name)}`
                         : status.last
                           ? "Tamamlanmadı"
                           : "Henüz yok"}
@@ -314,7 +317,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
               {...field("secret_key")}
             />
           </Field>
-          <Field label="Saklanacak sürüm sayısı" hint="Her domain için. Daha eskileri dış depodan silinir.">
+          <Field label="Saklanacak sürüm sayısı" hint="Her domain ve panel ayarları için ayrı ayrı. Daha eskileri dış depodan silinir.">
             <input className="sp-input" type="number" required min={1} max={365} {...field("keep")} />
           </Field>
           <Field
@@ -411,7 +414,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
               <table className="sp-table">
                 <thead>
                   <tr>
-                    <th>Domain</th>
+                    <th>Yedek</th>
                     <th>Tarih ve boyut</th>
                     <th>
                       <span className="sr-only">İşlem</span>
@@ -421,7 +424,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
                 <tbody>
                   {archives.map((archive) => (
                     <tr key={archive.domain_name + archive.name}>
-                      <td style={{ overflowWrap: "anywhere" }}>{archive.domain_name}</td>
+                      <td style={{ overflowWrap: "anywhere" }}>{scopeName(archive.domain_name)}</td>
                       <td>
                         {formatDateTime(archive.created_at)} · {formatBytes(archive.size_bytes)}
                       </td>

@@ -130,7 +130,7 @@ export function RecoverDomains() {
         title="Domaini yedekten aç"
         description={
           target
-            ? `${target.domain_name}, ${formatDateTime(chosenBackup?.created_at ?? null)} tarihli yedekten dosyaları, veritabanları, posta ve FTP hesapları, DNS kayıtları ve SSL sertifikasıyla yeniden kurulacak. Müşteri girişi yedekte yoktur, sonra sizin açmanız gerekir. Büyük sitelerde dakikalar sürebilir.`
+            ? `${target.domain_name}, ${formatDateTime(chosenBackup?.created_at ?? null)} tarihli yedekten dosyaları, veritabanları, posta ve FTP hesapları, DNS kayıtları ve SSL sertifikasıyla yeniden kurulacak. Müşteri girişi bu yedekte yoktur; ardından “Panel hesapları ve ayarları” yedeğinden geri yükleyin veya yeniden açın. Büyük sitelerde dakikalar sürebilir.`
             : ""
         }
         confirmLabel="Yeniden aç"

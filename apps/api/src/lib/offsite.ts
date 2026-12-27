@@ -342,7 +342,7 @@ export async function fetchOffsite(pg: Db, scope: string, name: string): Promise
     const stored = await localTarget.put(scope, tmp, manifest, name);
     await pg.query(
       `INSERT INTO backup_runs (domain_name, kind, archive_name, size_bytes, manifest, status, finished_at, offsite_status, offsite_at)
-       SELECT $1, $2, $3, $4, $5, 'ok', NOW(), 'ok', NOW()
+       SELECT $1::varchar, $2, $3::varchar, $4, $5, 'ok', NOW(), 'ok', NOW()
         WHERE NOT EXISTS (SELECT 1 FROM backup_runs WHERE domain_name = $1 AND archive_name = $3)`,
       [scope, manifest.kind ?? "domain", name, stored.sizeBytes, JSON.stringify(manifest)],
     );
@@ -361,7 +361,10 @@ export async function verifyOffsite(pg: Db, scope: string): Promise<{ name: stri
   if (!row) return null;
   const { client, master, prefix } = connect(row);
   const newest = (await listOffsite(pg)).find((archive) => archive.domain_name === scope);
-  if (!newest) throw new BackupError("Dış depoda bu yedeğin kopyası yok.", 404);
+  if (!newest) {
+    if (!(await localTarget.list(scope)).length) return null; // henüz hiç yedeklenmemiş
+    throw new BackupError("Dış depoda bu yedeğin kopyası yok.", 404);
+  }
   const { name } = newest;
   try {
     const digest = async (source: AsyncIterable<Buffer>) => {

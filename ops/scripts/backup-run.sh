@@ -41,26 +41,28 @@ else
       "Domain listesi okunamadı; veritabanı ve ops/backup.log dosyasını kontrol edin." critical || true
     exit 1
   fi
+  # Domain arşivlerinde olmayanlar: panel hesapları, işlem geçmişi, ayarlar.
+  DOMAINS="$DOMAINS _panel"
 fi
-
-[ -n "$DOMAINS" ] || { echo "Yedeklenecek domain yok."; exit 0; }
 
 FAILED=0
 for DOMAIN in $DOMAINS; do
   [ -n "$DOMAIN" ] || continue
-  echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] yedekleniyor: $DOMAIN"
+  NAME="$DOMAIN"
+  [ "$DOMAIN" != _panel ] || NAME="panel ayarları"
+  echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] yedekleniyor: $NAME"
   if node ops/scripts/backup-cli.mjs snapshot "$DOMAIN"; then
-    echo "  ✓ $DOMAIN"
+    echo "  ✓ $NAME"
   else
-    echo "  ✗ $DOMAIN yedeklenemedi" >&2
+    echo "  ✗ $NAME yedeklenemedi" >&2
     FAILED=1
-    node ops/scripts/notify.mjs "Yedekleme başarısız: $DOMAIN" \
+    node ops/scripts/notify.mjs "Yedekleme başarısız: $NAME" \
       "Zamanlanmış yedekleme bu domain için tamamlanamadı. Log: ops/backup.log" critical || true
   fi
   # Yerel yedek alınamamış olsa bile denenir: önceki sürüm yarım kalmış olabilir.
   if ! node ops/scripts/backup-cli.mjs offsite "$DOMAIN"; then
     FAILED=1
-    node ops/scripts/notify.mjs "Dış yedek gönderilemedi: $DOMAIN" \
+    node ops/scripts/notify.mjs "Dış yedek gönderilemedi: $NAME" \
       "Yedek sunucuda duruyor ama dış depoya kopyalanamadı. Ayrıntı: Yedekler sayfası." critical || true
   fi
 done

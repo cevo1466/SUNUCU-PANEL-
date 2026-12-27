@@ -2,6 +2,7 @@
 /**
  * ops/scripts/backup-cli.mjs <snapshot|verify|offsite|offsite-verify> <domain>
  *
+ * <domain> yerine _panel: panel hesaplari ve ayarlari (panel-backup.ts).
  * offsite*: dis depo bagli degilse sessizce hicbir sey yapmaz.
  *
  * Zamanlanmis islerin (backup-run.sh, backup-verify.sh) TypeScript yedekleme
@@ -37,7 +38,11 @@ const client = new Client(env.DATABASE_URL);
 await client.connect();
 
 try {
-  if (action === "snapshot") {
+  if (action === "snapshot" && domain === "_panel") {
+    const { createPanelBackup } = await import(path.join(distDir, "lib", "panel-backup.js"));
+    const { stored, manifest } = await createPanelBackup(client);
+    console.log(`  ${stored.name} · ${manifest.parts[0].note}`);
+  } else if (action === "snapshot") {
     const { createDomainSnapshot } = await import(path.join(distDir, "lib", "backup-snapshot.js"));
     const { rotateBackups } = await import(path.join(distDir, "lib", "backup-storage.js"));
 

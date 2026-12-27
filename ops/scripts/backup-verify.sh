@@ -33,23 +33,27 @@ else
       "Domain listesi okunamadı; veritabanı ve ops/backup.log dosyasını kontrol edin." critical || true
     exit 1
   fi
+  # Domain arşivlerinde olmayanlar: panel hesapları, işlem geçmişi, ayarlar.
+  DOMAINS="$DOMAINS _panel"
 fi
 
 FAILED=0
 for DOMAIN in $DOMAINS; do
   [ -n "$DOMAIN" ] || continue
-  echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] dogrulaniyor: $DOMAIN"
+  NAME="$DOMAIN"
+  [ "$DOMAIN" != _panel ] || NAME="panel ayarları"
+  echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] dogrulaniyor: $NAME"
   if node ops/scripts/backup-cli.mjs verify "$DOMAIN"; then
-    echo "  ✓ $DOMAIN"
+    echo "  ✓ $NAME"
   else
-    echo "  ✗ $DOMAIN dogrulamasi BASARISIZ" >&2
+    echo "  ✗ $NAME dogrulamasi BASARISIZ" >&2
     FAILED=1
-    node ops/scripts/notify.mjs "Yedek doğrulaması BAŞARISIZ: $DOMAIN" \
+    node ops/scripts/notify.mjs "Yedek doğrulaması BAŞARISIZ: $NAME" \
       "Bu domainin en son yedeği geri yükleme testinden geçemedi. Yedek bozuk olabilir; panelden kontrol edin." critical || true
   fi
   if ! node ops/scripts/backup-cli.mjs offsite-verify "$DOMAIN"; then
     FAILED=1
-    node ops/scripts/notify.mjs "Dış yedek doğrulanamadı: $DOMAIN" \
+    node ops/scripts/notify.mjs "Dış yedek doğrulanamadı: $NAME" \
       "Dış depodaki en son kopya açılamadı veya yerel yedekten farklı. Yedekler sayfasını kontrol edin." critical || true
   fi
 done

@@ -246,7 +246,23 @@ export interface RestoreResult extends RestorePlan {
   quarantine_dir: string;
   databases_restored: string[];
   databases_failed: Array<{ name: string; error: string }>;
-  settings: { restored: string[]; notes: string[]; failed: Array<{ name: string; error: string }> } | null;
+  settings: SettingsResult | null;
+}
+
+export interface SettingsResult {
+  restored: string[];
+  notes: string[];
+  failed: Array<{ name: string; error: string }>;
+}
+
+/** Panel hesaplarının ve ayarlarının yedeği. */
+export interface PanelBackupVersion {
+  name: string;
+  size_bytes: number;
+  created_at: string;
+  content: string | null;
+  verify_status: "ok" | "failed" | null;
+  offsite_status: "running" | "ok" | "failed" | null;
 }
 
 export type OffsiteStatus =
@@ -859,6 +875,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ domain_name: domainName, name }),
     }),
+  panelBackups: () => request<{ backups: PanelBackupVersion[] }>("/api/backups/panel"),
+  createPanelBackup: () => request<{ name: string; size_bytes: number }>("/api/backups/panel", { method: "POST" }),
+  restorePanelBackup: (name: string) =>
+    request<SettingsResult>("/api/backups/panel/restore", { method: "POST", body: JSON.stringify({ name }) }),
   recoverableDomains: () => request<{ domains: RecoverableDomain[] }>("/api/backups/recoverable"),
   recoverDomain: (domainName: string, name: string) =>
     request<RestoreResult & { domain_id: number }>("/api/backups/recover", {

@@ -4,10 +4,11 @@ import { z } from "zod";
 import { getOwnedDomain, InvalidDomainError, parseIdParam } from "../lib/domain.js";
 import { env } from "../env.js";
 import { BackupError, createDomainSnapshot } from "../lib/backup-snapshot.js";
-import { localTarget, rotateBackups } from "../lib/backup-storage.js";
+import { localTarget, PANEL_SCOPE, rotateBackups } from "../lib/backup-storage.js";
 import { queueOffsiteSync } from "../lib/offsite.js";
 import { planRestore, recoverableDomains, recoverDomain, restoreBackup } from "../lib/backup-restore.js";
 import { verifyBackup } from "../lib/backup-verify.js";
+import { createPanelBackup, listPanelBackups, restorePanelBackup } from "../lib/panel-backup.js";
 import { getBackupSchedule, setBackupSchedule } from "../lib/backup-schedule.js";
 
 /**
@@ -283,6 +284,31 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
       }
     },
   );
+
+  // --- Panelin kendi hesaplari ve ayarlari ---
+  fastify.get("/api/backups/panel", { preHandler: fastify.requireAdmin }, async () => ({
+    backups: await listPanelBackups(fastify.pg),
+  }));
+
+  fastify.post("/api/backups/panel", { preHandler: fastify.requireAdmin }, async (_request, reply) => {
+    const { stored } = await createPanelBackup(fastify.pg);
+    queueOffsiteSync(fastify.pg, [PANEL_SCOPE], fastify.log);
+    reply.code(201);
+    return { name: stored.name, size_bytes: stored.sizeBytes };
+  });
+
+  fastify.post("/api/backups/panel/restore", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const body = z.object({ name: z.string().min(1).max(128) }).safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: "Yedek adı (name) gerekli." };
+    }
+    try {
+      return await restorePanelBackup(fastify.pg, body.data.name);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   // --- Panelde olmayan domaini yedeginden acma ---
   fastify.get("/api/backups/recoverable", { preHandler: fastify.requireAdmin }, async () => ({

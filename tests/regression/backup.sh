@@ -72,8 +72,20 @@ ok 'silinen posta hesabı eski parolasıyla açılıyor' until_ok 20 mail_there
 is 'yayın türü PHP hâline döndü' surum-1 "$(site yedek.test)"
 is 'yedekten sonra açılan posta hesabı duruyor' 'kutu sonradan' "$(api GET "/api/domains/$D/mail"; json '[.accounts[].local_part]|sort|join(" ")')"
 
+echo '» Panel hesapları ve ayarları'
+must POST "/api/domains/$D/customer-account" "{\"username\":\"yedekmusteri\",\"email\":\"yedek@example.com\",\"password\":\"$TEST_PASSWORD\"}"
+CJ="$WORK/customer.jar"; login "$CJ" yedek@example.com "$TEST_PASSWORD"
+denied=''; for path in GET:/api/backups/panel POST:/api/backups/panel POST:/api/backups/panel/restore; do api_as "$CJ" "${path%%:*}" "${path#*:}"; denied+="$CODE "; done
+is 'müşteri panel yedeğine erişemiyor' '403 403 403 ' "$denied"
+must PUT /api/backups/schedule '{"enabled":true}'
+ok 'zamanlanmış yedek panel ayarlarını da alıyor' px su - "$PANEL_USER" -c "cd $PANEL && ops/scripts/backup-run.sh"
+ok 'zamanlanmış doğrulama' px su - "$PANEL_USER" -c "cd $PANEL && ops/scripts/backup-verify.sh"
+must GET /api/backups/panel
+is 'panel yedeği doğrulandı' '1 ok' "$(json '"\(.backups|length) \(.backups[0].verify_status)"')"; STATE="$(json '.backups[0].name')"
+
 echo '» Boş bir sunucuda yeniden açma'
 move_to_new_server
+api POST /api/backups/panel/restore "{\"name\":\"$STATE\"}"; is 'domaini olmayan müşteri eklenmiyor, bildiriliyor' '200 true' "$CODE $(json '.notes|any(contains("yedek@example.com"))')"
 until_ok 30 api GET /api/backups/recoverable
 is 'taşınan domain listeleniyor' yedek.test "$(json '.domains[].domain_name')"
 api POST /api/backups/recover "{\"domain_name\":\"yok.test\",\"name\":\"$ARCHIVE\"}"; is 'olmayan yedek reddediliyor' 404 "$CODE"
@@ -93,3 +105,10 @@ curl -sSk -m 30 --ssl-reqd --mail-from kutu@yedek.test --mail-rcpt kutu@yedek.te
 signed() { curl -sSk -m 20 "imaps://$IP/INBOX;MAILINDEX=2" --user "kutu@yedek.test:$TEST_PASSWORD" | grep -q '^DKIM-Signature:.*'; }
 ok 'yeni ileti geri gelen DKIM anahtarıyla imzalanıyor' until_ok 40 signed
 api POST /api/backups/recover "{\"domain_name\":\"yedek.test\",\"name\":\"$ARCHIVE\"}"; is 'kayıtlı domain ikinci kez açılmıyor' 409 "$CODE"
+api POST /api/backups/panel/restore "{\"name\":\"$STATE\"}"; is 'panel hesapları geri yüklendi' '200 0' "$CODE $(json '.failed|length')"; note "$(json 'tojson')"
+login "$CJ" yedek@example.com "$TEST_PASSWORD"; is 'müşteri eski parolasıyla giriyor' 200 "$CODE"
+api_as "$CJ" GET /api/domains; is 'müşteri yine yalnız kendi domainini görüyor' yedek.test "$(json '[.domains[].domain_name]|join(",")')"
+login "$WORK/yonetici.jar" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"; is 'yeni sunucunun yönetici parolası değişmedi' 200 "$CODE"
+must GET /api/backups/schedule; is 'otomatik yedekleme ayarı döndü' true "$(json .enabled)"
+must GET '/api/audit?kind=change'; is 'eski işlem geçmişi döndü' true "$(json '.events|any(.id<0)')"
+api POST /api/backups/panel/restore "{\"name\":\"$STATE\"}"; is 'ikinci kez yüklemek bir şey eklemiyor' '200 0' "$CODE $(json '.restored|length')"
