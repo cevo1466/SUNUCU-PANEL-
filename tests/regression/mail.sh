@@ -20,6 +20,13 @@ echo '» Gönderme ve alma'
 ok '587 (STARTTLS) ile gönderme' send ali@ali.test veli@veli.test konu587 --ssl-reqd "smtp://$IP:587" --user "ali@ali.test:$TEST_PASSWORD"
 ok 'karşı hesap IMAPS ile aldı' until_ok 40 imap_find veli@veli.test konu587
 message="$(newest veli@veli.test)"
+# Hesap açmak posta servislerini yeniden yükler; o anda gelen gönderim düşmemeli.
+dropped=0
+for round in $(seq 1 25); do
+  must POST "/api/domains/$B/mail" "{\"localPart\":\"yuk$round\",\"password\":\"$TEST_PASSWORD\"}"
+  out="$(send ali@ali.test "yuk$round@veli.test" "yuk$round" --ssl-reqd "smtp://$IP:587" --user "ali@ali.test:$TEST_PASSWORD")" || { dropped=$((dropped + 1)); note "$(date -u +%T) $round. gönderim: $(tail -c 160 <<<"$out" | tr '\n' ' ')"; }
+done
+is 'hesap açılırken gönderim düşmüyor' 0 "$dropped"
 has 'ileti gövdesi bozulmadı' govde-konu587 "$message"
 has 'ileti DKIM ile imzalandı' 'd=ali.test' "$message"
 ok '465 (TLS) ile gönderme' send veli@veli.test ali@ali.test konu465 "smtps://$IP:465" --user "veli@veli.test:$TEST_PASSWORD"
@@ -48,7 +55,7 @@ COOKIE='' wm GET '/api/webmail/messages?mailbox=INBOX'
 is 'webmail oturumsuz kapalı' 401 "$CODE"
 
 echo '» Hesap yönetimi'
-must GET "/api/domains/$B/mail"; ACCOUNT="$(json '.accounts[0].id')"
+must GET "/api/domains/$B/mail"; ACCOUNT="$(json '.accounts[]|select(.local_part=="veli").id')"
 must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":false}'
 if curl -sk -m 15 "imaps://$IP/INBOX" --user "veli@veli.test:$TEST_PASSWORD" >/dev/null; then fail 'kapatılan hesap giremiyor'; else pass 'kapatılan hesap giremiyor'; fi
 must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":true}'

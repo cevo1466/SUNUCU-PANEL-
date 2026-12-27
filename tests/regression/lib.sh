@@ -30,6 +30,8 @@ finish() {
     echo '--- panel günlüğü'
     docker logs --tail 60 "$NAME" 2>&1 || true
     docker exec "$NAME" sh -c "tail -n 40 $PANEL/ops/api.log" 2>&1 || true
+    echo '--- posta günlüğü'
+    docker exec -u 0 "$NAME" sh -c 'f="$(find /var/log /var/lib/panel-state -name system.log 2>/dev/null | head -1)"; grep -aE "fatal|panic|warning|error|reload|terminat" "$f" | grep -aE "postfix|dovecot|opendkim" | tail -n 60' 2>&1 || true
   fi
   docker rm -f "$NAME" sp-pebble sp-s3 >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
