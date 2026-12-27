@@ -56,10 +56,24 @@ is 'webmail oturumsuz kapalı' 401 "$CODE"
 
 echo '» Hesap yönetimi'
 must GET "/api/domains/$B/mail"; ACCOUNT="$(json '.accounts[]|select(.local_part=="veli").id')"
+hold() { # hold <hesap>: IMAP oturumu açar ve açık tutar, süreç HELD'e yazılır
+  ( printf 'a login %s %s\r\n' "$1" "$TEST_PASSWORD"; sleep 60 ) | openssl s_client -connect "$IP:993" -quiet > "$WORK/oturum-$1" 2>/dev/null &
+  HELD=$!; until_ok 15 grep -q '^a OK' "$WORK/oturum-$1" || die "$1 IMAP oturumu açılmadı"
+}
+hold veli@veli.test; VELI=$HELD; hold ali@ali.test; ALI=$HELD
 must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":false}'
+gone() { ! kill -0 "$VELI" 2>/dev/null; }
+ok 'kapatılan hesabın açık oturumu kesiliyor' until_ok 10 gone
+ok 'başka hesabın açık oturumu sürüyor' kill -0 "$ALI"
+kill "$ALI" 2>/dev/null || true
 if curl -sk -m 15 "imaps://$IP/INBOX" --user "veli@veli.test:$TEST_PASSWORD" >/dev/null; then fail 'kapatılan hesap giremiyor'; else pass 'kapatılan hesap giremiyor'; fi
 must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":true}'
 ok 'açılan hesabın eski iletileri yerinde' until_ok 15 imap_find veli@veli.test konu587
+imap_login() { curl -sk -m 15 "imaps://$IP/INBOX" --user "veli@veli.test:$1" >/dev/null; }
+must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"password":"Ci-only-Bir-2026"}'
+must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"password":"Ci-only-Iki-2026"}'
+ok 'art arda değişen parolanın sonuncusu hemen geçerli' imap_login Ci-only-Iki-2026
+if imap_login Ci-only-Bir-2026 || imap_login "$TEST_PASSWORD"; then fail 'eski parolalar geçersiz'; else pass 'eski parolalar geçersiz'; fi
 
 # Konteynerde syslog yok: neden bulunabilsin diye günlük yalnız hata varsa açılır.
 if (( FAIL > 0 )); then

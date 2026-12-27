@@ -37,9 +37,27 @@ postfix_running() { [ -f "$POSTFIX_PIDFILE" ] && kill -0 "$(cat "$POSTFIX_PIDFIL
 
 # --- kaynak dosyaları senkronize et ---
 
+CHANGED_ACCOUNTS=""
+kick_changed_accounts() {
+  local account
+  while IFS= read -r account; do
+    [[ "$account" == *@* ]] || continue
+    # Açık oturumu yoksa hata döner; o durumda yapılacak iş de yoktur.
+    doveadm kick "$account" </dev/null >/dev/null 2>&1 || true
+  done <<< "$CHANGED_ACCOUNTS"
+}
+
 sync_dovecot_passwd() {
   panel_has "$DOVECOT_USERS_SRC" || { echo "» dovecot-users henüz üretilmedi, atlanıyor." ; return 0; }
-  install_from_panel "$DOVECOT_USERS_SRC" /etc/dovecot/passwd -o root -g dovecot -m 640
+  local target=/etc/dovecot/passwd previous
+  previous="$(stat -c %Y "$target" 2>/dev/null || echo 0)"
+  install_from_panel "$DOVECOT_USERS_SRC" "$target.new" -o root -g dovecot -m 640
+  # Dovecot dosyayı değişiklik saatine ve boyuna bakarak kendisi yeniden okur.
+  # Aynı saniyedeki ikinci değişiklik de fark edilsin diye saat hep ilerler.
+  if (( $(stat -c %Y "$target.new") <= previous )); then touch -d "@$((previous + 1))" "$target.new"; fi
+  # Parolası değişen, kapatılan veya silinen hesaplar: açık oturumları kesilecek.
+  CHANGED_ACCOUNTS="$(grep -vxFf "$target.new" "$target" 2>/dev/null | cut -d: -f1 || true)"
+  mv -f "$target.new" "$target"
 }
 
 sync_vmailbox_domains() {
@@ -140,9 +158,11 @@ case "${1:-}" in
     sync_opendkim_keys
     start_opendkim; start_dovecot; start_postfix
     postfix reload
-    dovecot_running && doveadm reload
+    # Dovecot yeniden yüklenmez: parola soketini kapatıp açar, o anda bağlanan
+    # gönderici düşer. Hesap dosyasındaki değişikliği zaten kendisi görür.
+    kick_changed_accounts
     reload_opendkim
-    echo "✓ postfix + dovecot + opendkim reload edildi."
+    echo "✓ posta hesapları ve alan adları uygulandı."
     ;;
   start)
     sync_dovecot_passwd

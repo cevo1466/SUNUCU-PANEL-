@@ -25,4 +25,5 @@ class Form(HTMLParser):
 form = Form()
 form.feed(sys.stdin.read())
 form.values.update(item.split("=", 1) for item in sys.argv[1:])
-print(urlencode(form.values))
+# Satır sonu eklenmez: son alanın değerine karışır.
+print(urlencode(form.values), end="")
