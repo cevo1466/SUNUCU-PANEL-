@@ -46,7 +46,14 @@ as_app() {
     XDG_RUNTIME_DIR="/run/user/$APP_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$APP_UID/bus" \
     DOCKER_HOST="unix:///run/user/$APP_UID/docker.sock" "$@"
 }
-as_app dockerd-rootless-setuptool.sh install > /tmp/setup.log 2>&1 || { tail -30 /tmp/setup.log; false; }
+diagnose() {
+  echo '--- servis günlüğü'; sudo journalctl --no-pager -n 60 -o cat "_UID=$APP_UID" || true
+  echo '--- aralıklar'; grep -H . /etc/subuid /etc/subgid || true
+  echo '--- paketler'; dpkg -l | awk '/docker|containerd|rootless|slirp|uidmap|passt/{print $2, $3}' || true
+  echo '--- çekirdek'; sudo dmesg | grep -iE 'apparmor.*denied|userns' | tail -8 || true
+  ls -ld "$APP_HOME" "/run/user/$APP_UID" /etc/docker /etc/docker/daemon.json 2>&1 || true
+}
+as_app dockerd-rootless-setuptool.sh install > /tmp/setup.log 2>&1 || { diagnose; false; }
 for _ in $(seq 30); do as_app docker info >/dev/null 2>&1 && break; sleep 1; done
 row 'rootless bilgisi' "$(as_app docker info -f 'depolama {{.Driver}}, cgroup {{.CgroupDriver}} v{{.CgroupVersion}}, {{.SecurityOptions}}')"
 row 'boşta bellek (rootless servisler, KiB)' "$(ps -u "$APP_USER" -o rss=,comm= | awk '{t+=$1; s=s" "$2"="$1} END{print t " ·" s}')"
