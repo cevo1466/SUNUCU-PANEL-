@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
+import { appName, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
@@ -14,6 +15,9 @@ interface RawContainer {
   Ports: Array<{ PrivatePort: number; PublicPort?: number }>;
 }
 
+/** Uygulamaların derleyicisi; kullanıcının konteyneri değildir. */
+const isBuilder = (item: { Names: string[] }) => item.Names.some((name) => name.startsWith("/buildx_buildkit_"));
+
 const idParam = z.object({ id: objectId });
 const nameBody = z.object({ name: resourceName }).strict();
 
@@ -21,7 +25,7 @@ const nameBody = z.object({ name: resourceName }).strict();
  * Agent: ham Docker API'sini geçirmez, yalnız aşağıdaki işlemleri yapar.
  * Ulaşabildiği tek Docker, sp-apps kullanıcısının rootless Docker'ıdır.
  */
-export function buildAgent(docker: DockerClient) {
+export function buildAgent(docker: DockerClient, releases: Releases) {
   const app = Fastify({ logger: { level: "warn" }, bodyLimit: 8 * 1024 * 1024 });
 
   app.setErrorHandler((err, _request, reply) => {
@@ -35,7 +39,8 @@ export function buildAgent(docker: DockerClient) {
     }
   });
 
-  const listContainers = (all = true) => docker.json<RawContainer[]>("GET", `/containers/json?all=${all}`);
+  const listContainers = async (all = true) =>
+    (await docker.json<RawContainer[]>("GET", `/containers/json?all=${all}`)).filter((item) => !isBuilder(item));
 
   app.get("/v1/info", async () => {
     const info = await docker.json<Record<string, unknown>>("GET", "/info");
@@ -59,6 +64,7 @@ export function buildAgent(docker: DockerClient) {
       created_at: new Date(item.Created * 1000).toISOString(),
       ports: [...new Set(item.Ports.map((port) => port.PrivatePort))],
       project: item.Labels["com.docker.compose.project"] ?? null,
+      app: item.Labels["studio-panel.app"] ?? null,
     })),
   );
 
@@ -141,6 +147,10 @@ export function buildAgent(docker: DockerClient) {
 
   app.delete("/v1/containers/:id", async (request) => {
     const { id } = idParam.parse(request.params);
+    const { Config } = await docker.json<{ Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${id}/json`);
+    if (Config.Labels?.["studio-panel.app"]) {
+      throw new DockerError(409, "Bu konteyner bir uygulamanın sürümü. Uygulamalarım sayfasından yönetin.");
+    }
     // v=0: adsız veri alanları da kendiliğinden silinmez.
     await docker.raw("DELETE", `/containers/${id}?force=1&v=0`, { timeoutMs: 60_000 });
     return { ok: true };
@@ -225,6 +235,28 @@ export function buildAgent(docker: DockerClient) {
       return { ok: true };
     });
   }
+
+  app.get("/v1/apps", async () => releases.apps());
+  app.delete("/v1/apps/:name", async (request) => {
+    await releases.remove(appName.parse((request.params as { name: string }).name));
+    return { ok: true };
+  });
+  app.post("/v1/detect", async (request) => releases.inspectSource(sourceInput.strict().parse(request.body)));
+  app.post("/v1/releases", async (request, reply) => {
+    reply.code(202);
+    return releases.deploy(releaseInput.parse(request.body));
+  });
+  app.post("/v1/rollback", async (request, reply) => {
+    reply.code(202);
+    return releases.rollback(rollbackInput.parse(request.body));
+  });
+  const releaseId = z.object({ id: z.coerce.number().int().positive() });
+  app.get("/v1/releases/:id", async (request) => {
+    const release = releases.get(releaseId.parse(request.params).id);
+    if (!release) throw new DockerError(404, "Yayınlama kaydı bulunamadı.");
+    return release;
+  });
+  app.get("/v1/releases/:id/logs", async (request) => ({ lines: await releases.log(releaseId.parse(request.params).id) }));
 
   return app;
 }

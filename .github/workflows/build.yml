@@ -203,19 +203,24 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
+        test: [module, deploy]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
-      - run: sudo CI=true RESULTS="$PWD/apps.tsv" tests/apps-module-test.sh
+      - env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          sudo CI=true RESULTS="$PWD/apps.tsv" REPO="$GITHUB_REPOSITORY" COMMIT="$GITHUB_SHA" BRANCH="$BRANCH" \
+            "tests/apps-${{ matrix.test }}-test.sh"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: results-apps-${{ matrix.os }}
+          name: results-apps-${{ matrix.test }}-${{ matrix.os }}
           path: apps.tsv
   # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş.
   upgrade:

@@ -119,7 +119,7 @@ create_user() {
     sed -i "/^$APPS_USER:/d" "$file"
     printf '%s:700000000:65536\n' "$APPS_USER" >> "$file"
   done
-  install -d -m 0700 -o "$APPS_UID" -g "$APPS_GID" "$APPS_HOME" "$APPS_HOME/run"
+  install -d -m 0700 -o "$APPS_UID" -g "$APPS_GID" "$APPS_HOME" "$APPS_HOME/run" "$APPS_HOME/agent"
 }
 
 # Kaynak yetkisi ve ağ sınırı yalnız bu kullanıcıya uygulanır.
@@ -171,7 +171,7 @@ EOF
 
 start_agent() {
   # Klasöre yalnız agent ve Nginx girer; site kullanıcıları soketlere ulaşamaz.
-  install -d -m 0750 -o "$APPS_UID" -g "$NGINX_GID" "$ROOT/data/vhosts/_apps"
+  install -d -m 2750 -o "$APPS_UID" -g "$NGINX_GID" "$ROOT/data/vhosts/_apps"
   install -d -m 2750 -o "$APPS_UID" -g "$PANEL_GID" "$ROOT/data/state/apps"
   set_env APPS_UID "$APPS_UID"
   set_env APPS_GID "$APPS_GID"

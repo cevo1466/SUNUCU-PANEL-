@@ -1,0 +1,142 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+
+export class DetectError extends Error {}
+
+export type AppKind = "dockerfile" | "next" | "node" | "spa" | "static";
+
+export interface Plan {
+  kind: AppKind;
+  install_command: string | null;
+  build_command: string | null;
+  start_command: string | null;
+  /** Derlemeden sonra yayınlanacak klasör (spa). */
+  output_dir: string | null;
+  node_version: string;
+  port: number;
+}
+
+/**
+ * Depodaki dosyayı okur. Depo güvenilmezdir: dosya adı depo dışını gösteren bir
+ * bağ olabilir, bu yüzden gerçek yol depo içinde değilse yok sayılır.
+ */
+export async function readInside(root: string, name: string, max = 1024 * 1024): Promise<string | null> {
+  try {
+    const [base, real] = await Promise.all([fs.realpath(root), fs.realpath(path.join(root, name))]);
+    if (!real.startsWith(base + path.sep)) return null;
+    const stat = await fs.stat(real);
+    return stat.isFile() && stat.size <= max ? await fs.readFile(real, "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+
+const NODE_VERSIONS = ["22", "24", "26"];
+
+export async function detect(root: string): Promise<Plan> {
+  const base: Plan = {
+    kind: "static",
+    install_command: null,
+    build_command: null,
+    start_command: null,
+    output_dir: null,
+    node_version: "24",
+    port: 80,
+  };
+  const dockerfile = await readInside(root, "Dockerfile");
+  if (dockerfile !== null) {
+    const exposed = [...dockerfile.matchAll(/^\s*EXPOSE\s+(\d{1,5})/gim)].at(-1)?.[1];
+    return { ...base, kind: "dockerfile", port: Number(exposed ?? 3000) };
+  }
+  const manifest = await readInside(root, "package.json");
+  if (manifest !== null) {
+    let pkg: {
+      scripts?: Record<string, string>;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      engines?: { node?: string };
+    };
+    try {
+      pkg = JSON.parse(manifest) as typeof pkg;
+    } catch {
+      throw new DetectError("package.json okunamadı: geçerli JSON değil.");
+    }
+    const has = (name: string) => Boolean(pkg.dependencies?.[name] ?? pkg.devDependencies?.[name]);
+    const lock = async (name: string) => (await readInside(root, name, 32 * 1024 * 1024)) !== null;
+    const [manager, install] = (await lock("pnpm-lock.yaml"))
+      ? ["pnpm", "npm install -g pnpm@10 && pnpm install --frozen-lockfile"]
+      : (await lock("yarn.lock"))
+        ? ["yarn", "yarn install --frozen-lockfile"]
+        : (await lock("package-lock.json"))
+          ? ["npm", "npm ci"]
+          : ["npm", "npm install"];
+    const wanted = /(\d+)/.exec(pkg.engines?.node ?? "")?.[1];
+    const plan: Plan = {
+      ...base,
+      install_command: install,
+      build_command: pkg.scripts?.build ? `${manager} run build` : null,
+      node_version: wanted && NODE_VERSIONS.includes(wanted) ? wanted : base.node_version,
+    };
+    if (has("next")) return { ...plan, kind: "next", start_command: `${manager} run start`, port: 3000 };
+    if (pkg.scripts?.start && !has("react-scripts")) {
+      return { ...plan, kind: "node", start_command: `${manager} run start`, port: 3000 };
+    }
+    if (plan.build_command && (has("vite") || has("react-scripts") || has("@vue/cli-service"))) {
+      return { ...plan, kind: "spa", output_dir: has("react-scripts") ? "build" : "dist" };
+    }
+    throw new DetectError('Başlatma komutu bulunamadı: package.json içine "start" ekleyin veya komutu elle yazın.');
+  }
+  if ((await readInside(root, "index.html")) !== null) return base;
+  throw new DetectError("Proje türü anlaşılamadı: Dockerfile, package.json veya index.html bulunamadı. Klasörü kontrol edin.");
+}
+
+const NGINX_IMAGE = "nginx:1.31.11-alpine";
+/** Komut JSON biçiminde yazılır: içeriği Dockerfile'a yeni satır ekleyemez. */
+const shell = (command: string) => JSON.stringify(["sh", "-c", command]);
+
+function webServer(fallback: string): string[] {
+  return [
+    "COPY <<'SP_CONF' /etc/nginx/conf.d/default.conf",
+    "server {",
+    "  listen 80;",
+    "  root /usr/share/nginx/html;",
+    `  location / { try_files $uri $uri/ ${fallback}; }`,
+    "}",
+    "SP_CONF",
+    "EXPOSE 80",
+  ];
+}
+
+/** Panelin hazırladığı Dockerfile. `secrets` derlemede ortam değişkeni olur, imaja yazılmaz. */
+export function dockerfileFor(plan: Plan, secrets: string[]): string {
+  if (plan.kind === "static") {
+    return [`FROM ${NGINX_IMAGE}`, "COPY . /usr/share/nginx/html", ...webServer("=404"), ""].join("\n");
+  }
+  const mounts = secrets.map((name) => `--mount=type=secret,id=${name},env=${name}`).join(" ");
+  const run = (command: string | null) => (command ? [`RUN ${mounts}${mounts && " "}${shell(command)}`] : []);
+  const build = [
+    `FROM node:${plan.node_version}-slim AS build`,
+    "WORKDIR /app",
+    "ENV NEXT_TELEMETRY_DISABLED=1",
+    // Gizli değerin değişmesi önbelleği bozmaz; özet değişince adımlar yeniden çalışır.
+    "ARG SP_ENV_HASH",
+    "COPY . .",
+    // NODE_ENV=production verilmiş olsa da derleme araçları kurulmalı.
+    ...run(plan.install_command && `export NODE_ENV=development; ${plan.install_command}`),
+    ...run(plan.build_command),
+  ];
+  if (plan.kind === "spa") {
+    return [...build, `FROM ${NGINX_IMAGE}`, `COPY --from=build ${JSON.stringify([`/app/${plan.output_dir}`, "/usr/share/nginx/html"])}`, ...webServer("/index.html"), ""].join("\n");
+  }
+  return [
+    ...build,
+    `FROM node:${plan.node_version}-slim`,
+    `ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=${plan.port}`,
+    "WORKDIR /app",
+    "COPY --from=build --chown=node:node /app /app",
+    "USER node",
+    `EXPOSE ${plan.port}`,
+    `CMD ${shell(`exec ${plan.start_command}`)}`,
+    "",
+  ].join("\n");
+}

@@ -68,7 +68,7 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: 256m
+    mem_limit: 512m
     pids_limit: 200
     init: true
     restart: unless-stopped
@@ -79,3 +79,4 @@ services:
       - /var/lib/sp-apps/run:/run/apps-docker
       - ./data/state/apps:/var/lib/apps
       - ./data/vhosts/_apps:/var/lib/apps-sockets
+      - /var/lib/sp-apps/agent:/work

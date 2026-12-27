@@ -4,6 +4,9 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { demuxLogs, dockerClient, summarizeStats } from "./docker.js";
+import { detect, dockerfileFor, readInside } from "./detect.js";
+import { Relay } from "./relay.js";
+import { masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
 
@@ -69,7 +72,8 @@ async function testServer(): Promise<void> {
     else response.writeHead(204).end();
   });
   await new Promise<void>((resolve) => fake.listen(socket, resolve));
-  const agent = buildAgent(dockerClient(socket));
+  const client = dockerClient(socket);
+  const agent = buildAgent(client, new Releases(client, "", new Relay(dir), dir));
   try {
     const created = await agent.inject({ method: "POST", url: "/v1/containers", payload: valid });
     assert.equal(created.statusCode, 201);
@@ -105,13 +109,111 @@ async function testServer(): Promise<void> {
     await new Promise((resolve) => fake.close(resolve));
     await fs.rm(dir, { recursive: true, force: true });
   }
-  const gone = await buildAgent(dockerClient(socket)).inject({ method: "GET", url: "/v1/info" });
+  const gone = await buildAgent(client, new Releases(client, "", new Relay(dir), dir)).inject({ method: "GET", url: "/v1/info" });
   assert.equal(gone.statusCode, 503, "Docker kapalıyken anlaşılır hata dönmeli");
+}
+
+async function testDetect(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-detect-"));
+  const project = async (files: Record<string, string>) => {
+    const root = await fs.mkdtemp(path.join(dir, "p-"));
+    for (const [name, content] of Object.entries(files)) await fs.writeFile(path.join(root, name), content);
+    return root;
+  };
+  const pkg = (value: object) => JSON.stringify(value);
+  try {
+    const next = await detect(await project({ "package.json": pkg({ dependencies: { next: "16" }, scripts: { build: "next build", start: "next start" }, engines: { node: ">=22" } }), "package-lock.json": "{}" }));
+    assert.deepEqual([next.kind, next.install_command, next.build_command, next.start_command, next.node_version, next.port], ["next", "npm ci", "npm run build", "npm run start", "22", 3000]);
+    const spa = await detect(await project({ "package.json": pkg({ devDependencies: { vite: "8" }, scripts: { build: "vite build" } }), "pnpm-lock.yaml": "" }));
+    assert.deepEqual([spa.kind, spa.build_command, spa.output_dir, spa.port], ["spa", "pnpm run build", "dist", 80]);
+    assert.equal((await detect(await project({ "package.json": pkg({ scripts: { start: "node ." } }) }))).kind, "node");
+    assert.equal((await detect(await project({ "index.html": "x" }))).kind, "static");
+    const docker = await detect(await project({ Dockerfile: "FROM a\nEXPOSE 80\nFROM b\nexpose 8080/tcp\n", "package.json": "{}" }));
+    assert.deepEqual([docker.kind, docker.port], ["dockerfile", 8080]);
+    await assert.rejects(detect(await project({ "README.md": "x" })), /anlaşılamadı/);
+    await assert.rejects(detect(await project({ "package.json": "{" })), /geçerli JSON değil/);
+
+    // Depo, dışarıdaki bir dosyayı bağ ile okutamaz.
+    const evil = await project({});
+    await fs.symlink("/etc/passwd", path.join(evil, "Dockerfile"));
+    assert.equal(await readInside(evil, "Dockerfile"), null);
+    await assert.rejects(detect(evil), /anlaşılamadı/);
+
+    const file = dockerfileFor({ ...next, start_command: 'node a.js "x"\nUSER root' }, ["GIZLI"]);
+    assert.ok(!/^USER root/m.test(file), "komut Dockerfile'a satır ekleyememeli");
+    assert.match(file, /--mount=type=secret,id=GIZLI,env=GIZLI/);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+function testReleaseInput(): void {
+  const base = { id: 1, app: "ornek", repo: "ornek/depo", branch: "main", memory_mb: 256, cpus: 1 };
+  assert.ok(releaseInput.safeParse({ ...base, branch: "ozellik/yeni-1.2", root: "apps/web" }).success);
+  for (const change of [
+    { repo: "ornek/depo/../../x" },
+    { repo: "https://10.0.0.1/a" },
+    { branch: "--upload-pack=x" },
+    { branch: "a..b" },
+    { root: "../x" },
+    { root: "/etc" },
+    { commit: "HEAD" },
+    { build_command: "a\nb" },
+    { app: "../x" },
+    { health_path: "//x y" },
+    { privileged: true },
+  ]) {
+    assert.equal(releaseInput.safeParse({ ...base, ...change }).success, false, `${JSON.stringify(change)} reddedilmeli`);
+  }
+  const mask = masker(["kisa", "cok-gizli-deger", "cok-gizli-deger-uzun", "satir-bir-x\nsatir-iki-x", null]);
+  assert.equal(mask("a cok-gizli-deger-uzun b cok-gizli-deger c satir-iki-x kisa"), "a *** b *** c *** kisa");
+}
+
+/** Trafik değişirken açık bağlantı eski sürümde kalır, yeni bağlantı yenisine gider. */
+async function testRelay(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-relay-"));
+  const servers = ["eski", "yeni"].map((name) => http.createServer((_request, response) => response.end(name)));
+  const ports: number[] = [];
+  for (const server of servers) {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    ports.push((server.address() as { port: number }).port);
+  }
+  const relay = new Relay(dir);
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  const get = (options: http.RequestOptions = {}) =>
+    new Promise<string>((resolve, reject) => {
+      http
+        .get({ socketPath: path.join(dir, "ornek.sock"), path: "/", agent: false, ...options }, (response) => {
+          let body = "";
+          response.on("data", (part) => (body += part)).on("end", () => resolve(body));
+        })
+        .on("error", reject);
+    });
+  try {
+    await relay.set("ornek", ports[0]);
+    assert.equal(await get({ agent }), "eski");
+    await relay.set("ornek", ports[1]);
+    assert.equal(await get({ agent }), "eski", "açık bağlantı kopmamalı");
+    assert.equal(await get(), "yeni");
+    await relay.remove("ornek");
+    await assert.rejects(get());
+  } finally {
+    agent.destroy();
+    await relay.close();
+    for (const server of servers) {
+      server.closeAllConnections();
+      server.close();
+    }
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 }
 
 export async function runAgentSelfTest(): Promise<void> {
   testSpec();
   testParsing();
+  testReleaseInput();
+  await testDetect();
+  await testRelay();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");
 }
