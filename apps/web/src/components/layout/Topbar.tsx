@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowRightStartOnRectangleIcon,
@@ -189,12 +190,12 @@ export function Topbar({
         </span>
         <ThemeToggle />
         <div className="sp-user">
-          <span className="sp-avatar" aria-hidden="true">
-            {user?.username?.slice(0, 2).toLocaleUpperCase("tr") ?? "··"}
-          </span>
-          <span className="sp-user-name" title={user?.email}>
-            {user?.username ?? "…"}
-          </span>
+          <Link href="/account" className="sp-user" title={user?.email} aria-label="Hesap güvenliği">
+            <span className="sp-avatar" aria-hidden="true">
+              {user?.username?.slice(0, 2).toLocaleUpperCase("tr") ?? "··"}
+            </span>
+            <span className="sp-user-name">{user?.username ?? "…"}</span>
+          </Link>
           <Button variant="ghost" size="icon" onClick={onLogout} aria-label="Çıkış yap" title="Çıkış yap">
             <ArrowRightStartOnRectangleIcon aria-hidden="true" />
           </Button>

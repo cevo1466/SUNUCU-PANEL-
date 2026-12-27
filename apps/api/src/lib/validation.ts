@@ -19,6 +19,8 @@ const FIELD_LABELS: Record<string, string> = {
   username: "Kullanıcı adı",
   email: "E-posta",
   password: "Parola",
+  new_password: "Yeni parola",
+  code: "Doğrulama kodu",
   domain_name: "Alan adı",
   domainName: "Alan adı",
   localPart: "Adresin @ öncesi kısmı",

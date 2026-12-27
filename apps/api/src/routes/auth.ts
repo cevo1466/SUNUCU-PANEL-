@@ -1,9 +1,19 @@
-import type { FastifyPluginAsync } from "fastify";
+import crypto from "node:crypto";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
 import { clientIp } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
-import { registerInputSchema, loginInputSchema } from "@studio-panel/shared";
+import { registerInputSchema, loginInputSchema, secondFactorCodeSchema } from "@studio-panel/shared";
 import { hashPassword, verifyPassword } from "../lib/password.js";
 import { createSession, destroySession, SESSION_COOKIE_NAME } from "../lib/session.js";
+import {
+  createChallenge,
+  dropChallenge,
+  secondFactorLimited,
+  takeChallenge,
+  verifySecondFactor,
+} from "../lib/two-factor.js";
+import { recordAuth } from "../lib/audit.js";
 import { env } from "../env.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -37,7 +47,32 @@ export function cookieOptsFor(request: { headers: Record<string, unknown> }) {
   return { ...COOKIE_OPTS, secure: isHttps };
 }
 
+// Kayıtlı olmayan adreste de aynı süre harcanır; yanıt süresi adresin
+// kayıtlı olup olmadığını ele vermez.
+const absentUserHash = hashPassword(crypto.randomBytes(16).toString("hex"));
+
+const verifyInputSchema = z.object({
+  challenge: z.string().length(64),
+  code: secondFactorCodeSchema,
+});
+
+interface LoginUser {
+  id: number;
+  username: string;
+  email: string;
+  role: "admin" | "customer";
+}
+
 const authRoutes: FastifyPluginAsync = async (fastify) => {
+  async function openSession(request: FastifyRequest, reply: FastifyReply, user: LoginUser) {
+    const { token, expiresAt } = await createSession(fastify.pg, user.id, {
+      ip: clientIp(request),
+      userAgent: request.headers["user-agent"],
+    });
+    reply.setCookie(SESSION_COOKIE_NAME, token, { ...cookieOptsFor(request), expires: expiresAt });
+    return { user: { id: user.id, username: user.username, email: user.email, role: user.role } };
+  }
+
   fastify.post("/api/auth/register", async (request, reply) => {
     if (!env.ALLOW_PUBLIC_REGISTRATION) {
       reply.code(404);
@@ -66,12 +101,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     );
     const user = rows[0];
 
-    const { token, expiresAt } = await createSession(fastify.pg, user.id);
-    reply.setCookie(SESSION_COOKIE_NAME, token, {
-      ...cookieOptsFor(request),
-      expires: expiresAt,
-    });
-
+    await openSession(request, reply, user);
     reply.code(201);
     return { user };
   });
@@ -84,53 +114,80 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const { email, password } = parsed.data;
 
-    if (hitRateLimit(`login:ip:${clientIp(request)}`, 20, 60_000) || hitRateLimit(`login:email:${email}`, 8, 60_000)) {
+    const ip = clientIp(request);
+    if (hitRateLimit(`login:ip:${ip}`, 20, 60_000) || hitRateLimit(`login:email:${email}`, 8, 60_000)) {
+      // Sınır aşıldıktan sonra dakikada bir satır yeter; kayıt saldırıyla şişmesin.
+      if (!hitRateLimit(`login:log:${ip}`, 1, 60_000)) {
+        await recordAuth(fastify, request, "login.blocked", { actor: email, outcome: "denied" });
+      }
       reply.code(429);
       return { error: "Çok fazla deneme. Bir dakika sonra tekrar deneyin." };
     }
 
-    // Panel iki tür girişe açık: tek yönetici hesabı (OWNER_EMAIL, role=admin)
-    // ve domain başına tanımlanmış müşteri hesapları (role=customer). Başka
-    // hiçbir e-posta ile giriş yapılamaz — admin dışı bir hesap ancak
-    // POST /api/domains/:id/customer-account ile admin tarafından açılabilir.
-    if (email !== env.OWNER_EMAIL) {
-      const { rows: customerRows } = await fastify.pg.query(
-        "SELECT id, username, email, password_hash, role FROM users WHERE email = $1 AND role = 'customer'",
-        [email],
-      );
-      const customer = customerRows[0];
-      if (!customer || !(await verifyPassword(password, customer.password_hash))) {
-        reply.code(401);
-        return { error: "E-posta veya parola hatalı." };
-      }
-      const { token, expiresAt } = await createSession(fastify.pg, customer.id);
-      reply.setCookie(SESSION_COOKIE_NAME, token, { ...cookieOptsFor(request), expires: expiresAt });
-      return { user: { id: customer.id, username: customer.username, email: customer.email, role: customer.role } };
-    }
-
+    // Panel iki tür girişe açık: tek yönetici hesabı (OWNER_EMAIL) ve domain
+    // başına tanımlanmış müşteri hesapları (role=customer). Müşteri hesabını
+    // yalnız yönetici açabilir (POST /api/domains/:id/customer-account).
     const { rows } = await fastify.pg.query(
-      "SELECT id, username, email, password_hash, role FROM users WHERE email = $1",
-      [email],
+      `SELECT id, username, email, password_hash, role, totp_enabled_at
+         FROM users WHERE email = $1 AND (role = 'customer' OR email = $2)`,
+      [email, env.OWNER_EMAIL],
     );
     const user = rows[0];
-    if (!user || !(await verifyPassword(password, user.password_hash))) {
+    const passwordOk = await verifyPassword(password, user?.password_hash ?? (await absentUserHash));
+    if (!user || !passwordOk) {
+      await recordAuth(fastify, request, "login.failed", { actor: email, userId: user?.id, outcome: "denied" });
       reply.code(401);
       return { error: "E-posta veya parola hatalı." };
     }
+    if (user.totp_enabled_at) {
+      return { two_factor_required: true, challenge: createChallenge(user.id) };
+    }
+    await recordAuth(fastify, request, "login.ok", { actor: user.email, userId: user.id });
+    return openSession(request, reply, user);
+  });
 
-    const { token, expiresAt } = await createSession(fastify.pg, user.id);
-    reply.setCookie(SESSION_COOKIE_NAME, token, {
-      ...cookieOptsFor(request),
-      expires: expiresAt,
+  // İkinci adım: parola doğrulanmış, oturum henüz açılmamıştır.
+  fastify.post("/api/auth/login/verify", async (request, reply) => {
+    const parsed = verifyInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const { challenge, code } = parsed.data;
+    const userId = takeChallenge(challenge);
+    if (userId === null) {
+      reply.code(410);
+      return { error: "Doğrulama süresi doldu. Parolanızla yeniden giriş yapın." };
+    }
+    const { rows } = await fastify.pg.query("SELECT id, username, email, role FROM users WHERE id = $1", [userId]);
+    const user = rows[0] as LoginUser | undefined;
+    if (!user) {
+      reply.code(410);
+      return { error: "Doğrulama süresi doldu. Parolanızla yeniden giriş yapın." };
+    }
+    if (secondFactorLimited(userId)) {
+      reply.code(429);
+      return { error: "Çok fazla hatalı kod. On dakika sonra yeniden deneyin." };
+    }
+    const method = await verifySecondFactor(fastify.pg, userId, code);
+    if (!method) {
+      await recordAuth(fastify, request, "login.code_failed", { actor: user.email, userId, outcome: "denied" });
+      reply.code(401);
+      return { error: "Kod geçersiz veya daha önce kullanılmış." };
+    }
+    dropChallenge(challenge);
+    await recordAuth(fastify, request, method === "recovery" ? "login.recovery" : "login.ok", {
+      actor: user.email,
+      userId,
     });
-
-    return { user: { id: user.id, username: user.username, email: user.email, role: user.role } };
+    return openSession(request, reply, user);
   });
 
   fastify.post("/api/auth/logout", async (request, reply) => {
     const token = request.cookies[SESSION_COOKIE_NAME];
     if (token) {
       await destroySession(fastify.pg, token);
+      if (request.currentUser) await recordAuth(fastify, request, "logout");
     }
     reply.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
     return { ok: true };

@@ -1,0 +1,149 @@
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import { clientIp } from "./client-ip.js";
+
+export type AuditOutcome = "ok" | "denied" | "error";
+
+/** Giriş ve hesap güvenliği olayları. */
+export const AUTH_LABELS = {
+  "login.ok": "Giriş yapıldı",
+  "login.recovery": "Kurtarma koduyla giriş yapıldı",
+  "login.failed": "Hatalı parola",
+  "login.code_failed": "Hatalı doğrulama kodu",
+  "login.blocked": "Çok fazla deneme, giriş durduruldu",
+  logout: "Çıkış yapıldı",
+  "password.changed": "Parola değiştirildi",
+  "2fa.enabled": "İki adımlı giriş açıldı",
+  "2fa.disabled": "İki adımlı giriş kapatıldı",
+  "2fa.codes": "Kurtarma kodları yenilendi",
+  "2fa.reset": "İki adımlı giriş yönetici tarafından sıfırlandı",
+  "session.closed": "Oturum kapatıldı",
+} as const;
+export type AuthAction = keyof typeof AUTH_LABELS;
+
+/**
+ * Değişiklik yapan her ucun kullanıcıya görünen adı. `null` = veri değiştirmez,
+ * kaydedilmez. Listede olmayan uç yine kaydedilir (ham adıyla); self-test eksik
+ * adı yakalar.
+ */
+export const CHANGE_LABELS: Record<string, string | null> = {
+  "POST /api/domains": "Domain eklendi",
+  "DELETE /api/domains/:id": "Domain silindi",
+  "POST /api/domains/:id/nginx-config": "Site yayınlandı",
+  "POST /api/domains/:id/publish/pause": "Yayın durduruldu",
+  "POST /api/domains/:id/publish/resume": "Yayın sürdürüldü",
+  "PUT /api/domains/:id/runtime": "Yayın türü değiştirildi",
+  "POST /api/domains/:id/isolation": "Site güvenliği değiştirildi",
+  "POST /api/domains/:id/isolation/repair": "Site izinleri düzeltildi",
+  "POST /api/domains/:id/customer-account": "Müşteri hesabı kaydedildi",
+  "DELETE /api/domains/:id/customer-account": "Müşteri hesabı silindi",
+  "POST /api/domains/:id/customer-account/reset-two-factor": "Müşterinin iki adımlı girişi sıfırlandı",
+  "POST /api/domains/:id/dns": "DNS kaydı eklendi",
+  "PUT /api/domains/:id/dns/:recordId": "DNS kaydı değiştirildi",
+  "DELETE /api/domains/:id/dns/:recordId": "DNS kaydı silindi",
+  "DELETE /api/domains/:id/dns": "Bütün DNS kayıtları silindi",
+  "POST /api/domains/:id/dns/pull": "DNS kayıtları Cloudflare'den alındı",
+  "POST /api/domains/:id/dns/push-to-cloudflare": "DNS kayıtları Cloudflare'e gönderildi",
+  "POST /api/domains/:id/dns/local-apply": "DNS bölgesi yayınlandı",
+  "POST /api/domains/:id/ssl/request": "SSL sertifikası istendi",
+  "POST /api/domains/:id/ssl/csr": "CSR oluşturuldu",
+  "POST /api/domains/:id/ssl/custom": "Özel sertifika yüklendi",
+  "DELETE /api/domains/:id/ssl/custom": "Özel sertifika kaldırıldı",
+  "POST /api/domains/:id/ssl/mark-issued": "Sertifika bilgisi güncellendi",
+  "POST /api/domains/:id/mail": "E-posta hesabı açıldı",
+  "PATCH /api/domains/:id/mail/:accountId": "E-posta hesabı değiştirildi",
+  "DELETE /api/domains/:id/mail/:accountId": "E-posta hesabı silindi",
+  "POST /api/domains/:id/mail/dns": "E-posta DNS kayıtları eklendi",
+  "POST /api/domains/:id/ftp": "FTP hesabı açıldı",
+  "PATCH /api/domains/:id/ftp/:accountId": "FTP hesabı değiştirildi",
+  "DELETE /api/domains/:id/ftp/:accountId": "FTP hesabı silindi",
+  "POST /api/domains/:id/databases": "Veritabanı oluşturuldu",
+  "POST /api/domains/:id/databases/:dbId/password": "Veritabanı parolası değiştirildi",
+  "POST /api/domains/:id/databases/:dbId/import": "Veritabanına veri yüklendi",
+  "DELETE /api/domains/:id/databases/:dbId": "Veritabanı silindi",
+  "POST /api/domains/:id/files": "Dosya veya klasör oluşturuldu",
+  "PUT /api/domains/:id/files": "Dosya düzenlendi",
+  "DELETE /api/domains/:id/files": "Dosya silindi",
+  "POST /api/domains/:id/files/bulk-delete": "Dosyalar silindi",
+  "POST /api/domains/:id/files/rename": "Dosya taşındı",
+  "POST /api/domains/:id/files/upload": "Dosya yüklendi",
+  "POST /api/domains/:id/files/extract": "Arşiv açıldı",
+  "POST /api/domains/:id/backups": "Yedek alındı",
+  "DELETE /api/domains/:id/backups": "Yedek silindi",
+  "POST /api/domains/:id/backups/verify": "Yedek doğrulandı",
+  "POST /api/domains/:id/backups/restore": "Yedek geri yüklendi",
+  "POST /api/domains/:id/backups/restore-plan": null,
+  "PUT /api/backups/schedule": "Yedek zamanlaması değiştirildi",
+  "POST /api/server/update": "Panel güncellemesi başlatıldı",
+  "POST /api/server/update/check": null,
+  "POST /api/adminer/php-version": "Adminer PHP sürümü değiştirildi",
+};
+
+export function auditLabel(kind: "auth" | "change", action: string): string {
+  if (kind === "auth") return AUTH_LABELS[action as AuthAction] ?? action;
+  return CHANGE_LABELS[action] ?? action;
+}
+
+interface AuditEvent {
+  kind: "auth" | "change";
+  action: string;
+  actor: string;
+  userId?: number | null;
+  target?: string | null;
+  outcome: AuditOutcome;
+}
+
+/** Kayıt yazılamazsa asıl işlem bozulmaz, hata panel günlüğüne düşer. */
+export async function recordEvent(fastify: FastifyInstance, request: FastifyRequest, event: AuditEvent): Promise<void> {
+  try {
+    await fastify.pg.query(
+      `INSERT INTO audit_events (kind, user_id, actor, action, target, outcome, ip)
+       VALUES ($1, (SELECT id FROM users WHERE id = $2), $3, $4, $5, $6, $7)`,
+      [
+        event.kind,
+        event.userId ?? null,
+        event.actor.slice(0, 255),
+        event.action.slice(0, 200),
+        event.target?.slice(0, 255) ?? null,
+        event.outcome,
+        clientIp(request).slice(0, 45),
+      ],
+    );
+  } catch (err) {
+    fastify.log.error({ err, action: event.action }, "işlem kaydı yazılamadı");
+  }
+}
+
+export function recordAuth(
+  fastify: FastifyInstance,
+  request: FastifyRequest,
+  action: AuthAction,
+  overrides: { actor?: string; userId?: number; target?: string; outcome?: AuditOutcome } = {},
+): Promise<void> {
+  return recordEvent(fastify, request, {
+    kind: "auth",
+    action,
+    actor: overrides.actor ?? request.currentUser?.email ?? "bilinmiyor",
+    userId: overrides.userId ?? request.currentUser?.id,
+    target: overrides.target,
+    outcome: overrides.outcome ?? "ok",
+  });
+}
+
+const RETENTION_DAYS = 180;
+const MAX_ROWS = 100_000;
+
+/** Kaydın diski doldurmasını önler: 180 gün ve en çok 100.000 satır. */
+export async function pruneAudit(fastify: FastifyInstance): Promise<void> {
+  await fastify.pg.query("DELETE FROM audit_events WHERE created_at < NOW() - make_interval(days => $1)", [RETENTION_DAYS]);
+  await fastify.pg.query(
+    "DELETE FROM audit_events WHERE id <= (SELECT id FROM audit_events ORDER BY id DESC OFFSET $1 LIMIT 1)",
+    [MAX_ROWS],
+  );
+}
+
+export function startAuditRetention(fastify: FastifyInstance): void {
+  const run = () =>
+    pruneAudit(fastify).catch((err: unknown) => fastify.log.error({ err }, "işlem kaydı temizlenemedi"));
+  void run();
+  setInterval(run, 6 * 60 * 60_000).unref();
+}

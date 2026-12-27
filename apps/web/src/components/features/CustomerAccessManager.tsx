@@ -58,6 +58,7 @@ export function CustomerAccessManager({
   const [revealed, setRevealed] = useState<{ email: string; password: string } | null>(null);
   const [removing, setRemoving] = useState(false);
   const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [formErrors, setFormErrors] = useState<{ username?: string; email?: string; password?: string }>({});
 
   async function save(event: FormEvent) {
@@ -85,6 +86,16 @@ export function CustomerAccessManager({
       );
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function resetTwoFactor() {
+    try {
+      await api.resetCustomerTwoFactor(domain.id);
+      onChange?.();
+      toast.ok("İki adımlı giriş sıfırlandı", "Müşteri yalnız parolasıyla girebilir.");
+    } catch (err) {
+      toast.error("Sıfırlanamadı", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
     }
   }
 
@@ -136,6 +147,15 @@ export function CustomerAccessManager({
               "Bu domain için ayrı, ana panelden bağımsız bir giriş açın. Bu hesap sadece bu domaini görür ve yönetir; yeni domain oluşturamaz veya bu domaini silemez."
             )}
           </p>
+
+          {domain.customer_two_factor && (
+            <div className="sp-row">
+              <span className="sp-hint">Müşteri iki adımlı giriş kullanıyor.</span>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmingReset(true)}>
+                İki adımlı girişi sıfırla
+              </Button>
+            </div>
+          )}
 
           <form className="sp-stack" onSubmit={save}>
             <Field
@@ -215,6 +235,15 @@ export function CustomerAccessManager({
           )}
         </div>
       </PanelBody>
+
+      <ConfirmDialog
+        open={confirmingReset}
+        onClose={() => setConfirmingReset(false)}
+        onConfirm={resetTwoFactor}
+        title="İki adımlı giriş sıfırlansın mı?"
+        description="Bunu yalnız müşteri telefonunu ve kurtarma kodlarını kaybettiyse yapın. Açık oturumları kapanır; müşteri yeniden kurana kadar hesabı yalnız parola korur."
+        confirmLabel="Sıfırla"
+      />
 
       <ConfirmDialog
         open={confirmingRemove}

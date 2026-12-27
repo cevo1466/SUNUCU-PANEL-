@@ -1,3 +1,6 @@
+import { recordAuth } from "../lib/audit.js";
+import { destroyUserSessions } from "../lib/session.js";
+import { disableTwoFactor } from "../lib/two-factor.js";
 import type { FastifyPluginAsync } from "fastify";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -75,6 +78,7 @@ function serializeDomain(row: {
   created_at: Date;
   owner_email?: string | null;
   owner_role?: "admin" | "customer" | null;
+  owner_two_factor?: boolean;
   runtime_type?: "static" | "php" | "proxy";
   php_version?: string | null;
   proxy_port?: number | null;
@@ -91,6 +95,7 @@ function serializeDomain(row: {
     // owner_role "customer" ise bu domain için ayrı bir müşteri girişi var —
     // domainTools/DomainCustomerAccess panelinin göstereceği durum.
     has_customer_account: row.owner_role === "customer",
+    customer_two_factor: row.owner_role === "customer" && row.owner_two_factor === true,
     customer_email: row.owner_role === "customer" ? row.owner_email ?? null : null,
     runtime_type: row.runtime_type ?? "static",
     php_version: row.php_version ?? null,
@@ -164,7 +169,8 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         ? await fastify.pg.query(
             `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
                     d.runtime_type, d.php_version, d.proxy_port, d.dns_provider,
-                    u.email AS owner_email, u.role AS owner_role
+                    u.email AS owner_email, u.role AS owner_role,
+                    u.totp_enabled_at IS NOT NULL AS owner_two_factor
                FROM domains d JOIN users u ON u.id = d.user_id
                ORDER BY d.created_at DESC`,
           )
@@ -644,6 +650,8 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             "UPDATE users SET username = $1, email = $2, password_hash = $3 WHERE id = $4",
             [username, email, passwordHash, currentOwner.id],
           );
+          // Parola değişti: eski parolayla açılmış oturumlar da kapanmalı.
+          await destroyUserSessions(fastify.pg, currentOwner.id);
           reply.code(200);
           return { user: { id: currentOwner.id, username, email, role: "customer" }, password };
         }
@@ -672,6 +680,29 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         }
         throw err;
       }
+    },
+  );
+
+  // Telefonunu ve kurtarma kodlarını kaybeden müşteri için.
+  fastify.post(
+    "/api/domains/:id/customer-account/reset-two-factor",
+    { preHandler: fastify.requireAdmin },
+    async (request, reply) => {
+      const id = parseIdParam((request.params as { id: string }).id);
+      const { rows } = await fastify.pg.query(
+        `SELECT u.id, u.email FROM domains d JOIN users u ON u.id = d.user_id
+          WHERE d.id = $1 AND u.role = 'customer' AND u.totp_enabled_at IS NOT NULL`,
+        [id],
+      );
+      if (!rows[0]) {
+        reply.code(404);
+        return { error: "Bu domainin müşterisinde iki adımlı giriş açık değil." };
+      }
+      await disableTwoFactor(fastify.pg, rows[0].id);
+      await destroyUserSessions(fastify.pg, rows[0].id);
+      // Müşterinin kendi hesap geçmişinde de görünsün.
+      await recordAuth(fastify, request, "2fa.reset", { actor: request.currentUser!.email, userId: rows[0].id });
+      return { ok: true };
     },
   );
 

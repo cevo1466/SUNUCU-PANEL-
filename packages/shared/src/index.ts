@@ -23,6 +23,9 @@ export const loginInputSchema = z.object({
 });
 export type LoginInput = z.infer<typeof loginInputSchema>;
 
+/** Doğrulama uygulamasının kodu (6 rakam) veya bir kurtarma kodu. */
+export const secondFactorCodeSchema = z.string().trim().min(6).max(20);
+
 /**
  * Domain oluşturulurken DNS'in kimin elinde olacağı — admin'e SORULUR
  * (formda zorunlu alan), sessizce "none" varsayılmaz. "local" = bu
@@ -292,3 +295,20 @@ export const passwordField = z
     const problem = passwordProblem(value);
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
+
+export type Role = "admin" | "customer";
+
+/**
+ * Bütün sunucuyu ilgilendiren yetkiler. Domain içindeki işler burada yer almaz:
+ * onları domainin sahipliği belirler (bkz. apps/api getOwnedDomain).
+ */
+export type Permission = "server.read" | "server.manage" | "audit.read";
+
+const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
+  admin: ["server.read", "server.manage", "audit.read"],
+  customer: [],
+};
+
+export function can(role: Role | undefined, permission: Permission): boolean {
+  return role !== undefined && ROLE_PERMISSIONS[role].includes(permission);
+}

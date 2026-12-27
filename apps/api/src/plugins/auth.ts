@@ -1,6 +1,7 @@
 import fp from "fastify-plugin";
 import cookie from "@fastify/cookie";
 import type { FastifyPluginAsync } from "fastify";
+import { can, type Permission } from "@studio-panel/shared";
 import { env } from "../env.js";
 import { resolveSession, SESSION_COOKIE_NAME } from "../lib/session.js";
 
@@ -14,6 +15,8 @@ export interface CurrentUser {
 declare module "fastify" {
   interface FastifyRequest {
     currentUser: CurrentUser | null;
+    /** Açık oturumun kimliği (çerezdeki değer değildir). */
+    sessionId: string | null;
   }
 }
 
@@ -24,14 +27,13 @@ const authPlugin: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.decorateRequest("currentUser", null);
+  fastify.decorateRequest("sessionId", null);
 
   fastify.addHook("onRequest", async (request) => {
     const token = request.cookies[SESSION_COOKIE_NAME];
-    if (!token) {
-      request.currentUser = null;
-      return;
-    }
-    request.currentUser = await resolveSession(fastify.pg, token);
+    const session = token ? await resolveSession(fastify.pg, token) : null;
+    request.currentUser = session?.user ?? null;
+    request.sessionId = session?.sessionId ?? null;
   });
 
   fastify.decorate(
@@ -58,6 +60,18 @@ const authPlugin: FastifyPluginAsync = async (fastify) => {
       }
     },
   );
+
+  fastify.decorate(
+    "requirePermission",
+    (permission: Permission) =>
+      async (request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
+        if (!request.currentUser) {
+          reply.code(401).send({ error: "Yetkisiz — giriş yapmalısınız." });
+        } else if (!can(request.currentUser.role, permission)) {
+          reply.code(403).send({ error: "Hesabınızın bu işlem için yetkisi yok." });
+        }
+      },
+  );
 };
 
 declare module "fastify" {
@@ -70,6 +84,9 @@ declare module "fastify" {
       request: import("fastify").FastifyRequest,
       reply: import("fastify").FastifyReply,
     ) => Promise<void>;
+    requirePermission: (
+      permission: Permission,
+    ) => (request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => Promise<void>;
   }
 }
 

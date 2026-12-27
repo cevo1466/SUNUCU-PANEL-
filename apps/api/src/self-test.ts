@@ -25,6 +25,7 @@ import { runWebmailSelfTest } from "./lib/webmail-self-test.js";
 import { runBackupSelfTest } from "./lib/backup-self-test.js";
 import { runArchiveSelfTest } from "./lib/archive-self-test.js";
 import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
+import { runIdentitySelfTest } from "./lib/identity-self-test.js";
 import { runDbSafetySelfTest } from "./lib/db-safety-self-test.js";
 
 // Gerçek gömülü PostgreSQL + gerçek Fastify server (fastify.inject) ile
@@ -144,6 +145,7 @@ async function main() {
 
     server = await buildServer();
     await server.ready();
+    runIdentitySelfTest(server);
 
     // health
     const health = await server.inject({ method: "GET", url: "/api/health" });
@@ -1558,8 +1560,13 @@ async function main() {
       );
       assert.ok(
         sslIssueScript.includes("docker exec proxy-server nginx -t") &&
-          sslIssueScript.includes("docker exec proxy-server nginx -s reload"),
+          sslIssueScript.includes('"$SCRIPT_DIR/nginx-reload.sh"'),
         "ssl-issue.sh gerçek nginx'i (proxy-server container'ı) docker exec ile hedeflemeli, yerel nginx'i DEĞİL",
+      );
+      const reloadScript = await fs.readFile(path.join(PROJECT_ROOT, "ops", "scripts", "nginx-reload.sh"), "utf8");
+      assert.ok(
+        /^docker exec proxy-server sh -c/m.test(reloadScript) && reloadScript.includes("nginx -s reload"),
+        "nginx-reload.sh gerçek nginx'i (proxy-server container'ı) yeniden yüklemeli",
       );
       // Panel bitis tarihini sertifikadan okuyor; script bunu bildirmezse
       // route 409 doner ve sertifika alinmis olsa bile "kurulamadi" gorunur.
@@ -2557,7 +2564,7 @@ async function main() {
       // dondu. Ayni tuzak DKIM anahtarinda da yasanmisti (bkz. MEMORY.md).
       assert.ok(
         sslIssueScript.includes("restore_owner") &&
-          sslIssueScript.includes('restore_owner "$GEN_OWNER" "$GENERATED_CONF"') &&
+          sslIssueScript.includes('panel_write "$GENERATED_CONF"') &&
           sslIssueScript.includes('restore_owner "$ACME_OWNER" "$ACME_WEBROOT"'),
         "ssl-issue.sh root olarak yazdigi dosyalarin sahipligini geri vermeli (yoksa panel kendi dosyasini yazamaz)",
       );
@@ -2568,7 +2575,7 @@ async function main() {
       );
       assert.ok(
         sslRenewScript.includes("docker exec proxy-server nginx -t") &&
-          sslRenewScript.includes("docker exec proxy-server nginx -s reload"),
+          sslRenewScript.includes("$SCRIPT_DIR/nginx-reload.sh"),
         "ssl-renew.sh'ın deploy-hook'u gerçek nginx'i (proxy-server container'ı) docker exec ile hedeflemeli, yerel nginx'i DEĞİL",
       );
 

@@ -5,8 +5,11 @@ import { MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "./lib/files.js";
 import dbPlugin from "./plugins/db.js";
 import corsPlugin from "./plugins/cors.js";
 import authPlugin from "./plugins/auth.js";
+import auditPlugin from "./plugins/audit.js";
 import healthRoutes from "./routes/health.js";
 import authRoutes from "./routes/auth.js";
+import accountRoutes from "./routes/account.js";
+import auditRoutes from "./routes/audit.js";
 import metricsRoutes from "./routes/metrics.js";
 import domainsRoutes from "./routes/domains.js";
 import filesRoutes from "./routes/files.js";
@@ -22,6 +25,7 @@ import isolationRoutes from "./routes/isolation.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import { startAlertMonitor } from "./lib/alerts.js";
+import { startAuditRetention } from "./lib/audit.js";
 import { startTelegramBot } from "./lib/telegram-bot.js";
 
 /**
@@ -134,9 +138,12 @@ export async function buildServer() {
   await fastify.register(dbPlugin);
   await fastify.register(corsPlugin);
   await fastify.register(authPlugin);
+  await fastify.register(auditPlugin);
 
   await fastify.register(healthRoutes);
   await fastify.register(authRoutes);
+  await fastify.register(accountRoutes);
+  await fastify.register(auditRoutes);
   await fastify.register(metricsRoutes);
   await fastify.register(domainsRoutes);
   await fastify.register(filesRoutes);
@@ -185,6 +192,7 @@ async function main() {
   // çıkış yapamazdı (gerçekten yaşandı — self-test "geçti" yazıp sonsuza
   // kadar asılı kaldı, bkz. Oturum notu).
   startAlertMonitor(fastify.pg);
+  startAuditRetention(fastify);
   startTelegramBot();
 }
 

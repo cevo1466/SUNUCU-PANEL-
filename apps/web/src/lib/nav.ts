@@ -2,12 +2,14 @@ import type { ComponentType, SVGProps } from "react";
 import {
   ArchiveBoxIcon,
   CircleStackIcon,
+  ClipboardDocumentListIcon,
   CloudIcon,
   EnvelopeIcon,
   FolderIcon,
   GlobeAltIcon,
   LockClosedIcon,
   ServerStackIcon,
+  ShieldCheckIcon,
   Squares2X2Icon,
 } from "@heroicons/react/24/outline";
 
@@ -42,6 +44,15 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Panel özeti",
         icon: Squares2X2Icon,
         keywords: ["dashboard", "genel", "ozet", "özet", "durum"],
+      },
+      {
+        href: "/account",
+        label: "Hesap güvenliği",
+        icon: ShieldCheckIcon,
+        keywords: [
+          "hesap", "guvenlik", "güvenlik", "parola", "sifre", "şifre", "2fa", "totp",
+          "iki adimli", "iki adımlı", "oturum", "cihaz", "kurtarma",
+        ],
       },
     ],
   },
@@ -110,6 +121,13 @@ export const NAV_GROUPS: NavGroup[] = [
           "zamanlanmis", "zamanlanmış", "uptime", "izleme", "hetrix", "surum", "sürüm",
           "guncelle", "güncelle", "guncelleme", "güncelleme",
         ],
+      },
+      {
+        href: "/audit",
+        label: "İşlem geçmişi",
+        icon: ClipboardDocumentListIcon,
+        adminOnly: true,
+        keywords: ["islem", "işlem", "gecmis", "geçmiş", "kayit", "kayıt", "log", "giris", "giriş", "audit"],
       },
     ],
   },

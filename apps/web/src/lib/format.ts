@@ -98,3 +98,27 @@ export function relativeDays(value: string | Date | null | undefined): string | 
   if (days > 0) return `${days} gün sonra`;
   return `${Math.abs(days)} gün önce`;
 }
+
+/** Tarayıcı kimliğinden "Chrome · Windows" gibi kısa bir ad. Tanınmayanı uydurmaz. */
+export function describeUserAgent(userAgent: string | null): string {
+  if (!userAgent) return "Bilinmeyen cihaz";
+  const pick = (rules: Array<[RegExp, string]>) => rules.find(([pattern]) => pattern.test(userAgent))?.[1];
+  const browser = pick([
+    [/Edg(e|A|iOS)?\//, "Edge"],
+    [/OPR\//, "Opera"],
+    [/SamsungBrowser\//, "Samsung Internet"],
+    [/Firefox\/|FxiOS\//, "Firefox"],
+    [/Chrome\/|CriOS\//, "Chrome"],
+    [/Safari\//, "Safari"],
+    [/^curl\//, "curl"],
+  ]);
+  const system = pick([
+    [/iPhone/, "iPhone"],
+    [/iPad/, "iPad"],
+    [/Android/, "Android"],
+    [/Windows/, "Windows"],
+    [/Mac OS X/, "macOS"],
+    [/Linux/, "Linux"],
+  ]);
+  return [browser, system].filter(Boolean).join(" · ") || userAgent.slice(0, 40);
+}

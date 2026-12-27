@@ -1,0 +1,259 @@
+"use client";
+
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { ClockIcon, ComputerDesktopIcon, KeyIcon } from "@heroicons/react/24/outline";
+import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
+import { api, ApiError, type AccountSecurity, type AccountSession } from "@/lib/api";
+import { describeUserAgent, formatDateTime } from "@/lib/format";
+import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { TwoFactorPanel } from "@/components/features/TwoFactorPanel";
+import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { Button } from "@/components/ui/button";
+import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
+import { useToast } from "@/components/ui/Toast";
+
+const errorText = (err: unknown) => (err instanceof ApiError ? err.message : "Panele ulaşılamadı.");
+
+function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onChange: () => Promise<void> }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+
+  async function close(id: string | "others") {
+    setBusy(id);
+    try {
+      if (id === "others") {
+        const { closed_sessions } = await api.closeOtherSessions();
+        toast.ok("Diğer oturumlar kapatıldı", `${closed_sessions} cihazın yeniden giriş yapması gerekir.`);
+      } else {
+        await api.closeSession(id);
+        toast.ok("Oturum kapatıldı", "O cihazın yeniden giriş yapması gerekir.");
+      }
+    } catch (err) {
+      toast.error("Oturum kapatılamadı", errorText(err));
+    } finally {
+      await onChange();
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelHead
+        title={
+          <>
+            <ComputerDesktopIcon aria-hidden="true" />
+            Açık oturumlar
+          </>
+        }
+        actions={
+          sessions.length > 1 && (
+            <Button size="sm" variant="ghost" onClick={() => close("others")} loading={busy === "others"}>
+              Diğerlerini kapat
+            </Button>
+          )
+        }
+      />
+      <PanelBody flush>
+        <div className="sp-table-wrap">
+          <table className="sp-table">
+            <thead>
+              <tr>
+                <th>Cihaz</th>
+                <th>IP adresi</th>
+                <th>Son kullanım</th>
+                <th>
+                  <span className="sr-only">İşlem</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((session) => (
+                <tr key={session.id}>
+                  <td title={session.user_agent ?? undefined}>{describeUserAgent(session.user_agent)}</td>
+                  <td className="sp-mono">{session.ip ?? "Bilinmiyor"}</td>
+                  <td>{formatDateTime(session.last_seen_at ?? session.created_at)}</td>
+                  <td className="sp-cell-actions">
+                    {session.current ? (
+                      <Badge tone="ok">Bu cihaz</Badge>
+                    ) : (
+                      <Button size="sm" variant="ghost" onClick={() => close(session.id)} loading={busy === session.id}>
+                        Kapat
+                      </Button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function PasswordPanel({ onChange }: { onChange: () => Promise<void> }) {
+  const toast = useToast();
+  const [password, setPassword] = useState("");
+  const [next, setNext] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const found = passwordProblem(next);
+    setProblem(found);
+    setError(null);
+    if (found) return;
+    setBusy(true);
+    try {
+      const { closed_sessions } = await api.changePassword({ password, new_password: next });
+      setPassword("");
+      setNext("");
+      toast.ok(
+        "Parola değişti",
+        closed_sessions > 0 ? `${closed_sessions} başka oturum kapatıldı.` : "Sonraki girişte yeni parolayı kullanın.",
+      );
+      await onChange();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelHead
+        title={
+          <>
+            <KeyIcon aria-hidden="true" />
+            Parola
+          </>
+        }
+      />
+      <PanelBody>
+        <form className="sp-stack" onSubmit={save} style={{ maxWidth: 420 }}>
+          {error && (
+            <div role="alert">
+              <Note tone="err">{error}</Note>
+            </div>
+          )}
+          <Field label="Şimdiki parola">
+            <input
+              className="sp-input"
+              type="password"
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+            />
+          </Field>
+          <Field label="Yeni parola" hint={PASSWORD_HINT} error={problem}>
+            <input
+              className="sp-input"
+              type="password"
+              required
+              value={next}
+              onChange={(event) => {
+                setNext(event.target.value);
+                setProblem(null);
+              }}
+              autoComplete="new-password"
+            />
+          </Field>
+          <div>
+            <Button type="submit" loading={busy}>
+              Parolayı değiştir
+            </Button>
+          </div>
+        </form>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+export default function AccountPage() {
+  const [data, setData] = useState<AccountSecurity | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      setData(await api.accountSecurity());
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <AppShell>
+      <PageHeader title="Hesap güvenliği" breadcrumb="Genel" />
+      <div className="sp-stack">
+        {error && (
+          <Note tone="err">
+            Hesap bilgileri okunamadı: {error}
+            <div style={{ marginTop: 10 }}>
+              <Button size="sm" onClick={load}>
+                Yeniden dene
+              </Button>
+            </div>
+          </Note>
+        )}
+        {!data ? (
+          !error && (
+            <Panel>
+              <LoadingRow label="Hesap bilgileri okunuyor" />
+            </Panel>
+          )
+        ) : (
+          <>
+            <TwoFactorPanel status={data.two_factor} onChange={load} />
+            <SessionsPanel sessions={data.sessions} onChange={load} />
+            <PasswordPanel onChange={load} />
+            <Panel>
+              <PanelHead
+                title={
+                  <>
+                    <ClockIcon aria-hidden="true" />
+                    Son hesap olayları
+                  </>
+                }
+              />
+              <PanelBody flush>
+                {data.events.length === 0 ? (
+                  <EmptyState icon={ClockIcon} title="Henüz olay yok" text="Girişler ve güvenlik değişiklikleri burada görünür." />
+                ) : (
+                  <div className="sp-table-wrap">
+                    <table className="sp-table">
+                      <thead>
+                        <tr>
+                          <th>Olay</th>
+                          <th>IP adresi</th>
+                          <th>Zaman</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {data.events.map((event) => (
+                          <tr key={event.id}>
+                            <td>{event.outcome === "ok" ? event.label : <Badge tone="warn">{event.label}</Badge>}</td>
+                            <td className="sp-mono">{event.ip ?? "Sunucu"}</td>
+                            <td>{formatDateTime(event.created_at)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </PanelBody>
+            </Panel>
+          </>
+        )}
+      </div>
+    </AppShell>
+  );
+}

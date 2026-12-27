@@ -21,7 +21,7 @@ export async function runPanelUpdateSelfTest(server: FastifyInstance): Promise<v
       "INSERT INTO users (username, email, password_hash, role) VALUES ($1, $2, 'x', $3) RETURNING id",
       [`upd_${role}_${stamp}`, `selftest-update-${role}+${stamp}@example.invalid`, role],
     );
-    const session = await createSession(server.pg, rows[0].id);
+    const session = await createSession(server.pg, rows[0].id, { ip: "127.0.0.1", userAgent: "self-test" });
     return { [SESSION_COOKIE_NAME]: session.token };
   }
   const requestFile = path.join(bridge, "requests", "update");

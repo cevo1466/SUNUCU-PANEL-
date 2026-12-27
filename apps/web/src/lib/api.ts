@@ -151,6 +151,38 @@ export interface CurrentUser {
   role: "admin" | "customer";
 }
 
+/** Giriş yanıtı: oturum açıldı ya da ikinci adım bekleniyor. */
+export type LoginResult = { user: CurrentUser } | { two_factor_required: true; challenge: string };
+
+export type AuditOutcome = "ok" | "denied" | "error";
+
+export interface AccountSession {
+  id: string;
+  ip: string | null;
+  user_agent: string | null;
+  created_at: string;
+  /** null = bu özellikten önce açılmış, henüz kullanılmamış oturum. */
+  last_seen_at: string | null;
+  current: boolean;
+}
+
+export interface AccountSecurity {
+  two_factor: { enabled: boolean; enabled_at: string | null; recovery_codes_left: number };
+  sessions: AccountSession[];
+  events: Array<{ id: number; created_at: string; label: string; outcome: AuditOutcome; ip: string | null }>;
+}
+
+export interface AuditEvent {
+  id: number;
+  created_at: string;
+  kind: "auth" | "change";
+  actor: string;
+  label: string;
+  target: string | null;
+  outcome: AuditOutcome;
+  ip: string | null;
+}
+
 export type DnsProvider = "local" | "cloudflare" | "none";
 
 export interface Domain {
@@ -170,6 +202,8 @@ export interface Domain {
   /** Yayındaki PHP sitesi hâlâ ortak kullanıcıyla çalışıyor. */
   shared_php: boolean;
   has_customer_account: boolean;
+  /** Müşteri kendi hesabında iki adımlı girişi açmış. */
+  customer_two_factor: boolean;
   customer_email: string | null;
   runtime_type: "static" | "php" | "proxy";
   php_version: string | null;
@@ -496,10 +530,47 @@ export type UptimeMetrics =
 
 export const api = {
   login: (input: { email: string; password: string }) =>
-    request<{ user: CurrentUser }>("/api/auth/login", {
+    request<LoginResult>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  verifyLogin: (input: { challenge: string; code: string }) =>
+    request<{ user: CurrentUser }>("/api/auth/login/verify", { method: "POST", body: JSON.stringify(input) }),
+  accountSecurity: () => request<AccountSecurity>("/api/account/security"),
+  setupTwoFactor: (password: string) =>
+    request<{ secret: string; uri: string }>("/api/account/two-factor/setup", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  enableTwoFactor: (code: string) =>
+    request<{ recovery_codes: string[] }>("/api/account/two-factor/enable", {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    }),
+  disableTwoFactor: (input: { password: string; code: string }) =>
+    request<{ ok: boolean }>("/api/account/two-factor/disable", { method: "POST", body: JSON.stringify(input) }),
+  renewRecoveryCodes: (input: { password: string; code: string }) =>
+    request<{ recovery_codes: string[] }>("/api/account/two-factor/recovery-codes", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  changePassword: (input: { password: string; new_password: string }) =>
+    request<{ ok: boolean; closed_sessions: number }>("/api/account/password", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  closeSession: (id: string) => request<{ ok: boolean }>(`/api/account/sessions/${id}`, { method: "DELETE" }),
+  closeOtherSessions: () =>
+    request<{ ok: boolean; closed_sessions: number }>("/api/account/sessions", { method: "DELETE" }),
+  audit: (filter: { kind?: "auth" | "change"; problems?: boolean; before?: number }) => {
+    const query = new URLSearchParams();
+    if (filter.kind) query.set("kind", filter.kind);
+    if (filter.problems) query.set("problems", "1");
+    if (filter.before) query.set("before", String(filter.before));
+    return request<{ events: AuditEvent[]; has_more: boolean }>(`/api/audit?${query}`);
+  },
+  resetCustomerTwoFactor: (id: number) =>
+    request<{ ok: boolean }>(`/api/domains/${id}/customer-account/reset-two-factor`, { method: "POST" }),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   me: () => request<{ user: CurrentUser }>("/api/auth/me"),
   health: () => request<{ status: string; db: string }>("/api/health"),

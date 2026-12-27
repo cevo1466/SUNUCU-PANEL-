@@ -34,13 +34,22 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  /** Parola doğrulandı, ikinci adım bekleniyor. */
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState("");
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
     setPending(true);
     try {
-      await api.login({ email, password });
+      const result = await api.login({ email, password });
+      if ("challenge" in result) {
+        setChallenge(result.challenge);
+        setCode("");
+        setPending(false);
+        return;
+      }
       router.replace(nextPathFromQuery());
     } catch (err) {
       setError(
@@ -50,6 +59,29 @@ export default function LoginPage() {
             ? err.message
             : "Panele ulaşılamadı. Sunucunun çalıştığını doğrulayın.",
       );
+      setPending(false);
+    }
+  }
+
+  function backToPassword(message: string | null) {
+    setChallenge(null);
+    setPassword("");
+    setError(message);
+  }
+
+  async function onVerify(event: FormEvent) {
+    event.preventDefault();
+    if (!challenge) return;
+    setError(null);
+    setPending(true);
+    try {
+      await api.verifyLogin({ challenge, code });
+      router.replace(nextPathFromQuery());
+    } catch (err) {
+      const message = err instanceof ApiError ? err.message : "Panele ulaşılamadı. Sunucunun çalıştığını doğrulayın.";
+      if (err instanceof ApiError && err.status === 410) backToPassword(message);
+      else setError(message);
+      setCode("");
       setPending(false);
     }
   }
@@ -64,6 +96,38 @@ export default function LoginPage() {
           <span className="sp-auth-title">{process.env.NEXT_PUBLIC_PANEL_DISPLAY_NAME ?? "Studio Panel"}</span>
         </div>
 
+        {challenge ? (
+          <form className="sp-auth-body" onSubmit={onVerify}>
+            {error && (
+              <p className="sp-note sp-note--warn" role="alert">
+                {error}
+              </p>
+            )}
+            <Field
+              label="Doğrulama kodu"
+              hint="Telefonunuzdaki uygulamanın gösterdiği 6 haneli kod. Telefonunuz yanınızda değilse bir kurtarma kodu yazın."
+            >
+              <input
+                className="sp-input sp-mono"
+                required
+                autoFocus
+                minLength={6}
+                maxLength={24}
+                value={code}
+                onChange={(event) => setCode(event.target.value)}
+                autoComplete="one-time-code"
+                autoCapitalize="characters"
+                spellCheck={false}
+              />
+            </Field>
+            <Button type="submit" variant="primary" block loading={pending}>
+              {pending ? "Doğrulanıyor" : "Doğrula"}
+            </Button>
+            <Button type="button" variant="ghost" block onClick={() => backToPassword(null)} disabled={pending}>
+              Başka hesapla gir
+            </Button>
+          </form>
+        ) : (
         <form className="sp-auth-body" onSubmit={onSubmit}>
           {error && (
             <p className="sp-note sp-note--warn" role="alert">
@@ -98,6 +162,7 @@ export default function LoginPage() {
             {pending ? "Giriş yapılıyor" : "Giriş yap"}
           </Button>
         </form>
+        )}
 
         <p className="sp-auth-foot">Panel tek yönetici hesabıyla kullanılır.</p>
       </div>
