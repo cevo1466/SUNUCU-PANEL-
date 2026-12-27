@@ -376,3 +376,92 @@ const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
 export function can(role: Role | undefined, permission: Permission): boolean {
   return role !== undefined && ROLE_PERMISSIONS[role].includes(permission);
 }
+
+/** Zamanlanmış görevler: beş alanlı cron biçimi (dakika saat gün ay haftanın-günü). */
+const CRON_FIELDS: Array<[min: number, max: number]> = [[0, 59], [0, 23], [1, 31], [1, 12], [0, 7]];
+
+export interface CronSchedule {
+  /** Alan başına izinli değerler; haftanın günü 0 (pazar) – 6. */
+  fields: Array<Set<number>>;
+  /** Ayın günü ve haftanın günü birlikte kısıtlıysa cron ikisinden BİRİNİ yeterli sayar. */
+  eitherDay: boolean;
+}
+
+/** @returns Geçersizse null. */
+export function parseCron(expression: string): CronSchedule | null {
+  const parts = expression.trim().split(/\s+/);
+  if (parts.length !== CRON_FIELDS.length) return null;
+  const fields: Array<Set<number>> = [];
+  for (const [index, part] of parts.entries()) {
+    const [min, max] = CRON_FIELDS[index];
+    const values = new Set<number>();
+    for (const item of part.split(",")) {
+      const match = /^(?:\*|(\d{1,2})(?:-(\d{1,2}))?)(?:\/(\d{1,2}))?$/.exec(item);
+      if (!match) return null;
+      const step = match[3] === undefined ? 1 : Number(match[3]);
+      const from = match[1] === undefined ? min : Number(match[1]);
+      // "5/10" biçimi cron'larda farklı yorumlanır; belirsiz olduğu için kabul edilmez.
+      if (match[1] !== undefined && match[2] === undefined && match[3] !== undefined) return null;
+      const to = match[1] === undefined ? max : Number(match[2] ?? match[1]);
+      if (step < 1 || from < min || to > max || from > to) return null;
+      for (let value = from; value <= to; value += step) values.add(index === 4 ? value % 7 : value);
+    }
+    fields.push(values);
+  }
+  return { fields, eitherDay: !parts[2].startsWith("*") && !parts[4].startsWith("*") };
+}
+
+function cronDayMatches({ fields, eitherDay }: CronSchedule, date: Date): boolean {
+  if (!fields[3].has(date.getMonth() + 1)) return false;
+  const byDate = fields[2].has(date.getDate());
+  const byWeekday = fields[4].has(date.getDay());
+  return eitherDay ? byDate || byWeekday : byDate && byWeekday;
+}
+
+/** Saat dilimi, çalıştığı sürecin yerel saatidir. */
+export function cronMatches(schedule: CronSchedule, date: Date): boolean {
+  return (
+    schedule.fields[0].has(date.getMinutes()) && schedule.fields[1].has(date.getHours()) && cronDayMatches(schedule, date)
+  );
+}
+
+/** Sonraki çalışma; sekiz yıl içinde yoksa (ör. 30 Şubat) null. */
+export function nextCronRun(schedule: CronSchedule, after: Date): Date | null {
+  const time = new Date(after);
+  time.setSeconds(0, 0);
+  time.setMinutes(time.getMinutes() + 1);
+  for (let day = 0; day < 366 * 8 + 2; day += 1) {
+    if (cronDayMatches(schedule, time)) {
+      const date = time.getDate();
+      while (time.getDate() === date) {
+        if (cronMatches(schedule, time)) return time;
+        time.setMinutes(time.getMinutes() + 1);
+      }
+    } else {
+      time.setDate(time.getDate() + 1);
+      time.setHours(0, 0, 0, 0);
+    }
+  }
+  return null;
+}
+
+export const cronJobInputSchema = z.object({
+  name: z.string().trim().min(1, "Görev adı gerekli.").max(60, "Görev adı en çok 60 karakter olabilir."),
+  schedule: z
+    .string()
+    .trim()
+    .max(100)
+    .refine((value) => {
+      const schedule = parseCron(value);
+      return schedule !== null && nextCronRun(schedule, new Date()) !== null;
+    }, "Zamanlama geçersiz. Örnek: */15 * * * *"),
+  command: z
+    .string()
+    .trim()
+    .min(1, "Komut gerekli.")
+    .max(1000, "Komut en çok 1000 karakter olabilir.")
+    // eslint-disable-next-line no-control-regex
+    .regex(/^[^\u0000-\u001f]+$/, "Komut tek satır olmalı."),
+  enabled: z.boolean().default(true),
+});
+export type CronJobInput = z.infer<typeof cronJobInputSchema>;

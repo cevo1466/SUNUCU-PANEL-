@@ -18,6 +18,7 @@ import { activateHttps, serverNamesFor } from "./lib/nginxTemplate.js";
 import { parseInfo, parseResult } from "./lib/ssl-custom.js";
 import { buildLocationBlock } from "./lib/runtime.js";
 import type { Response as InjectResponse } from "light-my-request";
+import { runCronSelfTest } from "./lib/cron-self-test.js";
 import { runMonitoringSelfTest } from "./lib/monitoring-self-test.js";
 import { checkResources, checkUptime, checkLocalServices, isBadWithDeadband } from "./lib/alerts.js";
 import { decideUptime, initialUptimeState } from "./lib/uptime-policy.js";
@@ -224,6 +225,7 @@ async function main() {
     assert.equal(badRange.statusCode, 400, "geçersiz aralık 400 dönmeli");
 
     runMonitoringSelfTest();
+    runCronSelfTest();
     assert.ok(metricsBody.memory.limitBytes > 0, "konteyner sınırı yoksa sunucu belleği kullanılmalı");
     for (const range of ["1h", "24h", "7d", "30d"]) {
       const response: { statusCode: number; body: string; json: () => any } = await server.inject({ method: "GET", url: `/api/server/monitoring?range=${range}`, cookies: sessionCookies });

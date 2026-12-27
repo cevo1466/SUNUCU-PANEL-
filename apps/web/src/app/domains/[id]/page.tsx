@@ -8,6 +8,7 @@ import {
   ArrowTopRightOnSquareIcon,
   ChevronRightIcon,
   CircleStackIcon,
+  ClockIcon,
   CloudIcon,
   Cog6ToothIcon,
   CommandLineIcon,
@@ -38,10 +39,11 @@ import { DatabaseManager } from "@/components/features/DatabaseManager";
 import { CustomerAccessManager } from "@/components/features/CustomerAccessManager";
 import { RuntimeManager } from "@/components/features/RuntimeManager";
 import { SiteIsolation } from "@/components/features/SiteIsolation";
+import { CronManager } from "@/components/features/CronManager";
 import { SiteLogs } from "@/components/features/SiteLogs";
 import { MailManager } from "@/components/features/MailManager";
 
-const TAB_IDS = ["panel", "files", "ftp", "mail", "databases", "dns", "ssl", "backups", "nginx", "runtime", "logs", "access"] as const;
+const TAB_IDS = ["panel", "files", "ftp", "mail", "databases", "dns", "ssl", "backups", "nginx", "runtime", "cron", "logs", "access"] as const;
 type TabId = (typeof TAB_IDS)[number];
 
 function isTabId(value: string | null): value is TabId {
@@ -112,6 +114,7 @@ function DomainWorkspace({ domainId }: { domainId: number }) {
       { id: "backups", label: "Yedekler", icon: ArchiveBoxIcon },
       { id: "nginx", label: "Nginx", icon: Cog6ToothIcon },
       { id: "runtime", label: "Runtime", icon: CommandLineIcon },
+      { id: "cron", label: "Görevler", icon: ClockIcon },
       { id: "logs", label: "Günlük", icon: DocumentTextIcon },
       ...(isAdmin ? [{ id: "access" as const, label: "Erişim", icon: UserIcon }] : []),
     ],
@@ -221,6 +224,10 @@ function DomainWorkspace({ domainId }: { domainId: number }) {
 
         <TabPanel id="dns" active={activeTab === "dns"}>
           <DnsManager domainId={domain.id} onCountChange={setDnsCount} />
+        </TabPanel>
+
+        <TabPanel id="cron" active={activeTab === "cron"}>
+          <CronManager domainId={domain.id} isAdmin={isAdmin} />
         </TabPanel>
 
         <TabPanel id="logs" active={activeTab === "logs"}>

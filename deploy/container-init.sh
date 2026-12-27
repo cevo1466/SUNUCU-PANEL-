@@ -273,6 +273,9 @@ GRANT ALL PRIVILEGES ON *.* TO 'panel_admin'@'localhost' WITH GRANT OPTION;
 FLUSH PRIVILEGES;
 EOF
 touch "$PANEL/ops/generated/pureftpd.passwd"
+# Listeyi panel kullanıcısı okur; root'un açtığı boş dosya (0600) FTP'nin
+# yeniden başlatılmasını engelliyordu.
+chown -h 1001:1001 "$PANEL/ops/generated/pureftpd.passwd"
 if [[ ! -f /etc/pure-ftpd/pureftpd.pdb ]]; then pure-pw mkdb /etc/pure-ftpd/pureftpd.pdb -f "$PANEL/ops/generated/pureftpd.passwd" || true; fi
 
 if [[ ! -f /etc/nginx/conf.d/studio-panel.conf ]]; then

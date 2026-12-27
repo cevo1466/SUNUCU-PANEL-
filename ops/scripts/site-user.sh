@@ -15,6 +15,7 @@
 #   repair  <domain>         Nginx'in okuyamadığı site dosyalarının iznini açar
 #   usage   <domain>         diskte kapladığı KiB
 #   exec    <domain>         dosya işini sitenin kullanıcısıyla yapar (stdin/stdout)
+#   cron    <domain> <no>    stdin'deki komutu sitenin kullanıcısıyla, sınırlı çalıştırır
 #   export  <domain>         site dosyalarını (posta hariç) tar olarak yazar
 #   sync                     açılışta kullanıcıları ve havuzları yeniden kurar
 #
@@ -338,6 +339,41 @@ case "$CMD" in
     need_domain; need_root_dir
     du -sk "$ROOT" | cut -f1
     ;;
+  cron)
+    need_domain; need_root_dir; need_isolated
+    [[ "${3:-}" =~ ^[0-9]{1,10}$ ]] || fail "Geçersiz görev numarası."
+    command="$(head -c 4096)"
+    [ -n "$command" ] || fail "Komut boş."
+    # Panel yeniden başlasa da aynı görev iki kez çalışmaz.
+    exec 8> "/run/studio-cron-$3.lock"
+    flock -n 8 || fail "Önceki çalışma hâlâ sürüyor."
+    cd "$ROOT"
+    # Süreç sınırı sitenin bütün süreçlerini sayar. Bellek sınırı süreç başınadır.
+    ( ulimit -c 0 -u 64 -v 1048576
+      exec setpriv --reuid="$SITE_UID" --regid="$SITE_UID" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
+        env -i PATH=/usr/bin:/bin HOME="$SITE_TMP/$SITE_UID" LANG=C.UTF-8 TMPDIR="$SITE_TMP/$SITE_UID" \
+        nice -n 10 setsid sh -c "$command" ) </dev/null 8>&- &
+    job=$!
+    limit="${SITE_CRON_LIMIT:-1800}" code=0
+    # Komutun açtığı bütün süreçler aynı grupta; süre dolunca grup birlikte kapanır.
+    expired="/run/studio-cron-$3.timeout"
+    rm -f "$expired"
+    ( trap 'kill "$!" 2>/dev/null; exit 0' TERM
+      sleep "$limit" & wait "$!"
+      : > "$expired"
+      kill -KILL -- "-$job" ) >/dev/null 2>&1 8>&- &
+    timer=$!
+    # Yönlendirme, bash'in "Killed" satırını kullanıcının çıktısından uzak tutar.
+    { wait "$job"; } 2>/dev/null || code=$?
+    kill "$timer" 2>/dev/null || true
+    kill -KILL -- "-$job" 2>/dev/null || true
+    if [ -e "$expired" ]; then
+      rm -f "$expired"
+      echo "Süre sınırı ($limit sn) doldu, görev durduruldu."
+      code=124
+    fi
+    exit "$code"
+    ;;
   exec|export)
     need_domain; need_root_dir; need_isolated
     drop=(setpriv --reuid="$SITE_UID" --regid="$SITE_UID" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all
@@ -366,7 +402,7 @@ case "$CMD" in
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;
   *)
-    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|exec|export|sync} [domain]" >&2
+    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|cron|exec|export|sync} [domain]" >&2
     exit 2
     ;;
 esac

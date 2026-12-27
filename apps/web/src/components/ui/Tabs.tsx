@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type ComponentType, type SVGProps } from "react";
+import { useEffect, useRef, type ComponentType, type SVGProps } from "react";
 
 export interface TabDef<T extends string> {
   id: T;
@@ -27,6 +27,19 @@ export function Tabs<T extends string>({
   label: string;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Dar ekranda sekmeler yana kayar; bağlantıyla açılan sekme görünür olsun.
+  // scrollIntoView sayfayı da kaydırabildiği için yalnız şerit kaydırılır.
+  useEffect(() => {
+    const list = listRef.current;
+    const tab = list?.querySelector<HTMLElement>("[aria-selected=true]");
+    if (!list || !tab) return;
+    const box = list.getBoundingClientRect();
+    const item = tab.getBoundingClientRect();
+    if (item.left < box.left || item.right > box.right) {
+      list.scrollLeft += item.left - box.left - (box.width - item.width) / 2;
+    }
+  }, [active]);
 
   function onKeyDown(event: React.KeyboardEvent) {
     const index = tabs.findIndex((tab) => tab.id === active);

@@ -4,7 +4,7 @@
 // isteklerini sunucu tarafında Fastify'a aktarır (next.config.ts). Böylece
 // public erişimde 3001 portunu açmak veya kullanıcının bilgisayarındaki
 // `localhost`a yanlışlıkla istek göndermek gerekmez.
-import type { AlertEvent, AlertThresholds, Monitoring, MonitoringRange } from "@studio-panel/shared";
+import type { AlertEvent, AlertThresholds, CronJobInput, Monitoring, MonitoringRange } from "@studio-panel/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
@@ -512,6 +512,33 @@ export interface PanelUpdateInfo {
       finished_at: string;
     } | null;
   } | null;
+}
+
+export interface CronJob {
+  id: number;
+  name: string;
+  schedule: string;
+  command: string;
+  enabled: boolean;
+  last_started_at: string | null;
+  last_finished_at: string | null;
+  /** Bitmiş çalışmada null = yarıda kaldı. */
+  last_exit_code: number | null;
+  next_run_at: string | null;
+}
+
+export interface CronJobs {
+  blocked: "not_isolated" | "paused" | null;
+  timezone: string;
+  jobs: CronJob[];
+}
+
+export interface CronRun {
+  id: string;
+  started_at: string;
+  finished_at: string | null;
+  exit_code: number | null;
+  output: string;
 }
 
 export interface ServerHealth {
@@ -1086,6 +1113,17 @@ export const api = {
   },
   /** Sunucu sağlığı: servisler, sertifika envanteri, zamanlanmış işler. */
   serverHealth: () => request<ServerHealth>("/api/server/health"),
+  listCronJobs: (id: number) => request<CronJobs>(`/api/domains/${id}/cron`),
+  createCronJob: (id: number, input: CronJobInput) =>
+    request<{ job: CronJob }>(`/api/domains/${id}/cron`, { method: "POST", body: JSON.stringify(input) }),
+  updateCronJob: (id: number, jobId: number, input: CronJobInput) =>
+    request<{ job: CronJob }>(`/api/domains/${id}/cron/${jobId}`, { method: "PUT", body: JSON.stringify(input) }),
+  deleteCronJob: (id: number, jobId: number) =>
+    request<{ ok: boolean }>(`/api/domains/${id}/cron/${jobId}`, { method: "DELETE" }),
+  runCronJob: (id: number, jobId: number) =>
+    request<{ ok: boolean }>(`/api/domains/${id}/cron/${jobId}/run`, { method: "POST" }),
+  listCronRuns: (id: number, jobId: number) =>
+    request<{ runs: CronRun[] }>(`/api/domains/${id}/cron/${jobId}/runs`),
   serverLog: (source: string) => request<{ lines: string[] }>(`/api/server/logs/${source}`),
   siteLog: (id: number, type: "access" | "error") =>
     request<{ lines: string[] }>(`/api/domains/${id}/logs?type=${type}`),

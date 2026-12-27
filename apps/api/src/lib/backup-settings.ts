@@ -2,8 +2,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { createDnsRecordInputSchema, dnsProviderSchema, type CreateDnsRecordInput } from "@studio-panel/shared";
+import { createDnsRecordInputSchema, cronJobInputSchema, dnsProviderSchema, type CreateDnsRecordInput } from "@studio-panel/shared";
 import { env } from "../env.js";
+import { MAX_JOBS_PER_DOMAIN } from "./cron.js";
 import { dkimPrivateKeyPath } from "./dkim.js";
 import { applyDomainLocalDns } from "./dnsProvision.js";
 import { domainRootPath, isNginxDeployed, isPublishPaused } from "./domain.js";
@@ -59,6 +60,8 @@ const recordsSchema = z.object({
       }),
     )
     .default([]),
+  // Eski yedeklerde yok; o zaman mevcut görevlere dokunulmaz.
+  cron_jobs: z.array(cronJobInputSchema).max(MAX_JOBS_PER_DOMAIN).optional(),
 });
 export type BackupRecords = z.infer<typeof recordsSchema>;
 
@@ -142,6 +145,18 @@ async function restoreFtp(pg: Pool, domain: RestoredDomain, records: BackupRecor
   if (!reload.applied) throw new Error(`FTP servisi yenilenemedi: ${reload.error}`);
   if (taken.length) throw new Error(`şu kullanıcı adları artık başka bir domainde: ${taken.join(", ")}`);
   return records.ftp_accounts.length ? `${records.ftp_accounts.length} FTP hesabı` : "";
+}
+
+async function restoreCron(pg: Pool, domain: RestoredDomain, records: BackupRecords): Promise<string | null> {
+  if (!records.cron_jobs) return null;
+  const jobs = records.cron_jobs;
+  await pg.query(
+    `WITH old AS (DELETE FROM cron_jobs WHERE domain_id = $1)
+     INSERT INTO cron_jobs (domain_id, name, schedule, command, enabled)
+     SELECT $1, * FROM unnest($2::text[], $3::text[], $4::text[], $5::boolean[])`,
+    [domain.id, jobs.map((j) => j.name), jobs.map((j) => j.schedule), jobs.map((j) => j.command), jobs.map((j) => j.enabled)],
+  );
+  return jobs.length ? `${jobs.length} zamanlanmış görev` : null;
 }
 
 async function restoreDns(
@@ -290,6 +305,8 @@ export async function restoreSettings(
 
   // İzolasyon dosya sahibini değiştirdiği için FTP hesapları ondan sonra yazılır.
   await step("FTP", () => restoreFtp(pg, domain, records));
+
+  await step("Zamanlanmış görevler", () => restoreCron(pg, domain, records));
 
   await step("SSL", async () => {
     const pem = await readIfPresent(path.join(metaDir, "certificates.pem"));

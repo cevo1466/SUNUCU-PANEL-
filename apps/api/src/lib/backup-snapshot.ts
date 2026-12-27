@@ -292,6 +292,12 @@ export async function createDomainSnapshot(
         WHERE d.domain_name = $1 ORDER BY f.username`,
       [domainName],
     );
+    const cronRows = await pg.query(
+      `SELECT j.name, j.schedule, j.command, j.enabled
+         FROM cron_jobs j JOIN domains d ON d.id = j.domain_id
+        WHERE d.domain_name = $1 ORDER BY j.id`,
+      [domainName],
+    );
     const dbRows = await pg.query<{ engine: DbEngine; db_name: string; db_user: string }>(
       `SELECT pd.engine, pd.db_name, pd.db_user FROM panel_databases pd
          JOIN domains d ON d.id = pd.domain_id
@@ -316,6 +322,7 @@ export async function createDomainSnapshot(
           mail_accounts: mailRows.rows,
           ftp_accounts: ftpRows.rows,
           databases: dbAccounts,
+          cron_jobs: cronRows.rows,
         },
         null,
         2,
@@ -325,7 +332,7 @@ export async function createDomainSnapshot(
     await addPart(
       stateJson,
       "_studio-panel/panel-records.json",
-      `domain kaydı + ${mailRows.rowCount} mail, ${ftpRows.rowCount} FTP hesabı`,
+      `domain kaydı + ${mailRows.rowCount} mail, ${ftpRows.rowCount} FTP hesabı, ${cronRows.rowCount} zamanlanmış görev`,
     );
 
     // --- SSL sertifikalari (ozel anahtarlariyla) ---
