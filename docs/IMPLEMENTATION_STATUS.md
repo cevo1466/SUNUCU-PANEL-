@@ -31,7 +31,7 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 **Aşama 3–5 (ilk bölüm)**
 - Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları.
 - GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
-- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; düzeltilen testi henüz geçmedi.
+- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; 44 denetimin 43'ü geçti.
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
@@ -50,7 +50,10 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 1. 7079457 koşusunun sonuçları: plans, mail, identity, backup, catalog, compose. Kalanı düzelt, TEST_REPORT.md'ye işle.
 2. Ghost: MySQL konteyneri test makinesinde durdurulamadı ("permission denied"), yedek alınamadı. Olası neden
-   sunucudaki MySQL'in AppArmor profili; `tests/probes/db-stop.sh` sonucu bunu doğrulayacak ya da çürütecek.
+   sunucudaki MySQL'in AppArmor profili; `tests/probes/db-stop.sh` bunu sınayacaktı ama iki
+   Ubuntu'da da rootless Docker'ı açamadı; önce betik düzeltilecek (kurulumu apps-module.sh'ten al).
+   Compose (8b3f252): 43 geçti, 1 kaldı. Eski sürüme dönülmüşken alınan yedek yeniden açılınca veri doğru geldi
+   ama kod daldaki son sürümden yayınlandı. Yedekteki commit'in yayınlanması gerekip gerekmediğine bak.
 3. Docker sayfasında konteyner güncelleme ve önceki sürüme dönme (başlanmadı).
 4. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
 5. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
