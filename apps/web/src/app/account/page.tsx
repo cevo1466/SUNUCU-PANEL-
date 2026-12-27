@@ -6,6 +6,7 @@ import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
 import { api, ApiError, type AccountSecurity, type AccountSession } from "@/lib/api";
 import { describeUserAgent, formatDateTime } from "@/lib/format";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { ApiKeysPanel } from "@/components/features/ApiKeysPanel";
 import { TwoFactorPanel } from "@/components/features/TwoFactorPanel";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
@@ -226,6 +227,7 @@ export default function AccountPage() {
             <TwoFactorPanel status={data.two_factor} onChange={load} />
             <SessionsPanel sessions={data.sessions} onChange={load} />
             <PasswordPanel onChange={load} />
+            <ApiKeysPanel />
             <Panel>
               <PanelHead
                 title={

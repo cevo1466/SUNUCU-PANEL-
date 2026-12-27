@@ -63,7 +63,7 @@ const auditPlugin: FastifyPluginAsync = async (fastify) => {
     await recordEvent(fastify, request, {
       kind: "change",
       action,
-      actor: request.currentUser!.email,
+      actor: request.apiKeyName ? `${request.currentUser!.email} (API: ${request.apiKeyName})` : request.currentUser!.email,
       userId: request.currentUser!.id,
       target: request.auditTarget,
       outcome: reply.statusCode < 400 ? "ok" : reply.statusCode === 401 || reply.statusCode === 403 ? "denied" : "error",

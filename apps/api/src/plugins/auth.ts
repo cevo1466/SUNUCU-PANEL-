@@ -3,6 +3,9 @@ import cookie from "@fastify/cookie";
 import type { FastifyPluginAsync } from "fastify";
 import { can, type Permission } from "@studio-panel/shared";
 import { env } from "../env.js";
+import { bearerToken, KEY_REQUESTS_PER_MINUTE, keyProblem, resolveApiKey } from "../lib/api-keys.js";
+import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
+import { hitRateLimit } from "../lib/rate-limit.js";
 import { resolveSession, SESSION_COOKIE_NAME } from "../lib/session.js";
 
 export interface CurrentUser {
@@ -17,6 +20,8 @@ declare module "fastify" {
     currentUser: CurrentUser | null;
     /** Açık oturumun kimliği (çerezdeki değer değildir). */
     sessionId: string | null;
+    /** İstek API anahtarıyla geldiyse anahtarın adı. */
+    apiKeyName: string | null;
   }
 }
 
@@ -28,8 +33,26 @@ const authPlugin: FastifyPluginAsync = async (fastify) => {
 
   fastify.decorateRequest("currentUser", null);
   fastify.decorateRequest("sessionId", null);
+  fastify.decorateRequest("apiKeyName", null);
 
-  fastify.addHook("onRequest", async (request) => {
+  fastify.addHook("onRequest", async (request, reply) => {
+    // Anahtar verilmişse çerez okunmaz: istek yalnız anahtarın yetkisiyle çalışır.
+    const bearer = bearerToken(request.headers.authorization);
+    if (bearer) {
+      if (hitRateLimit(`key-ip:${rateLimitAddress(clientIp(request))}`, KEY_REQUESTS_PER_MINUTE * 5, 60_000)) {
+        return reply.code(429).send({ error: "Çok fazla istek. Bir dakika sonra yeniden deneyin." });
+      }
+      const resolved = await resolveApiKey(fastify.pg, bearer);
+      if (!resolved) return reply.code(401).send({ error: "API anahtarı geçersiz veya süresi dolmuş." });
+      if (hitRateLimit(`key:${resolved.key.id}`, KEY_REQUESTS_PER_MINUTE, 60_000)) {
+        return reply.code(429).send({ error: `Bir API anahtarı dakikada en çok ${KEY_REQUESTS_PER_MINUTE} istek yapabilir.` });
+      }
+      // Reddedilen istek de işlem geçmişinde sahibiyle görünsün.
+      request.currentUser = resolved.user;
+      request.apiKeyName = resolved.key.name;
+      const problem = keyProblem(resolved.key.readOnly, request.method, request.routeOptions.url);
+      return problem ? reply.code(403).send({ error: problem }) : undefined;
+    }
     const token = request.cookies[SESSION_COOKIE_NAME];
     const session = token ? await resolveSession(fastify.pg, token) : null;
     request.currentUser = session?.user ?? null;

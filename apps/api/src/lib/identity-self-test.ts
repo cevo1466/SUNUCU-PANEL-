@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { FastifyInstance } from "fastify";
+import { bearerToken, keyProblem } from "./api-keys.js";
 import { base32Decode, base32Encode, matchTotp, totpCode } from "./totp.js";
 
 /** Kod üretimini RFC 6238 Ek B vektörleriyle, işlem kaydının kapsamını kayıtlı uçlarla sınar. */
@@ -20,6 +21,15 @@ export function runIdentitySelfTest(server: FastifyInstance): void {
     assert.equal(matchTotp(secret, code, (seconds + 90) * 1000), null, "eski kod reddedilmeli");
   }
   assert.equal(matchTotp(secret, "28708", 59_000), null);
+  const token = `sp_${"a1".repeat(32)}`;
+  assert.equal(bearerToken(`Bearer ${token}`), token);
+  for (const bad of [undefined, token, "Bearer sp_kisa", `Bearer ${token}x`]) assert.equal(bearerToken(bad), null);
+  for (const route of ["/api/account/password", "/api/account/api-keys", "/api/server/update", "/api/backups/offsite/recovery-key"]) {
+    assert.ok(keyProblem(false, "GET", route), `anahtarla kapalı olmalı: ${route}`);
+  }
+  assert.ok(keyProblem(true, "POST", "/api/domains"));
+  assert.equal(keyProblem(true, "GET", "/api/domains"), null);
+  assert.equal(keyProblem(false, "POST", "/api/domains"), null);
   assert.deepEqual(server.unlabelledChanges, [], "işlem kaydında adı olmayan uç var (lib/audit.ts CHANGE_LABELS)");
-  console.log("✓ kimlik self-test geçti (RFC 6238 vektörleri, işlem kaydı bütün değişiklik uçlarını kapsıyor)");
+  console.log("✓ kimlik self-test geçti (RFC 6238 vektörleri, API anahtarı sınırları, işlem kaydı bütün değişiklik uçlarını kapsıyor)");
 }

@@ -1,4 +1,5 @@
 import { recordAuth } from "../lib/audit.js";
+import { deleteAllApiKeys } from "../lib/api-keys.js";
 import { destroyUserSessions } from "../lib/session.js";
 import { disableTwoFactor } from "../lib/two-factor.js";
 import type { FastifyPluginAsync } from "fastify";
@@ -647,8 +648,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             "UPDATE users SET username = $1, email = $2, password_hash = $3 WHERE id = $4",
             [username, email, passwordHash, currentOwner.id],
           );
-          // Parola değişti: eski parolayla açılmış oturumlar da kapanmalı.
+          // Parola değişti: eski parolayla açılmış oturumlar ve anahtarlar da kapanmalı.
           await destroyUserSessions(fastify.pg, currentOwner.id);
+          await deleteAllApiKeys(fastify.pg, currentOwner.id);
           reply.code(200);
           return { user: { id: currentOwner.id, username, email, role: "customer" }, password };
         }

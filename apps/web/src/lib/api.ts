@@ -276,6 +276,16 @@ export interface AccountSession {
   current: boolean;
 }
 
+export interface ApiKey {
+  id: number;
+  name: string;
+  prefix: string;
+  read_only: boolean;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
 export interface AccountSecurity {
   two_factor: { enabled: boolean; enabled_at: string | null; recovery_codes_left: number };
   sessions: AccountSession[];
@@ -869,6 +879,10 @@ export const api = {
     }),
   verifyLogin: (input: { challenge: string; code: string }) =>
     request<{ user: CurrentUser }>("/api/auth/login/verify", { method: "POST", body: JSON.stringify(input) }),
+  apiKeys: () => request<{ keys: ApiKey[] }>("/api/account/api-keys"),
+  createApiKey: (input: { name: string; read_only: boolean; days: number | null; password: string }) =>
+    request<{ key: ApiKey; token: string }>("/api/account/api-keys", { method: "POST", body: JSON.stringify(input) }),
+  deleteApiKey: (id: number) => request<{ ok: boolean }>(`/api/account/api-keys/${id}`, { method: "DELETE" }),
   accountSecurity: () => request<AccountSecurity>("/api/account/security"),
   setupTwoFactor: (password: string) =>
     request<{ secret: string; uri: string }>("/api/account/two-factor/setup", {

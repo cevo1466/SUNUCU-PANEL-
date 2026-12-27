@@ -1,0 +1,147 @@
+# API
+
+Panelin ekranları da bu uçları kullanır. Kendi yazılımınız API anahtarıyla bağlanır.
+
+## Bağlanma
+
+1. Panelde **Hesap güvenliği → API anahtarları → Anahtar oluştur** adımını izleyin.
+2. Anahtar bir kez gösterilir; parola gibi saklayın.
+3. Her istekte başlığı gönderin:
+
+```sh
+curl -H "Authorization: Bearer $PANEL_ANAHTARI" https://panel.ornek.com/api/domains
+
+curl -X POST https://panel.ornek.com/api/domains \
+  -H "Authorization: Bearer $PANEL_ANAHTARI" -H "Content-Type: application/json" \
+  -d '{"domain_name":"ornek.com","dns_provider":"local"}'
+```
+
+## Kurallar
+
+- Anahtar, sahibinin yetkisiyle çalışır: müşteri anahtarı yalnız o müşterinin domainlerini görür.
+- "Yalnız okuma" anahtarı yalnız GET isteği yapabilir.
+- Hesap güvenliği, panel güncellemesi, dış depo, panel ayar yedeği ve Adminer anahtarla kullanılamaz.
+- Bir anahtar dakikada en çok 120 istek yapabilir. Bir hesapta en çok 20 anahtar olabilir.
+- Hesabın parolasını değiştirmek anahtarı silmez. Yönetici müşterinin parolasını yenilerse müşterinin bütün
+  anahtarları silinir.
+- Anahtarlar panel yedeğine yazılmaz; yeni sunucuda yeniden oluşturulur.
+- Anahtarla yapılan değişiklikler işlem geçmişinde anahtarın adıyla görünür.
+
+## Yanıtlar
+
+Yanıtlar JSON'dur. Hatalar `{"error":"açıklama"}` biçimindedir.
+
+| Kod | Anlamı |
+| --- | --- |
+| 400 | Gönderilen bilgi geçersiz |
+| 401 | Anahtar geçersiz veya süresi dolmuş |
+| 403 | Bu işleme yetki yok |
+| 404 | Kayıt yok ya da başka bir hesaba ait |
+| 409 | İşlem şu anki durumla çakışıyor |
+| 429 | Çok fazla istek |
+
+## Sık kullanılan okuma uçları
+
+| Uç | İçerik |
+| --- | --- |
+| `/api/domains` | Domainler ve yayın durumları |
+| `/api/domains/:id/mail`, `/ftp`, `/databases`, `/dns`, `/cron`, `/backups` | Domainin kayıtları |
+| `/api/domains/:id/ssl/details` | Sertifika bilgisi |
+| `/api/apps`, `/api/apps/:id` | Uygulamalar ve sürümleri (yönetici) |
+| `/api/customers`, `/api/plans` | Müşteriler ve paketler (yönetici) |
+| `/api/server/monitoring`, `/api/server/health` | Kaynaklar ve servisler (yönetici) |
+
+## Değişiklik uçları
+
+| Metot | Uç | İşlem |
+| --- | --- | --- |
+| POST | `/api/domains` | Domain eklendi |
+| DELETE | `/api/domains/:id` | Domain silindi |
+| POST | `/api/domains/:id/nginx-config` | Site yayınlandı |
+| POST | `/api/domains/:id/publish/pause` | Yayın durduruldu |
+| POST | `/api/domains/:id/publish/resume` | Yayın sürdürüldü |
+| PUT | `/api/domains/:id/runtime` | Yayın türü değiştirildi |
+| POST | `/api/domains/:id/isolation` | Site güvenliği değiştirildi |
+| POST | `/api/domains/:id/isolation/repair` | Site izinleri düzeltildi |
+| POST | `/api/domains/:id/customer-account` | Müşteri hesabı kaydedildi |
+| DELETE | `/api/domains/:id/customer-account` | Müşteri hesabı silindi |
+| POST | `/api/domains/:id/customer-account/reset-two-factor` | Müşterinin iki adımlı girişi sıfırlandı |
+| POST | `/api/customers` | Müşteri hesabı açıldı |
+| PUT | `/api/customers/:id/plan` | Müşterinin paketi değiştirildi |
+| POST | `/api/customers/:id/domains` | Domain müşteriye verildi |
+| DELETE | `/api/customers/:id/domains/:domainId` | Domain müşteriden geri alındı |
+| DELETE | `/api/customers/:id` | Müşteri hesabı silindi |
+| POST | `/api/plans` | Hosting paketi oluşturuldu |
+| PUT | `/api/plans/:id` | Hosting paketi değiştirildi |
+| DELETE | `/api/plans/:id` | Hosting paketi silindi |
+| POST | `/api/domains/:id/dns` | DNS kaydı eklendi |
+| PUT | `/api/domains/:id/dns/:recordId` | DNS kaydı değiştirildi |
+| DELETE | `/api/domains/:id/dns/:recordId` | DNS kaydı silindi |
+| DELETE | `/api/domains/:id/dns` | Bütün DNS kayıtları silindi |
+| POST | `/api/domains/:id/dns/pull` | DNS kayıtları Cloudflare'den alındı |
+| POST | `/api/domains/:id/dns/push-to-cloudflare` | DNS kayıtları Cloudflare'e gönderildi |
+| POST | `/api/domains/:id/dns/local-apply` | DNS bölgesi yayınlandı |
+| POST | `/api/domains/:id/ssl/request` | SSL sertifikası istendi |
+| POST | `/api/domains/:id/ssl/csr` | CSR oluşturuldu |
+| POST | `/api/domains/:id/ssl/custom` | Özel sertifika yüklendi |
+| DELETE | `/api/domains/:id/ssl/custom` | Özel sertifika kaldırıldı |
+| POST | `/api/domains/:id/ssl/mark-issued` | Sertifika bilgisi güncellendi |
+| POST | `/api/domains/:id/mail` | E-posta hesabı açıldı |
+| PATCH | `/api/domains/:id/mail/:accountId` | E-posta hesabı değiştirildi |
+| DELETE | `/api/domains/:id/mail/:accountId` | E-posta hesabı silindi |
+| POST | `/api/domains/:id/mail/dns` | E-posta DNS kayıtları eklendi |
+| PATCH | `/api/domains/:id/mail/:accountId/quota` | Posta kotası değiştirildi |
+| PUT | `/api/domains/:id/mail/quota-default` | Varsayılan posta kotası değiştirildi |
+| POST | `/api/domains/:id/ftp` | FTP hesabı açıldı |
+| PATCH | `/api/domains/:id/ftp/:accountId` | FTP hesabı değiştirildi |
+| DELETE | `/api/domains/:id/ftp/:accountId` | FTP hesabı silindi |
+| POST | `/api/domains/:id/cron` | Zamanlanmış görev eklendi |
+| PUT | `/api/domains/:id/cron/:jobId` | Zamanlanmış görev değiştirildi |
+| DELETE | `/api/domains/:id/cron/:jobId` | Zamanlanmış görev silindi |
+| POST | `/api/domains/:id/cron/:jobId/run` | Zamanlanmış görev elle çalıştırıldı |
+| POST | `/api/domains/:id/databases` | Veritabanı oluşturuldu |
+| POST | `/api/domains/:id/databases/:dbId/password` | Veritabanı parolası değiştirildi |
+| POST | `/api/domains/:id/databases/:dbId/import` | Veritabanına veri yüklendi |
+| DELETE | `/api/domains/:id/databases/:dbId` | Veritabanı silindi |
+| POST | `/api/domains/:id/files` | Dosya veya klasör oluşturuldu |
+| PUT | `/api/domains/:id/files` | Dosya düzenlendi |
+| DELETE | `/api/domains/:id/files` | Dosya silindi |
+| POST | `/api/domains/:id/files/bulk-delete` | Dosyalar silindi |
+| POST | `/api/domains/:id/files/rename` | Dosya taşındı |
+| POST | `/api/domains/:id/files/upload` | Dosya yüklendi |
+| POST | `/api/domains/:id/files/extract` | Arşiv açıldı |
+| POST | `/api/domains/:id/backups` | Yedek alındı |
+| DELETE | `/api/domains/:id/backups` | Yedek silindi |
+| POST | `/api/domains/:id/backups/verify` | Yedek doğrulandı |
+| POST | `/api/domains/:id/backups/restore` | Yedek geri yüklendi |
+| POST | `/api/backups/recover` | Domain yedekten yeniden açıldı |
+| POST | `/api/backups/apps/:id` | Uygulama yedeklendi |
+| POST | `/api/backups/apps/recover` | Uygulama yedekten yeniden açıldı |
+| PUT | `/api/backups/schedule` | Yedek zamanlaması değiştirildi |
+| PUT | `/api/server/alerts` | Alarm eşikleri değiştirildi |
+| POST | `/api/server/services/:name/restart` | Servis yeniden başlatıldı |
+| POST | `/api/docker/containers` | Konteyner oluşturuldu |
+| POST | `/api/docker/containers/:id/start` | Konteyner başlatıldı |
+| POST | `/api/docker/containers/:id/stop` | Konteyner durduruldu |
+| POST | `/api/docker/containers/:id/restart` | Konteyner yeniden başlatıldı |
+| PUT | `/api/docker/containers/:id/limits` | Konteyner sınırları değiştirildi |
+| DELETE | `/api/docker/containers/:id` | Konteyner silindi |
+| POST | `/api/docker/images/pull` | İmaj indirme başlatıldı |
+| DELETE | `/api/docker/images/:id` | İmaj silindi |
+| POST | `/api/docker/volumes` | Veri alanı oluşturuldu |
+| DELETE | `/api/docker/volumes/:id` | Veri alanı silindi |
+| POST | `/api/docker/networks` | Docker ağı oluşturuldu |
+| DELETE | `/api/docker/networks/:id` | Docker ağı silindi |
+| POST | `/api/apps` | Uygulama oluşturuldu |
+| PUT | `/api/apps/:id` | Uygulama ayarları değiştirildi |
+| DELETE | `/api/apps/:id` | Uygulama silindi |
+| POST | `/api/apps/:id/deploy` | Uygulama yayınlama başlatıldı |
+| POST | `/api/apps/:id/rollback` | Uygulama önceki sürüme döndürüldü |
+| PUT | `/api/apps/:id/domain` | Uygulamanın alan adı değiştirildi |
+| POST | `/api/apps/:id/webhook` | Otomatik yayınlama açıldı |
+| DELETE | `/api/apps/:id/webhook` | Otomatik yayınlama kapatıldı |
+| POST | `/api/store/:store/install` | Mağazadan uygulama kuruldu |
+| POST | `/api/apps/:id/backups` | Uygulama yedeği alındı |
+| DELETE | `/api/apps/:id/backups/:backupId` | Uygulama yedeği silindi |
+| POST | `/api/apps/:id/backups/:backupId/restore` | Uygulama yedekten geri yüklendi |
+| POST | `/api/domains/:id/wordpress` | WordPress kuruldu |

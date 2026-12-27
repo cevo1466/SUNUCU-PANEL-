@@ -79,6 +79,38 @@ login "$WORK/eski.jar" musteri@example.com "$TEST_PASSWORD"; is 'eski parola ge�
 must POST "/api/domains/$ONE/customer-account" "{\"username\":\"musteri\",\"email\":\"musteri@example.com\",\"password\":\"$TEST_PASSWORD\"}"
 is 'yönetici parolayı değiştirince eski oturum kapanıyor' 401 "$(code_of "$M")"
 
+echo '» API anahtarı'
+# key_api <anahtar> <yöntem> <yol> [gövde]: çerezsiz, yalnız anahtarla
+key_api() { local key="$1" method="$2" path="$3"; : > "$WORK/bos.jar"
+  if (( $# > 3 )); then request "$WORK/bos.jar" "$method" "$path" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' --data-binary "$4"
+  else request "$WORK/bos.jar" "$method" "$path" -H "Authorization: Bearer $key"; fi; }
+new_key() { api_as "$1" POST /api/account/api-keys "$(jq -nc --arg n "$2" --argjson r "$3" --arg p "$4" '{name:$n,read_only:$r,days:30,password:$p}')"; }
+login "$M" musteri@example.com "$TEST_PASSWORD"
+new_domain iki.test; TWO=$DOMAIN_ID
+new_key "$M" yanlis true hatali; is 'anahtar parola istiyor' 403 "$CODE"
+new_key "$M" okuma true "$TEST_PASSWORD"; READ_KEY="$(json .token)"; is 'okuma anahtarı oluşuyor' 201 "$CODE"
+new_key "$M" yazma false "$TEST_PASSWORD"; WRITE_KEY="$(json .token)"; WRITE_ID="$(json .key.id)"
+api_as "$M" GET /api/account/api-keys; is 'listede anahtarın kendisi yok' '2 false' "$(json '"\(.keys|length) \(.keys|tostring|contains("'"$WRITE_KEY"'"))"')"
+key_api "$READ_KEY" GET /api/domains; is 'anahtar yalnız kendi domainini görüyor' bir.test "$(json '[.domains[].domain_name]|join(",")')"
+key_api "$READ_KEY" POST "/api/domains/$ONE/files" '{"path":"public/anahtar.txt","isDirectory":false,"content":"x"}'; is 'okuma anahtarı değiştiremiyor' 403 "$CODE"
+key_api "$WRITE_KEY" POST "/api/domains/$ONE/files" '{"path":"public/anahtar.txt","isDirectory":false,"content":"x"}'; is 'yazma anahtarı dosya açıyor' 201 "$CODE"
+key_api "$WRITE_KEY" GET "/api/domains/$TWO/files"; is 'anahtar başka domaine erişemiyor' 404 "$CODE"
+key_api "$WRITE_KEY" GET /api/audit; is 'müşteri anahtarı yönetici olmuyor' 403 "$CODE"
+key_api "$WRITE_KEY" GET /api/account/api-keys; is 'anahtarla yeni anahtar yönetilemiyor' 403 "$CODE"
+key_api "$WRITE_KEY" POST /api/account/password "{\"password\":\"$TEST_PASSWORD\",\"new_password\":\"Ci-baska-Pass-2026\"}"; is 'anahtarla parola değişmiyor' 403 "$CODE"
+api_as "$JAR" GET /api/domains; is 'yönetici oturumu etkilenmiyor' 200 "$CODE"
+request "$JAR" GET /api/audit -H "Authorization: Bearer $READ_KEY"; is 'anahtar varken çerezin yetkisi kullanılmıyor' 403 "$CODE"
+key_api "sp_$(printf '0%.0s' $(seq 64))" GET /api/domains; is 'uydurma anahtar reddediliyor' 401 "$CODE"
+hasnt 'anahtar veritabanında açık durmuyor' "$READ_KEY" "$(px sh -c "set -a; . $PANEL/.env.loopkit; psql \"\$DATABASE_URL\" -Atc 'SELECT * FROM api_keys'")"
+api GET '/api/audit?kind=change'; is 'işlem kaydı anahtarın adını taşıyor' true "$(json '[.events[].actor]|index("musteri@example.com (API: yazma)")!=null')"
+api_as "$JAR" DELETE "/api/account/api-keys/$WRITE_ID"; is 'başkasının anahtarı silinemiyor' 404 "$CODE"
+api_as "$M" DELETE "/api/account/api-keys/$WRITE_ID"; key_api "$WRITE_KEY" GET /api/domains; is 'silinen anahtar hemen geçersiz' 401 "$CODE"
+px sh -c "set -a; . $PANEL/.env.loopkit; psql \"\$DATABASE_URL\" -Atc \"UPDATE api_keys SET expires_at = NOW() - INTERVAL '1 minute'\"" >/dev/null
+key_api "$READ_KEY" GET /api/domains; is 'süresi dolan anahtar geçersiz' 401 "$CODE"
+new_key "$M" son true "$TEST_PASSWORD"; LAST_KEY="$(json .token)"
+must POST "/api/domains/$ONE/customer-account" "{\"username\":\"musteri\",\"email\":\"musteri@example.com\",\"password\":\"$TEST_PASSWORD\"}"
+key_api "$LAST_KEY" GET /api/domains; is 'yönetici parolayı yenileyince anahtar düşüyor' 401 "$CODE"
+
 echo '» İşlem kaydı'
 put_file "$ONE" public/index.html merhaba
 api DELETE "/api/domains/$ONE" '{"confirm":"yanlis"}'

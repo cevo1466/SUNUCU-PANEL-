@@ -17,6 +17,8 @@ export const AUTH_LABELS = {
   "2fa.codes": "Kurtarma kodları yenilendi",
   "2fa.reset": "İki adımlı giriş yönetici tarafından sıfırlandı",
   "session.closed": "Oturum kapatıldı",
+  "apikey.created": "API anahtarı oluşturuldu",
+  "apikey.deleted": "API anahtarı silindi",
 } as const;
 export type AuthAction = keyof typeof AUTH_LABELS;
 
