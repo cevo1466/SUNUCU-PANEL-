@@ -67,8 +67,8 @@ legacy() { # legacy <domain>
   publish "$LEGACY"
   px sh -c "set -a; . $PANEL/.env.loopkit; psql \"\$DATABASE_URL\" -qc \"UPDATE domains SET runtime_type='php', php_version='8.4' WHERE id=$LEGACY\"" >/dev/null || die 'eski site kurulamadı'
   px sh -c "cd /etc/nginx/conf.d && sed -i 's#try_files \$uri \$uri/ =404;#try_files \$uri \$uri/ /index.php?\$query_string; } location ~ \\\\.php\$ { include fastcgi_params; fastcgi_pass 172.19.0.1:9000; fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;#; s#index index.html index.htm;#index index.php;#' $1.conf && docker exec proxy-server nginx -t && docker exec proxy-server nginx -s reload" || die 'eski vhost kurulamadı'
-  # v1.0.0 dizinleri 0700 açıyordu; Nginx ana sayfaya yalnız index.php üzerinden ulaşır.
-  px sh -c "cd /var/www/vhosts/$1 && setfacl -b . && chmod 0700 . public"
+  # v1.0.0 klasörleri 0700, dosyaları 0600 açıyordu; Nginx ana sayfaya yalnız index.php üzerinden ulaşır.
+  px sh -c "cd /var/www/vhosts/$1 && setfacl -b . && chmod 0700 . public && chmod 0600 public/*.php"
   px "$PANEL/ops/scripts/site-user.sh" refresh || die 'ortak havuz açılamadı'
   sleep 3
 }

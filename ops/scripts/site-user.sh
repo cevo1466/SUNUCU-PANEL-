@@ -219,12 +219,14 @@ as_owner() {
 }
 # Nginx'in okuyamadığı içerik. Gizli kalması gerekebilecek dosyalar sayılmaz ve
 # açılmaz: nokta ile başlayanlar, PHP kaynağı, anahtarlar, dökümler, yedekler.
+# index.php istisnadır: izole sitede bağ denetimi (disable_symlinks) yüzünden
+# Nginx klasörün ana sayfasını ararken onu açar, açamazsa 403 verir.
 unreadable() { # <find eylemi...>
   local public="$ROOT/public"
   [ -d "$public" ] || return 0
   as_owner find "$public" -xdev -name '.*' -prune -o -type d ! -perm -005 "$@" 2>/dev/null || true
   as_owner find "$public" -xdev -name '.*' -prune -o -type f ! -perm -004 \
-    ! -name '*.php' ! -name '*.inc' ! -name '*.key' ! -name '*.pem' ! -name '*.sql*' ! -name '*.bak' ! -name '*.log' \
+    \( -name index.php -o ! -name '*.php' \) ! -name '*.inc' ! -name '*.key' ! -name '*.pem' ! -name '*.sql*' ! -name '*.bak' ! -name '*.log' \
     ! -name '*.ini' ! -name '*.conf' ! -name '*.y*ml' ! -name '*.zip' ! -name '*.gz' "$@" 2>/dev/null || true
 }
 
