@@ -86,6 +86,7 @@ Nuxt 46 sn. Boşta bellek: n8n 395 MiB, Uptime Kuma 115 MiB, Django 85, Laravel 
 | `apps-module-test.sh` (`b6c7765`) | 63 / 0 | Rootless Docker, konteyner güncelleme/geri dönüş, salt okunur `proxy-server` sistem konteyneri + agent izolasyonu (Ubuntu 22.04 ve 24.04) |
 | `apps-catalog-test.sh` (`b6c7765`) | 42 / 0 | Gitea, Grafana, Vaultwarden ve Nginx HTTP Basic Auth korumalı Prometheus |
 | `host-packages` (`b6c7765`) | 4 / 0 | Debian 12/13 ve AlmaLinux 9/10 konteynerlerinde `apps-module.sh` rootless paket kurulumu ve `docker-ce` sürüm kilidi |
+| `apps-multiserver-test.sh` (`14370e3`) | 30 / 0 | Uzak sunucu mTLS PKI, gerçek uzak agent bağlantısı, metrik/servis/günlük, sunucu bazlı RBAC (`viewer`/`operator`), uzak Docker ve kesinti dayanıklılığı |
 
 `tests/probes/db-stop.sh` (`52164124417`, Ubuntu 22.04 ve 24.04) Ubuntu 24.04'te sunucunun `/etc/apparmor.d/usr.sbin.mysqld`
 profilinin `peer="rootlesskit"` kaynağından gelen `SIGTERM`/`SIGKILL` sinyallerini engellediğini kanıtladı; MySQL 8

@@ -33,6 +33,8 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
   güncelleme ve önceki sürüme dönme, panel sistem konteynerlerini salt okunur ve korumalı gösterme (`apps: 63/0`).
 - Debian 12/13 ve AlmaLinux 9/10 üzerinde `apps-module.sh` rootless paket kurulumu ve sürüm kilidi doğrulandı (4/4).
 - GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
+- En az yetkili GitHub App bağlantısı (`/apps/github`), AES-256-GCM şifreli RSA özel anahtar, RS256 JWT ile kısa
+  ömürlü kurulum belirteci ve depo seçici eklendi (`github-app-self-test` geçti).
 - Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; 44/44 denetim geçti (`8f28531`).
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
@@ -46,6 +48,12 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
   yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
 
+**Aşama 7**
+- Çoklu sunucu yönetimi: uzak sunucu ekleme/düzenleme/silme, otomatik ECDSA P-256 mTLS PKI + `Bearer` belirteci,
+  kurulum betiği (`ops/scripts/node-agent-install.sh`), sunucu bazlı gerçek kaynak izleme, servisler, günlükler,
+  sunucu bazlı RBAC (`viewer`/`operator`/`deployer`), uzak Docker yönetimi, uygulama hedef sunucu seçimi ve kesinti
+  dayanıklılığı. `apps-multiserver-test.sh` **30/0** geçti (`14370e3`, CI işi `161339988332`).
+
 **Aşama 8**
 - Hosting paketleri, müşteri ve bayi yönetimi (kapsamlı bayi izolasyonu), disk + aylık Nginx trafik ölçümü,
   uygulama/bellek/işlemci/müşteri kotaları, API anahtarları (docs/API.md), panel adı ve logosu yazıldı.
@@ -53,10 +61,9 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 ## Sıradaki iş
 
-1. Aşama 8 yeni bayi ve kota testlerinin (`regression (plans)`) CI doğrulamasını TEST_REPORT.md'ye işle.
-2. Aşama 6 kalanı: MinIO açık kaynak deposu arşivlendiği için nesne deposu alternatifi seçimi (Garage / RustFS / VersityGW).
-3. Aşama 4 kalanı: GitHub App bağlantısı (proje sahibi GitHub hesabında App oluşturacak).
-4. Aşama 7: Çoklu sunucu yönetimi (uzak agent, mTLS, sunucu bazlı izleme/servis/Docker/dağıtım).
+1. Aşama 8 bayi giriş + disk kota 409 düzeltmesinin (`regression (plans)`) ve Aşama 4 GitHub App'in tam CI yeşilini doğrula.
+2. Aşama 6 kalanı: MinIO açık kaynak deposu arşivlendiği için nesne deposu alternatifi seçimi (RustFS / Garage / VersityGW) sonrası 10. mağaza uygulamasını ekle.
+3. Proje sahibi kendi GitHub hesabında App oluşturduğunda gerçek özel depo + canlı webhook testi.
 
 ## Bilinen eksikler
 
