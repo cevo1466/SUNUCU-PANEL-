@@ -32,6 +32,9 @@ sudo apt-get update -qq
 sudo apt-get install -y -qq uidmap dbus-user-session slirp4netns docker-ce-rootless-extras >/dev/null
 row 'sürüm' "$(. /etc/os-release; echo "$PRETTY_NAME") · $(docker version -f '{{.Server.Version}}') · çekirdek $(uname -r)"
 
+# CI makinesi kendi kullanıcısının XDG_* yollarını bütün oturumlara dağıtıyor.
+grep -n '^XDG_' /etc/environment || true
+sudo sed -i '/^XDG_/d' /etc/environment
 sudo useradd -m -d "$APP_HOME" -s /usr/sbin/nologin "$APP_USER"
 APP_UID="$(id -u "$APP_USER")"
 grep -q "^$APP_USER:" /etc/subuid || echo "$APP_USER:1000000:65536" | sudo tee -a /etc/subuid /etc/subgid >/dev/null
