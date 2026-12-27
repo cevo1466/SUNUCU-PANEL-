@@ -1,8 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
-import { api, type AppDetail, type AppInput, type AppPlan } from "@/lib/api";
+import {
+  api,
+  type AppDetail,
+  type AppInput,
+  type AppPlan,
+  type GitHubAppConnection,
+  type GitHubAppRepo,
+} from "@/lib/api";
 import { Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { errorText } from "@/components/features/docker/shared";
@@ -19,6 +26,7 @@ export interface AppFormState {
   repo: string;
   branch: string;
   root_dir: string;
+  github_app_id: number | null;
   token: string;
   remove_token: boolean;
   build_command: string;
@@ -36,7 +44,7 @@ let nextKey = 1;
 
 export function emptyForm(): AppFormState {
   return {
-    repo: "", branch: "", root_dir: "", token: "", remove_token: false, build_command: "", start_command: "", compose_service: "",
+    repo: "", branch: "", root_dir: "", github_app_id: null, token: "", remove_token: false, build_command: "", start_command: "", compose_service: "",
     port: "", health_path: "/", data_path: "", memory_mb: "512", cpus: "1", env: [],
   };
 }
@@ -46,6 +54,7 @@ export function formOf(app: AppDetail): AppFormState {
     repo: app.repo,
     branch: app.branch,
     root_dir: app.root_dir,
+    github_app_id: app.github_app_id ?? null,
     token: "",
     remove_token: false,
     build_command: app.build_command ?? "",
@@ -74,6 +83,7 @@ export function toInput(form: AppFormState): AppInput {
     repo: form.repo,
     branch: form.branch,
     root_dir: form.root_dir,
+    github_app_id: form.github_app_id,
     token: form.token || null,
     build_command: form.build_command || null,
     start_command: form.start_command || null,
@@ -92,17 +102,64 @@ const code = { autoComplete: "off", spellCheck: false } as const;
 
 /** Depo, dal ve klasör; türü de buradan okutulur. */
 export function SourceFields({ form, onChange, hasToken = false }: Props & { hasToken?: boolean }) {
+  const [githubApps, setGithubApps] = useState<GitHubAppConnection[]>([]);
+  const [repos, setRepos] = useState<GitHubAppRepo[]>([]);
+  const [reposLoading, setReposLoading] = useState(false);
+  const [reposError, setReposError] = useState<string | null>(null);
   const [branches, setBranches] = useState<string[] | null>(null);
   const [plan, setPlan] = useState<AppPlan | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"branches" | "plan" | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .githubApps()
+      .then((res) => {
+        if (!cancelled) setGithubApps(res.apps);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const appId = form.github_app_id;
+    if (!appId) {
+      setRepos([]);
+      setReposError(null);
+      setReposLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setReposLoading(true);
+    setReposError(null);
+    api
+      .githubAppRepositories(appId)
+      .then((res) => {
+        if (!cancelled) setRepos(res.repositories);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setRepos([]);
+          setReposError(errorText(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setReposLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [form.github_app_id]);
 
   async function readBranches() {
     setBusy("branches");
     setError(null);
     setPlan(null);
     try {
-      const result = await api.appBranches(form.repo, form.token || null);
+      const result = await api.appBranches(form.repo, form.token || null, form.github_app_id);
       setBranches(result.branches);
       if (!result.branches.includes(form.branch)) onChange({ branch: result.default_branch ?? result.branches[0] ?? "" });
     } catch (err) {
@@ -116,7 +173,15 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
     setBusy("plan");
     setError(null);
     try {
-      setPlan(await api.detectApp({ repo: form.repo, branch: form.branch, root_dir: form.root_dir, token: form.token || null }));
+      setPlan(
+        await api.detectApp({
+          repo: form.repo,
+          branch: form.branch,
+          root_dir: form.root_dir,
+          token: form.token || null,
+          github_app_id: form.github_app_id,
+        }),
+      );
     } catch (err) {
       setPlan(null);
       setError(errorText(err));
@@ -127,6 +192,65 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
 
   return (
     <div className="sp-stack">
+      {githubApps.length > 0 && (
+        <Field
+          label="GitHub App bağlantısı (isteğe bağlı)"
+          hint="Özel depolara erişim anahtarı girmeden, kayıtlı GitHub App üzerinden bağlanın."
+        >
+          <select
+            className="sp-input"
+            value={form.github_app_id ?? ""}
+            onChange={(event) => {
+              const nextId = event.target.value ? Number(event.target.value) : null;
+              setBranches(null);
+              setPlan(null);
+              onChange({ github_app_id: nextId });
+            }}
+          >
+            <option value="">Manuel / Erişim anahtarı</option>
+            {githubApps.map((app) => (
+              <option key={app.id} value={app.id}>
+                {app.name}
+                {app.account_login ? ` (@${app.account_login})` : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {githubApps.length > 0 && form.github_app_id !== null && (
+        <Field
+          label="Bağlı hesaptaki depolar"
+          hint={
+            reposLoading
+              ? "Depolar yükleniyor..."
+              : repos.length > 0
+                ? "Seçtiğiniz deponun adı ve varsayılan dalı otomatik doldurulur."
+                : "Seçili GitHub App kurulumunda erişilebilir depo bulunamadı."
+          }
+          error={reposError}
+        >
+          <select
+            className="sp-input sp-mono"
+            disabled={reposLoading || repos.length === 0}
+            value={repos.some((r) => r.full_name === form.repo) ? form.repo : ""}
+            onChange={(event) => {
+              const selected = repos.find((r) => r.full_name === event.target.value);
+              if (!selected) return;
+              setBranches(null);
+              setPlan(null);
+              onChange({ repo: selected.full_name, branch: selected.default_branch });
+            }}
+          >
+            <option value="">{reposLoading ? "Depolar yükleniyor..." : "— Depo seçin —"}</option>
+            {repos.map((repo) => (
+              <option key={repo.full_name} value={repo.full_name}>
+                {repo.full_name}
+                {repo.private ? " (özel)" : ""}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <Field label="GitHub deposu" hint="Adresi yapıştırabilir veya sahip/depo biçiminde yazabilirsiniz.">
         <input
           className="sp-input sp-mono"
@@ -140,23 +264,25 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
           }}
         />
       </Field>
-      <Field
-        label="Erişim anahtarı (yalnız özel depo için)"
-        hint={
-          hasToken
-            ? "Kayıtlı bir anahtar var. Değiştirmek için yenisini yazın."
-            : "GitHub'da bu depoya özel, yalnız Contents: Read-only yetkili bir fine-grained token oluşturun. Şifreli saklanır."
-        }
-      >
-        <input
-          className="sp-input sp-mono"
-          type="password"
-          value={form.token}
-          autoComplete="new-password"
-          spellCheck={false}
-          onChange={(event) => onChange({ token: event.target.value, remove_token: false })}
-        />
-      </Field>
+      {(!form.github_app_id || hasToken) && (
+        <Field
+          label="Erişim anahtarı (yalnız özel depo için)"
+          hint={
+            hasToken
+              ? "Kayıtlı bir anahtar var. Değiştirmek için yenisini yazın."
+              : "GitHub'da bu depoya özel, yalnız Contents: Read-only yetkili bir fine-grained token oluşturun. Şifreli saklanır."
+          }
+        >
+          <input
+            className="sp-input sp-mono"
+            type="password"
+            value={form.token}
+            autoComplete="new-password"
+            spellCheck={false}
+            onChange={(event) => onChange({ token: event.target.value, remove_token: false })}
+          />
+        </Field>
+      )}
       {hasToken && (
         <label className="sp-row">
           <input type="checkbox" checked={form.remove_token} onChange={(event) => onChange({ remove_token: event.target.checked, token: "" })} />

@@ -24,6 +24,7 @@ import {
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
 import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { GitHubAppError, mintTokenForGitHubAppId } from "../lib/github-app.js";
 import { callTargetAgent, requireEnabledServer } from "../lib/servers.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
 import { hashPassword } from "../lib/password.js";
@@ -41,7 +42,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       const own = error.issues.find((issue) => !/^(Invalid|Too|Unrecognized|Expected)/.test(issue.message));
       return reply.code(400).send(own ? { error: own.message } : invalidInput(error.issues));
     }
-    if (error instanceof AppError || error instanceof AppsAgentError) return reply.code(error.status).send({ error: error.message });
+    if (error instanceof AppError || error instanceof AppsAgentError || error instanceof GitHubAppError) {
+      return reply.code(error.status).send({ error: error.message });
+    }
     if ((error as { code?: string }).code === "23505") {
       const domain = String((error as { constraint?: string }).constraint).includes("domain");
       return reply.code(409).send({ error: domain ? "Bu alan adı başka bir uygulamaya bağlı." : "Bu adda bir uygulama var." });
@@ -168,12 +171,22 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   // Depo okunur, hiçbir şey kaydedilmez.
   fastify.post("/api/apps/branches", async (request) => {
-    const body = z.object({ repo: repoField, token: z.string().trim().max(500).nullish() }).parse(request.body);
-    return callAgent("POST", "/branches", { repo: body.repo, token: body.token || null });
+    const body = z
+      .object({
+        repo: repoField,
+        token: z.string().trim().max(500).nullish(),
+        github_app_id: z.number().int().positive().nullable().optional(),
+      })
+      .parse(request.body);
+    const token = body.github_app_id ? await mintTokenForGitHubAppId(fastify.pg, body.github_app_id) : (body.token || null);
+    return callAgent("POST", "/branches", { repo: body.repo, token });
   });
   fastify.post("/api/apps/detect", async (request) => {
-    const { repo, branch, root_dir, token } = sourceFields.parse(request.body);
-    return callAgent("POST", "/detect", { repo, branch, root: root_dir, token }, 330_000);
+    const { repo, branch, root_dir, token, github_app_id } = sourceFields
+      .extend({ github_app_id: z.number().int().positive().nullable().optional() })
+      .parse(request.body);
+    const resolved = github_app_id ? await mintTokenForGitHubAppId(fastify.pg, github_app_id) : token;
+    return callAgent("POST", "/detect", { repo, branch, root: root_dir, token: resolved }, 330_000);
   });
 
   async function checkDomain(domainId: number | null) {
@@ -191,6 +204,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       .extend({
         domain_id: z.number().int().positive().nullable().default(null),
         server_id: z.number().int().positive().nullable().default(null),
+        github_app_id: z.number().int().positive().nullable().default(null),
       })
       .parse(request.body);
     request.auditTarget = fields.name;
@@ -201,13 +215,14 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (quotaError) throw new AppError(409, quotaError);
     const { rows } = await fastify.pg.query<AppRow>(
       `INSERT INTO apps (repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
-                         compose_service, name, domain_id, server_id, env_encrypted, token_encrypted)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING *`,
+                         compose_service, name, domain_id, server_id, github_app_id, env_encrypted, token_encrypted)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
       [
         ...columns(fields),
         fields.name,
         fields.domain_id,
         fields.server_id,
+        fields.github_app_id,
         seal(JSON.stringify(mergeEnv(fields.env, {}))),
         fields.token && seal(fields.token),
       ],
@@ -273,9 +288,16 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       await fastify.pg.query("UPDATE apps SET memory_mb = $2, cpus = $3 WHERE id = $1", [app.id, memory_mb, cpus]);
       return { ok: true };
     }
-    const { remove_token, ...body } = z.object({ remove_token: z.boolean().default(false) }).loose().parse(request.body);
+    const { remove_token, github_app_id, ...body } = z
+      .object({
+        remove_token: z.boolean().default(false),
+        github_app_id: z.number().int().positive().nullable().optional(),
+      })
+      .loose()
+      .parse(request.body);
     const fields = appFields.parse({ ...body, name: app.name });
     const token = fields.token ? seal(fields.token) : remove_token ? null : app.token_encrypted;
+    const nextGithubAppId = github_app_id === undefined ? (app.github_app_id ?? null) : github_app_id;
     const quotaError = await checkAppQuota(fastify.pg, app.domain_id, {
       memory_mb: fields.memory_mb,
       cpus: fields.cpus,
@@ -284,8 +306,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (quotaError) throw new AppError(409, quotaError);
     await fastify.pg.query(
       `UPDATE apps SET repo = $1, branch = $2, root_dir = $3, build_command = $4, start_command = $5, port = $6, health_path = $7,
-              data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13 WHERE id = $14`,
-      [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, app.id],
+              data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13, github_app_id = $14 WHERE id = $15`,
+      [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, nextGithubAppId, app.id],
     );
     return { ok: true };
   });

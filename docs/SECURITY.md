@@ -20,6 +20,11 @@
 - Yedek arşivleri özel anahtar ve parola özeti içerir. Domain arşivini domainin sahibi indirebilir; panel
   arşivinin indirme ucu yoktur.
 - Dış depodaki dosyalar şifrelidir. Kurtarma anahtarını sunucunun dışında saklayın; yenisi üretilemez.
+- Çoklu sunucu iletişiminde her uzak düğüm için ayrı ECDSA P-256 CA, SAN'lı sunucu sertifikası, istemci sertifikası
+  (`rejectUnauthorized: true`) ve 256 bitlik `Bearer` belirteci üretilir; özel anahtarlar ve belirteç veritabanında
+  AES-256-GCM ile şifrelenir. İstemci sertifikası olmayan veya yabancı CA'lı bağlantılar TLS el sıkışmasında reddedilir.
+- GitHub App RSA özel anahtarları ve isteğe bağlı webhook sırları veritabanında AES-256-GCM ile şifrelenir;
+  yalnızca kısa ömürlü kurulum belirteçleri bellekte üretilir.
 
 ## Kalan riskler
 - Panel konteyneri ayrıcalıklıdır; bu yüzden uygulamalar içinde değil, ayrı ve yetkisiz bir Docker'da çalışır.

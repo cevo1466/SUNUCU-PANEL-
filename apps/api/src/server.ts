@@ -30,6 +30,7 @@ import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
 import dockerRoutes from "./routes/docker.js";
 import serversRoutes from "./routes/servers.js";
+import githubAppsRoutes from "./routes/github-apps.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
 import { startAlertMonitor } from "./lib/alerts.js";
@@ -177,6 +178,7 @@ export async function buildServer() {
   await fastify.register(adminerRoutes);
   await fastify.register(dockerRoutes);
   await fastify.register(serversRoutes);
+  await fastify.register(githubAppsRoutes);
   await fastify.register(appsRoutes);
   await fastify.register(webhookRoutes);
   await fastify.register(wordpressRoutes);

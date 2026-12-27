@@ -78,4 +78,21 @@ Kararların ölçümleri (`tests/probes/apps-path.sh`, Ubuntu 22.04 ve 24.04):
 | Oturum klasörü | Kurulum betiği kendisi belirler | Makine genelindeki `XDG_*` ayarı uygulama kullanıcısını yanlış klasöre yönlendirebiliyor |
 | Boşta bellek | 48-67 MiB | Yalnız modül açıkken |
 
-AlmaLinux/Rocky ve Debian'da henüz denenmedi.
+AlmaLinux 9/10 ve Debian 12/13 paket doğrulaması CI'da (`host-packages`) 4/4 geçti.
+
+## Çoklu sunucu yönetimi
+
+- Tek sunuculu mevcut kurulumlarda `managed_servers` tablosu boştur; arka plan izleyicisi ağ isteği yapmaz ve
+  klasik barındırma ile yerel Docker ekranları değişmez.
+- Uzak düğümlerde aynı `apps/api/src/agent/` ikilisi HTTPS + karşılıklı TLS (`mTLS`, ECDSA P-256 CA + sunucu SAN +
+  istemci sertifikası, `rejectUnauthorized: true`) ve AES-256-GCM ile saklanan `Bearer` belirteciyle çalışır.
+- Uzak düğüm bağımsızdır (`ops/scripts/node-agent-install.sh`, `sp-apps` rootless Docker); merkezi panel veya
+  agent bağlantısı kopsa bile uzak düğümdeki siteler ve konteynerler çalışmaya devam eder.
+- `server_permissions` tablosu sunucu bazlı `viewer` / `operator` / `deployer` yetkilerini uygular; `apps.server_id`
+  uygulamaların hedef sunucusunu seçer (`NULL` = yerel sunucu).
+
+## GitHub App bağlantıları
+
+- İsteğe bağlıdır; `github_apps` tablosunda App ID, Installation ID ve AES-256-GCM şifreli RSA özel anahtar tutulur.
+- Yayınlama, dal listeleme ve teknoloji algılama sırasında RS256 JWT ile kısa ömürlü (1 saat) salt okunur kurulum
+  belirteci üretilir; özel anahtar tarayıcıya geri gönderilmez ve günlüğe yazılmaz.

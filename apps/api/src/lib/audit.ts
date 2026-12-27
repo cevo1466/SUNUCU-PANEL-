@@ -144,6 +144,9 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/servers/:id/services/:name/restart": "Uzak sunucu servisi yeniden başlatıldı",
   "PUT /api/servers/:id/permissions": "Sunucu yetkisi tanımlandı",
   "DELETE /api/servers/:id/permissions/:userId": "Sunucu yetkisi kaldırıldı",
+  "POST /api/github-apps": "GitHub App bağlantısı eklendi",
+  "DELETE /api/github-apps/:id": "GitHub App bağlantısı silindi",
+  "POST /api/github-apps/:id/test": null,
 };
 
 export function auditLabel(kind: "auth" | "change", action: string): string {

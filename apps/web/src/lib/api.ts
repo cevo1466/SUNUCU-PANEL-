@@ -437,6 +437,7 @@ export interface AppDetail extends AppSettings {
   domain: { domain_name: string; ssl_status: boolean; runtime_type: string } | null;
   server_id?: number | null;
   server_name?: string | null;
+  github_app_id?: number | null;
   env_names: string[];
   has_token: boolean;
   auto_deploy: boolean;
@@ -488,7 +489,33 @@ export interface AppBackup {
   size_bytes: number;
 }
 /** env değeri null: kayıtlı değer korunur. */
-export type AppInput = AppSettings & { token?: string | null; env: Record<string, string | null> };
+export type AppInput = AppSettings & {
+  token?: string | null;
+  github_app_id?: number | null;
+  env: Record<string, string | null>;
+};
+
+export interface GitHubAppConnection {
+  id: number;
+  name: string;
+  app_id: string;
+  installation_id: string;
+  account_login: string | null;
+  has_webhook_secret: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GitHubAppSetupGuide {
+  create_url: string;
+  permissions: Array<{ scope: string; level: string; why: string }>;
+}
+
+export interface GitHubAppRepo {
+  full_name: string;
+  default_branch: string;
+  private: boolean;
+}
 export interface AppPlan {
   kind: string;
   compose_service: string | null;
@@ -1629,13 +1656,29 @@ export const api = {
   accountPlan: () => request<AccountPlan>("/api/account/plan"),
   listApps: () => request<{ apps: AppSummary[] }>("/api/apps"),
   getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
-  appBranches: (repo: string, token: string | null) =>
+  appBranches: (repo: string, token: string | null, githubAppId?: number | null) =>
     request<{ branches: string[]; default_branch: string | null }>("/api/apps/branches", {
       method: "POST",
-      body: JSON.stringify({ repo, token }),
+      body: JSON.stringify({ repo, token, github_app_id: githubAppId ?? null }),
     }),
-  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null }) =>
+  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null; github_app_id?: number | null }) =>
     request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
+  githubApps: () => request<{ apps: GitHubAppConnection[]; setup_guide: GitHubAppSetupGuide }>("/api/github-apps"),
+  createGitHubApp: (input: {
+    name: string;
+    app_id: string;
+    installation_id: string;
+    private_key: string;
+    webhook_secret?: string | null;
+  }) => request<{ app: GitHubAppConnection }>("/api/github-apps", { method: "POST", body: JSON.stringify(input) }),
+  deleteGitHubApp: (id: number) => request<{ ok: boolean }>(`/api/github-apps/${id}`, { method: "DELETE" }),
+  testGitHubApp: (id: number) =>
+    request<{ ok: boolean; account_login: string | null; repo_count: number; error: string | null }>(
+      `/api/github-apps/${id}/test`,
+      { method: "POST" },
+    ),
+  githubAppRepositories: (id: number) =>
+    request<{ account_login: string | null; repositories: GitHubAppRepo[] }>(`/api/github-apps/${id}/repositories`),
   createApp: (input: AppInput & { name: string; domain_id: number | null; server_id?: number | null }) =>
     request<{ id: number; release_id: number | null }>("/api/apps", { method: "POST", body: JSON.stringify(input) }),
   updateApp: (id: number, input: AppInput & { remove_token?: boolean }) =>

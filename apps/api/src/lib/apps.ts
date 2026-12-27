@@ -3,6 +3,7 @@ import type { Pool } from "pg";
 import { z } from "zod";
 import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
 import { isPublishPaused } from "./domain.js";
+import { GitHubAppError, mintTokenForGitHubAppId } from "./github-app.js";
 import { applyNginxConfig } from "./nginx-apply.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
 import { readRuntime } from "./runtime.js";
@@ -87,6 +88,8 @@ export interface AppRow {
   store_id: string | null;
   /** NULL = yerel sunucu; doluysa uzak managed_servers.id. */
   server_id?: number | null;
+  /** Doluysa kısa ömürlü GitHub App kurulum belirteci kullanılır. */
+  github_app_id?: number | null;
   /** Yedekten açılan uygulamanın henüz yüklenmemiş verisi. */
   restore_backup: string | null;
 }
@@ -186,6 +189,14 @@ export async function startRelease(
         });
         return id;
       }
+      let resolvedToken: string | null = app.token_encrypted ? open(app.token_encrypted) : null;
+      if (app.github_app_id) {
+        try {
+          resolvedToken = await mintTokenForGitHubAppId(pg, app.github_app_id);
+        } catch (err) {
+          throw new AppError(err instanceof GitHubAppError ? err.status : 502, (err as Error).message);
+        }
+      }
       await callTargetAgent(pg, app.server_id, "POST", "/releases", {
         id,
         app: app.name,
@@ -193,7 +204,7 @@ export async function startRelease(
         branch: app.branch,
         commit: commit ?? null,
         root: app.root_dir,
-        token: app.token_encrypted ? open(app.token_encrypted) : null,
+        token: resolvedToken,
         build_command: app.build_command,
         start_command: app.start_command,
         compose: app.compose_service,

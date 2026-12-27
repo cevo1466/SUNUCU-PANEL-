@@ -5,6 +5,7 @@ import {
   ChartBarIcon,
   CircleStackIcon,
   ClipboardDocumentListIcon,
+  CodeBracketSquareIcon,
   Cog6ToothIcon,
   CloudIcon,
   ComputerDesktopIcon,
@@ -143,6 +144,14 @@ export const NAV_GROUPS: NavGroup[] = [
         adminOnly: true,
         appsModule: true,
         keywords: ["uygulama", "app", "github", "deploy", "yayinla", "yayınla", "node", "nextjs", "next.js", "commit"],
+      },
+      {
+        href: "/apps/github",
+        label: "GitHub bağlantıları",
+        icon: CodeBracketSquareIcon,
+        adminOnly: true,
+        appsModule: true,
+        keywords: ["github", "app", "depo", "repo", "webhook", "ozel", "özel"],
       },
       {
         href: "/docker",

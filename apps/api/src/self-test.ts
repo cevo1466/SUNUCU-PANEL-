@@ -32,6 +32,7 @@ import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
 import { runIdentitySelfTest } from "./lib/identity-self-test.js";
 import { runDbSafetySelfTest } from "./lib/db-safety-self-test.js";
 import { runServersSelfTest } from "./lib/servers-self-test.js";
+import { runGitHubAppSelfTest } from "./lib/github-app-self-test.js";
 
 // Gerçek gömülü PostgreSQL + gerçek Fastify server (fastify.inject) ile
 // uçtan uca doğrulama. Mock yok.
@@ -3854,6 +3855,7 @@ async function main() {
     await runAgentSelfTest();
     runAppsSelfTest();
     await runServersSelfTest();
+    await runGitHubAppSelfTest();
 
     // --- Arsiv baglantilari, SQL ice aktarma ve geri yukleme ---
     await runArchiveSelfTest();
