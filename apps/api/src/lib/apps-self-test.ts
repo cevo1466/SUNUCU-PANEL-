@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { appFields, mergeEnv, validSignature } from "./apps.js";
+import { appBackupStateSchema } from "./app-backup.js";
 import { packageInput } from "../agent/releases.js";
 import { buildLocationBlock } from "./runtime.js";
 import { STORE_APPS } from "./store.js";
@@ -53,5 +54,16 @@ export function runAppsSelfTest(): void {
   }
   const config = wordpressConfig("ornek.test", { name: "a", user: "a", password: "x'); evil(); \\" });
   assert.ok(config.includes("define('DB_PASSWORD', 'x\\'); evil(); \\\\');"), "parola PHP metninden taşmamalı");
+
+  const backupBase = {
+    name: "depo", repo: "ornek/depo", branch: "main", root_dir: "", build_command: null, start_command: null,
+    compose_service: "web", port: null, health_path: "/", data_path: null, memory_mb: 256, cpus: 1,
+    store_id: null, domain: "ornek.test", env: { SURUM: "iki" }, token: null, auto_deploy: false, data: null,
+  };
+  assert.equal(appBackupStateSchema.parse(backupBase).commit, null, "eski yedekte commit yoksa null olmalı");
+  const sha = "a".repeat(40);
+  assert.equal(appBackupStateSchema.parse({ ...backupBase, commit: sha }).commit, sha, "geçerli commit saklanmalı");
+  assert.equal(appBackupStateSchema.safeParse({ ...backupBase, commit: "HEAD" }).success, false, "geçersiz commit reddedilmeli");
+
   console.log("✓ uygulama kuralları self-test geçti");
 }

@@ -5,7 +5,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { appFields, type AppRow, open, readEnv, repoField, seal, startRelease } from "./apps.js";
+import { appFields, type AppRow, open, readEnv, readEnvEncrypted, repoField, seal, startRelease } from "./apps.js";
 import { AppsAgentError, appsModuleEnabled, callAgent, downloadFromAgent, uploadToAgent } from "./apps-agent.js";
 import { type FinishedBackup, listRecorded, recordBackup } from "./backup-runs.js";
 import { BackupError, MANIFEST_VERSION, type BackupManifest } from "./backup-snapshot.js";
@@ -22,10 +22,11 @@ const DATA_FILE = "_studio-panel/app-data.tar.gz";
 type Db = Pick<Pool, "query">;
 
 const { name, root_dir, build_command, start_command, compose_service, port, health_path, data_path, memory_mb, cpus } = appFields.shape;
-const stateSchema = z.object({
+export const appBackupStateSchema = z.object({
   name, root_dir, build_command, start_command, compose_service, port, health_path, data_path, memory_mb, cpus,
   repo: z.union([z.literal(""), repoField]),
   branch: z.string().max(200),
+  commit: z.string().regex(/^[a-f0-9]{40}$/).nullable().optional().default(null),
   store_id: z.string().max(40).nullable(),
   domain: z.string().max(255).nullable(),
   /** Yeni sunucunun anahtarı farklıdır; arşivde çözülmüş durur, yazılırken yeniden şifrelenir. */
@@ -44,6 +45,7 @@ const stateSchema = z.object({
     })
     .nullable(),
 });
+const stateSchema = appBackupStateSchema;
 type AppState = z.infer<typeof stateSchema>;
 
 /** Verisi olan uygulama kopyalama süresince durur, sonra kendiliğinden açılır. */
@@ -64,7 +66,7 @@ async function snapshot(pg: Db, appName: string): Promise<FinishedBackup> {
   try {
     await fs.mkdir(path.join(stage, "_studio-panel"));
     let data: AppState["data"] = null;
-    const live = (await callAgent<Array<{ name: string; has_volumes?: boolean }>>("GET", "/apps")).find((item) => item.name === appName);
+    const live = (await callAgent<Array<{ name: string; active?: number | null; has_volumes?: boolean }>>("GET", "/apps")).find((item) => item.name === appName);
     if (live && (app.data_path || live.has_volumes)) {
       data = await callAgent<NonNullable<AppState["data"]>>("POST", `/apps/${appName}/backups?temporary=1`, undefined, 1_800_000);
       const copy = `/apps/${appName}/backups/${data.id}`;
@@ -76,10 +78,24 @@ async function snapshot(pg: Db, appName: string): Promise<FinishedBackup> {
         await callAgent("DELETE", copy).catch(() => undefined);
       }
     }
+    const activeRelease = live?.active
+      ? (
+          await pg.query<{ commit_sha: string | null; env_encrypted: string | null }>(
+            "SELECT commit_sha, env_encrypted FROM app_releases WHERE id = $1 AND app_id = $2",
+            [live.active, app.id],
+          )
+        ).rows[0]
+      : (
+          await pg.query<{ commit_sha: string | null; env_encrypted: string | null }>(
+            "SELECT commit_sha, env_encrypted FROM app_releases WHERE app_id = $1 AND status = 'live' ORDER BY id DESC LIMIT 1",
+            [app.id],
+          )
+        ).rows[0];
     const state: AppState = stateSchema.parse({
       ...app,
       cpus: Number(app.cpus),
-      env: readEnv(app),
+      commit: app.store_id ? null : (activeRelease?.commit_sha ?? null),
+      env: activeRelease?.env_encrypted ? readEnvEncrypted(activeRelease.env_encrypted) : readEnv(app),
       token: app.token_encrypted && open(app.token_encrypted),
       auto_deploy: Boolean(app.webhook_encrypted),
       data,
@@ -195,7 +211,7 @@ export async function recoverApp(pg: Pool, appName: string, archiveName: string)
     );
     const notes = state.auto_deploy ? ["Otomatik yayınlama açıktı. Bildirim adresi değişti; uygulamanın ayarlarından yeniden açıp GitHub'a ekleyin."] : [];
     // Kayıt kalır: yayınlama başlamasa da veri korunur ve yeniden denenebilir.
-    const release = await startRelease(pg, rows[0], "manual").catch((err: Error) => {
+    const release = await startRelease(pg, rows[0], "manual", { commit: state.commit ?? undefined }).catch((err: Error) => {
       notes.push(`Yayınlama başlamadı: ${err.message}`);
       return null;
     });

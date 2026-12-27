@@ -90,8 +90,10 @@ export interface AppRow {
 
 export const seal = (value: string): string => box.encrypt(value);
 export const open = (value: string): string => box.decrypt(value);
+export const readEnvEncrypted = (encrypted: string): Record<string, string> =>
+  JSON.parse(open(encrypted)) as Record<string, string>;
 export const readEnv = (app: Pick<AppRow, "env_encrypted">): Record<string, string> =>
-  JSON.parse(open(app.env_encrypted)) as Record<string, string>;
+  readEnvEncrypted(app.env_encrypted);
 
 /** Formdan gelen değişkenleri kayıtlı değerlerle birleştirir. */
 export function mergeEnv(input: Record<string, string | null>, saved: Record<string, string>): Record<string, string> {
@@ -128,9 +130,19 @@ export async function startRelease(
     await client.query("SELECT 1 FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
     const { rows: busy } = await client.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy.length) throw new AppError(409, "Bu uygulamanın süren bir yayınlaması var. Bitince yeniden deneyin.");
+    let releaseEnv: string | null = app.env_encrypted;
+    let releaseCommit: string | null = commit ?? null;
+    if (target) {
+      const { rows: prev } = await client.query<{ env_encrypted: string | null; commit_sha: string | null }>(
+        "SELECT env_encrypted, commit_sha FROM app_releases WHERE id = $1 AND app_id = $2",
+        [target, app.id],
+      );
+      releaseEnv = prev[0]?.env_encrypted ?? null;
+      releaseCommit = releaseCommit ?? prev[0]?.commit_sha ?? null;
+    }
     const { rows } = await client.query<{ id: number }>(
-      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha) VALUES ($1, $2, $3, $4) RETURNING id",
-      [app.id, trigger, target ?? null, commit ?? null],
+      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha, env_encrypted) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+      [app.id, trigger, target ?? null, releaseCommit, releaseEnv],
     );
     id = rows[0].id;
     await client.query("UPDATE apps SET redeploy = FALSE WHERE id = $1", [app.id]);
