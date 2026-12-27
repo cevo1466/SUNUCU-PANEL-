@@ -108,10 +108,16 @@ export function TwoFactorPanel({
   }
 
   const codeField = (
-    <Field label="Doğrulama kodu" hint="Uygulamanın gösterdiği 6 haneli kod.">
+    <Field label="Doğrulama kodu" hint={
+        step?.name === "confirm"
+          ? "Uygulamanın gösterdiği 6 haneli kod. Telefonunuz yoksa bir kurtarma kodu yazın."
+          : "Uygulamanın gösterdiği 6 haneli kod."
+      }>
       <input
         className="sp-input sp-mono"
         required
+        // Parola alanının yerine geldiğinde; "confirm" adımında odak parolada kalır.
+        autoFocus={step?.name === "scan"}
         minLength={6}
         maxLength={24}
         value={code}
@@ -164,7 +170,7 @@ export function TwoFactorPanel({
                   Kurtarma kodlarını yenile
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => open({ name: "confirm", action: "disable" })}>
-                  Kapat
+                  İki adımlı girişi kapat
                 </Button>
               </div>
             </>
@@ -184,7 +190,7 @@ export function TwoFactorPanel({
         </div>
       </PanelBody>
 
-      <Modal open={step !== null} onClose={() => open(null)} title={step ? TITLES[step.name] : ""}>
+      <Modal open={step !== null} onClose={() => open(null)} title={step ? TITLES[step.name] : ""} locked={busy || step?.name === "codes"}>
         {step?.name === "codes" ? (
           <div className="sp-stack">
             <Note tone="warn">
@@ -192,7 +198,7 @@ export function TwoFactorPanel({
             </Note>
             <pre className="sp-code">{step.codes.join("\n")}</pre>
             <div className="sp-row">
-              <Button onClick={() => copy(step.codes.join("\n"), "Kurtarma kodları")}>
+              <Button autoFocus onClick={() => copy(step.codes.join("\n"), "Kurtarma kodları")}>
                 <ClipboardIcon aria-hidden="true" />
                 Kopyala
               </Button>
@@ -214,7 +220,7 @@ export function TwoFactorPanel({
                 <p className="sp-hint">Doğrulama uygulamanızla karekodu okutun, sonra gösterdiği kodu yazın.</p>
                 <QrCode text={step.uri} />
                 <div className="sp-row">
-                  <span className="sp-hint">Karekod okunmuyorsa anahtar:</span>
+                  <span className="sp-hint">Bu telefondan kuruyorsanız veya karekod okunmuyorsa anahtar:</span>
                   <strong className="sp-mono" style={{ overflowWrap: "anywhere" }}>
                     {step.secret}
                   </strong>
@@ -251,9 +257,9 @@ export function TwoFactorPanel({
                 {step?.name === "password"
                   ? "Devam et"
                   : step?.name === "scan"
-                    ? "Aç"
+                    ? "İki adımlı girişi aç"
                     : step?.name === "confirm" && step.action === "disable"
-                      ? "Kapat"
+                      ? "İki adımlı girişi kapat"
                       : "Yeni kodlar oluştur"}
               </Button>
             </div>

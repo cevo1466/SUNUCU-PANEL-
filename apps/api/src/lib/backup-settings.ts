@@ -108,7 +108,7 @@ async function restoreMail(pg: Pool, domain: RestoredDomain, records: BackupReco
   await writeDovecotUsers(pg, env.VHOSTS_ROOT);
   const reload = await applyMailReload();
   if (!reload.applied) throw new Error(`posta servisi yenilenemedi: ${reload.error}`);
-  return `${records.mail_accounts.length} posta hesabı`;
+  return records.mail_accounts.length ? `${records.mail_accounts.length} posta hesabı` : "";
 }
 
 async function restoreFtp(pg: Pool, domain: RestoredDomain, records: BackupRecords): Promise<string> {
@@ -141,7 +141,7 @@ async function restoreFtp(pg: Pool, domain: RestoredDomain, records: BackupRecor
   const reload = await applyPureFtpdReload();
   if (!reload.applied) throw new Error(`FTP servisi yenilenemedi: ${reload.error}`);
   if (taken.length) throw new Error(`şu kullanıcı adları artık başka bir domainde: ${taken.join(", ")}`);
-  return `${records.ftp_accounts.length} FTP hesabı`;
+  return records.ftp_accounts.length ? `${records.ftp_accounts.length} FTP hesabı` : "";
 }
 
 async function restoreDns(

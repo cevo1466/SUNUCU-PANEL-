@@ -590,7 +590,7 @@ a { color: inherit; text-decoration: none; }
 }
 
 .sp-panel-title { font-size: 13px; font-weight: 600; }
-.sp-panel-title svg { width: 15px; height: 15px; color: var(--sp-accent); vertical-align: -2px; margin-right: 6px; }
+.sp-panel-title svg { display: inline-block; width: 15px; height: 15px; color: var(--sp-accent); vertical-align: -2px; margin-right: 6px; }
 .sp-panel-note { color: var(--sp-ink-muted); font-size: 12px; }
 .sp-panel-head-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
@@ -824,7 +824,8 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- tablo ---------- */
 
-.sp-table-wrap { overflow-x: auto; }
+/* relative: yalnız ekran okuyucuya görünen başlık tablonun dışına kaçıp sayfayı genişletmesin. */
+.sp-table-wrap { position: relative; overflow-x: auto; }
 
 .sp-table { width: 100%; border-collapse: collapse; }
 

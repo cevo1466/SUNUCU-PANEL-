@@ -272,8 +272,8 @@ export function passwordProblem(value: string): string | null {
   if (characterClasses(value) < PASSWORD_MIN_CLASSES) {
     return (
       `${PASSWORD_RELAXED_LENGTH} karakterden kısa parolalarda büyük harf, küçük harf, ` +
-      `rakam ve simgeden en az ${PASSWORD_MIN_CLASSES} tanesi bulunmalı ` +
-      `(örnek: Melih135.). Ya da ${PASSWORD_RELAXED_LENGTH} karakter ve üzeri bir parola yazın.`
+      `rakam ve simgeden en az ${PASSWORD_MIN_CLASSES} tanesi bulunmalı. ` +
+      `Ya da ${PASSWORD_RELAXED_LENGTH} karakter ve üzeri bir parola yazın.`
     );
   }
   return null;
@@ -282,8 +282,7 @@ export function passwordProblem(value: string): string | null {
 /** Formlarda gösterilecek tek satırlık kural özeti. */
 export const PASSWORD_HINT =
   `En az ${PASSWORD_MIN_LENGTH} karakter. ${PASSWORD_RELAXED_LENGTH} karakterin altındaysa ` +
-  `büyük harf, küçük harf, rakam ve simgeden en az ${PASSWORD_MIN_CLASSES} tanesini içermeli ` +
-  `(örnek: Melih135.).`;
+  `büyük harf, küçük harf, rakam ve simgeden en az ${PASSWORD_MIN_CLASSES} tanesini içermeli.`;
 
 /**
  * Zod alanı. `.optional()` çağıran tarafta eklenir — bazı uçlarda parola

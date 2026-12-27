@@ -20,14 +20,16 @@ export function RecoverDomains() {
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [target, setTarget] = useState<RecoverableDomain | null>(null);
   const [outcome, setOutcome] = useState<(RestoreResult & { domain_id: number }) | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Ayrı durur: liste yeniden okununca başarısız işlemin nedeni silinmesin.
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
       setDomains((await api.recoverableDomains()).domains);
-      setError(null);
+      setLoadError(null);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Sunucuya ulaşılamadı.");
+      setLoadError(err instanceof ApiError ? err.message : "Sunucuya ulaşılamadı.");
     }
   }, []);
 
@@ -36,6 +38,8 @@ export function RecoverDomains() {
   }, [load]);
 
   const archiveOf = (domain: RecoverableDomain) => chosen[domain.domain_name] ?? domain.backups[0].name;
+
+  const chosenBackup = target?.backups.find((backup) => backup.name === archiveOf(target));
 
   async function recover() {
     if (!target) return;
@@ -54,11 +58,27 @@ export function RecoverDomains() {
 
   return (
     <>
-      {(domains.length > 0 || error) && (
+      {(domains.length > 0 || error || loadError) && (
         <Panel>
-          <PanelHead title="Panelde olmayan domainler" note="silinmiş veya başka sunucudan taşınmış yedekler" />
-          <PanelBody flush={domains.length > 0 && !error}>
-            {error && <Note tone="err">{error}</Note>}
+          <PanelHead
+            title="Panelde olmayan domainler"
+            note="silinmiş veya başka sunucudan taşınmış yedekler"
+          />
+          <PanelBody flush={domains.length > 0 && !error && !loadError}>
+            {(error || loadError) && (
+              <div role="alert">
+                <Note tone="err">
+                  {error ?? `Yedekler okunamadı: ${loadError}`}
+                  {!error && (
+                    <div style={{ marginTop: 10 }}>
+                      <Button size="sm" onClick={load}>
+                        Yeniden dene
+                      </Button>
+                    </div>
+                  )}
+                </Note>
+              </div>
+            )}
             {domains.length > 0 && (
               <div className="sp-table-wrap">
                 <table className="sp-table">
@@ -66,7 +86,6 @@ export function RecoverDomains() {
                     <tr>
                       <th>Domain</th>
                       <th>Yedek</th>
-                      <th className="sp-cell-actions">İşlem</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -74,26 +93,27 @@ export function RecoverDomains() {
                       <tr key={domain.domain_name}>
                         <td>{domain.domain_name}</td>
                         <td>
-                          <select
-                            className="sp-input"
-                            aria-label={`${domain.domain_name} yedeği`}
-                            value={archiveOf(domain)}
-                            onChange={(e) =>
-                              setChosen((current) => ({ ...current, [domain.domain_name]: e.target.value }))
-                            }
-                          >
-                            {domain.backups.map((backup) => (
-                              <option key={backup.name} value={backup.name}>
-                                {formatDateTime(backup.created_at)} · {formatBytes(backup.size_bytes)}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="sp-cell-actions">
-                          <Button size="sm" variant="secondary" onClick={() => setTarget(domain)}>
-                            <ArrowUturnLeftIcon aria-hidden="true" />
-                            Yeniden aç
-                          </Button>
+                          <div className="sp-row">
+                            <select
+                              className="sp-input"
+                              style={{ flex: "1 1 200px", minWidth: 0, maxWidth: 320 }}
+                              aria-label={`${domain.domain_name} yedeği`}
+                              value={archiveOf(domain)}
+                              onChange={(e) =>
+                                setChosen((current) => ({ ...current, [domain.domain_name]: e.target.value }))
+                              }
+                            >
+                              {domain.backups.map((backup) => (
+                                <option key={backup.name} value={backup.name}>
+                                  {formatDateTime(backup.created_at)} · {formatBytes(backup.size_bytes)}
+                                </option>
+                              ))}
+                            </select>
+                            <Button size="sm" variant="secondary" onClick={() => setTarget(domain)}>
+                              <ArrowUturnLeftIcon aria-hidden="true" />
+                              Yeniden aç
+                            </Button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -110,7 +130,7 @@ export function RecoverDomains() {
         title="Domaini yedekten aç"
         description={
           target
-            ? `${target.domain_name} dosyaları, veritabanları, posta ve FTP hesapları, DNS kayıtları ve SSL sertifikasıyla yeniden kurulacak. Müşteri girişi yedekte bulunmaz, sonradan yeniden açılır.`
+            ? `${target.domain_name}, ${formatDateTime(chosenBackup?.created_at ?? null)} tarihli yedekten dosyaları, veritabanları, posta ve FTP hesapları, DNS kayıtları ve SSL sertifikasıyla yeniden kurulacak. Müşteri girişi yedekte yoktur, sonra sizin açmanız gerekir. Büyük sitelerde dakikalar sürebilir.`
             : ""
         }
         confirmLabel="Yeniden aç"

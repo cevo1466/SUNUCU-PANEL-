@@ -8,6 +8,7 @@ import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelFoot } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/components/ui/Toast";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
 
 type View = "all" | "change" | "auth" | "problems";
@@ -26,6 +27,7 @@ const OUTCOMES: Record<AuditOutcome, { tone: BadgeTone; label: string }> = {
 };
 
 export default function AuditPage() {
+  const toast = useToast();
   const [view, setView] = useState<View>("all");
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -50,15 +52,19 @@ export default function AuditPage() {
       setError(null);
     } catch (err) {
       if (ticket !== latest.current) return;
+      const message = err instanceof ApiError ? err.message : "Panele ulaşılamadı.";
       setDenied(err instanceof ApiError && err.status === 403);
-      setError(err instanceof ApiError ? err.message : "Panele ulaşılamadı.");
+      // Düğme listenin altında; üstteki not o sırada görünmüyor olabilir.
+      if (before) toast.error("Eski kayıtlar okunamadı", message);
+      else setError(message);
     } finally {
       if (ticket === latest.current) setBusy(false);
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     setEvents(null);
+    setError(null);
     void load(view);
   }, [load, view]);
 
@@ -93,7 +99,11 @@ export default function AuditPage() {
         <Tabs tabs={VIEWS} active={view} onChange={setView} label="Kayıt türü" />
         <TabPanel id={view} active>
           <div className="sp-stack">
-            {error && <Note tone="err">İşlem geçmişi okunamadı: {error}</Note>}
+            {error && (
+              <div role="alert">
+                <Note tone="err">İşlem geçmişi okunamadı: {error}</Note>
+              </div>
+            )}
             <Panel>
               <PanelBody flush>
                 {!events ? (

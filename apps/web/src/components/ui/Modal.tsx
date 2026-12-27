@@ -17,6 +17,7 @@ export function Modal({
   children,
   footer,
   wide = false,
+  locked = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -24,6 +25,8 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   wide?: boolean;
+  /** İşlem sürerken veya bir kez gösterilen bilgide: Esc, arka plan ve X kapatmaz. */
+  locked?: boolean;
 }) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -33,7 +36,7 @@ export function Modal({
     (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        if (!locked) onClose();
         return;
       }
       if (event.key !== "Tab") return;
@@ -41,11 +44,18 @@ export function Modal({
       const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
         'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
       );
-      if (!focusable || focusable.length === 0) return;
+      // Bütün düğmeler kilitliyken odak arkadaki sayfaya kaçmasın.
+      if (!focusable || focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
 
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
+      if (!dialogRef.current?.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -53,7 +63,7 @@ export function Modal({
         first.focus();
       }
     },
-    [onClose],
+    [onClose, locked],
   );
 
   /**
@@ -107,7 +117,7 @@ export function Modal({
     <div
       className="sp-modal-backdrop"
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget && !locked) onClose();
       }}
     >
       <div
@@ -123,7 +133,7 @@ export function Modal({
             {title}
           </h2>
           <div style={{ marginLeft: "auto" }}>
-            <Button variant="ghost" size="icon" onClick={onClose} aria-label="Kapat">
+            <Button variant="ghost" size="icon" onClick={onClose} disabled={locked} aria-label="Pencereyi kapat">
               <XMarkIcon aria-hidden="true" />
             </Button>
           </div>

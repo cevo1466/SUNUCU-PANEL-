@@ -56,6 +56,7 @@ export function ConfirmDialog({
       open={open}
       onClose={onClose}
       title={title}
+      locked={busy}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>

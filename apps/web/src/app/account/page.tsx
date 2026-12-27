@@ -47,7 +47,7 @@ function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onC
         }
         actions={
           sessions.length > 1 && (
-            <Button size="sm" variant="ghost" onClick={() => close("others")} loading={busy === "others"}>
+            <Button size="sm" variant="ghost" onClick={() => close("others")} loading={busy === "others"} disabled={busy !== null}>
               Diğerlerini kapat
             </Button>
           )
@@ -70,13 +70,22 @@ function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onC
               {sessions.map((session) => (
                 <tr key={session.id}>
                   <td title={session.user_agent ?? undefined}>{describeUserAgent(session.user_agent)}</td>
-                  <td className="sp-mono">{session.ip ?? "Bilinmiyor"}</td>
+                  <td className="sp-mono" style={{ overflowWrap: "anywhere", minWidth: 110 }}>
+                    {session.ip ?? "Bilinmiyor"}
+                  </td>
                   <td>{formatDateTime(session.last_seen_at ?? session.created_at)}</td>
                   <td className="sp-cell-actions">
                     {session.current ? (
                       <Badge tone="ok">Bu cihaz</Badge>
                     ) : (
-                      <Button size="sm" variant="ghost" onClick={() => close(session.id)} loading={busy === session.id}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => close(session.id)}
+                        loading={busy === session.id}
+                        disabled={busy !== null}
+                        aria-label={`${describeUserAgent(session.user_agent)} oturumunu kapat`}
+                      >
                         Kapat
                       </Button>
                     )}
@@ -195,14 +204,16 @@ export default function AccountPage() {
       <PageHeader title="Hesap güvenliği" breadcrumb="Genel" />
       <div className="sp-stack">
         {error && (
-          <Note tone="err">
-            Hesap bilgileri okunamadı: {error}
-            <div style={{ marginTop: 10 }}>
-              <Button size="sm" onClick={load}>
-                Yeniden dene
-              </Button>
-            </div>
-          </Note>
+          <div role="alert">
+            <Note tone="err">
+              Hesap bilgileri okunamadı: {error}
+              <div style={{ marginTop: 10 }}>
+                <Button size="sm" onClick={load}>
+                  Yeniden dene
+                </Button>
+              </div>
+            </Note>
+          </div>
         )}
         {!data ? (
           !error && (

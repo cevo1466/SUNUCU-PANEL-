@@ -97,7 +97,7 @@ export default function LoginPage() {
         </div>
 
         {challenge ? (
-          <form className="sp-auth-body" onSubmit={onVerify}>
+          <form key="kod" className="sp-auth-body" onSubmit={onVerify}>
             {error && (
               <p className="sp-note sp-note--warn" role="alert">
                 {error}
@@ -128,7 +128,7 @@ export default function LoginPage() {
             </Button>
           </form>
         ) : (
-        <form className="sp-auth-body" onSubmit={onSubmit}>
+        <form key="parola" className="sp-auth-body" onSubmit={onSubmit}>
           {error && (
             <p className="sp-note sp-note--warn" role="alert">
               {error}
@@ -164,7 +164,7 @@ export default function LoginPage() {
         </form>
         )}
 
-        <p className="sp-auth-foot">Panel tek yönetici hesabıyla kullanılır.</p>
+        <p className="sp-auth-foot">Yönetici ve müşteri hesapları buradan giriş yapar.</p>
       </div>
     </main>
   );
