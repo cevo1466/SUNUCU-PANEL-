@@ -1,3 +1,4 @@
+import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import { passwordField } from "@studio-panel/shared";
 import type { FastifyPluginAsync } from "fastify";
@@ -70,7 +71,7 @@ const ftpRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  fastify.post("/api/domains/:id/ftp", async (request, reply) => {
+  fastify.post("/api/domains/:id/ftp", planned(fastify, "ftp", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);
     const parsed = createSchema.safeParse(request.body);
     if (id === null || !parsed.success) {
@@ -120,7 +121,7 @@ const ftpRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw error;
     }
-  });
+  }));
 
   fastify.patch("/api/domains/:id/ftp/:accountId", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);

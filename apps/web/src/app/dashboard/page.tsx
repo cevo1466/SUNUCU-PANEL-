@@ -18,6 +18,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { PanelUpdateNotice } from "@/components/features/PanelUpdate";
 import { DomainStatusBadges } from "@/components/domain/DomainCard";
+import { PlanUsage } from "@/components/features/PlanUsage";
 
 /** 30 günden az kalmış veya süresi dolmuş sertifikalar. */
 function expiringCerts(domains: Domain[]): Domain[] {
@@ -223,6 +224,7 @@ function DashboardView() {
           </Panel>
 
           <div className="sp-stack">
+            {user?.role === "customer" && <PlanUsage />}
             <Panel>
               <PanelHead title="Kurulum durumu" />
               <PanelBody flush>

@@ -1,3 +1,4 @@
+import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import { passwordField } from "@studio-panel/shared";
 import type { FastifyPluginAsync } from "fastify";
@@ -166,7 +167,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     return { ok: true, ...fix, dns: await checkMailDns(domain.domain_name) };
   });
 
-  fastify.post("/api/domains/:id/mail", async (request, reply) => {
+  fastify.post("/api/domains/:id/mail", planned(fastify, "mail", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);
     const parsed = createSchema.safeParse(request.body);
     if (id === null) {
@@ -262,7 +263,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw error;
     }
-  });
+  }));
 
   fastify.patch("/api/domains/:id/mail/:accountId", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);

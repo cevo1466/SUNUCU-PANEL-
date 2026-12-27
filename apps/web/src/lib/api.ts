@@ -88,6 +88,43 @@ export interface DockerContainerInput {
 export type DockerKind = "containers" | "images" | "volumes" | "networks";
 
 /** Tek bir domain dizininin diskte kapladığı alan. */
+/** null = sınırsız. */
+export interface PlanLimits {
+  max_domains: number | null;
+  disk_mb: number | null;
+  max_databases: number | null;
+  max_mail_accounts: number | null;
+  max_ftp_accounts: number | null;
+  max_cron_jobs: number | null;
+}
+export type PlanInput = PlanLimits & { name: string };
+export type HostingPlan = PlanInput & { id: number; customers: number };
+export type PlanUsageCounts = Record<"domains" | "databases" | "mail" | "ftp" | "cron", number>;
+
+export interface Customer {
+  id: number;
+  username: string;
+  email: string;
+  created_at: string;
+  plan_id: number | null;
+  two_factor: boolean;
+  usage: PlanUsageCounts;
+  domains: Array<{ id: number; domain_name: string }>;
+}
+
+/** `complete: false` = bir kısmı ölçülemedi, gerçek değer daha büyük olabilir. */
+export interface CustomerDisk {
+  id: number;
+  bytes: number;
+  complete: boolean;
+}
+
+export interface AccountPlan {
+  plan: (PlanInput & { id: number }) | null;
+  usage: PlanUsageCounts;
+  disk: { bytes: number; complete: boolean } | null;
+}
+
 export interface DomainDiskUsage {
   id: number;
   domain_name: string;
@@ -1445,6 +1482,23 @@ export const api = {
     ),
   removeCustomerAccount: (id: number) =>
     request<{ ok: boolean; account_kept: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
+  customers: () => request<{ customers: Customer[] }>("/api/customers"),
+  customersDisk: () => request<{ disk: CustomerDisk[] }>("/api/customers/disk"),
+  createCustomer: (input: { username: string; email: string; password?: string; plan_id: number | null }) =>
+    request<{ id: number; email: string; password: string }>("/api/customers", { method: "POST", body: JSON.stringify(input) }),
+  setCustomerPlan: (id: number, plan_id: number | null) =>
+    request<{ ok: boolean }>(`/api/customers/${id}/plan`, { method: "PUT", body: JSON.stringify({ plan_id }) }),
+  giveCustomerDomain: (id: number, domain_id: number) =>
+    request<{ ok: boolean }>(`/api/customers/${id}/domains`, { method: "POST", body: JSON.stringify({ domain_id }) }),
+  releaseCustomerDomain: (id: number, domainId: number) =>
+    request<{ ok: boolean }>(`/api/customers/${id}/domains/${domainId}`, { method: "DELETE" }),
+  deleteCustomer: (id: number) => request<{ ok: boolean }>(`/api/customers/${id}`, { method: "DELETE" }),
+  plans: () => request<{ plans: HostingPlan[] }>("/api/plans"),
+  createPlan: (input: PlanInput) => request<{ plan: HostingPlan }>("/api/plans", { method: "POST", body: JSON.stringify(input) }),
+  updatePlan: (id: number, input: PlanInput) =>
+    request<{ plan: HostingPlan }>(`/api/plans/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  deletePlan: (id: number) => request<{ ok: boolean }>(`/api/plans/${id}`, { method: "DELETE" }),
+  accountPlan: () => request<AccountPlan>("/api/account/plan"),
   listApps: () => request<{ apps: AppSummary[] }>("/api/apps"),
   getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
   appBranches: (repo: string, token: string | null) =>

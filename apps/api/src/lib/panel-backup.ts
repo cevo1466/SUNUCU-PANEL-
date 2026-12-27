@@ -18,6 +18,7 @@ import {
   removeTree,
 } from "./backup-storage.js";
 import { secretBox } from "./secret-box.js";
+import { PLAN_COLUMNS, planSchema } from "./plans.js";
 
 /**
  * Panelin kendi yedeği: domain arşivlerinde olmayan her şey. Panel hesapları
@@ -46,8 +47,11 @@ const stateSchema = z.object({
       totp_enabled_at: timestamp.nullable(),
       recovery_codes: z.array(z.object({ code_hash: z.string().regex(/^[0-9a-f]{64}$/), used_at: timestamp.nullable() })),
       domains: z.array(z.string().max(255)),
+      plan: z.string().max(60).nullable().optional(),
     }),
   ),
+  /** Paketlerden önce alınmış yedekte yoktur. */
+  plans: z.array(planSchema).optional(),
   audit_events: z.array(
     z.object({
       created_at: timestamp,
@@ -79,6 +83,7 @@ async function readState(pg: Pool): Promise<PanelState> {
   const { rows } = await pg.query<{
     users: Array<PanelState["users"][number] & { totp_secret_enc: string | null }>;
     audit_events: PanelState["audit_events"];
+    plans: PanelState["plans"];
     offsite_connected: boolean;
   }>(
     `SELECT
@@ -87,8 +92,10 @@ async function readState(pg: Pool): Promise<PanelState> {
                  (SELECT COALESCE(jsonb_agg(jsonb_build_object('code_hash', c.code_hash, 'used_at', c.used_at)), '[]')
                     FROM user_recovery_codes c WHERE c.user_id = users.id) AS recovery_codes,
                  (SELECT COALESCE(jsonb_agg(d.domain_name ORDER BY d.domain_name), '[]')
-                    FROM domains d WHERE d.user_id = users.id) AS domains
+                    FROM domains d WHERE d.user_id = users.id) AS domains,
+                 (SELECT p.name FROM hosting_plans p WHERE p.id = users.plan_id) AS plan
             FROM users) u) AS users,
+       (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id), '[]') FROM hosting_plans p) AS plans,
        (SELECT COALESCE(jsonb_agg(e ORDER BY e.id), '[]') FROM (
           SELECT id, created_at, kind, actor, action, target, outcome, ip FROM audit_events) e) AS audit_events,
        EXISTS (SELECT 1 FROM backup_offsite) AS offsite_connected`,
@@ -183,6 +190,16 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
   const client = await pg.connect();
   try {
     await client.query("BEGIN");
+    let plans = 0;
+    for (const plan of state.plans ?? []) {
+      const { rowCount } = await client.query(
+        `INSERT INTO hosting_plans (${PLAN_COLUMNS.join(", ")}) VALUES (${PLAN_COLUMNS.map((_, i) => `$${i + 1}`).join(", ")})
+         ON CONFLICT (name) DO NOTHING`,
+        PLAN_COLUMNS.map((column) => plan[column]),
+      );
+      plans += rowCount ?? 0;
+    }
+    if (plans) result.restored.push(`${plans} hosting paketi`);
     await addUsers(client, state.users, result);
     const events = await addAuditEvents(client, state.audit_events);
     if (events) result.restored.push(`${events} işlem kaydı`);
@@ -236,13 +253,14 @@ async function addUsers(client: PoolClient, users: PanelState["users"], result: 
       continue;
     }
     if (!id) {
-      if (user.role === "customer" && !free.length) {
+      if (user.role === "customer" && user.domains.length && !free.length) {
         waiting.push(user.email);
         continue;
       }
       const { rows } = await client.query<{ id: number }>(
-        `INSERT INTO users (username, email, password_hash, role, created_at, totp_secret_enc, totp_enabled_at)
-         VALUES ($1, $2, $3, $4, COALESCE($5::timestamp, NOW()), $6, $7) RETURNING id`,
+        `INSERT INTO users (username, email, password_hash, role, created_at, totp_secret_enc, totp_enabled_at, plan_id)
+         VALUES ($1, $2, $3, $4, COALESCE($5::timestamp, NOW()), $6, $7,
+                 (SELECT id FROM hosting_plans WHERE name = $8)) RETURNING id`,
         [
           user.username,
           user.email,
@@ -251,6 +269,7 @@ async function addUsers(client: PoolClient, users: PanelState["users"], result: 
           user.created_at,
           user.totp_secret && box.encrypt(user.totp_secret),
           user.totp_secret && user.totp_enabled_at,
+          user.plan ?? null,
         ],
       );
       id = rows[0].id;

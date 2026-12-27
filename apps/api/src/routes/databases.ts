@@ -8,6 +8,7 @@ import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { MAX_IMPORT_BYTES, importSqlDump } from "../lib/db-import.js";
 import { env } from "../env.js";
+import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import {
   DatabaseError,
@@ -77,7 +78,7 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  fastify.post("/api/domains/:id/databases", async (request, reply) => {
+  fastify.post("/api/domains/:id/databases", planned(fastify, "databases", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
@@ -117,7 +118,7 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw err;
     }
-  });
+  }));
 
   fastify.post("/api/domains/:id/databases/:dbId/password", async (request, reply) => {
     const found = await lookup(request, reply);

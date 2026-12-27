@@ -26,6 +26,7 @@ import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
 import { hashPassword } from "../lib/password.js";
+import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import { installWordPress, WORDPRESS } from "../lib/wordpress.js";
 
@@ -394,7 +395,7 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
 /** Klasik hosting işlemi: müşteri de kendi alan adına kurabilir, modül gerekmez. */
 export const wordpressRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
-  fastify.post("/api/domains/:id/wordpress", async (request, reply) => {
+  fastify.post("/api/domains/:id/wordpress", planned(fastify, "databases", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);
     const owned = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
@@ -423,7 +424,7 @@ export const wordpressRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(status);
       return { error: err.message };
     }
-  });
+  }));
 };
 
 export default appsRoutes;

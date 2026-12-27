@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Hosting paketleri: sınırlar gerçek hesap, dosya ve veritabanı üzerinde sınanır.
+source "$(dirname "$0")/lib.sh"
+start_panel
+
+plan() { # plan <ad> [değişen alanlar]
+  jq -nc --arg n "$1" --argjson o "${2:-{\}}" '{name:$n,max_domains:null,disk_mb:null,max_databases:null,max_mail_accounts:null,max_ftp_accounts:null,max_cron_jobs:null} + $o'
+}
+new_domain bir.test; ONE=$DOMAIN_ID
+new_domain iki.test; TWO=$DOMAIN_ID
+new_domain uc.test; THREE=$DOMAIN_ID
+
+echo '» Müşteri ve paket'
+must POST /api/plans "$(plan Baslangic '{"max_domains":2,"disk_mb":20,"max_databases":1,"max_mail_accounts":2,"max_ftp_accounts":0,"max_cron_jobs":1}')"; PLAN="$(json .plan.id)"
+api POST /api/plans "$(plan Baslangic)"; is 'aynı adda ikinci paket açılmıyor' 409 "$CODE"
+api POST /api/plans "$(plan Bozuk '{"max_domains":-1}')"; is 'eksi sınır kabul edilmiyor' 400 "$CODE"
+must POST /api/customers "{\"username\":\"paketli\",\"email\":\"paketli@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":$PLAN}"; CUSTOMER="$(json .id)"
+api POST /api/customers "{\"username\":\"paketli\",\"email\":\"baska@example.com\",\"plan_id\":null}"; is 'aynı kullanıcı adı ikinci kez alınamıyor' 409 "$CODE"
+api POST /api/customers "{\"username\":\"yanlis\",\"email\":\"yanlis@example.com\",\"plan_id\":9999}"; is 'olmayan paket seçilemiyor' 404 "$CODE"
+must POST "/api/customers/$CUSTOMER/domains" "{\"domain_id\":$ONE}"
+must POST "/api/customers/$CUSTOMER/domains" "{\"domain_id\":$TWO}"
+api POST "/api/customers/$CUSTOMER/domains" "{\"domain_id\":$THREE}"; is 'domain sınırı uygulanıyor' 409 "$CODE"
+CJ="$WORK/paketli.jar"; login "$CJ" paketli@example.com "$TEST_PASSWORD"; is 'müşteri giriş yapıyor' 200 "$CODE"
+api_as "$CJ" GET /api/domains; is 'müşteri verilen domainleri görüyor' bir.test,iki.test "$(json '[.domains[].domain_name]|sort|join(",")')"
+
+echo '» Sayılı haklar'
+db() { printf '{"engine":"mysql","dbName":"%s","dbUser":"%s"}' "$1" "$1"; }
+api_as "$CJ" POST "/api/domains/$ONE/databases" "$(db paketdb)"; is 'ilk veritabanı açılıyor' 201 "$CODE"
+api_as "$CJ" POST "/api/domains/$TWO/databases" "$(db paketdb2)"; is 'sınır bütün domainlerde birlikte sayılıyor' 409 "$CODE"
+has 'neden reddedildiği yazıyor' 'en çok 1 veritabanı' "$BODY"
+api GET "/api/domains/$TWO/databases"; is 'reddedilen veritabanı oluşmadı' 0 "$(json '.databases|length')"
+api_as "$CJ" POST "/api/domains/$ONE/ftp" '{"username":"paketftp"}'; is 'sıfır hak hiç açtırmıyor' 409 "$CODE"
+for i in 1 2 3 4; do
+  curl -s -o /dev/null -w '%{http_code}\n' -m 120 -b "$CJ" -H 'Content-Type: application/json' \
+    -d "{\"localPart\":\"posta$i\",\"password\":\"$TEST_PASSWORD\"}" "http://$IP/api/domains/$ONE/mail" > "$WORK/mail$i" &
+done
+wait
+is 'aynı anda gelen istekler sınırı birlikte aşamıyor' '2 201,2 409' "$(sort "$WORK"/mail? | uniq -c | awk '{print $1" "$2}' | paste -sd,)"
+api POST "/api/domains/$ONE/mail" "{\"localPart\":\"yonetici\",\"password\":\"$TEST_PASSWORD\"}"; is 'yönetici sınırın üstünde açabiliyor' 201 "$CODE"
+use_php "$ONE"
+cron='{"name":"gorev","schedule":"0 3 * * *","command":"true","enabled":true}'
+api_as "$CJ" POST "/api/domains/$ONE/cron" "$cron"; is 'ilk görev açılıyor' 201 "$CODE"
+api_as "$CJ" POST "/api/domains/$ONE/cron" "$cron"; is 'görev sınırı uygulanıyor' 409 "$CODE"
+
+echo '» Disk'
+up() { request "$CJ" POST "/api/domains/$TWO/files/upload" -F path=public -F "file=@$1"; }
+head -c 12M /dev/urandom > "$WORK/a.bin"; cp "$WORK/a.bin" "$WORK/b.bin"
+up "$WORK/a.bin"; is 'sınırın altındaki dosya yükleniyor' 201 "$CODE"
+up "$WORK/b.bin"; is 'sınırı aşan dosya reddediliyor' 409 "$CODE"
+api_as "$CJ" GET "/api/domains/$TWO/files?path=public"; hasnt 'reddedilen dosya yazılmadı' b.bin "$BODY"
+api_as "$CJ" DELETE "/api/domains/$TWO/files?path=public/a.bin"
+up "$WORK/b.bin"; is 'yer açınca hemen yüklenebiliyor' 201 "$CODE"
+api_as "$CJ" GET /api/account/plan
+is 'müşteri paketini görüyor' Baslangic "$(json .plan.name)"
+is 'kullanım doğru sayılıyor' '2 1 3 0 1' "$(json '.usage|"\(.domains) \(.databases) \(.mail) \(.ftp) \(.cron)"')"
+is 'disk tam ölçüldü ve 12-20 MB arasında' true "$(json '.disk|.complete and .bytes>12e6 and .bytes<21e6')"
+note "ölçülen disk: $(json .disk.bytes) bayt"
+
+echo '» Yetki'
+for request in 'GET /api/plans' 'GET /api/customers' 'GET /api/customers/disk' "PUT /api/customers/$CUSTOMER/plan {\"plan_id\":null}" "DELETE /api/customers/$CUSTOMER"; do
+  read -r method path body <<<"$request"
+  api_as "$CJ" "$method" "$path" ${body:+"$body"}; is "müşteriye kapalı: $method $path" 403 "$CODE"
+done
+
+echo '» Paket değişince'
+must POST /api/plans "$(plan Buyuk)"; BIG="$(json .plan.id)"
+must PUT "/api/customers/$CUSTOMER/plan" "{\"plan_id\":$BIG}"
+api_as "$CJ" POST "/api/domains/$TWO/databases" "$(db paketdb2)"; is 'paket yükselince sınır kalkıyor' 201 "$CODE"
+must PUT "/api/customers/$CUSTOMER/plan" "{\"plan_id\":$PLAN}"
+api GET "/api/domains/$TWO/databases"; is 'paket küçülünce var olan silinmiyor' 1 "$(json '.databases|length')"
+api DELETE "/api/plans/$PLAN"; is 'kullanılan paket silinemiyor' 409 "$CODE"
+must DELETE "/api/plans/$BIG"
+
+echo '» Yedek'
+must POST /api/customers "{\"username\":\"domainsiz\",\"email\":\"domainsiz@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":$PLAN}"
+must POST /api/backups/panel
+move_to_new_server
+api GET /api/plans; is 'yeni sunucuda paket yok' 0 "$(json '.plans|length')"
+must GET /api/backups/panel; must POST /api/backups/panel/restore "{\"name\":\"$(json '.backups[0].name')\"}"
+api GET /api/plans; is 'paket sınırlarıyla geri geldi' 'Baslangic 2 20 1 2 0 1' "$(json '.plans[0]|"\(.name) \(.max_domains) \(.disk_mb) \(.max_databases) \(.max_mail_accounts) \(.max_ftp_accounts) \(.max_cron_jobs)"')"
+api GET /api/customers; is 'müşteri paketiyle geri geldi' 'domainsiz true' "$(json '.customers|map("\(.username) \(.plan_id!=null)")|join(",")')"
+
+echo '» Hesap silme'
+CUSTOMER="$(json '.customers[0].id')"
+new_domain dort.test
+must POST "/api/customers/$CUSTOMER/domains" "{\"domain_id\":$DOMAIN_ID}"
+api DELETE "/api/customers/$CUSTOMER/domains/$DOMAIN_ID"; is 'domain hesap silinmeden geri alınıyor' '200 1' "$CODE $(api GET /api/customers; json '.customers|length')"
+must POST "/api/customers/$CUSTOMER/domains" "{\"domain_id\":$DOMAIN_ID}"
+must DELETE "/api/customers/$CUSTOMER"
+api GET /api/domains; is 'müşteri silinince domaini duruyor' dort.test "$(json '[.domains[].domain_name]|join(",")')"

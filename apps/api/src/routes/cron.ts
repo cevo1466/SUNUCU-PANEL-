@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { cronJobInputSchema, nextCronRun, parseCron } from "@studio-panel/shared";
 import { cronBlocked, enqueueJob, isJobActive, MAX_JOBS_PER_DOMAIN } from "../lib/cron.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 
 interface JobRow {
@@ -68,7 +69,7 @@ const cronRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  fastify.post("/api/domains/:id/cron", async (request, reply) => {
+  fastify.post("/api/domains/:id/cron", planned(fastify, "cron", async (request, reply) => {
     const domain = await owned(request, reply);
     if (!domain) return reply;
     const input = cronJobInputSchema.safeParse(request.body);
@@ -93,7 +94,7 @@ const cronRoutes: FastifyPluginAsync = async (fastify) => {
     }
     reply.code(201);
     return { job: rows[0] };
-  });
+  }));
 
   fastify.put("/api/domains/:id/cron/:jobId", async (request, reply) => {
     const found = await ownedJob(request, reply);

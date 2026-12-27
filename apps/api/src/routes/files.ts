@@ -1,6 +1,8 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { diskGuard } from "../lib/plans.js";
+import { forgetDiskUsage, noteWritten } from "../lib/disk-usage.js";
 import { invalidInput } from "../lib/validation.js";
 import { FileOpError, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "../lib/files.js";
 import {
@@ -33,6 +35,7 @@ const renameBodySchema = z.object({
 
 const filesRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
+  const withinDisk = { preHandler: diskGuard(fastify) };
 
   async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: "admin" | "customer" } | null }) {
     const id = parseIdParam((request.params as { id: string }).id);
@@ -91,7 +94,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/api/domains/:id/files", async (request, reply) => {
+  fastify.post("/api/domains/:id/files", withinDisk, async (request, reply) => {
     const resolved = await requireOwnedDomain(request);
     if (resolved.error) {
       reply.code(resolved.error.status);
@@ -111,7 +114,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.put("/api/domains/:id/files", async (request, reply) => {
+  fastify.put("/api/domains/:id/files", withinDisk, async (request, reply) => {
     const resolved = await requireOwnedDomain(request);
     if (resolved.error) {
       reply.code(resolved.error.status);
@@ -216,7 +219,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
   // HEMEN ÖNCE gelen "relpath" alanıyla taşınır; alan yoksa part.filename'e
   // düşülür. İki durumda da ad lib/files.ts içinde segment segment
   // sanitize edilip yeniden traversal denetiminden geçirilir.
-  fastify.post("/api/domains/:id/files/upload", async (request, reply) => {
+  fastify.post("/api/domains/:id/files/upload", withinDisk, async (request, reply) => {
     const resolved = await requireOwnedDomain(request);
     if (resolved.error) {
       reply.code(resolved.error.status);
@@ -276,6 +279,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
           };
         }
         saved.push({ name: written.name, size: written.size });
+        noteWritten(resolved.domain.domain_name, written.size);
       }
     } catch (err) {
       // Dosya adedi sınırı: @fastify/multipart FST_FILES_LIMIT fırlatır.
@@ -335,7 +339,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // --- Arşiv açma ---
-  fastify.post("/api/domains/:id/files/extract", async (request, reply) => {
+  fastify.post("/api/domains/:id/files/extract", withinDisk, async (request, reply) => {
     const resolved = await requireOwnedDomain(request);
     if (resolved.error) {
       reply.code(resolved.error.status);
@@ -348,6 +352,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
     }
     try {
       const result = await extractArchive(resolved.domain.domain_name, body.data.path);
+      forgetDiskUsage(resolved.domain.domain_name);
       return { ok: true, extracted: result.extracted };
     } catch (err) {
       return handleFileError(err, reply);

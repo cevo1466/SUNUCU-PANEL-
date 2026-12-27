@@ -44,6 +44,11 @@ const auditPlugin: FastifyPluginAsync = async (fastify) => {
     if (!request.currentUser || !changeAction(request)) return;
     const id = Number((request.params as { id?: string }).id);
     if (Number.isInteger(id) && id > 0 && id < 2 ** 31) {
+      // Yalnız domain uçlarında `:id` bir domaindir.
+      if (!request.routeOptions.url!.startsWith("/api/domains/")) {
+        request.auditTarget = `#${id}`;
+        return;
+      }
       const { rows } = await fastify.pg.query("SELECT domain_name FROM domains WHERE id = $1", [id]);
       request.auditTarget = rows[0]?.domain_name ?? `#${id}`;
     } else {

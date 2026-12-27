@@ -63,6 +63,17 @@ export function clearDiskUsageCache(): void {
   cache.clear();
 }
 
+/** Yüklenen dosyayı yeniden ölçmeden saklanan değere ekler; sonraki ölçüm gerçeğiyle değiştirir. */
+export function noteWritten(domainName: string, bytes: number): void {
+  const entry = cache.get(domainName);
+  if (entry?.bytes != null) entry.bytes += bytes;
+}
+
+/** Ne kadar yer kapladığı bilinmeyen işlemden sonra: bir sonraki soru yeniden ölçer. */
+export function forgetDiskUsage(domainName: string): void {
+  cache.delete(domainName);
+}
+
 async function measure(domainName: string): Promise<CacheEntry> {
   const now = Date.now();
   try {

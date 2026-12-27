@@ -15,6 +15,7 @@ import {
   ShieldCheckIcon,
   ShoppingBagIcon,
   Squares2X2Icon,
+  UserGroupIcon,
 } from "@heroicons/react/24/outline";
 
 export type NavIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -70,6 +71,13 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Domainler",
         icon: GlobeAltIcon,
         keywords: ["domain", "alan adi", "alan adı", "site", "vhost"],
+      },
+      {
+        href: "/customers",
+        label: "Müşteriler ve paketler",
+        icon: UserGroupIcon,
+        adminOnly: true,
+        keywords: ["musteri", "müşteri", "paket", "kota", "limit", "sinir", "sınır", "hesap", "kullanici", "kullanıcı"],
       },
     ],
   },
