@@ -109,5 +109,12 @@ ops/scripts/service.sh status
 
 Host tarafında `cd /opt/studio-panel-installer && docker compose --env-file .env ps` servis durumunu, `docker logs --tail 100 <konteyner-adı>` ilk açılış hatalarını gösterir.
 
-Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` dosyası yalnızca root tarafından okunur. Sertifikalar ve sistem servisleri `data/state`, iç Docker verisi `data/docker`, panel, site ve yerel yedekler `data/vhosts` altındadır. Bu dizinleri Git'e eklemeyin. Yedeklerin ayrı bir sunucuya kopyalanması ayrıca ayarlanmalıdır.
+Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` dosyası yalnızca root tarafından okunur. Sertifikalar ve sistem servisleri `data/state`, iç Docker verisi `data/docker`, panel, site ve yerel yedekler `data/vhosts` altındadır. Bu dizinleri Git'e eklemeyin. Yedekleri sunucunun dışına da göndermek için panelde Yedekler → Dış yedek deposu bölümünü kullanın.
 
+## Belgeler
+
+- [Mimari](docs/ARCHITECTURE.md)
+- [Yol haritası](docs/ROADMAP.md) ve [uygulama durumu](docs/IMPLEMENTATION_STATUS.md)
+- [Güvenlik](docs/SECURITY.md)
+- [Test raporu](docs/TEST_REPORT.md)
+- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md)
