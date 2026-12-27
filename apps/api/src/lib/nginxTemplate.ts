@@ -195,6 +195,7 @@ export async function renderVhostConfig(
   const locationBlock = buildLocationBlock(
     runtime,
     socket ? { root: domainRootPath(domainName), phpSocket: socket } : null,
+    domainName,
   );
   const rendered = template
     .replaceAll("{{HSTS_VALUE}}", HSTS_VALUE)
@@ -230,6 +231,14 @@ export async function renderVhostConfig(
   const outPath = domainConfPath(domainName);
   await fs.mkdir(GENERATED_DIR, { recursive: true });
   await fs.writeFile(outPath, content, "utf8");
+
+  const htpasswdPath = path.join(GENERATED_DIR, `${domainName}.htpasswd`);
+  if (runtime.runtime_type === "app" && runtime.basic_auth_line) {
+    await fs.writeFile(htpasswdPath, `${runtime.basic_auth_line}\n`, { mode: 0o600 });
+    await fs.chmod(htpasswdPath, 0o600);
+  } else {
+    await fs.rm(htpasswdPath, { force: true });
+  }
 
   return { path: outPath, content, https };
 }

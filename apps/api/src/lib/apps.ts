@@ -94,6 +94,9 @@ export const readEnvEncrypted = (encrypted: string): Record<string, string> =>
   JSON.parse(open(encrypted)) as Record<string, string>;
 export const readEnv = (app: Pick<AppRow, "env_encrypted">): Record<string, string> =>
   readEnvEncrypted(app.env_encrypted);
+/** _SP_* dahili panel anahtarları (örn. Nginx basic auth hash'i) konteynere verilmez. */
+export const containerEnv = (env: Record<string, string>): Record<string, string> =>
+  Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("_SP_")));
 
 /** Formdan gelen değişkenleri kayıtlı değerlerle birleştirir. */
 export function mergeEnv(input: Record<string, string | null>, saved: Record<string, string>): Record<string, string> {
@@ -171,7 +174,7 @@ export async function startRelease(
           port: item.port,
           health_path: item.health_path,
           host,
-          env: { ...item.env(host), ...readEnv(app) },
+          env: { ...item.env(host), ...containerEnv(readEnv(app)) },
           data_path: item.data_path,
           database: item.database ?? null,
           memory_mb: app.memory_mb,
@@ -194,7 +197,7 @@ export async function startRelease(
         port: app.port,
         health_path: app.health_path,
         host,
-        env: readEnv(app),
+        env: containerEnv(readEnv(app)),
         volumes: app.data_path ? [{ name: dataVolume(app.name), path: app.data_path }] : [],
         memory_mb: app.memory_mb,
         cpus: Number(app.cpus),

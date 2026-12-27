@@ -19,7 +19,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   || fail "Geçersiz domain adı: $DOMAIN"
 
 rm -f "/etc/nginx/conf.d/${DOMAIN}.conf" "/etc/nginx/conf.d/${DOMAIN}.conf".bak.* "/etc/nginx/conf.d/${DOMAIN}.conf.paused" \
-  "/etc/nginx/conf.d/webmail-ssl.${DOMAIN}.conf"
+  "/etc/nginx/conf.d/webmail-ssl.${DOMAIN}.conf" "/etc/nginx/conf.d/.htpasswd-${DOMAIN}"
 
 # DNS: bölge kalırsa sunucu silinen domain için yanıt vermeyi sürdürür.
 NAMED_CONF_LOCAL=/etc/bind/named.conf.local

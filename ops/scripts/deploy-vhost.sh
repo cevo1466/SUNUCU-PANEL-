@@ -33,6 +33,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/root-lib.sh"
 SRC_CONF="$PROJECT_ROOT/ops/generated/${DOMAIN}.conf"
 DEST_CONF="/etc/nginx/conf.d/${DOMAIN}.conf"
+SRC_HTPASSWD="$PROJECT_ROOT/ops/generated/${DOMAIN}.htpasswd"
+DEST_HTPASSWD="/etc/nginx/conf.d/.htpasswd-${DOMAIN}"
 
 # Yayin durdurulmussa (bkz. pause-vhost.sh) bu script durdurma sayfasinin
 # uzerine yazip siteyi sessizce yeniden yayina almasin.
@@ -45,10 +47,23 @@ if [ -f "$DEST_CONF" ]; then
   cp "$DEST_CONF" "${DEST_CONF}.bak.$(date +%s)"
 fi
 NEW_CONF="$(mktemp)"
-trap 'rm -f "$NEW_CONF"' EXIT
+HTPASSWD_BAK="$(mktemp)"
+HAD_HTPASSWD=0
+trap 'rm -f "$NEW_CONF" "$HTPASSWD_BAK"' EXIT
+if [ -f "$DEST_HTPASSWD" ]; then
+  cp -p "$DEST_HTPASSWD" "$HTPASSWD_BAK"
+  HAD_HTPASSWD=1
+fi
 panel_read "$SRC_CONF" > "$NEW_CONF"
 cat "$NEW_CONF" > "$DEST_CONF"
 chmod 0644 "$DEST_CONF"
+if panel_has "$SRC_HTPASSWD"; then
+  panel_read "$SRC_HTPASSWD" > "$DEST_HTPASSWD"
+  chown 0:101 "$DEST_HTPASSWD"
+  chmod 0640 "$DEST_HTPASSWD"
+else
+  rm -f "$DEST_HTPASSWD"
+fi
 
 echo "» proxy-server container'ında nginx -t doğrulanıyor..."
 if ! docker exec proxy-server nginx -t 2>&1; then
@@ -58,6 +73,11 @@ if ! docker exec proxy-server nginx -t 2>&1; then
     cp "$LAST_BAK" "$DEST_CONF"
   else
     rm -f "$DEST_CONF"
+  fi
+  if [ "$HAD_HTPASSWD" -eq 1 ]; then
+    cp -p "$HTPASSWD_BAK" "$DEST_HTPASSWD"
+  else
+    rm -f "$DEST_HTPASSWD"
   fi
   exit 1
 fi

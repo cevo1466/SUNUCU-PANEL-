@@ -18,7 +18,7 @@ export interface StoreApp {
   website: string;
   first_run: string;
   /** Kurulumda panelin ürettiği giriş bilgisi. Kullanıcıya bir kez gösterilir. */
-  secret?: { label: string; user: string | null; env: string; hashed: boolean };
+  secret?: { label: string; user: string | null; env: string; hashed: boolean; basic_auth?: boolean };
   /** Yanında çalışan veritabanı. Uygulama ona "db" adıyla ulaşır; parolasını agent üretir. */
   database?: {
     image: string;
@@ -218,6 +218,23 @@ export const STORE_APPS: StoreApp[] = [
       security__staffDeviceVerification: "false",
       TZ: "Europe/Istanbul",
     }),
+  },
+  {
+    id: "prometheus",
+    name: "Prometheus",
+    summary: "Zaman serisi ölçüm toplama ve sorgulama motoru. Önünde parola korumasıyla açılır.",
+    version: "v3.17.0",
+    image: "prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c",
+    port: 9090,
+    health_path: "/-/ready",
+    data_path: "/prometheus",
+    memory_mb: 384,
+    licence: "Apache-2.0",
+    licence_note: "Prometheus'un kendi giriş ekranı olmadığı için panel önüne HTTP temel kimlik doğrulama ekler.",
+    website: "https://prometheus.io",
+    first_run: "Adresi açtığınızda tarayıcının sorduğu kullanıcı adı ve parolayla girin.",
+    secret: { label: "Giriş parolası", user: "admin", env: "_SP_BASIC_AUTH", hashed: true, basic_auth: true },
+    env: () => ({ TZ: "Europe/Istanbul" }),
   },
 ];
 

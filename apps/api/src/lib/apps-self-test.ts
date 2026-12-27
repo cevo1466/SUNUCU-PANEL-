@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { appFields, mergeEnv, validSignature } from "./apps.js";
+import { appFields, containerEnv, mergeEnv, validSignature } from "./apps.js";
 import { appBackupStateSchema } from "./app-backup.js";
 import { packageInput } from "../agent/releases.js";
 import { buildLocationBlock } from "./runtime.js";
@@ -39,6 +39,10 @@ export function runAppsSelfTest(): void {
   const app = { runtime_type: "app" as const, php_version: null, proxy_port: null };
   assert.match(buildLocationBlock({ ...app, app_name: "magaza" }), /proxy_pass http:\/\/unix:\/var\/www\/vhosts\/_apps\/magaza\.sock;/);
   assert.throws(() => buildLocationBlock({ ...app, app_name: "x; }" }), /geçersiz/);
+  const promBlock = buildLocationBlock({ ...app, app_name: "prometheus", basic_auth_line: "admin:$6$salt$hash" }, null, "prom.test");
+  assert.match(promBlock, /auth_basic "Korumalı alan";/);
+  assert.match(promBlock, /auth_basic_user_file \/etc\/nginx\/conf\.d\/\.htpasswd-prom\.test;/);
+  assert.deepEqual(containerEnv({ TZ: "Europe/Istanbul", _SP_BASIC_AUTH: "admin:$6$salt$hash" }), { TZ: "Europe/Istanbul" });
 
   for (const item of STORE_APPS) {
     const input = {

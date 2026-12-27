@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Pool } from "pg";
+import { secretBox } from "./secret-box.js";
 
 const execFileAsync = promisify(execFile);
+const appBox = secretBox("panel-secret.key");
 
 export type RuntimeType = "static" | "php" | "proxy" | "app";
 
@@ -12,12 +14,14 @@ export interface DomainRuntime {
   proxy_port: number | null;
   /** runtime_type "app": siteyi sunan uygulamanın adı. */
   app_name?: string | null;
+  /** runtime_type "app": Nginx auth_basic_user_file satırı (kullanıcı:$6$...). */
+  basic_auth_line?: string | null;
 }
 
 /** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain statik siteye döner. */
 export async function readRuntime(pg: Pool, domainId: number): Promise<DomainRuntime> {
-  const { rows } = await pg.query<DomainRuntime>(
-    `SELECT d.runtime_type, d.php_version, d.proxy_port, a.name AS app_name
+  const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null }>(
+    `SELECT d.runtime_type, d.php_version, d.proxy_port, a.name AS app_name, a.env_encrypted AS app_env_encrypted
        FROM domains d LEFT JOIN apps a ON a.domain_id = d.id WHERE d.id = $1`,
     [domainId],
   );
@@ -25,7 +29,24 @@ export async function readRuntime(pg: Pool, domainId: number): Promise<DomainRun
   if (!runtime || (runtime.runtime_type === "app" && !runtime.app_name)) {
     return { runtime_type: "static", php_version: null, proxy_port: null };
   }
-  return runtime;
+  let basicAuthLine: string | null = null;
+  if (runtime.runtime_type === "app" && runtime.app_env_encrypted) {
+    try {
+      const env = JSON.parse(appBox.decrypt(runtime.app_env_encrypted)) as Record<string, unknown>;
+      if (typeof env._SP_BASIC_AUTH === "string" && /^[a-zA-Z0-9._-]+:\$6\$[^\r\n]+$/.test(env._SP_BASIC_AUTH)) {
+        basicAuthLine = env._SP_BASIC_AUTH;
+      }
+    } catch {
+      /* şifre çözülemezse auth_basic üretilmez */
+    }
+  }
+  return {
+    runtime_type: runtime.runtime_type,
+    php_version: runtime.php_version,
+    proxy_port: runtime.proxy_port,
+    ...(runtime.app_name !== undefined && { app_name: runtime.app_name }),
+    ...(basicAuthLine && { basic_auth_line: basicAuthLine }),
+  };
 }
 
 /**
@@ -132,15 +153,19 @@ export interface IsolatedSite {
   phpSocket: string;
 }
 
-export function buildLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null = null): string {
+export function buildLocationBlock(
+  runtime: DomainRuntime,
+  site: IsolatedSite | null = null,
+  domainName?: string,
+): string {
   // Nginx bütün siteleri okuyabilir. İzole site kendi klasörüne başka bir
   // sitenin dosyasını gösteren bir bağ koyup onu Nginx'e okutamasın. Denetim
   // domain kökünden başlar: `public` klasörünün kendisi de bağ yapılabilir.
   const links = site ? `    disable_symlinks if_not_owner from=${site.root};\n\n` : "";
-  return links + HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime, site);
+  return links + HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime, site, domainName);
 }
 
-function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null): string {
+function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null, domainName?: string): string {
   if (runtime.runtime_type === "php") {
     return [
       "    location / {",
@@ -167,8 +192,16 @@ function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | 
       runtime.runtime_type === "app"
         ? `unix:/var/www/vhosts/_apps/${runtime.app_name}.sock`
         : `${NGINX_UPSTREAM_HOST}:${runtime.proxy_port}`;
+    const authLines =
+      runtime.runtime_type === "app" && runtime.basic_auth_line && domainName && /^[A-Za-z0-9.-]+$/.test(domainName)
+        ? [
+            '        auth_basic "Korumalı alan";',
+            `        auth_basic_user_file /etc/nginx/conf.d/.htpasswd-${domainName};`,
+          ]
+        : [];
     return [
       "    location / {",
+      ...authLines,
       `        proxy_pass http://${target};`,
       "        proxy_http_version 1.1;",
       "        proxy_set_header Host $host;",

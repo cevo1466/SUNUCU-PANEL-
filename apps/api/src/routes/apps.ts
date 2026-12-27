@@ -26,6 +26,7 @@ import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
 import { hashPassword } from "../lib/password.js";
+import { sha512Crypt } from "../lib/crypt.js";
 import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import { installWordPress, WORDPRESS } from "../lib/wordpress.js";
@@ -99,7 +100,15 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
     await requireSecureDomain(body.domain_id);
     const secret = item.secret && crypto.randomBytes(18).toString("base64url");
-    const env = item.secret && secret ? { [item.secret.env]: item.secret.hashed ? await hashPassword(secret) : secret } : {};
+    let env: Record<string, string> = {};
+    if (item.secret && secret) {
+      if (item.secret.basic_auth) {
+        const user = item.secret.user ?? "admin";
+        env = { [item.secret.env]: `${user}:${await sha512Crypt(secret)}` };
+      } else {
+        env = { [item.secret.env]: item.secret.hashed ? await hashPassword(secret) : secret };
+      }
+    }
     const { rows } = await fastify.pg.query<AppRow>(
       `INSERT INTO apps (name, repo, branch, domain_id, port, health_path, data_path, memory_mb, cpus, env_encrypted, store_id)
        VALUES ($1, '', '', $2, $3, $4, $5, $6, 1, $7, $8) RETURNING *`,

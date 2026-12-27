@@ -62,7 +62,20 @@ is 'yeni üyelik kapalı' 403 "$(status gitea.test /user/sign_up -X POST -d 'use
 GIT="$WORK/klon"; git -c http.sslCAInfo="$WORK/ca.crt" -c http.curloptResolve="gitea.test:443:$IP" clone -q "https://yonetici:$PW@gitea.test/yonetici/deneme.git" "$GIT" 2>&1 && [[ -f "$GIT/README.md" ]] && pass 'depo HTTPS ile klonlanıyor' || fail 'depo klonlanamadı'
 update gitea; until_ok 60 signed_in; is 'depo güncellemeden sonra duruyor' 200 "$(git_api /repos/yonetici/deneme)"
 is 'kurulum ekranı yeniden açılmıyor' 0 "$(web gitea.test / | grep -c admin_name)"
-
-sleep 15; note "boşta bellek: $(apps_docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | grep '^sp-' | awk '{print $1, $2}' | paste -sd, -)"
 api DELETE "/api/apps/$APP" '{"confirm":"gitea","delete_data":true}'; is 'Gitea verisiyle kaldırıldı' 200 "$CODE"
 is 'verisi kalmadı' 0 "$(apps_docker volume ls -q | grep -c gitea)"
+
+echo '» Prometheus'
+install prometheus; closed prometheus
+is 'oturumsuz erişim kapalı' 401 "$(status prometheus.test /-/ready)"
+is 'yanlış parola reddediliyor' 401 "$(status prometheus.test /-/ready -u admin:yanlis)"
+is 'üretilen parolayla açılıyor' 200 "$(status prometheus.test /api/v1/status/runtimeinfo -u "admin:$SECRET")"
+has 'sürüm bilgisi dönüyor' '"status":"success"' "$(web prometheus.test /api/v1/status/runtimeinfo -u "admin:$SECRET")"
+update prometheus
+is 'güncellemeden sonra oturumsuz kapalı' 401 "$(status prometheus.test /-/ready)"
+is 'güncellemeden sonra parolayla açık' 200 "$(status prometheus.test /api/v1/status/runtimeinfo -u "admin:$SECRET")"
+
+sleep 15; note "boşta bellek: $(apps_docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' | grep '^sp-' | awk '{print $1, $2}' | paste -sd, -)"
+api DELETE "/api/apps/$APP" '{"confirm":"prometheus","delete_data":true}'; is 'Prometheus verisiyle kaldırıldı' 200 "$CODE"
+is 'Prometheus parolası temizlendi' 1 "$(px test -e /etc/nginx/conf.d/.htpasswd-prometheus.test; echo $?)"
+is 'Prometheus verisi kalmadı' 0 "$(apps_docker volume ls -q | grep -c prometheus)"
