@@ -79,3 +79,57 @@ sleep 15; note "boşta bellek: $(apps_docker stats --no-stream --format '{{.Name
 api DELETE "/api/apps/$APP" '{"confirm":"prometheus","delete_data":true}'; is 'Prometheus verisiyle kaldırıldı' 200 "$CODE"
 is 'Prometheus parolası temizlendi' 1 "$(px test -e /etc/nginx/conf.d/.htpasswd-prometheus.test; echo $?)"
 is 'Prometheus verisi kalmadı' 0 "$(apps_docker volume ls -q | grep -c prometheus)"
+
+echo '» RustFS (S3 nesne deposu)'
+install rustfs; closed rustfs
+is 'sağlık ucu açık' 200 "$(status rustfs.test /health)"
+is 'oturumsuz kova listesi kapalı' 403 "$(status rustfs.test /)"
+s3_req() { # s3_req <METOT> <yol> [gövde]
+  local method="$1" path="$2" body="${3:-}"
+  CA_FILE="$WORK/ca.crt" S3_IP="$IP" S3_METHOD="$method" S3_PATH="$path" S3_BODY="$body" S3_SECRET="$SECRET" \
+    node -e '
+      const crypto = require("node:crypto");
+      const fs = require("node:fs");
+      const https = require("node:https");
+      const method = process.env.S3_METHOD, path = process.env.S3_PATH, body = process.env.S3_BODY || "", secret = process.env.S3_SECRET;
+      const access = "rustfsadmin", host = "rustfs.test", region = "us-east-1", service = "s3";
+      const now = new Date();
+      const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+      const dateStamp = amzDate.slice(0, 8);
+      const hash = (d) => crypto.createHash("sha256").update(d).digest("hex");
+      const hmac = (k, d) => crypto.createHmac("sha256", k).update(d).digest();
+      const payloadHash = hash(body);
+      const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
+      const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
+      const canonical = [method, path, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
+      const scope = `${dateStamp}/${region}/${service}/aws4_request`;
+      const stringToSign = ["AWS4-HMAC-SHA256", amzDate, scope, hash(canonical)].join("\n");
+      const kDate = hmac("AWS4" + secret, dateStamp);
+      const kRegion = hmac(kDate, region);
+      const kService = hmac(kRegion, service);
+      const kSigning = hmac(kService, "aws4_request");
+      const sig = crypto.createHmac("sha256", kSigning).update(stringToSign).digest("hex");
+      const auth = `AWS4-HMAC-SHA256 Credential=${access}/${scope}, SignedHeaders=${signedHeaders}, Signature=${sig}`;
+      const req = https.request({
+        host: process.env.S3_IP, port: 443, servername: host, ca: fs.readFileSync(process.env.CA_FILE), method, path,
+        headers: { host, "x-amz-date": amzDate, "x-amz-content-sha256": payloadHash, authorization: auth, ...(body ? { "content-length": Buffer.byteLength(body) } : {}) },
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => process.stdout.write(`${res.statusCode}\n${Buffer.concat(chunks).toString("utf8")}`));
+      });
+      req.on("error", (e) => { console.error(e.message); process.exit(1); });
+      req.end(body);
+    '
+}
+res="$(s3_req PUT /deneme-kova)"
+is 'S3 kovası oluşturuldu' 200 "${res%%$'\n'*}"
+res="$(s3_req PUT /deneme-kova/merhaba.txt 'rustfs-kalici-veri')"
+is 'S3 nesnesi yüklendi' 200 "${res%%$'\n'*}"
+res="$(s3_req GET /deneme-kova/merhaba.txt)"
+is 'S3 nesnesi okunuyor' '200 rustfs-kalici-veri' "${res%%$'\n'*} ${res#*$'\n'}"
+update rustfs
+res="$(s3_req GET /deneme-kova/merhaba.txt)"
+is 'S3 nesnesi güncellemeden sonra duruyor' '200 rustfs-kalici-veri' "${res%%$'\n'*} ${res#*$'\n'}"
+api DELETE "/api/apps/$APP" '{"confirm":"rustfs","delete_data":true}'; is 'RustFS verisiyle kaldırıldı' 200 "$CODE"
+is 'RustFS verisi kalmadı' 0 "$(apps_docker volume ls -q | grep -c rustfs)"

@@ -236,6 +236,29 @@ export const STORE_APPS: StoreApp[] = [
     secret: { label: "Giriş parolası", user: "admin", env: "_SP_BASIC_AUTH", hashed: true, basic_auth: true },
     env: () => ({ TZ: "Europe/Istanbul" }),
   },
+  {
+    id: "rustfs",
+    name: "RustFS",
+    summary: "MinIO yerine geçen, S3 uyumlu açık kaynaklı nesne deposu.",
+    version: "1.1.0",
+    image: "rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620",
+    port: 9000,
+    health_path: "/health",
+    data_path: "/data",
+    memory_mb: 384,
+    licence: "Apache-2.0",
+    licence_note: "MinIO'nun açık kaynak deposu arşivlendiği için ticari kullanıma açık Apache-2.0 lisanslı RustFS sunulur.",
+    website: "https://rustfs.com",
+    first_run: "Alan adınızı S3 uç noktası olarak kullanın; Access Key: rustfsadmin, Secret Key: kurulumda gösterilen anahtar.",
+    secret: { label: "S3 gizli anahtarı (Secret Key)", user: "rustfsadmin", env: "RUSTFS_SECRET_KEY", hashed: false },
+    env: () => ({
+      RUSTFS_ACCESS_KEY: "rustfsadmin",
+      RUSTFS_ADDRESS: ":9000",
+      RUSTFS_CONSOLE_ENABLE: "false",
+      RUSTFS_VOLUMES: "/data",
+      TZ: "Europe/Istanbul",
+    }),
+  },
 ];
 
 export const storeApp = (id: string | null): StoreApp | null => STORE_APPS.find((item) => item.id === id) ?? null;
