@@ -68,15 +68,18 @@ reload_opendkim() {
 }
 
 sync_opendkim_keys() {
-  mkdir -p /etc/opendkim/keys
+  # İzin açıkça verilir: çağıranın umask'ı 077 ise OpenDKIM anahtarları okuyamaz
+  # ve Postfix her iletiyi geçici hatayla reddeder.
+  install -d -m 0755 /etc/opendkim/keys
   : > /etc/opendkim/KeyTable
   : > /etc/opendkim/SigningTable
+  chmod 0644 /etc/opendkim/KeyTable /etc/opendkim/SigningTable
   [ -f "$VMAILBOX_DOMAINS_SRC" ] || return 0
   while IFS=$'\t' read -r domain _rest; do
     [ -n "$domain" ] || continue
     local_key="$DKIM_DIR/$domain/default.private.pem"
     [ -f "$local_key" ] || continue
-    mkdir -p "/etc/opendkim/keys/$domain"
+    install -d -m 0755 "/etc/opendkim/keys/$domain"
     install -o opendkim -g opendkim -m 400 "$local_key" "/etc/opendkim/keys/$domain/default.private"
     echo "default._domainkey.${domain} ${domain}:default:/etc/opendkim/keys/${domain}/default.private" >> /etc/opendkim/KeyTable
     echo "*@${domain} default._domainkey.${domain}" >> /etc/opendkim/SigningTable

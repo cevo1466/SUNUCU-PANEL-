@@ -265,7 +265,8 @@ cmd_install() {
   CERT_H="$(pubkey_hash cert "$WORK/leaf.pem")"
   [ -n "$CERT_H" ] || fail "Sertifikanin acik anahtari okunamadi."
   KEYSRC=""
-  if [ -s "$WORK/key.in" ]; then
+  # Panel anahtar alanı boşken de bir satır sonu yollar; boyuta bakmak yetmez.
+  if grep -q '[^[:space:]]' "$WORK/key.in" 2>/dev/null; then
     awk '/-----BEGIN [A-Z ]*PRIVATE KEY-----/{p=1} p{print} /-----END [A-Z ]*PRIVATE KEY-----/{p=0}' "$WORK/key.in" > "$WORK/key.pem"
     [ -s "$WORK/key.pem" ] || fail "Ozel anahtar alaninda gecerli bir PEM blogu yok."
     grep -q "ENCRYPTED" "$WORK/key.pem" && fail "Ozel anahtar parola korumali. Parolasini kaldirin: openssl rsa -in key.pem -out key-nopass.pem"

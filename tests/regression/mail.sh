@@ -53,3 +53,12 @@ must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":false}'
 if curl -sk -m 15 "imaps://$IP/INBOX" --user "veli@veli.test:$TEST_PASSWORD" >/dev/null; then fail 'kapatılan hesap giremiyor'; else pass 'kapatılan hesap giremiyor'; fi
 must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":true}'
 ok 'açılan hesabın eski iletileri yerinde' until_ok 15 imap_find veli@veli.test konu587
+
+# Konteynerde syslog yok: neden bulunabilsin diye günlük yalnız hata varsa açılır.
+if (( FAIL > 0 )); then
+  echo '--- posta tanılama'
+  px sh -c 'postconf -e maillog_file=/var/log/postfix.log; postfix reload; sleep 2; postfix check; postfix status; ls -la /var/spool/postfix/private | head -40; ls -la /etc/opendkim /etc/opendkim/keys; ps -o pid,user,args | grep -E "opendkim|dovecot|master" | grep -v grep' 2>&1 || true
+  for port in 25 587; do printf '%s: ' "$port"; timeout 8 bash -c "exec 3<>/dev/tcp/$IP/$port; head -1 <&3" 2>&1 || true; done
+  timeout 8 openssl s_client -connect "$IP:465" -quiet </dev/null 2>&1 | tail -5 || true
+  px sh -c 'tail -40 /var/log/postfix.log' 2>&1 || true
+fi

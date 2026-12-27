@@ -44,7 +44,7 @@ pass() { PASS=$((PASS + 1)); printf '✓ %s\n' "$*"; printf '%s\tgecti\t%s\n' "$
 fail() { FAIL=$((FAIL + 1)); printf '✗ %s\n' "$*" >&2; printf '%s\tkaldi\t%s\n' "$SUITE" "$*" >> "$RESULTS"; }
 note() { printf '  %s\n' "$*"; printf '%s\tolcum\t%s\n' "$SUITE" "$*" >> "$RESULTS"; }
 # ok <açıklama> <komut...>: komut başarılı olmalı
-ok() { local what="$1" out; shift; if out="$("$@" 2>&1)"; then pass "$what"; else fail "$what${out:+ — ${out:0:300}}"; fi; }
+ok() { local what="$1" out; shift; if out="$("$@" 2>&1)"; then pass "$what"; else fail "$what${out:+ — $(tail -c 500 <<<"$out" | tr '\n' ' ')}"; fi; }
 # is <açıklama> <beklenen> <gelen>
 is() { if [[ "$2" == "$3" ]]; then pass "$1"; else fail "$1 — beklenen '$2', gelen '${3:0:300}'"; fi; }
 # has <açıklama> <aranan> <metin>
@@ -132,7 +132,7 @@ new_domain() {
   must POST /api/domains "$(jq -nc --arg d "$1" '{domain_name:$d,dns_provider:"local"}')"
   DOMAIN_ID="$(json .domain.id)"
 }
-publish() { must POST "/api/domains/$1/nginx-config"; [[ "$(json .applied)" == true ]] || die "Nginx ayarı uygulanmadı: $BODY"; }
+publish() { must POST "/api/domains/$1/nginx-config"; [[ "$(json .applied)" == true ]] || die "Nginx ayarı uygulanmadı: $BODY"; sleep 2; } # reload eşzamansızdır
 use_php() { must PUT "/api/domains/$1/runtime" '{"runtime_type":"php","php_version":"8.4"}'; publish "$1"; }
 put_file() { # put_file <id> <yol> <içerik>
   must POST "/api/domains/$1/files" "$(jq -nc --arg p "$2" --arg c "$3" '{path:$p,content:$c}')"

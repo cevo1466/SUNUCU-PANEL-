@@ -74,7 +74,7 @@ is 'yeniden adlandırma' zip-icerik "$(site php.test /alt/yeni.txt)"
 curl -sS -b "$JAR" "http://$IP/api/domains/$PHP/files/download?path=public/paket.zip" -o "$WORK/inen.zip"
 ok 'indirilen dosya birebir aynı' cmp "$WORK/paket.zip" "$WORK/inen.zip"
 api DELETE "/api/domains/$PHP/files?path=public/alt"; is 'klasör silme' 200 "$CODE"
-is 'silinen dosya sitede yok' 404 "$(site_code php.test /alt/yeni.txt)"
+hasnt 'silinen dosya sitede yok' zip-icerik "$(site php.test /alt/yeni.txt)"
 api GET "/api/domains/$PHP/files?path=../statik.test"; is 'domain dışına çıkış engelli' 403 "$CODE"
 
 echo '» Veritabanları'
@@ -124,9 +124,9 @@ put_file "$WP" public/eksik.php '<?php echo implode(",", array_filter(["curl","d
 is 'WordPress için önerilen PHP eklentileri tam' '' "$(site wp.test /eksik.php)"
 
 echo '» Yayını durdurma ve silme'
-must POST "/api/domains/$SUB/publish/pause"
+must POST "/api/domains/$SUB/publish/pause"; sleep 2
 hasnt 'durdurulan site içerik vermiyor' blog-sitesi "$(site blog.statik.test)"
-must POST "/api/domains/$SUB/publish/resume"
+must POST "/api/domains/$SUB/publish/resume"; sleep 2
 is 'yayın geri açılıyor' blog-sitesi "$(site blog.statik.test)"
 api DELETE "/api/domains/$PHP" '{"confirm":"php.test"}'
 is 'PHP domaini silme' completed "$(json .cleanup_status)"

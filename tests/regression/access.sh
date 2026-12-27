@@ -21,7 +21,7 @@ echo '» Müşteri kendi alanında'
 api_as "$CJ" GET /api/domains
 is 'müşteri yalnız kendi domainini görüyor' bir.test "$(json '[.domains[].domain_name]|join(",")')"
 api_as "$CJ" POST "/api/domains/$ONE/files" '{"path":"public/index.html","content":"bir-site"}'; is 'müşteri dosya oluşturabiliyor' 201 "$CODE"
-api_as "$CJ" POST "/api/domains/$ONE/nginx-config"; is 'müşteri sitesini yayınlayabiliyor' true "$(json .applied)"
+api_as "$CJ" POST "/api/domains/$ONE/nginx-config"; is 'müşteri sitesini yayınlayabiliyor' true "$(json .applied)"; sleep 2
 is 'müşterinin sitesi açık' bir-site "$(site bir.test)"
 
 echo '» Başka müşterinin verisi'

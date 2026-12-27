@@ -16,7 +16,7 @@ docker run -d --name sp-pebble --network "$NET" --ip 172.30.0.20 -e PEBBLE_VA_NO
   -v "$WORK/pebble.json:/ci/pebble.json:ro" ghcr.io/letsencrypt/pebble:2.10.3 \
   -config /ci/pebble.json -dnsserver "$IP:53" >/dev/null || die 'Pebble açılmadı'
 until_ok 30 curl -sk https://172.30.0.20:14000/dir || die 'Pebble yanıt vermiyor'
-px sh -c 'printf "server = https://172.30.0.20:14000/dir\nno-verify-ssl = true\n" > /etc/letsencrypt/cli.ini'
+px sh -c 'printf "server = https://172.30.0.20:14000/dir\nno-verify-ssl = true\nno-random-sleep-on-renew = true\n" > /etc/letsencrypt/cli.ini'
 
 served() { openssl s_client -connect "$IP:443" -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout "${@:2}" 2>/dev/null; }
 https() { curl -sSk -m 30 --resolve "$1:443:$IP" "https://$1${2:-/}" 2>&1; }
@@ -39,7 +39,9 @@ ok 'yenileme betiği' px "$PANEL/ops/scripts/ssl-renew.sh"
 renewed="$(served guvenli.test -serial)"
 [[ -n "$renewed" && "$renewed" != "$serial" ]] && pass 'Nginx yenilenen sertifikayı sunuyor' || fail "Nginx yenilenen sertifikayı sunuyor — eski $serial, yeni $renewed"
 is 'yenilemeden sonra site açık' guvenli-site "$(https guvenli.test)"
-must PUT "/api/domains/$D/runtime" '{"runtime_type":"php","php_version":"8.4"}'; publish "$D"
+use_php "$D"
+is 'panel HTTPS yayınını tanıyor' true "$(json .https)"
+[[ "$(json .https)" == true ]] || note "$(px sh -c 'ls -l /etc/nginx/conf.d/; grep -n listen /etc/nginx/conf.d/guvenli.test.conf' | tr '\n' ' ')"
 put_file "$D" public/t.php '<?php echo "php-https";'
 is 'yayın türü değişince HTTPS korunuyor' php-https "$(https guvenli.test /t.php)"
 
