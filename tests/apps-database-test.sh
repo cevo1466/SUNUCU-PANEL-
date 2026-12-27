@@ -63,7 +63,10 @@ must POST "/api/apps/$GHOST/deploy"; expect 'ghost güncellendi' live "$GHOST"; 
 echo '» Başka sunucuda açma'
 api POST "/api/backups/apps/$GHOST"; is 'panel arşivine alındı' 201 "$CODE"; ARCHIVE="$(json .name)"
 OLD="$(db_password ghost MYSQL_PASSWORD)"
+# Başka sunucuya taşıma: arşiv dışarı alınır, delete_data:true yerel arşivi ve tüm veriyi siler, sonra arşiv geri konur.
+px cp -a /var/www/vhosts/studio-panel/ops/backups/_app-ghost /tmp/_app-ghost
 api DELETE "/api/apps/$GHOST" '{"confirm":"ghost","delete_data":true}'; is 'ghost kaldırıldı' 200 "$CODE"
+px cp -a /tmp/_app-ghost /var/www/vhosts/studio-panel/ops/backups/_app-ghost
 must POST /api/backups/apps/recover "{\"app\":\"ghost\",\"name\":\"$ARCHIVE\"}"; GHOST="$(json .id)"; expect 'ghost arşivden açıldı' live "$GHOST"
 has 'yayın arşivden geldi' 'Deneme Yayini' "$(web ghost.test /)"; is 'yönetici eski parolasıyla giriyor' 201 "$(session "$PW")"
 is 'veritabanı kendi parolasıyla açıldı' "$OLD" "$(db_password ghost MYSQL_PASSWORD)"
