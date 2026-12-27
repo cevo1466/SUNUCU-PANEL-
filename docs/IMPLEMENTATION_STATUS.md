@@ -38,10 +38,11 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; 44/44 denetim geçti (`8f28531`).
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
-**Aşama 6 (ilk bölüm)**
-- Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud, Ghost ve Prometheus.
-  Hiçbiri kendiliğinden kurulmaz. Grafana, Vaultwarden ve Prometheus'un giriş bilgisini panel üretir ve bir kez
-  gösterir; Prometheus önünde Nginx HTTP temel kimlik doğrulama ile açılır (`katalog: 42/0`, `b6c7765`). MySQL 8
+**Aşama 6**
+- Mağaza (10/10): WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud, Ghost,
+  Prometheus ve arşivlenen MinIO yerine Apache-2.0 lisanslı S3 uyumlu nesne deposu **RustFS** (`rustfs/rustfs:1.1.0`).
+  Hiçbiri kendiliğinden kurulmaz. Grafana, Vaultwarden, Prometheus ve RustFS'in giriş bilgisini panel üretir ve bir
+  kez gösterir; Prometheus önünde Nginx HTTP temel kimlik doğrulama ile açılır (`katalog: 42/0`, `b6c7765`). MySQL 8
   veritabanı konteyneri Ubuntu 24.04 AppArmor altında `mysqladmin shutdown` ile içten temiz kapatılır;
   `apps-database-test.sh` (Nextcloud + Ghost) 33/0 geçti (`5e4a183`).
 - Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
@@ -56,14 +57,15 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 **Aşama 8**
 - Hosting paketleri, müşteri ve bayi yönetimi (kapsamlı bayi izolasyonu), disk + aylık Nginx trafik ölçümü,
-  uygulama/bellek/işlemci/müşteri kotaları, API anahtarları (docs/API.md), panel adı ve logosu yazıldı.
+  uygulama/bellek/işlemci/müşteri kotaları, API anahtarları (docs/API.md), panel adı ve logosu tamamlandı;
+  `regression (plans)` **54/0** geçti (`c96fc1f`, CI işi `161343100779`).
 - Posta: hesap değişikliği artık Dovecot'u yeniden yüklemez; aynı saniyede art arda parola değişikliği dahil `mail` paketi 22/0 geçti (`3827246`).
 
 ## Sıradaki iş
 
-1. Aşama 8 bayi giriş + disk kota 409 düzeltmesinin (`regression (plans)`) ve Aşama 4 GitHub App'in tam CI yeşilini doğrula.
-2. Aşama 6 kalanı: MinIO açık kaynak deposu arşivlendiği için nesne deposu alternatifi seçimi (RustFS / Garage / VersityGW) sonrası 10. mağaza uygulamasını ekle.
-3. Proje sahibi kendi GitHub hesabında App oluşturduğunda gerçek özel depo + canlı webhook testi.
+1. RustFS (`apps-catalog-test.sh`) dahil son 35 işlik CI koşusunun tamamen yeşil olduğunu doğrula.
+2. Proje sahibi kendi GitHub hesabında App oluşturduğunda gerçek özel depo + canlı webhook testi (opsiyonel canlı doğrulama).
+3. Kullanıcı onayıyla `gelistirme/platform` → `main` PR açılması.
 
 ## Bilinen eksikler
 
