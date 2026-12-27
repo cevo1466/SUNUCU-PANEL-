@@ -4,59 +4,18 @@
 #
 #   sudo IMAGE=clean-panel:test REPO=sahip/depo COMMIT=<sha> BRANCH=<dal> tests/apps-accept-test.sh
 SUITE=kabul
-# shellcheck source=tests/apps-lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/apps-lib.sh"
+# shellcheck source=tests/apps-panel-lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/apps-panel-lib.sh"
 : "${REPO:?}" "${COMMIT:?}" "${BRANCH:?}"
 
-IP=127.0.0.1 DNS_IP=127.0.0.2 JAR="$WORK/admin.jar" PW='Ci-only-Pass-2026'
-request() { # request <çerez> <METOT> <yol> [json] [curl argümanları]
-  local jar="$1" method="$2" path="$3" data="${4:-}" out; shift 3; shift || true
-  out="$(curl -sS -m 200 -X "$method" -b "$jar" -c "$jar" -w '\n%{http_code}' ${data:+-H 'Content-Type: application/json' --data-binary "$data"} "$@" "http://$IP$path" 2>&1)"
-  CODE="${out##*$'\n'}" BODY="${out%$'\n'*}"
-}
-api() { request "$JAR" "$@"; }
-must() { api "$@"; [[ "$CODE" == 2* ]] || { fail "$1 $2: $CODE ${BODY:0:400}"; exit 1; }; }
-json() { jq -r "$1" <<< "$BODY"; }
-new_domain() { must POST /api/domains "{\"domain_name\":\"$1\",\"dns_provider\":\"local\"}"; DOMAIN_ID="$(json .domain.id)"; }
-put_file() { must POST "/api/domains/$1/files" "$(jq -nc --arg p "$2" --arg c "$3" '{path:$p,content:$c}')"; }
-publish() { must POST "/api/domains/$1/nginx-config"; [[ "$(json .applied)" == true ]] || { fail "Nginx ayarı uygulanmadı: $BODY"; exit 1; }; }
-use_php() { must PUT "/api/domains/$1/runtime" '{"runtime_type":"php","php_version":"8.4"}'; publish "$1"; }
-site() { curl -sS -m 20 -H "Host: $1" "http://$IP${2:-/}" 2>&1; }
-https() { curl -sS -m 20 --cacert "$WORK/ca.crt" --resolve "$1:443:$IP" "https://$1${2:-/}" 2>&1; }
-certify() { # certify <domain id> <alan adı>: test kökünden imzalı özel sertifika
-  must POST "/api/domains/$1/ssl/csr" "{\"commonName\":\"$2\",\"sans\":[\"www.$2\"],\"organization\":\"CI\",\"country\":\"TR\"}"
-  json .csr > "$WORK/$2.csr"
-  openssl x509 -req -in "$WORK/$2.csr" -CA "$WORK/ca.crt" -CAkey "$WORK/ca.key" -CAcreateserial -days 20 -copy_extensions copy -out "$WORK/$2.crt" 2>/dev/null
-  must POST "/api/domains/$1/ssl/custom" "$(jq -nc --rawfile c "$WORK/$2.crt" '{certificate:$c}')"
-}
-STATUS='' ERROR=''
-wait_release() { # wait_release <uygulama id>: son yayın bitene kadar
-  local end=$((SECONDS + 600))
-  while (( SECONDS < end )); do
-    api GET "/api/apps/$1"; STATUS="$(json '.releases[0].status')" ERROR="$(json '.releases[0].error // ""')" RELEASE="$(json '.releases[0].id')"
-    [[ "$STATUS" != live && "$STATUS" != failed ]] || return 0
-    sleep 2
-  done
-}
-expect() { # expect <ad> <durum> <uygulama id>
-  wait_release "$3"
-  if [[ "$STATUS" == "$2" ]]; then pass "$1"; else
-    fail "$1 — beklenen $2, gelen $STATUS: $ERROR"; api GET "/api/apps/$3/releases/$RELEASE/logs"; json '.lines[-30:][]' | sed 's/^/    /'
-  fi
-}
 settings() { # settings <env json> [ek json]
   jq -nc --arg repo "$REPO" --arg branch "$BRANCH" --argjson env "$1" --argjson extra "${2:-{\}}" \
     '{repo:$repo,branch:$branch,root_dir:"tests/fixtures/apps/next",health_path:"/saglik",memory_mb:384,cpus:1,env:$env} + $extra'
 }
 
-start_panel
-printf 'Ci-only-Admin-2026\n' | docker exec -i -w /var/www/vhosts/studio-panel "$NAME" node ops/scripts/seed-admin.mjs admin@example.com ci-admin >/dev/null
-until_ok 60 curl -fsS "http://$IP/api/health"
-must POST /api/auth/login '{"email":"admin@example.com","password":"Ci-only-Admin-2026"}'
+start_with_admin
 
 echo '» Klasik hosting'
-openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=CI Kok' -keyout "$WORK/ca.key" -out "$WORK/ca.crt" 2>/dev/null
-docker cp "$WORK/ca.crt" "$NAME:/usr/local/share/ca-certificates/ci-kok.crt" >/dev/null; px update-ca-certificates >/dev/null 2>&1
 new_domain statik.test; STATIC=$DOMAIN_ID; put_file "$STATIC" public/index.html statik-site; publish "$STATIC"; certify "$STATIC" statik.test
 is 'statik site HTTPS ile açılıyor' statik-site "$(https statik.test)"
 new_domain php.test; PHP=$DOMAIN_ID
@@ -131,7 +90,7 @@ has 'yeni sürüm yayında' next-iki "$(https uygulama.test)"
 
 echo '» Bilerek bozuk sürüm ve geri dönüş'
 must PUT "/api/apps/$APP" "$(settings '{"SURUM":"uc","BOZUK":"1"}')"; must POST "/api/apps/$APP/deploy"
-expect 'sağlıksız sürüm yayına alınmadı' failed "$APP"; note "gerekçe: $ERROR"
+expect 'sağlıksız sürüm yayına alınmadı' failed "$APP"; has 'nedeni sağlık kontrolü' '/saglik: 500 yanıtı' "$ERROR"
 has 'önceki sürüm yayında' next-iki "$(https uygulama.test)"
 api GET "/api/apps/$APP"; FIRST="$(json '[.releases[]|select(.status=="live")][-1].id')"
 must POST "/api/apps/$APP/rollback" "{\"release_id\":$FIRST}"; expect 'geri dönüş tamamlandı' live "$APP"

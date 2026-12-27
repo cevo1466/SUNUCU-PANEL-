@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { appFields, mergeEnv, validSignature } from "./apps.js";
+import { packageInput } from "../agent/releases.js";
 import { buildLocationBlock } from "./runtime.js";
+import { STORE_APPS } from "./store.js";
+import { wordpressConfig } from "./wordpress.js";
 
 /** Sunucu gerektirmeyen kurallar. Uçtan uca akış tests/apps-panel-test.sh içindedir. */
 export function runAppsSelfTest(): void {
@@ -35,5 +38,18 @@ export function runAppsSelfTest(): void {
   const app = { runtime_type: "app" as const, php_version: null, proxy_port: null };
   assert.match(buildLocationBlock({ ...app, app_name: "magaza" }), /proxy_pass http:\/\/unix:\/var\/www\/vhosts\/_apps\/magaza\.sock;/);
   assert.throws(() => buildLocationBlock({ ...app, app_name: "x; }" }), /geçersiz/);
+
+  for (const item of STORE_APPS) {
+    const input = {
+      id: 1, app: item.id, image: item.image, version: item.version, port: item.port, health_path: item.health_path,
+      host: "ornek.test", env: item.env("ornek.test"), data_path: item.data_path, memory_mb: item.memory_mb, cpus: 1,
+    };
+    assert.equal(packageInput.safeParse(input).success, true, `${item.id} agent tarafından kabul edilmeli`);
+    assert.ok(item.image.includes(`:${item.version}`), `${item.id} sürümü imajla aynı olmalı`);
+    assert.equal(packageInput.safeParse({ ...input, image: item.image.split("@")[0] }).success, false, "özetsiz imaj reddedilmeli");
+    assert.equal(packageInput.safeParse({ ...input, backup: "../1" }).success, false);
+  }
+  const config = wordpressConfig("ornek.test", { name: "a", user: "a", password: "x'); evil(); \\" });
+  assert.ok(config.includes("define('DB_PASSWORD', 'x\\'); evil(); \\\\');"), "parola PHP metninden taşmamalı");
   console.log("✓ uygulama kuralları self-test geçti");
 }

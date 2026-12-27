@@ -68,7 +68,7 @@ export default function AppsPage() {
                             <strong>{app.name}</strong>
                           </Link>
                           <div className="sp-hint sp-mono" style={{ overflowWrap: "anywhere" }}>
-                            {app.repo} · {app.branch}
+                            {app.store_id ? "Mağazadan kuruldu" : `${app.repo} · ${app.branch}`}
                           </div>
                         </td>
                         <td data-label="Son yayınlama">

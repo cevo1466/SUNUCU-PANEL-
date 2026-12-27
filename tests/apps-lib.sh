@@ -65,6 +65,9 @@ EOF
 docker tag "${IMAGE:-clean-panel:test}" "$NAME:local"
 
 start_panel() {
-  (cd "$ROOT" && docker compose --env-file .env up -d --no-build) || exit 1
+  (cd "$ROOT" && docker compose --env-file .env up -d --no-build) || {
+    echo 'Panel açılamadı; dinleyenler ve 443 kullanan bağlantılar:' >&2
+    ss -Hltnp >&2; ss -Hatnp '( sport = :443 )' >&2; exit 1
+  }
   until_ok 300 px curl -fsS http://127.0.0.1:3001/api/health || { docker logs --tail 60 "$NAME"; exit 1; }
 }

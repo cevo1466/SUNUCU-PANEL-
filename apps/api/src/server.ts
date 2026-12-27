@@ -27,7 +27,7 @@ import runtimeRoutes from "./routes/runtime.js";
 import isolationRoutes from "./routes/isolation.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
-import appsRoutes, { webhookRoutes } from "./routes/apps.js";
+import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
 import dockerRoutes from "./routes/docker.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startReleaseSync } from "./lib/apps.js";
@@ -172,6 +172,7 @@ export async function buildServer() {
   await fastify.register(dockerRoutes);
   await fastify.register(appsRoutes);
   await fastify.register(webhookRoutes);
+  await fastify.register(wordpressRoutes);
   await fastify.register(panelUpdateRoutes);
 
   return fastify;

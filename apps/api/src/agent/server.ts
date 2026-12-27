@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
-import { appName, branchesInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
+import { appName, backupId, branchesInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
@@ -238,7 +238,23 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
 
   app.get("/v1/apps", async () => releases.apps());
   app.delete("/v1/apps/:name", async (request) => {
-    await releases.remove(appName.parse((request.params as { name: string }).name));
+    const { data } = z.object({ data: z.enum(["keep", "delete"]).default("keep") }).parse(request.query);
+    await releases.remove(appName.parse((request.params as { name: string }).name), data === "delete");
+    return { ok: true };
+  });
+  app.post("/v1/packages", async (request, reply) => {
+    reply.code(202);
+    return releases.deployPackage(packageInput.parse(request.body));
+  });
+  const backupParams = z.object({ name: appName, id: backupId });
+  app.get("/v1/apps/:name/backups", async (request) => releases.backups(appName.parse((request.params as { name: string }).name)));
+  app.post("/v1/apps/:name/backups", async (request, reply) => {
+    reply.code(201);
+    return releases.backup(appName.parse((request.params as { name: string }).name));
+  });
+  app.delete("/v1/apps/:name/backups/:id", async (request) => {
+    const { name, id } = backupParams.parse(request.params);
+    await releases.deleteBackup(name, id);
     return { ok: true };
   });
   app.post("/v1/branches", async (request) => releases.branches(branchesInput.parse(request.body)));

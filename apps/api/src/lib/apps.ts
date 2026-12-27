@@ -7,6 +7,7 @@ import { applyNginxConfig } from "./nginx-apply.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
 import { readRuntime } from "./runtime.js";
 import { secretBox } from "./secret-box.js";
+import { storeApp } from "./store.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 
 const box = secretBox("panel-secret.key");
@@ -80,6 +81,7 @@ export interface AppRow {
   token_encrypted: string | null;
   webhook_encrypted: string | null;
   redeploy: boolean;
+  store_id: string | null;
 }
 
 export const seal = (value: string): string => box.encrypt(value);
@@ -111,7 +113,7 @@ export async function startRelease(
   pg: Pool,
   app: AppRow,
   trigger: "manual" | "webhook" | "rollback",
-  { target, commit }: { target?: number; commit?: string } = {},
+  { target, commit, backup }: { target?: number; commit?: string; backup?: string } = {},
 ): Promise<number> {
   if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
   // Satır kilidi: iki istek aynı anda gelirse ikincisi ilk kaydı görür.
@@ -141,6 +143,26 @@ export async function startRelease(
       await callAgent("POST", "/rollback", { id, app: app.name, target });
     } else {
       const { rows } = await pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE id = $1", [app.domain_id]);
+      const host = rows[0]?.domain_name ?? "localhost";
+      if (app.store_id) {
+        const item = storeApp(app.store_id);
+        if (!item) throw new AppError(409, "Bu uygulama artık mağazada yok; çalışan sürüm değişmedi.");
+        await callAgent("POST", "/packages", {
+          id,
+          app: app.name,
+          image: item.image,
+          version: item.version,
+          port: item.port,
+          health_path: item.health_path,
+          host,
+          env: { ...item.env(host), ...readEnv(app) },
+          data_path: item.data_path,
+          memory_mb: app.memory_mb,
+          cpus: Number(app.cpus),
+          backup: backup ?? null,
+        });
+        return id;
+      }
       await callAgent("POST", "/releases", {
         id,
         app: app.name,
@@ -153,7 +175,7 @@ export async function startRelease(
         start_command: app.start_command,
         port: app.port,
         health_path: app.health_path,
-        host: rows[0]?.domain_name ?? "localhost",
+        host,
         env: readEnv(app),
         volumes: app.data_path ? [{ name: dataVolume(app.name), path: app.data_path }] : [],
         memory_mb: app.memory_mb,
@@ -173,7 +195,7 @@ export async function startRelease(
 export const dataVolume = (appName: string): string => `${appName}-veri`;
 
 /** Alan adının Nginx ayarını veritabanındaki çalışma tipine göre yeniden yazar. */
-async function republish(pg: Pool, domainId: number): Promise<void> {
+export async function republish(pg: Pool, domainId: number): Promise<void> {
   const { rows } = await pg.query<{ domain_name: string; directory_path: string }>(
     "SELECT domain_name, directory_path FROM domains WHERE id = $1",
     [domainId],

@@ -1,4 +1,6 @@
 import http from "node:http";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 /** Docker'ın kendi hata iletisini ve durum kodunu taşır. */
 export class DockerError extends Error {
@@ -67,8 +69,32 @@ export function dockerClient(socketPath: string) {
     });
   }
 
+  /**
+   * Konteynerdeki klasörü tar akışı olarak okur veya yazar (konteyner duruyorken
+   * de çalışır). Veri belleğe alınmaz; büyük klasörlerde de sınır disktir.
+   */
+  function archive(method: "GET" | "PUT", path: string, source?: Readable): Promise<http.IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const request = http.request(
+        { socketPath, method, path, headers: { host: "docker", ...(source && { "content-type": "application/x-tar" }) }, timeout: 300_000 },
+        (response) => {
+          const status = response.statusCode ?? 500;
+          if (status < 400) return resolve(response);
+          let text = "";
+          response.on("data", (part: Buffer) => (text = (text + part.toString("utf8")).slice(0, 2000)));
+          response.on("end", () => reject(new DockerError(status, `Veri kopyalanamadı: ${text.trim()}`)));
+        },
+      );
+      request.on("timeout", () => request.destroy(new DockerError(504, "Veri kopyalanırken Docker yanıt vermedi.")));
+      request.on("error", (err) => reject(err instanceof DockerError ? err : new DockerError(503, `Veri kopyalanamadı: ${err.message}`)));
+      if (source) pipeline(source, request).catch(reject);
+      else request.end();
+    });
+  }
+
   return {
     raw,
+    archive,
     async json<T>(method: string, path: string, options?: Options): Promise<T> {
       const data = await raw(method, path, options);
       return (data.length ? JSON.parse(data.toString("utf8")) : null) as T;

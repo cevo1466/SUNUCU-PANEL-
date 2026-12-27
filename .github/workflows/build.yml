@@ -203,7 +203,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
-        test: [module, deploy, accept]
+        test: [module, deploy, accept, store]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -213,9 +213,11 @@ jobs:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
       - env:
-          BRANCH: ${{ github.ref_name }}
+          # PR koşusunda ref_name dal değil "<no>/merge" olur.
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          sudo CI=true RESULTS="$PWD/apps.tsv" REPO="$GITHUB_REPOSITORY" COMMIT="$GITHUB_SHA" BRANCH="$BRANCH" \
+          sudo CI=true RESULTS="$PWD/apps.tsv" REPO="$GITHUB_REPOSITORY" COMMIT="$COMMIT" BRANCH="$BRANCH" \
             "tests/apps-${{ matrix.test }}-test.sh"
       - uses: actions/upload-artifact@v4
         if: always()

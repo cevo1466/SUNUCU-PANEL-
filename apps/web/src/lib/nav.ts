@@ -13,6 +13,7 @@ import {
   RocketLaunchIcon,
   ServerStackIcon,
   ShieldCheckIcon,
+  ShoppingBagIcon,
   Squares2X2Icon,
 } from "@heroicons/react/24/outline";
 
@@ -116,6 +117,12 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: "Uygulamalar",
     items: [
+      {
+        href: "/store",
+        label: "Uygulama mağazası",
+        icon: ShoppingBagIcon,
+        keywords: ["magaza", "mağaza", "wordpress", "n8n", "uptime kuma", "kur", "hazir uygulama", "hazır uygulama"],
+      },
       {
         href: "/apps",
         label: "Uygulamalarım",

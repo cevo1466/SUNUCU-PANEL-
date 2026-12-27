@@ -112,6 +112,11 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "PUT /api/apps/:id/domain": "Uygulamanın alan adı değiştirildi",
   "POST /api/apps/:id/webhook": "Otomatik yayınlama açıldı",
   "DELETE /api/apps/:id/webhook": "Otomatik yayınlama kapatıldı",
+  "POST /api/store/:store/install": "Mağazadan uygulama kuruldu",
+  "POST /api/apps/:id/backups": "Uygulama yedeği alındı",
+  "DELETE /api/apps/:id/backups/:backupId": "Uygulama yedeği silindi",
+  "POST /api/apps/:id/backups/:backupId/restore": "Uygulama yedekten geri yüklendi",
+  "POST /api/domains/:id/wordpress": "WordPress kuruldu",
   "POST /api/apps/branches": null,
   "POST /api/apps/detect": null,
   // GitHub gönderir; her yayınlama uygulamanın geçmişinde zaten görünür.

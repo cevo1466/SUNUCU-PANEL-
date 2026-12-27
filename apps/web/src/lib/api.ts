@@ -307,7 +307,7 @@ export interface DomainRuntime {
   app_name?: string | null;
 }
 
-export type AppReleaseStatus = "queued" | "cloning" | "building" | "starting" | "checking" | "live" | "failed";
+export type AppReleaseStatus = "queued" | "cloning" | "pulling" | "copying" | "building" | "starting" | "checking" | "live" | "failed";
 export interface AppRelease {
   id: number;
   status: AppReleaseStatus;
@@ -325,6 +325,7 @@ export interface AppSummary {
   name: string;
   repo: string;
   branch: string;
+  store_id: string | null;
   domain_name: string | null;
   ssl_status: boolean | null;
   auto_deploy: boolean;
@@ -354,6 +355,34 @@ export interface AppDetail extends AppSettings {
   /** 0: hiç yayınlanmadı. null: uygulama servisi yanıt vermedi. */
   active_release: number | null;
   kept_releases: number[];
+  /** Yalnız mağazadan kurulan uygulamada. */
+  store: {
+    id: string;
+    name: string;
+    latest_version: string;
+    /** null: henüz kurulmadı veya uygulama servisi yanıt vermedi. */
+    installed_version: string | null;
+    first_run: string;
+    licence: string;
+    licence_note: string | null;
+    website: string;
+  } | null;
+}
+export interface StoreItem {
+  id: string;
+  name: string;
+  summary: string;
+  version: string;
+  memory_mb: number;
+  licence: string;
+  licence_note: string | null;
+  website: string;
+  installed: Array<{ id: number; name: string }>;
+}
+export interface AppBackup {
+  id: string;
+  version: string;
+  size_bytes: number;
 }
 /** env değeri null: kayıtlı değer korunur. */
 export type AppInput = AppSettings & { token?: string | null; env: Record<string, string | null> };
@@ -1393,6 +1422,22 @@ export const api = {
     request<{ id: number; release_id: number | null }>("/api/apps", { method: "POST", body: JSON.stringify(input) }),
   updateApp: (id: number, input: AppInput & { remove_token?: boolean }) =>
     request<{ ok: boolean }>(`/api/apps/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  store: () => request<{ module_enabled: boolean; wordpress_version: string; apps: StoreItem[] }>("/api/store"),
+  installStoreApp: (store: string, input: { name: string; domain_id: number; memory_mb: number }) =>
+    request<{ id: number; release_id: number }>(`/api/store/${store}/install`, { method: "POST", body: JSON.stringify(input) }),
+  installWordPress: (domainId: number, input: { title: string; admin_user: string; admin_email: string }) =>
+    request<{ url: string; admin_user: string; admin_password: string }>(`/api/domains/${domainId}/wordpress`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  updateStoreApp: (id: number, input: { memory_mb: number; cpus: number }) =>
+    request<{ ok: boolean }>(`/api/apps/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  appBackups: (id: number) => request<{ backups: AppBackup[] }>(`/api/apps/${id}/backups`),
+  createAppBackup: (id: number) => request<AppBackup>(`/api/apps/${id}/backups`, { method: "POST" }),
+  restoreAppBackup: (id: number, backupId: string) =>
+    request<{ release_id: number }>(`/api/apps/${id}/backups/${backupId}/restore`, { method: "POST" }),
+  deleteAppBackup: (id: number, backupId: string) =>
+    request<{ ok: boolean }>(`/api/apps/${id}/backups/${backupId}`, { method: "DELETE" }),
   deployApp: (id: number) => request<{ release_id: number }>(`/api/apps/${id}/deploy`, { method: "POST" }),
   rollbackApp: (id: number, releaseId: number) =>
     request<{ release_id: number }>(`/api/apps/${id}/rollback`, { method: "POST", body: JSON.stringify({ release_id: releaseId }) }),

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, type AppDetail, type AppRelease, type Domain } from "@/lib/api";
-import { formatDateTime } from "@/lib/format";
+import { api, ApiError, type AppBackup, type AppDetail, type AppRelease, type Domain } from "@/lib/api";
+import { formatBytes, formatDateTime } from "@/lib/format";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -18,11 +18,18 @@ import { EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/compo
 import { isUnfinished, KIND_LABELS, ReleaseBadge, TRIGGER_LABELS } from "@/components/features/apps/shared";
 import { errorText, ListError, useAction, usePolled } from "@/components/features/docker/shared";
 
-type View = "releases" | "logs" | "domain" | "settings";
+type View = "releases" | "logs" | "backups" | "domain" | "settings";
 const VIEWS: TabDef<View>[] = [
   { id: "releases", label: "Yayınlar" },
   { id: "logs", label: "Uygulama günlüğü" },
   { id: "domain", label: "Alan adı ve GitHub" },
+  { id: "settings", label: "Ayarlar" },
+];
+const STORE_VIEWS: TabDef<View>[] = [
+  { id: "releases", label: "Yayınlar" },
+  { id: "logs", label: "Uygulama günlüğü" },
+  { id: "backups", label: "Yedekler" },
+  { id: "domain", label: "Alan adı" },
   { id: "settings", label: "Ayarlar" },
 ];
 
@@ -41,6 +48,7 @@ export default function AppPage() {
   const { data: app, error, reload } = usePolled(read, 4000);
   const act = useAction(reload);
   const running = isUnfinished(app?.releases[0]);
+  const update = app?.store?.installed_version && app.store.installed_version !== app.store.latest_version ? app.store : null;
 
   return (
     <AppShell>
@@ -50,11 +58,11 @@ export default function AppPage() {
         actions={
           app && (
             <Button
-              variant="primary"
+              variant={app.store && !update ? "secondary" : "primary"}
               loading={running}
               onClick={() => void act(() => api.deployApp(id), "Yayınlama başladı", "Yayınlama başlatılamadı", app.name)}
             >
-              {running ? "Yayınlanıyor" : "Yeniden yayınla"}
+              {running ? "Yayınlanıyor" : update ? `${update.latest_version} sürümüne güncelle` : "Yeniden yayınla"}
             </Button>
           )
         }
@@ -83,14 +91,21 @@ export default function AppPage() {
           {app.active_release === null && (
             <Note tone="warn">Uygulama servisi yanıt vermiyor. Hangi sürümün yayında olduğu şu an bilinmiyor.</Note>
           )}
-          <Tabs tabs={VIEWS} active={view} onChange={setView} label="Uygulama bölümleri" />
+          {app.store && !!app.active_release && app.releases.filter((release) => release.status === "live").length === 1 && (
+            <Note>{app.store.first_run}</Note>
+          )}
+          <Tabs tabs={app.store ? STORE_VIEWS : VIEWS} active={view} onChange={setView} label="Uygulama bölümleri" />
           <TabPanel id={view} active>
             {view === "releases" ? (
               <Releases app={app} act={act} />
             ) : view === "logs" ? (
               <AppLogs app={app} />
+            ) : view === "backups" ? (
+              <Backups app={app} act={act} />
             ) : view === "domain" ? (
               <DomainAndGithub app={app} act={act} />
+            ) : app.store ? (
+              <StoreSettings app={app} reload={reload} />
             ) : (
               <Settings app={app} reload={reload} />
             )}
@@ -190,12 +205,165 @@ function Releases({ app, act }: { app: AppDetail; act: Act }) {
         title={`#${rollback?.id ?? ""} sürümüne dönülsün mü?`}
         destructive={false}
         confirmLabel="Bu sürüme dön"
-        description="Eski sürüm açılır ve sağlık kontrolünden geçerse trafik ona çevrilir. Veritabanı ve kalıcı klasör geri alınmaz: yeni sürüm bunların yapısını değiştirdiyse eski sürüm hata verebilir."
+        description={
+          app.store
+            ? "Eski sürüm, güncellemeden önceki kendi verisiyle açılır. O günden sonra eklenen kayıtlar bu sürümde görünmez."
+            : "Eski sürüm açılır ve sağlık kontrolünden geçerse trafik ona çevrilir. Veritabanı ve kalıcı klasör geri alınmaz: yeni sürüm bunların yapısını değiştirdiyse eski sürüm hata verebilir."
+        }
         onConfirm={() =>
           act(() => api.rollbackApp(app.id, rollback!.id), "Geri dönüş başladı", "Geri dönüş başlatılamadı", `#${rollback!.id}`)
         }
       />
     </>
+  );
+}
+
+function Backups({ app, act }: { app: AppDetail; act: Act }) {
+  const read = useCallback(() => api.appBackups(app.id), [app.id]);
+  const { data, error, reload } = usePolled(read, 15_000);
+  const [busy, setBusy] = useState(false);
+  const [restore, setRestore] = useState<AppBackup | null>(null);
+  const [removing, setRemoving] = useState<AppBackup | null>(null);
+  const running = isUnfinished(app.releases[0]);
+  const when = (backup: AppBackup | null) => (backup ? formatDateTime(new Date(Number(backup.id)).toISOString()) : "");
+
+  async function create() {
+    setBusy(true);
+    await act(() => api.createAppBackup(app.id), "Yedek alındı", "Yedek alınamadı", app.name);
+    await reload();
+    setBusy(false);
+  }
+
+  return (
+    <Panel>
+      <PanelHead
+        title="Yedekler"
+        note="Son 5 yedek saklanır"
+        actions={
+          <Button size="sm" variant="primary" loading={busy} disabled={running || !app.active_release} onClick={() => void create()}>
+            Yedek al
+          </Button>
+        }
+      />
+      <ListError error={error} />
+      <PanelBody flush>
+        {!data ? (
+          !error && <LoadingRow label="Yedekler okunuyor" />
+        ) : data.backups.length === 0 ? (
+          <EmptyState title="Henüz yedek yok" text="Yedek alınırken uygulama kısa süre kapanır. Yedekler bu sunucuda saklanır." />
+        ) : (
+          <div className="sp-table-wrap">
+            <table className="sp-table sp-table--stack">
+              <thead>
+                <tr>
+                  <th>Tarih</th>
+                  <th>Sürüm</th>
+                  <th>Boyut</th>
+                  <th className="sp-cell-actions">İşlem</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.backups.map((backup) => (
+                  <tr key={backup.id}>
+                    <td>
+                      <strong>{when(backup)}</strong>
+                    </td>
+                    <td data-label="Sürüm">{backup.version}</td>
+                    <td data-label="Boyut">{formatBytes(backup.size_bytes)}</td>
+                    <td className="sp-cell-actions">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={running}
+                        aria-label={`${when(backup)} yedeğini geri yükle`}
+                        onClick={() => setRestore(backup)}
+                      >
+                        Geri yükle
+                      </Button>
+                      <Button size="sm" variant="ghost" aria-label={`${when(backup)} yedeğini sil`} onClick={() => setRemoving(backup)}>
+                        Sil
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </PanelBody>
+      <ConfirmDialog
+        open={restore !== null}
+        onClose={() => setRestore(null)}
+        title="Bu yedek geri yüklensin mi?"
+        confirmLabel="Geri yükle"
+        description={`Uygulama ${when(restore)} tarihli veriyle yeniden açılır. Açılmazsa şimdiki sürüm ve verisi yayında kalır; açılırsa şimdiki veriye Yayınlar sekmesinden dönebilirsiniz.`}
+        onConfirm={() => act(() => api.restoreAppBackup(app.id, restore!.id), "Geri yükleme başladı", "Geri yüklenemedi", app.name)}
+      />
+      <ConfirmDialog
+        open={removing !== null}
+        onClose={() => setRemoving(null)}
+        title="Yedek silinsin mi?"
+        confirmLabel="Sil"
+        description={`${when(removing)} tarihli yedek kalıcı olarak silinir.`}
+        onConfirm={async () => {
+          await act(() => api.deleteAppBackup(app.id, removing!.id), "Yedek silindi", "Yedek silinemedi", app.name);
+          await reload();
+        }}
+      />
+    </Panel>
+  );
+}
+
+function StoreSettings({ app, reload }: { app: AppDetail; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const [memory, setMemory] = useState(String(app.memory_mb));
+  const [cpus, setCpus] = useState(String(app.cpus));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.updateStoreApp(app.id, { memory_mb: Number(memory), cpus: Number(cpus.replace(",", ".")) });
+      toast.ok("Ayarlar kaydedildi", "Bir sonraki yayında geçerli olur.");
+      await reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="sp-stack">
+      <Panel>
+        <PanelHead title={app.store!.name} note={`Lisans: ${app.store!.licence}`} />
+        <PanelBody>
+          <div className="sp-stack">
+            {app.store!.licence_note && <p className="sp-hint">{app.store!.licence_note}</p>}
+            <Field label="Bellek sınırı (MB)">
+              <input className="sp-input" type="number" min={64} value={memory} onChange={(event) => setMemory(event.target.value)} />
+            </Field>
+            <Field label="İşlemci sınırı (çekirdek)">
+              <input className="sp-input" inputMode="decimal" value={cpus} onChange={(event) => setCpus(event.target.value)} />
+            </Field>
+            {error && (
+              <div role="alert">
+                <Note tone="err">{error}</Note>
+              </div>
+            )}
+            <div className="sp-row">
+              <Button variant="primary" loading={saving} onClick={() => void save()}>
+                Ayarları kaydet
+              </Button>
+              <span className="sp-hint">Değişiklikler bir sonraki yayında geçerli olur.</span>
+            </div>
+          </div>
+        </PanelBody>
+      </Panel>
+      <RemoveApp app={app} />
+    </div>
   );
 }
 
@@ -292,7 +460,7 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
           </div>
         </PanelBody>
       </Panel>
-      <Panel>
+      {!app.store && <Panel>
         <PanelHead
           title="Otomatik yayınlama"
           actions={<Badge tone={app.auto_deploy ? "ok" : "neutral"}>{app.auto_deploy ? "Açık" : "Kapalı"}</Badge>}
@@ -315,7 +483,7 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
             </div>
           </div>
         </PanelBody>
-      </Panel>
+      </Panel>}
       <Modal
         open={hook !== null}
         onClose={() => setHook(null)}
@@ -363,14 +531,11 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
 }
 
 function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void> }) {
-  const router = useRouter();
   const toast = useToast();
   // Sayfa kendini yeniler; form yalnız ilk açılışta ve kayıttan sonra doldurulur.
   const [form, setForm] = useState(() => formOf(app));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const [deleteData, setDeleteData] = useState(false);
   const change = (part: Partial<typeof form>) => setForm((current) => ({ ...current, ...part }));
   const kind = useMemo(() => app.releases.find((release) => release.kind)?.kind, [app.releases]);
 
@@ -386,15 +551,6 @@ function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void>
       setError(err instanceof Error && !(err instanceof TypeError) ? err.message : errorText(err));
     } finally {
       setSaving(false);
-    }
-  }
-  async function remove() {
-    try {
-      const { data_kept } = await api.deleteApp(app.id, app.name, deleteData);
-      toast.ok("Uygulama silindi", data_kept ? "Kalıcı klasörü Docker sayfasındaki veri alanlarında duruyor." : app.name);
-      router.push("/apps");
-    } catch (err) {
-      toast.error("Uygulama silinemedi", errorText(err));
     }
   }
 
@@ -429,12 +585,42 @@ function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void>
         </Button>
         <span className="sp-hint">Değişiklikler bir sonraki yayında geçerli olur.</span>
       </div>
+      <RemoveApp app={app} />
+    </div>
+  );
+}
+
+function RemoveApp({ app }: { app: AppDetail }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [removing, setRemoving] = useState(false);
+  const [deleteData, setDeleteData] = useState(false);
+  async function remove() {
+    try {
+      const { data_kept } = await api.deleteApp(app.id, app.name, deleteData);
+      toast.ok(
+        "Uygulama silindi",
+        !data_kept
+          ? app.name
+          : app.store
+            ? "Son yedeği saklandı. Aynı adla yeniden kurup geri yükleyebilirsiniz."
+            : "Kalıcı klasörü Docker sayfasındaki veri alanlarında duruyor.",
+      );
+      router.push("/apps");
+    } catch (err) {
+      toast.error("Uygulama silinemedi", errorText(err));
+    }
+  }
+
+  return (
+    <>
       <Panel>
         <PanelHead title="Uygulamayı sil" />
         <PanelBody>
           <div className="sp-stack">
             <p className="sp-hint">
-              Uygulama ve bütün sürümleri sunucudan kaldırılır, alan adı kendi dosyalarına döner. GitHub deposuna dokunulmaz.
+              Uygulama ve bütün sürümleri sunucudan kaldırılır, alan adı kendi dosyalarına döner.{" "}
+              {app.store ? "Verisinin son bir yedeği saklanır." : "GitHub deposuna dokunulmaz."}
             </p>
             <div>
               <Button variant="danger" onClick={() => setRemoving(true)}>
@@ -458,13 +644,13 @@ function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void>
             {app.data_path && (
               <label className="sp-row">
                 <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} />
-                Kalıcı klasördeki dosyaları da sil ({app.data_path})
+                {app.store ? "Verileri ve bütün yedekleri de sil" : `Kalıcı klasördeki dosyaları da sil (${app.data_path})`}
               </label>
             )}
           </div>
         }
         onConfirm={remove}
       />
-    </div>
+    </>
   );
 }

@@ -9,6 +9,8 @@ import { Panel } from "@/components/ui/Panel";
 const STEPS: Record<Exclude<AppReleaseStatus, "live" | "failed">, string> = {
   queued: "Sırada",
   cloning: "Kaynak alınıyor",
+  pulling: "İndiriliyor",
+  copying: "Veri kopyalanıyor",
   building: "Derleniyor",
   starting: "Başlatılıyor",
   checking: "Kontrol ediliyor",
@@ -31,6 +33,7 @@ export const KIND_LABELS: Record<string, string> = {
   node: "Node.js",
   spa: "Tek sayfa uygulaması (Vite, React, Vue)",
   static: "Statik site",
+  package: "Mağaza uygulaması",
 };
 
 export const TRIGGER_LABELS: Record<AppRelease["trigger"], string> = {

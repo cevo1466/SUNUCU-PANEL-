@@ -21,8 +21,10 @@ import {
   validSignature,
 } from "../lib/apps.js";
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
-import { parseIdParam } from "../lib/domain.js";
+import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { STORE_APPS, storeApp } from "../lib/store.js";
 import { invalidInput } from "../lib/validation.js";
+import { installWordPress, WORDPRESS } from "../lib/wordpress.js";
 
 const appsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAdmin);
@@ -51,7 +53,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get("/api/apps", async () => {
     const { rows } = await fastify.pg.query(
-      `SELECT a.id, a.name, a.repo, a.branch, d.domain_name, d.ssl_status,
+      `SELECT a.id, a.name, a.repo, a.branch, a.store_id, d.domain_name, d.ssl_status,
               (a.webhook_encrypted IS NOT NULL) AS auto_deploy,
               (SELECT row_to_json(r) FROM (
                  SELECT id, status, error, commit_sha, message, kind, trigger, created_at, finished_at
@@ -59,6 +61,78 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
          FROM apps a LEFT JOIN domains d ON d.id = a.domain_id ORDER BY a.name`,
     );
     return { apps: rows };
+  });
+
+  /** Mağaza uygulamalarının yönetim ekranı ve şifreleri https ister. */
+  async function requireSecureDomain(domainId: number) {
+    const { rows } = await fastify.pg.query<{ ssl_status: boolean }>("SELECT ssl_status FROM domains WHERE id = $1", [domainId]);
+    if (!rows[0]) throw new AppError(404, "Alan adı bulunamadı.");
+    if (!rows[0].ssl_status) throw new AppError(409, "Bu alan adının SSL sertifikası yok. Önce SSL sekmesinden sertifika alın.");
+  }
+
+  fastify.get("/api/store", async () => {
+    const { rows } = await fastify.pg.query<{ id: number; name: string; store_id: string }>(
+      "SELECT id, name, store_id FROM apps WHERE store_id IS NOT NULL ORDER BY name",
+    );
+    return {
+      module_enabled: appsModuleEnabled(),
+      wordpress_version: WORDPRESS.version,
+      apps: STORE_APPS.map(({ id, name, summary, version, memory_mb, licence, licence_note, website, first_run }) => ({
+        id, name, summary, version, memory_mb, licence, licence_note, website, first_run,
+        installed: rows.filter((row) => row.store_id === id).map((row) => ({ id: row.id, name: row.name })),
+      })),
+    };
+  });
+
+  fastify.post("/api/store/:store/install", async (request, reply) => {
+    const item = storeApp((request.params as { store: string }).store);
+    if (!item) throw new AppError(404, "Uygulama mağazada bulunamadı.");
+    const body = z
+      .object({ name: appFields.shape.name, domain_id: z.number().int().positive(), memory_mb: appFields.shape.memory_mb.default(item.memory_mb) })
+      .parse(request.body);
+    request.auditTarget = `${item.name} (${body.name})`;
+    if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
+    await requireSecureDomain(body.domain_id);
+    const { rows } = await fastify.pg.query<AppRow>(
+      `INSERT INTO apps (name, repo, branch, domain_id, port, health_path, data_path, memory_mb, cpus, env_encrypted, store_id)
+       VALUES ($1, '', '', $2, $3, $4, $5, $6, 1, $7, $8) RETURNING *`,
+      [body.name, body.domain_id, item.port, item.health_path, item.data_path, body.memory_mb, seal("{}"), item.id],
+    );
+    const release = await startRelease(fastify.pg, rows[0], "manual").catch(async (err: Error) => {
+      await fastify.pg.query("DELETE FROM apps WHERE id = $1", [rows[0].id]);
+      throw err;
+    });
+    reply.code(201);
+    return { id: rows[0].id, release_id: release };
+  });
+
+  const storeAppOf = async (request: FastifyRequest): Promise<AppRow> => {
+    const app = await appOf(request);
+    if (!app.store_id) throw new AppError(409, "Bu işlem yalnız mağazadan kurulan uygulamalar içindir.");
+    return app;
+  };
+  const sourceAppOf = async (request: FastifyRequest): Promise<AppRow> => {
+    const app = await appOf(request);
+    if (app.store_id) throw new AppError(409, "Mağazadan kurulan uygulamanın GitHub deposu yoktur.");
+    return app;
+  };
+  const backupParam = (request: FastifyRequest) =>
+    z.string().regex(/^\d{1,15}$/, "Geçersiz yedek.").parse((request.params as { backupId: string }).backupId);
+  fastify.get("/api/apps/:id/backups", async (request) => ({ backups: await callAgent("GET", `/apps/${(await storeAppOf(request)).name}/backups`) }));
+  fastify.post("/api/apps/:id/backups", async (request, reply) => {
+    const app = await storeAppOf(request);
+    reply.code(201);
+    return callAgent("POST", `/apps/${app.name}/backups`, undefined, 1_800_000);
+  });
+  fastify.delete("/api/apps/:id/backups/:backupId", async (request) => {
+    const app = await storeAppOf(request);
+    return callAgent("DELETE", `/apps/${app.name}/backups/${backupParam(request)}`);
+  });
+  fastify.post("/api/apps/:id/backups/:backupId/restore", async (request, reply) => {
+    const app = await storeAppOf(request);
+    const release = await startRelease(fastify.pg, app, "manual", { backup: backupParam(request) });
+    reply.code(202);
+    return { release_id: release };
   });
 
   // Depo okunur, hiçbir şey kaydedilmez.
@@ -110,9 +184,10 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
            FROM app_releases WHERE app_id = $1 ORDER BY id DESC LIMIT 30`,
         [app.id],
       ),
-      callAgent<Array<{ name: string; active: number; releases: number[] }>>("GET", "/apps", undefined, 10_000).catch(() => null),
+      callAgent<Array<{ name: string; active: number; releases: number[]; version: string | null }>>("GET", "/apps", undefined, 10_000).catch(() => null),
     ]);
     const state = running?.find((item) => item.name === app.name);
+    const store = storeApp(app.store_id);
     return {
       ...app,
       cpus: Number(app.cpus),
@@ -124,11 +199,20 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       /** Uygulama servisi yanıt vermediyse null: sürüm bilgisi bilinmiyor. */
       active_release: running ? (state?.active ?? 0) : null,
       kept_releases: state?.releases ?? [],
+      store: store && {
+        id: store.id, name: store.name, latest_version: store.version, installed_version: state?.version ?? null,
+        first_run: store.first_run, licence: store.licence, licence_note: store.licence_note, website: store.website,
+      },
     };
   });
 
   fastify.put("/api/apps/:id", async (request) => {
     const app = await appOf(request);
+    if (app.store_id) {
+      const { memory_mb, cpus } = appFields.pick({ memory_mb: true, cpus: true }).parse(request.body);
+      await fastify.pg.query("UPDATE apps SET memory_mb = $2, cpus = $3 WHERE id = $1", [app.id, memory_mb, cpus]);
+      return { ok: true };
+    }
     const { remove_token, ...body } = z.object({ remove_token: z.boolean().default(false) }).loose().parse(request.body);
     const fields = appFields.parse({ ...body, name: app.name });
     const token = fields.token ? seal(fields.token) : remove_token ? null : app.token_encrypted;
@@ -174,7 +258,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const app = await appOf(request);
     const { domain_id } = z.object({ domain_id: z.number().int().positive().nullable() }).parse(request.body);
     if (domain_id === app.domain_id) return { ok: true };
-    await checkDomain(domain_id);
+    if (app.store_id && domain_id !== null) await requireSecureDomain(domain_id);
+    else await checkDomain(domain_id);
     const live = domain_id !== null && (await appIsLive(app.name));
     await fastify.pg.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, domain_id]);
     try {
@@ -184,11 +269,13 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       throw err;
     }
     if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
+    // Mağaza uygulaması kendi adresini ortam değişkeninden bilir; yeni adla yeniden açılır.
+    if (app.store_id && live) await startRelease(fastify.pg, { ...app, domain_id }, "manual");
     return { ok: true };
   });
 
   fastify.post("/api/apps/:id/webhook", async (request) => {
-    const app = await appOf(request);
+    const app = await sourceAppOf(request);
     const secret = crypto.randomBytes(32).toString("hex");
     await fastify.pg.query("UPDATE apps SET webhook_encrypted = $2 WHERE id = $1", [app.id, seal(secret)]);
     // Sır yalnız bu yanıtta görünür.
@@ -206,8 +293,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (confirm !== app.name) throw new AppError(400, "Silmek için uygulamanın adını yazın.");
     // Önce alan adı ayrılır: silinen uygulamaya giden bir site kalmasın.
     if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
-    await callAgent("DELETE", `/apps/${app.name}`);
-    if (delete_data && app.data_path) await callAgent("DELETE", `/volumes/sp-${dataVolume(app.name)}`);
+    // Verisi saklanan mağaza uygulamasının önce son yedeği alınır; büyük veride uzun sürebilir.
+    await callAgent("DELETE", `/apps/${app.name}?data=${delete_data ? "delete" : "keep"}`, undefined, 1_800_000);
+    if (delete_data && app.data_path && !app.store_id) await callAgent("DELETE", `/volumes/sp-${dataVolume(app.name)}`);
     await fastify.pg.query("DELETE FROM apps WHERE id = $1", [app.id]);
     return { ok: true, data_kept: Boolean(app.data_path) && !delete_data };
   });
@@ -271,6 +359,41 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
       await fastify.pg.query("UPDATE apps SET redeploy = TRUE WHERE id = $1", [app.id]);
       reply.code(202);
       return { ok: true, waiting: true };
+    }
+  });
+};
+
+/** Klasik hosting işlemi: müşteri de kendi alan adına kurabilir, modül gerekmez. */
+export const wordpressRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.addHook("preHandler", fastify.requireAuth);
+  fastify.post("/api/domains/:id/wordpress", async (request, reply) => {
+    const id = parseIdParam((request.params as { id: string }).id);
+    const owned = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
+    if (!owned) {
+      reply.code(404);
+      return { error: "Domain bulunamadı." };
+    }
+    const body = z
+      .object({
+        title: z.string().trim().min(1).max(100),
+        admin_user: z.string().trim().regex(/^[A-Za-z0-9._-]{3,40}$/),
+        admin_email: z.email().max(100),
+      })
+      .safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return invalidInput(body.error.issues);
+    }
+    const { rows } = await fastify.pg.query<{ ssl_status: boolean }>("SELECT ssl_status FROM domains WHERE id = $1", [owned.id]);
+    try {
+      const result = await installWordPress(fastify.pg, { ...owned, ssl_status: rows[0].ssl_status }, body.data);
+      reply.code(201);
+      return result;
+    } catch (err) {
+      const status = (err as { status?: unknown }).status;
+      if (!(err instanceof Error) || typeof status !== "number") throw err;
+      reply.code(status);
+      return { error: err.message };
     }
   });
 };
