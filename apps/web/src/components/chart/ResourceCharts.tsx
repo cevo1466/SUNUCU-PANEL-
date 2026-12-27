@@ -65,7 +65,7 @@ function throttleSummary(
 }
 
 /** Anlık değer + eşik durumu. Renk asla tek kanal değil — etiket hep yanında. */
-function MetricValue({
+export function MetricValue({
   value,
   unit,
   threshold,
@@ -95,16 +95,18 @@ function MetricValue({
   );
 }
 
-export function RangePicker({
+export function RangePicker<T extends string>({
+  options,
   range,
   onChange,
 }: {
-  range: MetricsRange;
-  onChange: (range: MetricsRange) => void;
+  options: Array<{ id: T; label: string }>;
+  range: T;
+  onChange: (range: T) => void;
 }) {
   return (
     <div className="sp-range" role="group" aria-label="Zaman aralığı">
-      {RANGES.map((option) => (
+      {options.map((option) => (
         <button
           key={option.id}
           type="button"
@@ -123,10 +125,12 @@ function SampleTable({
   points,
   unitLabel,
   format,
+  formatTime = formatClock,
 }: {
   points: ChartPoint[];
   unitLabel: string;
   format: (value: number) => string;
+  formatTime?: (value: number) => string;
 }) {
   const rows = points.filter((p) => p.value !== null).slice(-30).reverse();
   return (
@@ -141,7 +145,7 @@ function SampleTable({
         <tbody>
           {rows.map((point) => (
             <tr key={point.t}>
-              <td className="sp-mono">{formatClock(point.t)}</td>
+              <td className="sp-mono">{formatTime(point.t)}</td>
               <td className="sp-num sp-mono">{format(point.value as number)}</td>
             </tr>
           ))}
@@ -151,14 +155,17 @@ function SampleTable({
   );
 }
 
-function ChartPanel({
+export function ChartPanel({
   title,
   icon: Icon,
   points,
   head,
   unitLabel,
   format,
+  formatTime,
   height,
+  yMax,
+  padLeft,
 }: {
   title: string;
   icon: typeof CpuChipIcon;
@@ -166,7 +173,10 @@ function ChartPanel({
   head: React.ReactNode;
   unitLabel: string;
   format: (value: number) => string;
+  formatTime?: (value: number) => string;
   height: number;
+  yMax?: number;
+  padLeft?: number;
 }) {
   const [showTable, setShowTable] = useState(false);
   const hasData = points.filter((p) => p.value !== null).length >= 2;
@@ -196,12 +206,15 @@ function ChartPanel({
       <PanelBody className="sp-metric">
         {head}
         {showTable ? (
-          <SampleTable points={points} unitLabel={unitLabel} format={format} />
+          <SampleTable points={points} unitLabel={unitLabel} format={format} formatTime={formatTime} />
         ) : (
           <AreaChart
             points={points}
             height={height}
+            yMax={yMax}
+            padLeft={padLeft}
             formatValue={format}
+            formatTime={formatTime}
             ariaLabel={`${title} zaman serisi`}
             emptyText="Veri toplanıyor — ilk noktalar birkaç saniye içinde görünecek."
           />
@@ -256,7 +269,7 @@ export function ResourceCharts({
               : "Ölçümler yükleniyor"}
           </span>
           <div style={{ marginLeft: "auto" }}>
-            <RangePicker range={range} onChange={onRangeChange} />
+            <RangePicker options={RANGES} range={range} onChange={onRangeChange} />
           </div>
         </div>
       )}
@@ -295,8 +308,8 @@ export function ResourceCharts({
               threshold={thresholdOf(memPercentNow)}
               sub={
                 memLimit
-                  ? `${formatBytes(memLimit)} sınırının %${(memPercentNow ?? 0).toFixed(0)} kadarı`
-                  : "cgroup bellek sınırı tanımlı değil"
+                  ? `${formatBytes(memLimit)} belleğin %${(memPercentNow ?? 0).toFixed(0)} kadarı`
+                  : "toplam bellek ölçülemedi"
               }
             />
           }

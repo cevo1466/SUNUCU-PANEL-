@@ -1,8 +1,17 @@
 import type { FastifyPluginAsync } from "fastify";
-import { metricsHistoryRangeSchema } from "@studio-panel/shared";
+import { alertThresholdsSchema, metricsHistoryRangeSchema, MONITORING_RANGES, type Monitoring } from "@studio-panel/shared";
+import { DEFAULT_THRESHOLDS, getAlertThresholds, listAlertEvents, saveAlertThresholds } from "../lib/alerts.js";
 import { fetchHetrixUptimeMonitors } from "../lib/hetrix.js";
-import { getHistory, getLatestMetrics, startMetricsSampler } from "../lib/metrics-history.js";
+import {
+  getHistory,
+  getLatestHost,
+  getLatestMetrics,
+  getMonitoringHistory,
+  startMetricsSampler,
+} from "../lib/metrics-history.js";
 import { readServerHealth } from "../lib/server-health.js";
+import { isTelegramConfigured } from "../lib/telegram.js";
+import { invalidInput } from "../lib/validation.js";
 
 const metricsRoutes: FastifyPluginAsync = async (fastify) => {
   // Bu uçlar sunucunun CPU/RAM/disk kullanımını ve izleme hedeflerini taşır;
@@ -39,6 +48,39 @@ const metricsRoutes: FastifyPluginAsync = async (fastify) => {
    * zamanlanmis isler. Panelde hicbiri gorunmuyordu (bkz. lib/server-health.ts).
    */
   fastify.get("/api/server/health", { preHandler: fastify.requireAdmin }, async () => readServerHealth());
+
+  /** Sunucu ve panel konteyneri ayrı ayrı; geçmiş en çok 30 gün. */
+  fastify.get("/api/server/monitoring", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const requested = (request.query as { range?: string }).range ?? "1h";
+    const range = MONITORING_RANGES.find((value) => value === requested);
+    if (!range) {
+      reply.code(400);
+      return { error: `Geçersiz aralık. Kullanılabilir: ${MONITORING_RANGES.join(", ")}` };
+    }
+    const [panel, host, history] = await Promise.all([
+      getLatestMetrics(),
+      getLatestHost(),
+      getMonitoringHistory(fastify.pg, range),
+    ]);
+    return { host, panel, range, ...history } satisfies Monitoring;
+  });
+
+  fastify.get("/api/server/alerts", { preHandler: fastify.requireAdmin }, async () => ({
+    thresholds: await getAlertThresholds(fastify.pg),
+    defaults: DEFAULT_THRESHOLDS,
+    telegram: isTelegramConfigured(),
+    events: await listAlertEvents(fastify.pg),
+  }));
+
+  fastify.put("/api/server/alerts", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const parsed = alertThresholdsSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    await saveAlertThresholds(fastify.pg, parsed.data);
+    return { thresholds: parsed.data };
+  });
 
   fastify.get("/api/metrics/uptime", { preHandler: fastify.requireAdmin }, async (_request, reply) => {
     const result = await fetchHetrixUptimeMonitors();

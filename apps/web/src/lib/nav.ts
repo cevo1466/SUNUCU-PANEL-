@@ -1,6 +1,7 @@
 import type { ComponentType, SVGProps } from "react";
 import {
   ArchiveBoxIcon,
+  ChartBarIcon,
   CircleStackIcon,
   ClipboardDocumentListIcon,
   CloudIcon,
@@ -120,6 +121,16 @@ export const NAV_GROUPS: NavGroup[] = [
           "sunucu", "servis", "saglik", "sağlık", "durum", "sertifika", "cron",
           "zamanlanmis", "zamanlanmış", "uptime", "izleme", "hetrix", "surum", "sürüm",
           "guncelle", "güncelle", "guncelleme", "güncelleme",
+        ],
+      },
+      {
+        href: "/monitoring",
+        label: "Kaynak izleme",
+        icon: ChartBarIcon,
+        adminOnly: true,
+        keywords: [
+          "kaynak", "izleme", "cpu", "islemci", "işlemci", "ram", "bellek", "swap", "takas", "disk", "inode",
+          "ag", "ağ", "trafik", "yuk", "yük", "load", "grafik", "alarm", "esik", "eşik", "uyari", "uyarı",
         ],
       },
       {

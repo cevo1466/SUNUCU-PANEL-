@@ -1,5 +1,14 @@
-import type { CgroupMetrics, MetricsHistoryRange, MetricsSample } from "@studio-panel/shared";
+import type { Pool } from "pg";
+import type {
+  CgroupMetrics,
+  HostMetrics,
+  MetricsHistoryRange,
+  MetricsSample,
+  MonitoringRange,
+  MonitoringSample,
+} from "@studio-panel/shared";
 import { readCgroupMetrics } from "./cgroup.js";
+import { sampleHost } from "./host-metrics.js";
 import { env } from "../env.js";
 
 /**
@@ -27,8 +36,30 @@ const RANGE_MS: Record<MetricsHistoryRange, number> = {
 
 const buffer: MetricsSample[] = [];
 let latest: CgroupMetrics | null = null;
+/** Aynı turların sunucu ölçümleri; dakikalık özet ve izleme sayfası bunu okur. */
+const monitoring: MonitoringSample[] = [];
+let latestHost: HostMetrics | null = null;
 let lastError: string | null = null;
 let timer: NodeJS.Timeout | null = null;
+
+const percentOf = (part: { usedBytes: number; totalBytes: number } | null): number | null =>
+  part && part.totalBytes > 0 ? Number(((part.usedBytes / part.totalBytes) * 100).toFixed(1)) : null;
+
+function toMonitoringSample(panel: CgroupMetrics, host: HostMetrics): MonitoringSample {
+  return {
+    t: panel.sampledAt.getTime(),
+    cpu: host.cpu.percent,
+    mem: percentOf(host.memory),
+    swap: percentOf(host.swap),
+    load1: host.load?.[0] ?? null,
+    diskRead: host.diskIo.readBps,
+    diskWrite: host.diskIo.writeBps,
+    netRx: host.network.rxBps,
+    netTx: host.network.txBps,
+    panelCpu: panel.cpu.usagePercent,
+    panelMem: panel.memory.usedBytes,
+  };
+}
 
 function toSample(metrics: CgroupMetrics): MetricsSample {
   const { limitBytes, usedBytes } = metrics.memory;
@@ -50,9 +81,16 @@ function toSample(metrics: CgroupMetrics): MetricsSample {
 
 async function sample(): Promise<void> {
   try {
-    const metrics = await readCgroupMetrics(env.VHOSTS_ROOT);
+    const [metrics, host] = await Promise.all([readCgroupMetrics(env.VHOSTS_ROOT), sampleHost(env.VHOSTS_ROOT)]);
+    // Konteynere bellek sınırı verilmemişse (standart kurulum) gerçek sınır
+    // sunucunun belleğidir; yüzde ve alarm ancak böyle hesaplanabilir.
+    metrics.memory.limitBytes ??= host.memory?.totalBytes ?? null;
     latest = metrics;
+    latestHost = host;
     lastError = null;
+
+    monitoring.push(toMonitoringSample(metrics, host));
+    if (monitoring.length > CAPACITY) monitoring.splice(0, monitoring.length - CAPACITY);
 
     buffer.push(toSample(metrics));
     if (buffer.length > CAPACITY) buffer.splice(0, buffer.length - CAPACITY);
@@ -119,5 +157,98 @@ export function getHistory(range: MetricsHistoryRange) {
     intervalMs: INTERVAL_MS,
     capacity: CAPACITY,
     range,
+  };
+}
+
+export async function getLatestHost(): Promise<HostMetrics> {
+  await getLatestMetrics();
+  return latestHost!;
+}
+
+/* ---------- kalıcı geçmiş ---------- */
+
+const FIELDS = [
+  ["cpu", "cpu"],
+  ["mem", "mem"],
+  ["swap", "swap"],
+  ["load1", "load1"],
+  ["disk_read", "diskRead"],
+  ["disk_write", "diskWrite"],
+  ["net_rx", "netRx"],
+  ["net_tx", "netTx"],
+  ["panel_cpu", "panelCpu"],
+  ["panel_mem", "panelMem"],
+] as const;
+
+const RETENTION_DAYS = 30;
+
+/** Ölçülemeyen örnekler ortalamaya sıfır olarak girmez; hiç ölçüm yoksa null. */
+export function averageSamples(samples: MonitoringSample[], t: number): MonitoringSample {
+  const average = (key: (typeof FIELDS)[number][1]) => {
+    const values = samples.map((sample) => sample[key]).filter((value): value is number => value !== null);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  };
+  return { t, ...Object.fromEntries(FIELDS.map(([, key]) => [key, average(key)])) } as MonitoringSample;
+}
+
+async function recordMinute(pg: Pool): Promise<void> {
+  const now = Date.now();
+  const recent = monitoring.filter((sample) => sample.t > now - 60_000);
+  if (recent.length === 0) return;
+  const minute = averageSamples(recent, Math.floor(now / 60_000) * 60_000);
+  await pg.query(
+    `INSERT INTO metrics_minutes (t, ${FIELDS.map(([column]) => column).join(", ")})
+     VALUES (to_timestamp($1::float8 / 1000), ${FIELDS.map((_, index) => `$${index + 2}`).join(", ")})
+     ON CONFLICT (t) DO NOTHING`,
+    [minute.t, ...FIELDS.map(([, key]) => minute[key])],
+  );
+  if (new Date(now).getMinutes() === 0) {
+    await pg.query("DELETE FROM metrics_minutes WHERE t < NOW() - make_interval(days => $1)", [RETENTION_DAYS]);
+  }
+}
+
+let recorder: NodeJS.Timeout | null = null;
+
+/** Dakikada bir satır yazar (30 günde en çok 43.200 satır). */
+export function startMetricsRecorder(pg: Pool, onError: (err: unknown) => void): void {
+  if (recorder) return;
+  startMetricsSampler();
+  recorder = setInterval(() => void recordMinute(pg).catch(onError), 60_000);
+  recorder.unref?.();
+}
+
+const MONITORING_BUCKETS: Record<Exclude<MonitoringRange, "1h">, { hours: number; minutes: number }> = {
+  "24h": { hours: 24, minutes: 5 },
+  "7d": { hours: 24 * 7, minutes: 30 },
+  "30d": { hours: 24 * 30, minutes: 120 },
+};
+
+export async function getMonitoringHistory(
+  pg: Pool,
+  range: MonitoringRange,
+): Promise<{ samples: MonitoringSample[]; intervalMs: number }> {
+  if (range === "1h") {
+    // 720 ölçümü olduğu gibi yollamak yerine 30 saniyelik ortalamalar.
+    const intervalMs = 30_000;
+    const buckets = new Map<number, MonitoringSample[]>();
+    for (const sample of monitoring) {
+      const key = Math.floor(sample.t / intervalMs) * intervalMs;
+      buckets.set(key, [...(buckets.get(key) ?? []), sample]);
+    }
+    return { samples: [...buckets].map(([t, samples]) => averageSamples(samples, t)), intervalMs };
+  }
+  const { hours, minutes } = MONITORING_BUCKETS[range];
+  const { rows } = await pg.query<Record<string, number | null>>(
+    `SELECT floor(extract(epoch FROM t) / ($1::int * 60))::float8 * $1::int * 60000 AS t,
+            ${FIELDS.map(([column]) => `avg(${column})::float8 AS ${column}`).join(", ")}
+     FROM metrics_minutes WHERE t > NOW() - make_interval(hours => $2)
+     GROUP BY 1 ORDER BY 1`,
+    [minutes, hours],
+  );
+  return {
+    samples: rows.map(
+      (row) => ({ t: row.t, ...Object.fromEntries(FIELDS.map(([column, key]) => [key, row[column]])) }) as MonitoringSample,
+    ),
+    intervalMs: minutes * 60_000,
   };
 }

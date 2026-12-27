@@ -9,7 +9,6 @@ export interface ChartPoint {
   value: number | null;
 }
 
-const PAD_LEFT = 34;
 const PAD_RIGHT = 8;
 const PAD_TOP = 8;
 const PAD_BOTTOM = 18;
@@ -27,14 +26,19 @@ export function AreaChart({
   points,
   height = 120,
   yMax = 100,
+  padLeft = 34,
   formatValue,
+  formatTime = formatClock,
   ariaLabel,
   emptyText = "Veri toplanıyor…",
 }: {
   points: ChartPoint[];
   height?: number;
   yMax?: number;
+  /** Dikey eksen etiketlerine ayrılan genişlik; "512 KB" gibi uzun etiketler için artırılır. */
+  padLeft?: number;
   formatValue: (value: number) => string;
+  formatTime?: (value: number) => string;
   ariaLabel: string;
   emptyText?: string;
 }) {
@@ -53,7 +57,7 @@ export function AreaChart({
     return () => observer.disconnect();
   }, []);
 
-  const plotWidth = Math.max(0, width - PAD_LEFT - PAD_RIGHT);
+  const plotWidth = Math.max(0, width - padLeft - PAD_RIGHT);
   const plotHeight = Math.max(0, height - PAD_TOP - PAD_BOTTOM);
 
   const geometry = useMemo(() => {
@@ -63,7 +67,7 @@ export function AreaChart({
     const last = points[points.length - 1].t;
     const span = Math.max(1, last - first);
 
-    const x = (t: number) => PAD_LEFT + ((t - first) / span) * plotWidth;
+    const x = (t: number) => padLeft + ((t - first) / span) * plotWidth;
     const y = (v: number) => PAD_TOP + plotHeight - (Math.min(yMax, Math.max(0, v)) / yMax) * plotHeight;
 
     // Ölçüm alınamayan aralıklar çizgiyi böler: null'ı sıfır gibi çizmek
@@ -94,7 +98,7 @@ export function AreaChart({
       .join(" ");
 
     return { x, y, linePath, areaPath, baseline, first, last };
-  }, [points, plotWidth, plotHeight, yMax]);
+  }, [points, plotWidth, plotHeight, yMax, padLeft]);
 
   const hovered = hoverIndex !== null ? points[hoverIndex] : null;
 
@@ -102,7 +106,7 @@ export function AreaChart({
     if (!geometry || points.length === 0) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const localX = event.clientX - rect.left;
-    const ratio = (localX - PAD_LEFT) / Math.max(1, plotWidth);
+    const ratio = (localX - padLeft) / Math.max(1, plotWidth);
     const target = geometry.first + ratio * (geometry.last - geometry.first);
 
     // En yakın örneği bul — imleç iki nokta arasındayken hangisine yakınsa o.
@@ -145,8 +149,8 @@ export function AreaChart({
           const gy = geometry.y(value);
           return (
             <g key={value}>
-              <line className="sp-chart-grid" x1={PAD_LEFT} x2={width - PAD_RIGHT} y1={gy} y2={gy} />
-              <text className="sp-chart-axis" x={PAD_LEFT - 6} y={gy + 3} textAnchor="end">
+              <line className="sp-chart-grid" x1={padLeft} x2={width - PAD_RIGHT} y1={gy} y2={gy} />
+              <text className="sp-chart-axis" x={padLeft - 6} y={gy + 3} textAnchor="end">
                 {formatValue(value)}
               </text>
             </g>
@@ -174,11 +178,11 @@ export function AreaChart({
           </g>
         )}
 
-        <text className="sp-chart-axis" x={PAD_LEFT} y={height - 5}>
-          {formatClock(geometry.first)}
+        <text className="sp-chart-axis" x={padLeft} y={height - 5}>
+          {formatTime(geometry.first)}
         </text>
         <text className="sp-chart-axis" x={width - PAD_RIGHT} y={height - 5} textAnchor="end">
-          {formatClock(geometry.last)}
+          {formatTime(geometry.last)}
         </text>
       </svg>
 
@@ -190,7 +194,7 @@ export function AreaChart({
             top: geometry.y(hovered.value) - 8,
           }}
         >
-          {formatValue(hovered.value)} · {formatClock(hovered.t)}
+          {formatValue(hovered.value)} · {formatTime(hovered.t)}
         </div>
       )}
     </div>

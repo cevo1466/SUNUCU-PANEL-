@@ -18,6 +18,7 @@ import { activateHttps, serverNamesFor } from "./lib/nginxTemplate.js";
 import { parseInfo, parseResult } from "./lib/ssl-custom.js";
 import { buildLocationBlock } from "./lib/runtime.js";
 import type { Response as InjectResponse } from "light-my-request";
+import { runMonitoringSelfTest } from "./lib/monitoring-self-test.js";
 import { checkResources, checkUptime, checkLocalServices, isBadWithDeadband } from "./lib/alerts.js";
 import { decideUptime, initialUptimeState } from "./lib/uptime-policy.js";
 import { autoconfigLeftovers, findDnsConflicts } from "./lib/dns-conflicts.js";
@@ -222,10 +223,25 @@ async function main() {
     });
     assert.equal(badRange.statusCode, 400, "geçersiz aralık 400 dönmeli");
 
+    runMonitoringSelfTest();
+    assert.ok(metricsBody.memory.limitBytes > 0, "konteyner sınırı yoksa sunucu belleği kullanılmalı");
+    for (const range of ["1h", "24h", "7d", "30d"]) {
+      const response: { statusCode: number; body: string; json: () => any } = await server.inject({ method: "GET", url: `/api/server/monitoring?range=${range}`, cookies: sessionCookies });
+      assert.equal(response.statusCode, 200, `izleme ${range}: ${response.body}`);
+      assert.ok(response.json().host.memory.totalBytes > 0);
+    }
+    const badThreshold = await server.inject({
+      method: "PUT",
+      url: "/api/server/alerts",
+      cookies: sessionCookies,
+      payload: { cpu: { percent: 5, minutes: 5 }, memory: { percent: 90, minutes: 3 }, disk: { percent: 90, minutes: 1 } },
+    });
+    assert.equal(badThreshold.statusCode, 400, "anlamsız eşik reddedilmeli");
+
     // Sunucu sağlığı ve izleme listesi diğer müşterilerin alan adlarını da
     // içerir: yalnız yöneticiye açık.
     await server.pg.query("UPDATE users SET role = 'customer' WHERE email = $1", [email]);
-    for (const url of ["/api/server/health", "/api/metrics/uptime"]) {
+    for (const url of ["/api/server/health", "/api/metrics/uptime", "/api/server/monitoring", "/api/server/alerts"]) {
       const response: { statusCode: number } = await server.inject({ method: "GET", url, cookies: sessionCookies });
       assert.equal(response.statusCode, 403, `${url} müşteriye kapalı olmalı`);
     }

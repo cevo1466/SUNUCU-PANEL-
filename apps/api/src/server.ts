@@ -26,6 +26,7 @@ import isolationRoutes from "./routes/isolation.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import { startAlertMonitor } from "./lib/alerts.js";
+import { startMetricsRecorder } from "./lib/metrics-history.js";
 import { startAuditRetention } from "./lib/audit.js";
 import { startTelegramBot } from "./lib/telegram-bot.js";
 
@@ -193,6 +194,7 @@ async function main() {
   // fetch tuttuğu için buildServer() içinde olsaydı self-test process'i asla
   // çıkış yapamazdı (gerçekten yaşandı — self-test "geçti" yazıp sonsuza
   // kadar asılı kaldı, bkz. Oturum notu).
+  startMetricsRecorder(fastify.pg, (err) => fastify.log.warn({ err }, "kaynak ölçümü kaydedilemedi"));
   startAlertMonitor(fastify.pg);
   startAuditRetention(fastify);
   startTelegramBot();

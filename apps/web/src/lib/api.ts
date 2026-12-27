@@ -4,6 +4,8 @@
 // isteklerini sunucu tarafında Fastify'a aktarır (next.config.ts). Böylece
 // public erişimde 3001 portunu açmak veya kullanıcının bilgisayarındaki
 // `localhost`a yanlışlıkla istek göndermek gerekmez.
+import type { AlertEvent, AlertThresholds, Monitoring, MonitoringRange } from "@studio-panel/shared";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
 export class ApiError extends Error {
@@ -440,6 +442,13 @@ export interface ResourceMetrics {
   };
   disk: { path: string; totalBytes: number; usedBytes: number; availableBytes: number };
   sampledAt: string;
+}
+
+export interface AlertSettings {
+  thresholds: AlertThresholds;
+  defaults: AlertThresholds;
+  telegram: boolean;
+  events: AlertEvent[];
 }
 
 export type MetricsRange = "5m" | "30m" | "1h";
@@ -1070,6 +1079,10 @@ export const api = {
   },
   /** Sunucu sağlığı: servisler, sertifika envanteri, zamanlanmış işler. */
   serverHealth: () => request<ServerHealth>("/api/server/health"),
+  monitoring: (range: MonitoringRange) => request<Monitoring>(`/api/server/monitoring?range=${range}`),
+  alerts: () => request<AlertSettings>("/api/server/alerts"),
+  saveAlertThresholds: (thresholds: AlertThresholds) =>
+    request<{ thresholds: AlertThresholds }>("/api/server/alerts", { method: "PUT", body: JSON.stringify(thresholds) }),
   panelUpdate: () => request<PanelUpdateInfo>("/api/server/update"),
   checkPanelUpdate: () => request<{ ok: boolean }>("/api/server/update/check", { method: "POST" }),
   installPanelUpdate: (version: string) =>

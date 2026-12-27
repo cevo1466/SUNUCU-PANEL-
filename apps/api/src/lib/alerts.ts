@@ -1,8 +1,15 @@
 import type { Pool } from "pg";
-import type { CgroupMetrics } from "@studio-panel/shared";
-import { getLatestMetrics, startMetricsSampler } from "./metrics-history.js";
+import {
+  ALERT_METRICS,
+  type AlertEvent,
+  type AlertMetric,
+  type AlertThresholds,
+  type CgroupMetrics,
+  type HostMetrics,
+} from "@studio-panel/shared";
+import { getLatestHost, getLatestMetrics, startMetricsSampler } from "./metrics-history.js";
 import { fetchHetrixUptimeMonitors } from "./hetrix.js";
-import { formatAlertCard, isTelegramConfigured, sendTelegramMessage, type AlertTone } from "./telegram.js";
+import { formatAlertCard, sendTelegramMessage, type AlertTone } from "./telegram.js";
 import {
   emptyAlertState,
   loadAlertState,
@@ -42,12 +49,63 @@ const CHECK_INTERVAL_MS = env.ALERT_CHECK_INTERVAL_SEC * 1000;
  *   - Eşiğin hemen altına/üstüne gezinme tekrar tekrar mesaj ÜRETMEMELİ
  *     (deadband/histerezis — isBadWithDeadband).
  */
-const MEM_PERCENT_LIMIT = env.ALERT_MEM_PERCENT;
-const MEM_PERCENT_RECOVER = MEM_PERCENT_LIMIT - 10;
-const DISK_PERCENT_LIMIT = env.ALERT_DISK_PERCENT;
-const DISK_PERCENT_RECOVER = DISK_PERCENT_LIMIT - 5;
-const CPU_PERCENT_LIMIT = env.ALERT_CPU_PERCENT;
-const CPU_PERCENT_RECOVER = CPU_PERCENT_LIMIT - 10;
+/** Panelden değiştirilmemiş eşikler kurulumun .env değerlerinden gelir. */
+export const DEFAULT_THRESHOLDS: AlertThresholds = {
+  cpu: { percent: env.ALERT_CPU_PERCENT, minutes: env.ALERT_CPU_SUSTAIN_MINUTES },
+  memory: { percent: env.ALERT_MEM_PERCENT, minutes: env.ALERT_MEM_SUSTAIN_MINUTES },
+  disk: { percent: env.ALERT_DISK_PERCENT, minutes: env.ALERT_DISK_SUSTAIN_MINUTES },
+};
+/** Alarm sürerken kurtulma eşiği bu kadar aşağıdadır (bkz. isBadWithDeadband). */
+const RECOVER_MARGIN: Record<AlertMetric, number> = { cpu: 10, memory: 10, disk: 5 };
+
+export async function getAlertThresholds(pg: Pool): Promise<AlertThresholds> {
+  const { rows } = await pg.query<{ metric: AlertMetric; percent: number; minutes: number }>(
+    "SELECT metric, percent, minutes FROM alert_thresholds",
+  );
+  return {
+    ...DEFAULT_THRESHOLDS,
+    ...Object.fromEntries(rows.map(({ metric, percent, minutes }) => [metric, { percent, minutes }])),
+  };
+}
+
+export async function saveAlertThresholds(pg: Pool, thresholds: AlertThresholds): Promise<void> {
+  await pg.query(
+    `INSERT INTO alert_thresholds (metric, percent, minutes)
+     SELECT * FROM unnest($1::text[], $2::int[], $3::int[])
+     ON CONFLICT (metric) DO UPDATE SET percent = EXCLUDED.percent, minutes = EXCLUDED.minutes`,
+    [
+      ALERT_METRICS,
+      ALERT_METRICS.map((metric) => thresholds[metric].percent),
+      ALERT_METRICS.map((metric) => thresholds[metric].minutes),
+    ],
+  );
+}
+
+const EVENT_RETENTION_DAYS = 90;
+/** Alarmların panelde de görünmesi için; izleyici başlayınca atanır. */
+let eventStore: Pool | null = null;
+
+async function recordEvent(kind: AlertEvent["kind"], name: string, fields: Array<[string, string]>): Promise<void> {
+  if (!eventStore) return;
+  const detail = fields.map(([label, value]) => `${label}: ${value}`).join(" · ");
+  // Veritabanının kendisi durduysa kayıt düşmez; Telegram bildirimi yine gider.
+  await eventStore
+    .query("INSERT INTO alert_events (kind, name, detail) VALUES ($1, $2, $3)", [kind, name, detail])
+    .then(() =>
+      eventStore?.query("DELETE FROM alert_events WHERE created_at < NOW() - make_interval(days => $1)", [
+        EVENT_RETENTION_DAYS,
+      ]),
+    )
+    .catch(() => undefined);
+}
+
+export async function listAlertEvents(pg: Pool, limit = 50): Promise<AlertEvent[]> {
+  const { rows } = await pg.query<AlertEvent>(
+    "SELECT id::int, created_at, kind, name, detail FROM alert_events ORDER BY id DESC LIMIT $1",
+    [limit],
+  );
+  return rows;
+}
 
 const HETRIX_CONFIG: UptimePolicyConfig = {
   downAfterMinutes: env.ALERT_DOWN_AFTER_MINUTES,
@@ -66,24 +124,12 @@ const LOCAL_SERVICE_CONFIG: UptimePolicyConfig = {
   resolveAfterMinutes: env.ALERT_RESOLVE_AFTER_MINUTES,
   stillDownSummaryMinutes: env.ALERT_STILL_DOWN_SUMMARY_MINUTES,
 };
-const MEMORY_CONFIG: UptimePolicyConfig = {
-  downAfterMinutes: env.ALERT_MEM_SUSTAIN_MINUTES,
+const resourceConfig = (minutes: number): UptimePolicyConfig => ({
+  downAfterMinutes: minutes,
   uptimePercentMin: 0,
   resolveAfterMinutes: env.ALERT_RESOLVE_AFTER_MINUTES,
   stillDownSummaryMinutes: env.ALERT_STILL_DOWN_SUMMARY_MINUTES,
-};
-const DISK_CONFIG: UptimePolicyConfig = {
-  downAfterMinutes: env.ALERT_DISK_SUSTAIN_MINUTES,
-  uptimePercentMin: 0,
-  resolveAfterMinutes: env.ALERT_RESOLVE_AFTER_MINUTES,
-  stillDownSummaryMinutes: env.ALERT_STILL_DOWN_SUMMARY_MINUTES,
-};
-const CPU_CONFIG: UptimePolicyConfig = {
-  downAfterMinutes: env.ALERT_CPU_SUSTAIN_MINUTES,
-  uptimePercentMin: 0,
-  resolveAfterMinutes: env.ALERT_RESOLVE_AFTER_MINUTES,
-  stillDownSummaryMinutes: env.ALERT_STILL_DOWN_SUMMARY_MINUTES,
-};
+});
 
 /**
  * Olu bantli ANLIK karar: alarm aktifken kurtulma esigi, aktif degilken
@@ -143,6 +189,7 @@ async function evaluateMonitor(
   const tones = TONE_BY_CATEGORY[category];
   for (const decision of decisions) {
     if (decision.kind === "down") {
+      await recordEvent("down", name, fields);
       await sendTelegramMessage(
         formatAlertCard(tones.down, name, [
           ...fields,
@@ -155,6 +202,7 @@ async function evaluateMonitor(
         formatAlertCard("still-down", name, [...fields, ["Kesintisiz süre", formatOutage(decision.outageMinutes)]]),
       ).catch(() => undefined);
     } else if (decision.kind === "up") {
+      await recordEvent("up", name, [["Süre", formatOutage(decision.outageMinutes)]]);
       await sendTelegramMessage(
         formatAlertCard(tones.up, name, [["Kesinti süresi", formatOutage(decision.outageMinutes)]]),
       ).catch(() => undefined);
@@ -174,68 +222,57 @@ function diskPercent(metrics: CgroupMetrics): number | null {
     : null;
 }
 
-export async function checkResources(): Promise<void> {
+export async function checkResources(pg?: Pool): Promise<void> {
   let metrics: CgroupMetrics;
+  let host: HostMetrics;
   try {
-    // DIKKAT: readCgroupMetrics() DOGRUDAN CAGRILMAZ, orneklecinin son
-    // turundan okunur — bkz. metrics-history.ts (5 sn'lik pencereyi ezmemek
-    // icin, gecmis oturumda gercekten yasanan bir hata).
+    // DIKKAT: ölçümler doğrudan okunmaz, örnekleyicinin son turundan alınır;
+    // ikinci bir okuyucu 5 saniyelik pencereyi bozar (bkz. metrics-history.ts).
     metrics = await getLatestMetrics();
+    host = await getLatestHost();
   } catch {
     return;
   }
+  const thresholds = pg ? await getAlertThresholds(pg).catch(() => DEFAULT_THRESHOLDS) : DEFAULT_THRESHOLDS;
 
-  const mem = memoryPercent(metrics);
-  if (mem !== null) {
+  const check = async (
+    key: string,
+    name: string,
+    metric: AlertMetric,
+    percent: number | null,
+    extra: Array<[string, string]> = [],
+  ) => {
+    if (percent === null) return;
+    const { percent: limit, minutes } = thresholds[metric];
     await evaluateMonitor(
-      "resource:memory",
-      "Bellek",
+      `resource:${key}`,
+      name,
       "resource",
-      isBadWithDeadband("memory", mem, MEM_PERCENT_LIMIT, MEM_PERCENT_RECOVER),
-      MEMORY_CONFIG,
-      [
-        ["Kullanım", `%${mem.toFixed(1)}`],
-        ["Eşik", `%${MEM_PERCENT_LIMIT}`],
-      ],
+      isBadWithDeadband(key, percent, limit, limit - RECOVER_MARGIN[metric]),
+      resourceConfig(minutes),
+      [["Kullanım", `%${percent.toFixed(1)}`], ["Eşik", `%${limit}`], ...extra],
     );
-  }
+  };
 
-  const disk = diskPercent(metrics);
-  if (disk !== null) {
-    await evaluateMonitor(
-      "resource:disk",
-      "Disk",
-      "resource",
-      isBadWithDeadband("disk", disk, DISK_PERCENT_LIMIT, DISK_PERCENT_RECOVER),
-      DISK_CONFIG,
-      [
-        ["Kullanım", `%${disk.toFixed(1)}`],
-        ["Eşik", `%${DISK_PERCENT_LIMIT}`],
-        ["Yol", metrics.disk.path],
-      ],
-    );
-  }
+  // Panel konteynerinin kendi sınırı varsa ona, yoksa sunucunun belleğine göre;
+  // hangisi daha doluysa o alarm verir.
+  const hostMemory = host.memory ? (host.memory.usedBytes / host.memory.totalBytes) * 100 : null;
+  const panelMemory = memoryPercent(metrics);
+  const memory = hostMemory === null ? panelMemory : Math.max(hostMemory, panelMemory ?? 0);
+  await check("memory", "Bellek", "memory", memory);
 
-  // CPU: throttle ORANI degil DOGRUDAN KULLANIM YUZDESI (kullanici talebi,
-  // bkz. MEMORY.md 2026-08-28 — "anlik %100'e vurmalarda bildirim yok,
-  // kesintisiz 5 dk %90 uzeri kalirsa uyar"). Onceki tasarim bilincli
-  // olarak throttle oranini kullaniyordu (coklu-vCPU'da daha dogru sinyal
-  // sayiliyordu) ama kullanici acikca yuzde+sure istedi; asil guvenlik agi
-  // zaten SURE sartinda (5 dk), tek bir sivrilme hala zararsiz.
-  if (metrics.cpu.usagePercent !== null) {
-    await evaluateMonitor(
-      "resource:cpu",
-      "CPU",
-      "resource",
-      isBadWithDeadband("cpu", metrics.cpu.usagePercent, CPU_PERCENT_LIMIT, CPU_PERCENT_RECOVER),
-      CPU_CONFIG,
-      [
-        ["Kullanım", `%${metrics.cpu.usagePercent.toFixed(1)}`],
-        ["Eşik", `%${CPU_PERCENT_LIMIT}`],
-        ["Limit", `${metrics.cpu.vcpus ?? "?"} vCPU`],
-      ],
-    );
-  }
+  await check("disk", "Disk", "disk", diskPercent(metrics), [["Yol", metrics.disk.path]]);
+  // Alan boşken bile dosya sayısı sınırı dolabilir; o zaman da hiçbir şey yazılamaz.
+  await check(
+    "inodes",
+    "Disk dosya sayısı",
+    "disk",
+    host.inodes ? (host.inodes.used / host.inodes.total) * 100 : null,
+  );
+
+  // Kota bekleme oranı değil doğrudan kullanım: tek sivrilme zararsızdır,
+  // güvence süre şartındadır.
+  await check("cpu", "CPU", "cpu", metrics.cpu.usagePercent, [["Limit", `${metrics.cpu.vcpus ?? "?"} vCPU`]]);
 }
 
 /** 5 sn zaman asimiyla basit bir HTTP saglik yoklamasi. service.sh port_healthy ile AYNI kural: sadece 000/502/503/504 saglıksız sayilir. */
@@ -346,7 +383,7 @@ export async function buildStatusReport(): Promise<string> {
     ],
   ];
 
-  let anyCritical = (mem !== null && mem >= MEM_PERCENT_LIMIT) || (disk !== null && disk >= DISK_PERCENT_LIMIT);
+  let anyCritical = (mem !== null && mem >= DEFAULT_THRESHOLDS.memory.percent) || (disk !== null && disk >= DEFAULT_THRESHOLDS.disk.percent);
 
   // HetrixTools tarafi: erisilemezse rapor yine de gitmeli — kaynak bilgisi
   // Hetrix'e bagli degil, ayri bir kaynaktan (cgroup) geliyor.
@@ -454,6 +491,7 @@ async function evaluateHetrixMonitor(
 
   for (const decision of decisions) {
     if (decision.kind === "down") {
+      await recordEvent("down", name, fields);
       await sendTelegramMessage(
         formatAlertCard("down", name, [
           ...fields,
@@ -466,6 +504,7 @@ async function evaluateHetrixMonitor(
         formatAlertCard("still-down", name, [...fields, ["Kesintisiz süre", formatOutage(decision.outageMinutes)]]),
       ).catch(() => undefined);
     } else if (decision.kind === "up") {
+      await recordEvent("up", name, [["Süre", formatOutage(decision.outageMinutes)]]);
       await sendTelegramMessage(
         formatAlertCard("up", name, [["Kesinti süresi", formatOutage(decision.outageMinutes)]]),
       ).catch(() => undefined);
@@ -502,18 +541,13 @@ async function restoreState(): Promise<void> {
 let timer: NodeJS.Timeout | null = null;
 
 /**
- * Kaynak limiti aşımı, yerel servis çöküşü ve HetrixTools uptime
- * değişikliklerini Telegram'a bildirir. TELEGRAM_BOT_TOKEN/TELEGRAM_CHAT_ID
- * tanımlı değilse sendTelegramMessage sessizce no-op olduğundan burada da
- * ekstra bir kontrol gerekmez — döngü yine de çalışır ama hiçbir mesaj
- * göndermez.
- *
- * `pg`: yerel PostgreSQL sağlık kontrolü için (bkz. checkLocalServices).
- * server.ts fastify.listen() sonrası fastify.pg ile çağırır.
+ * Kaynak eşiği aşımı, yerel servis çöküşü ve HetrixTools değişikliklerini
+ * izler. Alarmlar panelde her zaman kayda geçer; Telegram tanımlıysa ayrıca
+ * mesaj gider (tanımlı değilse sendTelegramMessage sessizce hiçbir şey yapmaz).
  */
 export function startAlertMonitor(pg: Pool): void {
   if (timer) return;
-  if (!isTelegramConfigured()) return;
+  eventStore = pg;
   // Alarmlar ornekleyicinin verisini okur; rota kaydindan bagimsiz olarak
   // ornekleyicinin ayakta oldugundan burada da emin oluyoruz (idempotent).
   startMetricsSampler();
@@ -521,7 +555,7 @@ export function startAlertMonitor(pg: Pool): void {
   // son emniyet kemeri: beklenmedik bir red HICBIR kosulda surece
   // "unhandled rejection" olarak sizmasin (Node bunu cokmeyle cezalandirir).
   const tick = () => {
-    void checkResources().catch(() => undefined);
+    void checkResources(pg).catch(() => undefined);
     void checkLocalServices(pg).catch(() => undefined);
     void checkUptime().catch(() => undefined);
   };

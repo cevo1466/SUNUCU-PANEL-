@@ -214,6 +214,67 @@ export const metricsHistorySchema = z.object({
 });
 export type MetricsHistory = z.infer<typeof metricsHistorySchema>;
 
+/** Sunucunun kendisi. null = ölçülemedi. Ağ yalnız panel konteynerinin trafiğidir. */
+export interface HostMetrics {
+  cpu: { percent: number | null; cores: number | null };
+  memory: { totalBytes: number; usedBytes: number } | null;
+  swap: { totalBytes: number; usedBytes: number } | null;
+  load: [number, number, number] | null;
+  uptimeSeconds: number | null;
+  inodes: { total: number; used: number } | null;
+  diskIo: { readBps: number | null; writeBps: number | null };
+  network: { rxBps: number | null; txBps: number | null };
+}
+
+export const MONITORING_RANGES = ["1h", "24h", "7d", "30d"] as const;
+export type MonitoringRange = (typeof MONITORING_RANGES)[number];
+
+/** Yüzdeler 0-100, hızlar bayt/saniye. null = o aralıkta ölçüm yok. */
+export interface MonitoringSample {
+  t: number;
+  cpu: number | null;
+  mem: number | null;
+  swap: number | null;
+  load1: number | null;
+  diskRead: number | null;
+  diskWrite: number | null;
+  netRx: number | null;
+  netTx: number | null;
+  panelCpu: number | null;
+  /** Panel konteynerinin belleği, bayt. */
+  panelMem: number | null;
+}
+
+export interface Monitoring {
+  host: HostMetrics;
+  panel: CgroupMetrics;
+  range: MonitoringRange;
+  intervalMs: number;
+  samples: MonitoringSample[];
+}
+
+export const ALERT_METRICS = ["cpu", "memory", "disk"] as const;
+export type AlertMetric = (typeof ALERT_METRICS)[number];
+
+const alertThresholdSchema = z.object({
+  percent: z.number().int().min(50, "Eşik en az %50 olabilir").max(99, "Eşik en fazla %99 olabilir"),
+  minutes: z.number().int().min(1, "Süre en az 1 dakika olabilir").max(60, "Süre en fazla 60 dakika olabilir"),
+});
+export const alertThresholdsSchema = z.object({
+  cpu: alertThresholdSchema,
+  memory: alertThresholdSchema,
+  disk: alertThresholdSchema,
+});
+export type AlertThresholds = z.infer<typeof alertThresholdsSchema>;
+
+export interface AlertEvent {
+  id: number;
+  created_at: string;
+  kind: "down" | "up";
+  name: string;
+  detail: string;
+}
+
 /* ---------------------------------------------------------------------------
  * Parola politikası — panelin TEK kaynağı
  * ------------------------------------------------------------------------- */
