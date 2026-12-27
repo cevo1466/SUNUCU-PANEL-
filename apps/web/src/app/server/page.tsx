@@ -322,6 +322,7 @@ function UptimePanel() {
 export default function ServerPage() {
   const [health, setHealth] = useState<ServerHealth | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
@@ -330,6 +331,7 @@ export default function ServerPage() {
       setHealth(await api.serverHealth());
       setError(null);
     } catch (err) {
+      setDenied(err instanceof ApiError && err.status === 403);
       setError(err instanceof ApiError ? err.message : "Sunucu durumu okunamadı.");
     } finally {
       setRefreshing(false);
@@ -342,6 +344,21 @@ export default function ServerPage() {
 
   const down = health?.services.filter((service) => !service.running) ?? [];
   const expiring = health?.certificates.filter((cert) => cert.daysLeft < 30) ?? [];
+
+  if (denied) {
+    return (
+      <AppShell>
+        <PageHeader title="Sunucu sağlığı" breadcrumb="Sunucu" />
+        <Panel>
+          <EmptyState
+            icon={LockClosedIcon}
+            title="Bu sayfa yalnız yöneticiye açık"
+            text="Sunucu bilgileri diğer sitelerin adreslerini de içerir. Kendi sitelerinizin durumunu Domainler sayfasında görebilirsiniz."
+          />
+        </Panel>
+      </AppShell>
+    );
+  }
 
   return (
     <AppShell>

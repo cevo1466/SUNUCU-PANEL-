@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import { clientIp } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
 import { z } from "zod";
 import { env } from "../env.js";
@@ -126,7 +127,7 @@ const webmailRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "E-posta adresi ve parola gerekli." };
     }
     const address = parsed.data.address.trim().toLowerCase();
-    if (hitRateLimit(`wm:ip:${request.ip}`, 20, 60_000) || hitRateLimit(`wm:addr:${address}`, 8, 60_000)) {
+    if (hitRateLimit(`wm:ip:${clientIp(request)}`, 20, 60_000) || hitRateLimit(`wm:addr:${address}`, 8, 60_000)) {
       reply.code(429);
       return { error: "Çok fazla deneme. Bir dakika sonra tekrar deneyin." };
     }

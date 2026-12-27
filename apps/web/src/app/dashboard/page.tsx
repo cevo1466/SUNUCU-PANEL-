@@ -109,7 +109,7 @@ function HetrixSummary() {
 }
 
 function DashboardView() {
-  const { domains, domainsError } = useShell();
+  const { domains, domainsError, user } = useShell();
   // Panel özetinde sabit 30 dakika: aralık seçici /server sayfasında.
   const { history, latest, error } = useMetricsHistory("30m");
 
@@ -326,7 +326,7 @@ function DashboardView() {
             )}
           </div>
         </div>
-        <HetrixSummary />
+        {user?.role === "admin" && <HetrixSummary />}
       </div>
     </>
   );

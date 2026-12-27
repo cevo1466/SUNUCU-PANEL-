@@ -220,6 +220,14 @@ async function main() {
     });
     assert.equal(badRange.statusCode, 400, "geçersiz aralık 400 dönmeli");
 
+    // Sunucu sağlığı ve izleme listesi diğer müşterilerin alan adlarını da
+    // içerir: yalnız yöneticiye açık.
+    for (const url of ["/api/server/health", "/api/metrics/uptime"]) {
+      const response: { statusCode: number } = await server.inject({ method: "GET", url, cookies: sessionCookies });
+      assert.equal(response.statusCode, 403, `${url} müşteriye kapalı olmalı`);
+    }
+    await server.pg.query("UPDATE users SET role = 'admin' WHERE email = $1", [email]);
+
     // hetrix uptime — gerçek HTTP isteği (Bearer header, doğru endpoint — bkz.
     // MEMORY.md Oturum 5: önceki path/trailing-slash hatası düzeltildi).
     const uptime = await server.inject({
@@ -235,6 +243,7 @@ async function main() {
     } else {
       assert.equal(uptime.json().status, "not_configured", "HetrixTools tokenı olmayan temiz kurulum düzgün durum dönmeli");
     }
+    await server.pg.query("UPDATE users SET role = 'customer' WHERE email = $1", [email]);
 
     // --- REGRESYON: ucuncu taraf ag hatasi API'yi COKERTMEMELI ---
     //
@@ -1773,6 +1782,14 @@ async function main() {
           );
           assert.ok(!/\(bak\|[^"]*md/.test(block), "Hijyen kurali .md dosyalarini reddetmemeli");
         }
+        // İzole site: kendi soketi ve domain kökünden başlayan bağ denetimi.
+        const isolatedBlock = buildLocationBlock(
+          { runtime_type: "php", php_version: "8.4", proxy_port: null },
+          { root: "/var/www/vhosts/ornek.test", phpSocket: "/var/www/vhosts/.sp-php/20001.sock" },
+        );
+        assert.ok(isolatedBlock.includes("fastcgi_pass unix:/var/www/vhosts/.sp-php/20001.sock;"));
+        assert.ok(!isolatedBlock.includes(":9000"), "İzole site ortak havuza bağlanmamalı");
+        assert.ok(isolatedBlock.includes("disable_symlinks if_not_owner from=/var/www/vhosts/ornek.test;"));
         // Panelin kendi vhost'u zaten dogru adresi kullaniyor; runtime blogu
         // onunla AYNI hedefi gostermeli, yoksa biri calisip digeri calismaz.
         const upstreamHost = /fastcgi_pass (\d+\.\d+\.\d+\.\d+):/.exec(phpBlock)?.[1];

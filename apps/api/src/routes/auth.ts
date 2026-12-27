@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { clientIp } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
 import { registerInputSchema, loginInputSchema } from "@studio-panel/shared";
 import { hashPassword, verifyPassword } from "../lib/password.js";
@@ -83,7 +84,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const { email, password } = parsed.data;
 
-    if (hitRateLimit(`login:ip:${request.ip}`, 20, 60_000) || hitRateLimit(`login:email:${email}`, 8, 60_000)) {
+    if (hitRateLimit(`login:ip:${clientIp(request)}`, 20, 60_000) || hitRateLimit(`login:email:${email}`, 8, 60_000)) {
       reply.code(429);
       return { error: "Çok fazla deneme. Bir dakika sonra tekrar deneyin." };
     }

@@ -57,8 +57,9 @@ export function Topbar({
 
     const pages: Hit[] = NAV_ITEMS.filter(
       (item) =>
-        normalize(item.label).includes(needle) ||
-        item.keywords.some((keyword) => normalize(keyword).includes(needle)),
+        (!item.adminOnly || user?.role === "admin") &&
+        (normalize(item.label).includes(needle) ||
+          item.keywords.some((keyword) => normalize(keyword).includes(needle))),
     ).map((item) => ({ href: item.href, label: item.label, note: "Sayfa", icon: item.icon }));
 
     const domainHits: Hit[] = (domains ?? [])
@@ -71,7 +72,7 @@ export function Topbar({
       }));
 
     return [...domainHits, ...pages].slice(0, 8);
-  }, [query, domains]);
+  }, [query, domains, user?.role]);
 
   useEffect(() => setCursor(0), [query]);
 

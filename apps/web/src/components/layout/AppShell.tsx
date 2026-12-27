@@ -150,7 +150,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <ShellContext.Provider value={{ user, domains, domainsError, reloadDomains }}>
       <div className="sp-shell">
-        <Sidebar pathname={pathname} domainCount={domains?.length ?? null} dbState={dbState} />
+        <Sidebar pathname={pathname} domainCount={domains?.length ?? null} dbState={dbState} isAdmin={user?.role === "admin"} />
 
         {drawerOpen && (
           <>
@@ -160,6 +160,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 pathname={pathname}
                 domainCount={domains?.length ?? null}
                 dbState={dbState}
+                isAdmin={user?.role === "admin"}
                 onNavigate={() => setDrawerOpen(false)}
               />
             </div>

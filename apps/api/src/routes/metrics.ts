@@ -38,9 +38,9 @@ const metricsRoutes: FastifyPluginAsync = async (fastify) => {
    * Sunucu sagligi: servislerin GERCEK durumu, sertifika envanteri ve
    * zamanlanmis isler. Panelde hicbiri gorunmuyordu (bkz. lib/server-health.ts).
    */
-  fastify.get("/api/server/health", async () => readServerHealth());
+  fastify.get("/api/server/health", { preHandler: fastify.requireAdmin }, async () => readServerHealth());
 
-  fastify.get("/api/metrics/uptime", async (_request, reply) => {
+  fastify.get("/api/metrics/uptime", { preHandler: fastify.requireAdmin }, async (_request, reply) => {
     const result = await fetchHetrixUptimeMonitors();
     if (!result.configured) {
       reply.code(200);

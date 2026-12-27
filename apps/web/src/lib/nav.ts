@@ -19,6 +19,8 @@ export interface NavItem {
   icon: NavIcon;
   /** Üst bar aramasında eşleşmeyi artıran ek terimler. */
   keywords: string[];
+  /** Müşteri hesabı bu sayfanın verisini okuyamaz; menüde de görünmez. */
+  adminOnly?: boolean;
 }
 
 export interface NavGroup {
@@ -102,6 +104,7 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/server",
         label: "Sunucu sağlığı",
         icon: ServerStackIcon,
+        adminOnly: true,
         keywords: [
           "sunucu", "servis", "saglik", "sağlık", "durum", "sertifika", "cron",
           "zamanlanmis", "zamanlanmış", "uptime", "izleme", "hetrix", "surum", "sürüm",

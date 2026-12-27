@@ -9,12 +9,14 @@ export function SidebarContent({
   pathname,
   domainCount,
   dbState,
+  isAdmin,
   onNavigate,
 }: {
   pathname: string;
   domainCount: number | null;
   /** /api/health sonucundan gelir; sabit "her şey yolunda" yazısı yok. */
   dbState: "ok" | "err" | "idle";
+  isAdmin: boolean;
   onNavigate?: () => void;
 }) {
   return (
@@ -27,7 +29,10 @@ export function SidebarContent({
       </Link>
 
       <nav className="sp-nav-scroll" aria-label="Ana menü">
-        {NAV_GROUPS.map((group) => (
+        {NAV_GROUPS.map((group) => ({
+          ...group,
+          items: group.items.filter((item) => isAdmin || !item.adminOnly),
+        })).filter((group) => group.items.length > 0).map((group) => (
           <div className="sp-nav-group" key={group.title}>
             <p className="sp-nav-group-title">{group.title}</p>
             {group.items.map((item) => {
