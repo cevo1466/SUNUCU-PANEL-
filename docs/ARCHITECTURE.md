@@ -42,14 +42,24 @@ dakikalık ortalamayı `metrics_minutes` tablosuna yazar (30 gün).
 - Dış kopya: S3 uyumlu depo; dosyalar gönderilmeden AES-256-GCM ile şifrelenir. Kurtarma anahtarı
   olmadan açılamaz. Depo bağlanmadıkça kapalıdır.
 
-## Uygulamalar modülü için karar (yöntem denendi, modül henüz yazılmadı)
+## Uygulamalar modülü
 
-Müşteri uygulamaları panel konteynerinde çalışmayacak. Sunucuda yetkisiz `sp-apps` kullanıcısının rootless
-Docker'ı ve yalnız tanımlı işlemleri kabul eden ayrı bir agent kullanılacak. Mevcut Nginx ve domain sistemi
-korunacak; 80/443 üzerinde ikinci bir vekil çalışmayacak. Modül, sunucudaki bütün PHP siteleri izole edilmeden
-açılmayacak.
+Varsayılan olarak kapalıdır; sunucuda `sudo bash apps-module.sh enable|disable|status` ile yönetilir. Kapalıyken
+hiçbir servisi çalışmaz ve klasik hosting ondan bağımsızdır. Ortak PHP havuzunda site varken açılmaz.
 
-`tests/probes/apps-path.sh` Ubuntu 22.04 ve 24.04'te şunları gösterdi:
+- **Yalıtım:** Uygulamalar panel konteynerinde değil, sunucudaki yetkisiz `sp-apps` kullanıcısının rootless
+  Docker'ında çalışır. Panel sistem konteynerleri başka bir Docker'dadır; bu modülden görülmez ve silinemez.
+- **Agent** (`apps/api/src/agent/`): ayrı, ayrıcalıksız konteyner. Panel onunla Unix soketinden, yalnız tanımlı
+  işlemlerle konuşur; ham Docker API'si geçirilmez.
+- **Trafik:** Nginx → `/var/www/vhosts/_apps/<ad>.sock` → agent → `127.0.0.1:28000-28999`. 80/443 üzerinde ikinci
+  bir vekil yoktur; alan adı ve SSL mevcut sistemle yönetilir (`runtime_type = 'app'`).
+- **Yayınlama:** kaynak → derleme → yeni konteyner → sağlık kontrolü → trafik geçişi. Sağlık kontrolü geçene kadar eski
+  sürüm yayındadır. Aynı anda tek derleme çalışır; belleği, işlemcisi ve süresi sınırlıdır.
+- **Mağaza** (`lib/store.ts`): n8n ve Uptime Kuma yalnız "Kur" denince, özetiyle sabitlenmiş imajdan indirilir. Her
+  sürüm verinin kendi kopyasıyla açılır; bu yüzden güncelleme sırasında uygulama kısa süre kapanır, ama bozuk
+  güncellemede eski sürüm kendi verisiyle geri gelir. WordPress modülü kullanmaz: klasik, izole PHP sitesidir.
+
+Kararların ölçümleri (`tests/probes/apps-path.sh`, Ubuntu 22.04 ve 24.04):
 
 | Konu | Karar | Gerekçe |
 | --- | --- | --- |
@@ -59,5 +69,4 @@ açılmayacak.
 | Oturum klasörü | Kurulum betiği kendisi belirler | Makine genelindeki `XDG_*` ayarı uygulama kullanıcısını yanlış klasöre yönlendirebiliyor |
 | Boşta bellek | 48-67 MiB | Yalnız modül açıkken |
 
-AlmaLinux/Rocky ve Debian'da henüz denenmedi. Sunucudaki `data/` klasörü yalnız root'a açık olduğu için soketleri
-`sp-apps` doğrudan `data/vhosts` altına açamaz; bunu agent konteynerine bağlanan klasör çözecek.
+AlmaLinux/Rocky ve Debian'da henüz denenmedi.

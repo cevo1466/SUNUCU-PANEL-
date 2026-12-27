@@ -32,6 +32,31 @@ derleme, dört dağıtımda ön koşul kurulumu ve v1.0.0'dan yükseltme/geri d�
 
 Aşama 2 sonrası (`ed40717`): boş panel %0,36 CPU, 516 MiB; bir siteli panel %0,22 CPU, 428 MiB; imaj 1759 MiB.
 
+## Uygulamalar modülü (`c6f7028`, Ubuntu 22.04 ve 24.04)
+
+| Paket | Sonuç | İçerik |
+| --- | --- | --- |
+| `apps-module-test.sh` | 48 / 0 | Açma/kapama, yetki, sınırlar, konteyner, imaj, ağ, veri alanı |
+| `apps-deploy-test.sh` | 49 / 0 | Next.js, statik ve Dockerfile derlemesi, bozuk derleme, geri dönüş, uygulamalar arası yalıtım |
+| `apps-accept-test.sh` | 43 / 0 | Özel kabul senaryosu, panel üzerinden |
+
+Kabul senaryosunda iki başarılı yayın, bir bilerek bozuk sürüm, bir geri dönüş ve yeni bir PHP sitesi açılırken
+sürekli yoklama yapıldı (Ubuntu 24.04; 22.04'te de hata yok):
+
+| Yoklanan | İstek | Hatalı |
+| --- | --- | --- |
+| Statik site (HTTPS) | 901 | 0 |
+| PHP + veritabanı | 911 | 0 |
+| DNS | 888 | 0 |
+| SMTP / IMAP girişi | 282 / 271 | 0 |
+| Uygulamanın kendisi | 687 | 0 |
+
+İstekler 0,3-1 saniye arayladır; daha kısa bir kesinti görülmeyebilir. GitHub bildirimi testte doğru imzayla
+üretildi; GitHub'ın kendisinden gelen gerçek bir bildirim denenmedi.
+
+Bilinen aksaklık: bazı koşularda boş makinede panel konteyneri 443 kapısı dolu diye açılamadı; yinelenen koşu geçti.
+Nedeni bulunamadı, teste kapıyı neyin tuttuğunu yazdıran bir kayıt eklendi.
+
 ## Zorunlu regresyon soruları
 
 | # | Soru | Nerede sınanıyor |
@@ -44,10 +69,10 @@ Aşama 2 sonrası (`ed40717`): boş panel %0,36 CPU, 516 MiB; bir siteli panel %
 | 15, 16 | Yetkiler, müşteri ayrımı | access, isolation, identity |
 | 17 | Kalıcılık | persistence |
 | 18, 19 | Yükseltme, geri dönüş | upgrade |
-| 20 | Yeni modüller kapalıyken klasik hosting | Bütün paketler (yeni modül henüz yok) |
+| 20 | Yeni modüller kapalıyken klasik hosting | Bütün paketler; modül hepsinde kapalıdır |
 
 ## Sınanmayanlar
 
 - İnternetten gerçek posta alışverişi ve gerçek Let's Encrypt sertifikası.
 - Gerçek Cloudflare (ziyaretçi adresi ayarı başlıklar taklit edilerek sınandı), Telegram ve HetrixTools hesapları.
-- Uygulama yayınlama testleri ve özel kabul senaryosu: ilgili modül henüz yazılmadı.
+- Özel GitHub deposu, GitHub'dan gelen gerçek bildirim ve Debian/AlmaLinux üzerinde Uygulamalar modülü.

@@ -28,10 +28,22 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Zamanlanmış görevler: site kullanıcısıyla, süre/bellek/süreç sınırıyla. Yalnız izole PHP sitelerinde.
 - Yeni ekranlar tasarım ve etkileşim incelemesinden geçti; bulgular uygulandı.
 
+**Aşama 3–5 (ilk bölüm)**
+- Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları.
+- GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
+- Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
+
+**Aşama 6 (ilk bölüm)**
+- Mağaza: WordPress (klasik site), n8n ve Uptime Kuma. Hiçbiri kendiliğinden kurulmaz.
+- Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
+
 ## Sıradaki iş
 
-1. Aşama 3: `apps-module.sh enable|disable|status` (sunucuda root ile), ardından compose içinde `apps` profilli agent
-   ve Docker ekranları. Trafik yolu ve ağ sınırı seçildi, ölçümler docs/ARCHITECTURE.md içinde.
+1. `tests/apps-store-test.sh` sonucunu TEST_REPORT.md'ye işle (ilk koşu `f9fe2eb`).
+2. Uygulama tanımlarını panel yedeğine, uygulama verisini dış yedeğe ekle.
+3. Aşama 3'ün kalanı: Compose projeleri, Debian/AlmaLinux denemesi.
+4. Aşama 4'ün kalanı: Python, PHP/Laravel, Nuxt; GitHub App (proje sahibi oluşturacak).
+5. Diğer mağaza uygulamaları, sonra Aşama 7 ve 8.
 
 ## Bilinen eksikler
 
@@ -42,3 +54,5 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Görev komutundaki parametreler, çalıştığı sürece sunucudaki diğer sitelerin süreç listesinde görünebilir.
 - Cloudflare gerçek adres ayarı yalnız panel adresini kapsar; webmail ve siteler kapsam dışı. Gerçek bir
   Cloudflare hesabıyla denenmedi, yalnız başlıklar taklit edilerek sınandı.
+- Uygulama tanımları ve verileri sunucudaki domain/panel yedeklerine ve dış depoya girmez.
+- Modül açıkken panel güncellemesi (agent'ın yeni sürüme geçmesi) kodda var, testi henüz yok.

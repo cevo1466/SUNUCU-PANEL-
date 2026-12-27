@@ -14,12 +14,18 @@
 - Root gerektiren yeni bir işlem yalnız `ops/scripts/root.sh` listesine eklenir ve girdisini kendisi doğrular.
 
 ## Sırlar
+- Uygulamaların ortam değişkenleri, depo anahtarı ve webhook sırrı veritabanında şifrelidir; tarayıcıya gönderilmez.
+- Uygulama yedekleri sunucuda şifresiz durur (yalnız `sp-apps` okur) ve dış depoya gönderilmez.
 - Yedek arşivleri özel anahtar ve parola özeti içerir. Domain arşivini domainin sahibi indirebilir; panel
   arşivinin indirme ucu yoktur.
 - Dış depodaki dosyalar şifrelidir. Kurtarma anahtarını sunucunun dışında saklayın; yenisi üretilemez.
 
 ## Kalan riskler
-- Panel konteyneri ayrıcalıklıdır; bu yüzden müşteri uygulamaları içinde çalıştırılmayacak.
+- Panel konteyneri ayrıcalıklıdır; bu yüzden uygulamalar içinde değil, ayrı ve yetkisiz bir Docker'da çalışır.
+- Uygulamalar modülünü yalnız yönetici kullanır. Mağazadan kurulan n8n ve Uptime Kuma'da ilk açan kişi yönetici
+  olur: kurulum biter bitmez hesabı oluşturun.
+- Mağaza sürümleri sabittir; güvenlik güncellemesi panel güncellemesiyle listelenir ve düğmeyle uygulanır.
+  WordPress ise kendi yönetim sayfasından güncellenir.
 - Redis yalnız konteynerin içinden erişilir ve yönetim komutları kapalıdır. Ama siteler arasında ortaktır ve
   parolasızdır: bir site diğerinin önbelleğini okuyup silebilir. Redis'te sır veya oturum saklamayın.
 - v1.0.0'a elle dönülürse iki adımlı giriş denetlenmez.

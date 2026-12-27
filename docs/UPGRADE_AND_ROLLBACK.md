@@ -20,6 +20,14 @@ Migration'lar yalnız ekleme yapar; tablo veya veri silinmez.
 2. Eski imaj ve kaynakla açın. Yeni tablolar kalır, eski sürüm onları kullanmaz.
 3. Eski sürümde iki adımlı giriş denetlenmez.
 
+Uygulamalar modülü açıksa önce uygulamaların alan adlarını ayırın, sonra `sudo bash apps-module.sh disable`
+çalıştırın; eski sürüm uygulamaya bağlı alan adını tanımaz. Uygulamaların verisi silinmez.
+
+## Uygulamalar
+Uygulama yayınlamak paneli, siteleri, DNS'i veya postayı durdurmaz; panel güncellemesi ise uygulamalara erişimi de
+kısa süre keser. Uygulama sürümüne dönmek veritabanını geri almaz. Mağaza uygulamasında her sürümün kendi verisi
+vardır: eski sürüme dönünce sonradan eklenen kayıtlar görünmez.
+
 ## Sunucu tamamen kaybolursa
 1. Boş sunucuya paneli kurun.
 2. Yedekler → Dış yedek deposu: aynı depoyu **kurtarma anahtarıyla** bağlayın.
@@ -27,3 +35,4 @@ Migration'lar yalnız ekleme yapar; tablo veya veri silinmez.
 4. Domainleri yedekten açın.
 5. En son panel hesaplarını geri yükleyin; domain sahipliği ancak domainler varken bağlanır.
 6. `.env` içindeki Cloudflare, Telegram ve HetrixTools anahtarlarını yeniden girin.
+7. Uygulamaları yeniden oluşturun: tanımları ve verileri henüz dış yedeğe girmiyor.
