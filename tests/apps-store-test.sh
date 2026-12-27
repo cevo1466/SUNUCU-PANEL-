@@ -33,9 +33,11 @@ is 'WordPress kendi yetkisiz kullanıcısıyla çalışıyor' "$((20000 + WP))" 
 as POST "/api/domains/$WP/wordpress" "$FORM"; is 'ikinci kurulum reddediliyor' 409 "$CODE"
 
 before="$(my 'SHOW DATABASES' | wc -l)"
-my 'SET GLOBAL read_only=1'; api POST "/api/domains/$UNDO/wordpress" "$FORM"; my 'SET GLOBAL read_only=0'
+files="$(px ls /var/www/vhosts/geri.test | sort | xargs)"
+px sh -c 'echo "bozuk ayar" > /etc/nginx/conf.d/bozuk.conf'; api POST "/api/domains/$UNDO/wordpress" "$FORM"; px rm /etc/nginx/conf.d/bozuk.conf
 [[ "$CODE" == 5* ]] && pass 'yarıda kalan kurulum hata veriyor' || fail "yarıda kalan kurulum: $CODE $BODY"; note "$(json .error)"
-is 'yarıda kalan kurulum geri alındı' 'not.txt public' "$(px ls /var/www/vhosts/geri.test | sort | xargs)"
+is 'yarıda kalan kurulum geri alındı' "$files" "$(px ls /var/www/vhosts/geri.test | sort | xargs)"
+is 'site klasörü boş' '' "$(px ls -A /var/www/vhosts/geri.test/public)"
 is 'boş veritabanı bırakmadı' "$before" "$(my 'SHOW DATABASES' | wc -l)"
 api POST "/api/domains/$UNDO/wordpress" "$FORM"; is 'geri alınan alan adına yeniden kurulabiliyor' 201 "$CODE"
 
@@ -67,7 +69,7 @@ must POST "/api/apps/$KUMA/backups"; BACKUP="$(json .id)"; note "yedek boyutu: $
 until_ok 60 kuma_ready && pass 'yedekten sonra uygulama yeniden açık' || fail 'yedekten sonra uygulama yeniden açık'
 mark ikinci
 must POST "/api/apps/$KUMA/deploy"; expect 'güncelleme tamamlandı' live "$KUMA"; UPDATED="$RELEASE"; is 'güncelleme veriyi taşıdı' ikinci "$(marked)"
-must PUT "/api/apps/$KUMA" '{"memory_mb":40,"cpus":1}'; must POST "/api/apps/$KUMA/deploy"
+must PUT "/api/apps/$KUMA" '{"memory_mb":64,"cpus":1}'; must POST "/api/apps/$KUMA/deploy"
 expect 'açılamayan sürüm yayına alınmadı' failed "$KUMA"; note "gerekçe: $ERROR"
 is 'önceki sürüm kendi verisiyle açık' ikinci "$(marked)"; has 'önceki sürüm yanıt veriyor' 'Uptime Kuma' "$(until_ok 60 kuma_ready; kuma)"
 must PUT "/api/apps/$KUMA" '{"memory_mb":384,"cpus":1}'

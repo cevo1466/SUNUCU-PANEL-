@@ -42,6 +42,8 @@ pass() { printf '✓ %s\n' "$*"; }
 place() { # place <kaynak>: git pull gibi, veriye ve .env'e dokunmadan kaynağı değiştirir
   rsync -a --delete --exclude=/data --exclude=/.env --exclude=/.git --exclude=node_modules \
     --exclude=.next --exclude=dist --exclude=.pgdata --exclude=.pg-runtime "$1/" "$ROOT/"
+  # GitHub makinelerinin bir kısmında 127.0.0.2:443'ü GitHub'ın kendi vekili tutar.
+  sed -i 's/"443:443\/tcp"/"127.0.0.1:443:443\/tcp"/' "$ROOT/compose.yaml"
 }
 panel() { docker exec "$NAME" "$@"; }
 pg() { panel su - panelops -c "PGPASSWORD=ci-only-pg-password /usr/libexec/postgresql16/psql -h 127.0.0.1 -p 5433 -U studio -d studio_panel -tAc \"$1\""; }

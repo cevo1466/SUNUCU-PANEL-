@@ -41,6 +41,9 @@ apps_docker() { docker -H unix:///var/lib/sp-apps/run/docker.sock "$@"; }
 
 mkdir -p "$ROOT/data"/{docker,vhosts,state}
 cp "$SRC"/{compose.yaml,apps-module.sh,host-packages.sh} "$ROOT/"
+# GitHub makinelerinin bir kısmında 127.0.0.2:443'ü GitHub'ın kendi vekili tutar.
+sed -i 's/"443:443\/tcp"/"127.0.0.1:443:443\/tcp"/' "$ROOT/compose.yaml"
+grep -q '"127.0.0.1:443:443/tcp"' "$ROOT/compose.yaml" || { echo 'compose.yaml içinde 443 satırı bulunamadı' >&2; exit 1; }
 chmod 0700 "$ROOT/data"; chmod 0755 "$WORK"
 cat > "$ROOT/.env" <<EOF
 PANEL_DISPLAY_NAME=Deneme Paneli

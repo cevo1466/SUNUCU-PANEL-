@@ -54,8 +54,8 @@ sürekli yoklama yapıldı (Ubuntu 24.04; 22.04'te de hata yok):
 İstekler 0,3-1 saniye arayladır; daha kısa bir kesinti görülmeyebilir. GitHub bildirimi testte doğru imzayla
 üretildi; GitHub'ın kendisinden gelen gerçek bir bildirim denenmedi.
 
-Bilinen aksaklık: bazı koşularda boş makinede panel konteyneri 443 kapısı dolu diye açılamadı; yinelenen koşu geçti.
-Nedeni bulunamadı, teste kapıyı neyin tuttuğunu yazdıran bir kayıt eklendi.
+Bazı koşularda panel "443 dolu" diye açılamıyordu. Neden panel değil: GitHub makinelerinin bir kısmında GitHub'ın
+kendi vekili 127.0.0.2:443 adresini tutuyor. Uygulama ve yükseltme testleri artık 443'ü yalnız 127.0.0.1'de açar.
 
 ## Zorunlu regresyon soruları
 
