@@ -222,6 +222,7 @@ async function main() {
 
     // Sunucu sağlığı ve izleme listesi diğer müşterilerin alan adlarını da
     // içerir: yalnız yöneticiye açık.
+    await server.pg.query("UPDATE users SET role = 'customer' WHERE email = $1", [email]);
     for (const url of ["/api/server/health", "/api/metrics/uptime"]) {
       const response: { statusCode: number } = await server.inject({ method: "GET", url, cookies: sessionCookies });
       assert.equal(response.statusCode, 403, `${url} müşteriye kapalı olmalı`);
@@ -243,7 +244,6 @@ async function main() {
     } else {
       assert.equal(uptime.json().status, "not_configured", "HetrixTools tokenı olmayan temiz kurulum düzgün durum dönmeli");
     }
-    await server.pg.query("UPDATE users SET role = 'customer' WHERE email = $1", [email]);
 
     // --- REGRESYON: ucuncu taraf ag hatasi API'yi COKERTMEMELI ---
     //

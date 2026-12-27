@@ -60,5 +60,6 @@ if (( FAIL > 0 )); then
   px sh -c 'postconf -e maillog_file=/var/log/postfix.log; postfix reload; sleep 2; postfix check; postfix status; ls -la /var/spool/postfix/private | head -40; ls -la /etc/opendkim /etc/opendkim/keys; ps -o pid,user,args | grep -E "opendkim|dovecot|master" | grep -v grep' 2>&1 || true
   for port in 25 587; do printf '%s: ' "$port"; timeout 8 bash -c "exec 3<>/dev/tcp/$IP/$port; head -1 <&3" 2>&1 || true; done
   timeout 8 openssl s_client -connect "$IP:465" -quiet </dev/null 2>&1 | tail -5 || true
-  px sh -c 'tail -40 /var/log/postfix.log' 2>&1 || true
+  send ali@ali.test veli@veli.test tani --ssl-reqd "smtp://$IP:587" --user "ali@ali.test:$TEST_PASSWORD" -v | grep -aE '^[<>] ' | grep -av 'AUTH' || true
+  px sh -c 'ls -ld / /var /var/lib /var/lib/panel-state /var/lib/panel-state/opendkim; ls -l /etc/opendkim/keys/*; cat /etc/opendkim/KeyTable /etc/opendkim/opendkim.conf; tail -40 /var/log/postfix.log' 2>&1 || true
 fi

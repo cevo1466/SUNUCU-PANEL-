@@ -107,7 +107,7 @@ export function SiteIsolation({ domain, onChange }: { domain: Domain; onChange: 
 
             {check && check.unreadable > 0 && (
               <Note tone="warn">
-                Nginx bu sitedeki {check.unreadable} dosya veya klasörü okuyamıyor; ziyaretçiler 404 görür.
+                Nginx bu sitedeki {check.unreadable} dosya veya klasörü okuyamıyor; ziyaretçiler bu içeriği açamaz.
                 Düzeltme yalnız okuma iznini açar. PHP kaynakları, anahtarlar, dökümler ve gizli dosyalar kapalı kalır.
                 <div style={{ marginTop: 10 }}>
                   <Button size="sm" onClick={repair} loading={repairing}>
@@ -179,7 +179,7 @@ export function SiteIsolation({ domain, onChange }: { domain: Domain; onChange: 
         title={confirming ? "Site ayrılsın mı?" : "Ortak kullanıcıya dönülsün mü?"}
         description={
           confirming
-            ? `${domain.domain_name} işlem sırasında kısa süre yanıt vermeyebilir. Ana sayfa geçişten sonra bozulursa panel değişikliği kendisi geri alır. FTP ile posta klasörü artık görünmez.`
+            ? `${domain.domain_name} işlem sırasında kısa süre yanıt vermeyebilir. Ana sayfa geçişten sonra bozulursa panel değişikliği kendisi geri alır. Nginx'in okuyamadığı site dosyalarının okuma izni açılır. FTP ile posta klasörü artık görünmez.`
             : `${domain.domain_name} yeniden panelin yetkisiyle çalışır ve diğer sitelere erişebilir. Bunu yalnız site ayrı kullanıcıyla çalışamıyorsa yapın.`
         }
         confirmLabel={confirming ? "Siteyi ayır" : "Geri al"}

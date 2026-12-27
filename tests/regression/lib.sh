@@ -12,6 +12,7 @@ NET=sp-regression
 SUBNET=172.30.0.0/24
 IP=172.30.0.10
 PANEL=/var/www/vhosts/studio-panel
+PANEL_USER=panelops
 ADMIN_EMAIL=admin@example.com
 ADMIN_PASSWORD='Ci-only-Admin-2026'
 TEST_PASSWORD='Ci-only-Pass-2026'
@@ -69,7 +70,9 @@ run_container() {
 
 PANEL_RUN_ARGS=()
 start_panel() {
-  mkdir -p "$DATA"/{docker,vhosts,state}
+  # install.sh gibi root açar: OpenDKIM, başka kullanıcının yazabildiği bir
+  # yoldaki anahtarı güvensiz sayıp iletiyi geri çevirir.
+  sudo install -d -o root -g root "$DATA" "$DATA"/{docker,vhosts,state}
   cat > "$WORK/panel.env" <<ENV
 PANEL_DISPLAY_NAME=Deneme Paneli
 PANEL_CONTAINER_NAME=$NAME

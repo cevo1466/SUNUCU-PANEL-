@@ -84,6 +84,30 @@ done
 pg "CREATE TABLE upgrade_marker (note text); INSERT INTO upgrade_marker VALUES ('korunan')" >/dev/null
 my "CREATE DATABASE musteri; CREATE TABLE musteri.t (a INT); INSERT INTO musteri.t VALUES (42)"
 echo elle > data/vhosts/studio-panel/ops/generated/musteri-ayari
+# Müşterinin panelden açılmış PHP sitesi: yükseltme ona dokunmamalı.
+JAR="$WORK/jar"
+api() { # api <METOT> <yol> [json]: yanıt gövdesini yazar, 2xx değilse durur
+  local out code args=(); (( $# < 3 )) || args=(-H 'Content-Type: application/json' --data-binary "$3")
+  out="$(curl -sS -m 180 -X "$1" -b "$JAR" -c "$JAR" -w $'\n%{http_code}' "${args[@]}" "http://127.0.0.1$2")"
+  code="${out##*$'\n'}"
+  [[ "$code" == 2* ]] || { printf '✗ %s %s: %s %s\n' "$1" "$2" "$code" "${out%$'\n'*}" >&2; return 1; }
+  printf '%s' "${out%$'\n'*}"
+}
+php_site() { # php_site <alan adı> <gövde>: id'yi yazar
+  local id
+  id="$(api POST /api/domains "{\"domain_name\":\"$1\",\"dns_provider\":\"local\"}" | jq -r .domain.id)"
+  api POST "/api/domains/$id/files" "$(jq -nc --arg c "$2" '{path:"public/index.php",content:$c}')" >/dev/null
+  api PUT "/api/domains/$id/runtime" '{"runtime_type":"php","php_version":"8.4"}' >/dev/null
+  api POST "/api/domains/$id/nginx-config" >/dev/null
+  sleep 3
+  printf '%s' "$id"
+}
+site() { curl -sS -m 30 -H "Host: $1" "http://127.0.0.1${2:-/}" 2>&1; }
+site_is() { local got; got="$(site "$1")"; [[ "$got" == "$2" ]] || fail "$3 — beklenen '$2', gelen '${got:0:200}'"; }
+printf 'ci-only-admin-password\n' | docker exec -i -w /var/www/vhosts/studio-panel "$NAME" node ops/scripts/seed-admin.mjs admin@example.com ci-admin >/dev/null
+api POST /api/auth/login '{"email":"admin@example.com","password":"ci-only-admin-password"}' >/dev/null || fail 'yönetici girişi'
+OLD_SITE="$(php_site eski.test '<?php file_put_contents(__DIR__."/sayac","x",FILE_APPEND); echo "eski-site ".posix_getuid_yedek(); function posix_getuid_yedek(){return trim(shell_exec("id -u"));}')"
+site_is eski.test 'eski-site 1001' 'eski sürümde PHP sitesi açılmadı'
 migrations_before=$(pg 'SELECT count(*) FROM pgmigrations')
 image_before=$(docker image inspect "$NAME:local" --format '{{.Id}}')
 
@@ -103,6 +127,7 @@ old_version_works() {
   [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
   ! panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'bozuk sürümün dosyası kaldı'
   [[ "$(my 'SELECT a FROM musteri.t')" == 42 ]] || fail 'müşteri verisi kayboldu'
+  site_is eski.test 'eski-site 1001' 'geri dönüşten sonra PHP sitesi açılmıyor'
 }
 rc=0
 bash update.sh || rc=$?
@@ -135,6 +160,18 @@ gzip -dc "$newest/mysql-all.sql.gz" > "$WORK/dump.sql"
 grep -A1 'INSERT INTO `t`' "$WORK/dump.sql" | grep -c '(42)' >/dev/null || fail 'MariaDB yedeğinde müşteri verisi yok'
 [[ -f "$newest/pgdata/PG_VERSION" ]] || fail 'PostgreSQL yedeği yok'
 pass 'güncelleme tamamlandı; veriler, ayarlar ve yedekler yerinde'
+
+site_is eski.test 'eski-site 1001' 'güncelleme mevcut PHP sitesini bozdu'
+NEW_SITE="$(php_site yeni.test '<?php echo "yeni-site ".trim(shell_exec("id -u"));')"
+site_is yeni.test "yeni-site $((20000 + NEW_SITE))" 'yeni PHP sitesi kendi kullanıcısıyla açılmadı'
+site_is eski.test 'eski-site 1001' 'yeni izole site mevcut PHP sitesini bozdu'
+[[ "$(api GET "/api/domains/$OLD_SITE/isolation" | jq -r '"\(.isolated) \(.shared_php)"')" == 'false true' ]] || fail 'eski site panelde işaretli değil'
+pass 'mevcut PHP sitesi güncellemeden etkilenmedi; yeni site izole açıldı'
+api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":true}' >/dev/null || fail 'eski site geçirilemedi'
+site_is eski.test "eski-site $((20000 + OLD_SITE))" 'geçen eski site açılmıyor'
+api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":false}' >/dev/null || fail 'geçiş geri alınamadı'
+site_is eski.test 'eski-site 1001' 'geri alınan eski site açılmıyor'
+pass 'eski site tek adımda geçti ve geri alındı'
 
 grep -q 'enable --now studio-panel-update.path' "$WORK/systemctl.log" || fail 'güncelleme servisi kurulmadı'
 grep -qx 'enable studio-panel-recover.service' "$WORK/systemctl.log" || fail 'açılışta toparlanma servisi etkin değil'

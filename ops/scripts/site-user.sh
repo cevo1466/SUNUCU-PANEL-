@@ -76,7 +76,16 @@ forget_site() { # <uid>: kayıt, soket ve geçici dizin
 
 close_gate() { setfacl -b "$ROOT"; chown "$PANEL_USER:$PANEL_USER" "$ROOT"; chmod 1700 "$ROOT"; }
 open_gate() { setfacl -m "u:$NGINX_UID:r-x${1:+,u:$1:rwx},m::rwx" "$ROOT"; } # [site uid]
-gate() { chmod o-rwx,+t "$ROOT"; open_gate "$(site_uid "$DOMAIN")"; }
+# İzole olmayan sitede Nginx'in erişimi OLDUĞUNDAN FAZLA açılmaz. v1.0.0 kökleri
+# 0700 bırakıyordu; eski PHP ayarı ana sayfayı tam da bu yüzden index.php'ye
+# düşürerek açıyor, yalnız kök açılsaydı 403 verirdi (bkz. repair).
+gate() {
+  local uid was_open; uid="$(site_uid "$DOMAIN")"
+  was_open="$(find "$ROOT" -maxdepth 0 -perm -005)"
+  chmod o-rwx,+t "$ROOT"
+  if [ -n "$uid" ] || [ -n "$was_open" ]; then open_gate "$uid"; fi
+}
+nginx_enters() { setpriv --reuid="$NGINX_UID" --regid="$NGINX_UID" --clear-groups test -x "$1"; }
 
 # Komşu siteler ve panelin kendi verisi izole kullanıcılara kapatılır.
 gate_all() {
@@ -145,7 +154,8 @@ write_shared_pool() { # [kullanıcı]
   local user="${1:-}"
   if [ -z "$user" ]; then
     user=nobody
-    if cat "$CONF_DIR"/*.conf "$CONF_DIR"/*.conf.paused 2>/dev/null \
+    # Durdurulmuş site yoksa cat hata döner; pipefail bunu "eski site yok" sayardı.
+    if { cat "$CONF_DIR"/*.conf "$CONF_DIR"/*.conf.paused 2>/dev/null || true; } \
       | grep -cE '^[^#]*fastcgi_pass[[:space:]]+[0-9.]+:9000;' >/dev/null; then user="$PANEL_USER"; fi
   fi
   rm -f /etc/php84/php-fpm.d/www.conf
@@ -236,6 +246,9 @@ case "$CMD" in
     close_gate
     keep_mail_private
     hand_over "$PANEL_UID" "$SITE_UID" "$ROOT"
+    # Dosyalar artık Nginx'in kullanıcısından ayrı; okuyamadığını sunamaz.
+    # Diğer siteler zaten domain kökünde durdurulur.
+    unreadable -exec chmod go+rX {} +
     write_pool "$DOMAIN" "$SITE_UID"
     open_gate "$SITE_UID"
     reload_fpm "$SOCKETS/$SITE_UID.sock"
@@ -297,7 +310,7 @@ case "$CMD" in
     done < <(find "$ROOT" -xdev -path "$ROOT/mail" -prune -o -type l -print0)
     echo "outside_links=$outside"
     closed="$(unreadable -print | wc -l)"
-    if [ -z "$(ls -A "$REGISTRY" 2>/dev/null)" ] && [ -z "$(find "$ROOT" -maxdepth 0 -perm -005)" ]; then closed=$((closed + 1)); fi
+    nginx_enters "$ROOT" || closed=$((closed + 1))
     echo "unreadable=$closed"
     # PHP dosyasında geçen başka bir domainin yolu: geçişten sonra okunamaz.
     echo "other_paths=$({ find "$ROOT" -xdev -type f -name '*.php' -exec grep -hoE '/var/www/vhosts/[A-Za-z0-9._-]+' {} + 2>/dev/null || true; } | sort -u | { grep -cvxF "$ROOT" || true; })"
@@ -307,8 +320,9 @@ case "$CMD" in
     need_domain; need_root_dir; lock
     # Dizinler önce: kapalı bir dizinin içi sahibi için de sonradan görünür olabilir.
     unreadable -exec chmod go+rX {} +
-    # Domain kökü eski kurulumlarda 0700 kalmış olabilir; izole düzende ACL yeter.
-    if [ -z "$(ls -A "$REGISTRY")" ]; then chmod go+rx "$ROOT"; else gate; fi
+    # Domain kökü eski kurulumlarda 0700 kalmış olabilir.
+    [ -n "$(site_uid "$DOMAIN")" ] || nginx_enters "$ROOT" || chmod go+rx "$ROOT"
+    if [ -n "$(ls -A "$REGISTRY")" ]; then gate; fi
     ;;
   usage)
     need_domain; need_root_dir
