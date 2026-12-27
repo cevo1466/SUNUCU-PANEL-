@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CubeIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
+import { useCallback, useEffect, useId, useState } from "react";
+import { CubeIcon, PlusIcon, ShieldCheckIcon, TrashIcon } from "@heroicons/react/24/outline";
 import { api, type DockerContainer, type DockerContainerDetail, type DockerImage, type DockerNetwork } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { Badge, EmptyState, Field, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";
@@ -26,9 +26,10 @@ export function Containers() {
   const stats = usePolled(api.dockerStats, 10_000);
   const act = useAction(reload);
   const [creating, setCreating] = useState(false);
+  const [updating, setUpdating] = useState<DockerContainer | null>(null);
   const [detail, setDetail] = useState<DockerContainer | null>(null);
   const [logs, setLogs] = useState<DockerContainer | null>(null);
-  const [confirm, setConfirm] = useState<{ item: DockerContainer; action: "stop" | "delete" } | null>(null);
+  const [confirm, setConfirm] = useState<{ item: DockerContainer; action: "stop" | "delete" | "rollback" } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const loadLogs = useCallback(() => api.dockerLogs(logs?.id ?? ""), [logs?.id]);
 
@@ -119,6 +120,26 @@ export function Containers() {
                               Durdur
                             </Button>
                           )}
+                          {!item.app && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`${item.name} konteynerini güncelle`}
+                              onClick={() => setUpdating(item)}
+                            >
+                              Güncelle
+                            </Button>
+                          )}
+                          {!item.app && item.can_rollback && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`${item.name} konteynerini önceki sürüme döndür`}
+                              onClick={() => setConfirm({ item, action: "rollback" })}
+                            >
+                              Geri dön
+                            </Button>
+                          )}
                           <Button size="sm" variant="ghost" aria-label={`${item.name} günlüğü`} onClick={() => setLogs(item)}>
                             Günlük
                           </Button>
@@ -145,6 +166,7 @@ export function Containers() {
       </Panel>
 
       {creating && <CreateForm onClose={() => setCreating(false)} onCreated={reload} />}
+      {updating && <UpdateForm item={updating} onClose={() => setUpdating(null)} onUpdated={reload} />}
       {detail && <Detail item={detail} onClose={() => setDetail(null)} onChanged={reload} />}
       <Modal open={logs !== null} onClose={() => setLogs(null)} title={`${logs?.name ?? ""} günlüğü`}>
         {logs && <LogView label={`${logs.name} günlüğü`} load={loadLogs} />}
@@ -155,19 +177,162 @@ export function Containers() {
         onConfirm={() => {
           if (!confirm) return;
           const { item, action } = confirm;
-          return action === "stop"
-            ? act(() => api.dockerAction(item.id, "stop"), "Konteyner durduruldu", "Durdurulamadı", item.name)
-            : act(removeResource("containers", item.id), "Konteyner silindi", "Silinemedi", item.name);
+          if (action === "stop") {
+            return act(() => api.dockerAction(item.id, "stop"), "Konteyner durduruldu", "Durdurulamadı", item.name);
+          }
+          if (action === "rollback") {
+            return act(
+              () => api.rollbackDockerContainer(item.id),
+              "Önceki sürüme dönüldü",
+              "Önceki sürüme dönülemedi",
+              item.name,
+            );
+          }
+          return act(removeResource("containers", item.id), "Konteyner silindi", "Silinemedi", item.name);
         }}
-        title={confirm?.action === "stop" ? "Konteyneri durdur" : "Konteyneri sil"}
+        title={
+          confirm?.action === "stop"
+            ? "Konteyneri durdur"
+            : confirm?.action === "rollback"
+              ? "Önceki sürüme dön"
+              : "Konteyneri sil"
+        }
         description={
           confirm?.action === "stop"
             ? `${confirm.item.name} siz başlatana kadar kapalı kalır.`
-            : `${confirm?.item.name ?? ""} silinecek. Adlı veri alanları durur; konteynerin içine yazılan diğer dosyalar kaybolur.`
+            : confirm?.action === "rollback"
+              ? `${confirm.item.name} önceki sürümüne (${confirm.item.previous_image ?? "önceki imaj"}) döndürülecek.`
+              : `${confirm?.item.name ?? ""} silinecek. Adlı veri alanları durur; konteynerin içine yazılan diğer dosyalar kaybolur.`
         }
-        confirmLabel={confirm?.action === "stop" ? "Durdur" : "Konteyneri sil"}
+        confirmLabel={
+          confirm?.action === "stop" ? "Durdur" : confirm?.action === "rollback" ? "Geri dön" : "Konteyneri sil"
+        }
       />
     </>
+  );
+}
+
+export function SystemContainers() {
+  const { data, error } = usePolled(api.dockerSystemContainers, 15_000);
+
+  return (
+    <Panel>
+      <PanelHead
+        title="Sistem konteynerleri"
+        actions={<Badge tone="neutral">Korumalı · Salt okunur</Badge>}
+      />
+      <ListError error={error} />
+      <PanelBody flush>
+        {!data ? (
+          !error && <LoadingRow label="Sistem konteynerleri okunuyor" />
+        ) : data.length === 0 ? (
+          <EmptyState
+            icon={ShieldCheckIcon}
+            title="Sistem konteyneri bulunamadı"
+            text="Panelin kendi korumalı konteynerleri bu ortamda listelenmedi."
+          />
+        ) : (
+          <div className="sp-table-wrap">
+            <table className="sp-table sp-table--stack">
+              <thead>
+                <tr>
+                  <th>Konteyner</th>
+                  <th>Durum</th>
+                  <th>Koruma</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.map((item) => {
+                  const state = STATES[item.state] ?? { tone: "neutral" as const, label: item.state };
+                  return (
+                    <tr key={item.id}>
+                      <td style={{ minWidth: 160 }}>
+                        <strong>{item.name}</strong>
+                        <div className="sp-hint sp-mono" style={{ overflowWrap: "anywhere" }}>
+                          {item.image}
+                        </div>
+                      </td>
+                      <td data-label="Durum">
+                        <Badge tone={state.tone}>{state.label}</Badge>
+                        {item.status && <div className="sp-hint">{item.status}</div>}
+                      </td>
+                      <td data-label="Koruma">
+                        <Badge tone="neutral">Korumalı · Salt okunur</Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function UpdateForm({
+  item,
+  onClose,
+  onUpdated,
+}: {
+  item: DockerContainer;
+  onClose: () => void;
+  onUpdated: () => Promise<void>;
+}) {
+  const [tags, setTags] = useState<string[]>([]);
+  const [image, setImage] = useState(item.image);
+  const [pull, setPull] = useState(false);
+  const listId = useId();
+
+  useEffect(() => {
+    let cancelled = false;
+    api.dockerImages().then(
+      (imageList) => {
+        if (cancelled) return;
+        setTags([...new Set(imageList.flatMap((entry) => entry.tags))]);
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <FormModal
+      title={`${item.name} güncelle`}
+      submitLabel="Güncelle"
+      onClose={onClose}
+      onSubmit={async () => {
+        await api.updateDockerContainer(item.id, { image: image.trim(), pull });
+        await onUpdated();
+      }}
+    >
+      <Note tone="info">
+        Mevcut sürüm önceki sürüm olarak saklanır. Yeni sürüm açılamazsa konteyner otomatik olarak eski sürümüne geri döner.
+      </Note>
+      <Field label="Hedef imaj" hint="Sunucudaki bir imajı seçin ya da yeni bir etiket yazın (ör. nginx:1.27-alpine).">
+        <input
+          className="sp-input sp-mono"
+          list={listId}
+          value={image}
+          maxLength={255}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => setImage(event.target.value)}
+        />
+        <datalist id={listId}>
+          {tags.map((tag) => (
+            <option key={tag} value={tag} />
+          ))}
+        </datalist>
+      </Field>
+      <label className="sp-row" style={{ gap: 8, cursor: "pointer" }}>
+        <input type="checkbox" checked={pull} onChange={(event) => setPull(event.target.checked)} />
+        <span>Depodan yeniden indir</span>
+      </label>
+    </FormModal>
   );
 }
 

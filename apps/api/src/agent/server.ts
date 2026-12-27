@@ -4,7 +4,7 @@ import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
 import { type AppBackup, appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
-import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
+import { containerConfig, containerInput, containerUpdateInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
   Id: string;
@@ -19,6 +19,35 @@ interface RawContainer {
 
 /** Uygulamaların derleyicisi; kullanıcının konteyneri değildir. */
 const isBuilder = (item: { Names: string[] }) => item.Names.some((name) => name.startsWith("/buildx_buildkit_"));
+const isPrev = (name: string) => name.endsWith(".prev");
+
+interface InspectedContainer {
+  Id: string;
+  Name: string;
+  Config: {
+    Image: string;
+    Env: string[] | null;
+    Labels: Record<string, string> | null;
+    ExposedPorts?: Record<string, Record<string, never>> | null;
+  };
+  HostConfig: {
+    PortBindings?: Record<string, Array<{ HostIp?: string; HostPort?: string }> | null> | null;
+    Memory?: number;
+    MemorySwap?: number;
+    NanoCpus?: number;
+    RestartPolicy?: { Name?: string } | null;
+    NetworkMode?: string;
+  };
+  Mounts?: Array<{
+    Type?: string;
+    Name?: string;
+    Destination: string;
+    RW?: boolean;
+  }>;
+  State?: {
+    Running?: boolean;
+  };
+}
 
 const idParam = z.object({ id: objectId });
 const nameBody = z.object({ name: resourceName }).strict();
@@ -44,6 +73,17 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
   const listContainers = async (all = true) =>
     (await docker.json<RawContainer[]>("GET", `/containers/json?all=${all}`)).filter((item) => !isBuilder(item));
 
+  async function pullImage(ref: string): Promise<void> {
+    let output: Buffer;
+    try {
+      output = await docker.raw("POST", `/images/create?fromImage=${encodeURIComponent(ref)}`, { timeoutMs: 600_000 });
+    } catch (err) {
+      throw new DockerError(400, (err as Error).message.slice(0, 300));
+    }
+    const failed = /"error":"((?:[^"\\]|\\.)*)"/.exec(output.toString("utf8"));
+    if (failed) throw new DockerError(400, failed[1].slice(0, 300));
+  }
+
   app.get("/v1/info", async () => {
     const info = await docker.json<Record<string, unknown>>("GET", "/info");
     return {
@@ -56,19 +96,37 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
     };
   });
 
-  app.get("/v1/containers", async () =>
-    (await listContainers()).map((item) => ({
-      id: item.Id.slice(0, 12),
-      name: item.Names[0]?.replace(/^\//, "") ?? item.Id.slice(0, 12),
-      image: item.Image,
-      state: item.State,
-      status: item.Status,
-      created_at: new Date(item.Created * 1000).toISOString(),
-      ports: [...new Set(item.Ports.map((port) => port.PrivatePort))],
-      project: item.Labels["com.docker.compose.project"] ?? null,
-      app: item.Labels["studio-panel.app"] ?? null,
-    })),
-  );
+  app.get("/v1/containers", async () => {
+    const items = await listContainers();
+    const prevMap = new Map<string, { id: string; image: string }>();
+    for (const item of items) {
+      const cleanName = item.Names[0]?.replace(/^\//, "") ?? item.Id.slice(0, 12);
+      if (isPrev(cleanName)) {
+        prevMap.set(cleanName.slice(0, -5), { id: item.Id, image: item.Image });
+      }
+    }
+    return items
+      .filter((item) => {
+        const cleanName = item.Names[0]?.replace(/^\//, "") ?? item.Id.slice(0, 12);
+        return !isPrev(cleanName);
+      })
+      .map((item) => {
+        const cleanName = item.Names[0]?.replace(/^\//, "") ?? item.Id.slice(0, 12);
+        return {
+          id: item.Id.slice(0, 12),
+          name: cleanName,
+          image: item.Image,
+          state: item.State,
+          status: item.Status,
+          created_at: new Date(item.Created * 1000).toISOString(),
+          ports: [...new Set(item.Ports.map((port) => port.PrivatePort))],
+          project: item.Labels["com.docker.compose.project"] ?? null,
+          app: item.Labels["studio-panel.app"] ?? null,
+          can_rollback: prevMap.has(cleanName),
+          previous_image: prevMap.get(cleanName)?.image ?? null,
+        };
+      });
+  });
 
   app.get("/v1/stats", async () => {
     const running = await listContainers(false);
@@ -147,14 +205,181 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
     });
   }
 
+  app.post("/v1/containers/:id/update", async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { image, pull } = containerUpdateInput.parse(request.body);
+    const ref = /[:@][^/]+$/.test(image) ? image : `${image}:latest`;
+    const info = await docker.json<InspectedContainer>("GET", `/containers/${id}/json`);
+    const cleanName = info.Name.replace(/^\//, "");
+    if (info.Config.Labels?.["studio-panel.app"]) {
+      throw new DockerError(409, "Bu konteyner bir uygulamanın sürümü. Uygulamalarım sayfasından yönetin.");
+    }
+    if (isPrev(cleanName)) {
+      throw new DockerError(409, "Önceki sürüm konteyneri doğrudan güncellenemez.");
+    }
+
+    let hasLocal = false;
+    if (!pull) {
+      try {
+        await docker.raw("GET", `/images/${encodeURIComponent(ref)}/json`);
+        hasLocal = true;
+      } catch {
+        hasLocal = false;
+      }
+    }
+    if (pull || !hasLocal) {
+      await pullImage(ref);
+    }
+
+    const prevName = `${cleanName}.prev`;
+    await docker.raw("DELETE", `/containers/${encodeURIComponent(prevName)}?force=1&v=0`, { timeoutMs: 60_000 }).catch(() => {});
+
+    const wasRunning = Boolean(info.State?.Running);
+    if (wasRunning) {
+      await docker.raw("POST", `/containers/${info.Id}/stop?t=15`, { timeoutMs: 60_000 });
+    }
+    try {
+      await docker.raw("POST", `/containers/${info.Id}/rename?name=${encodeURIComponent(prevName)}`);
+    } catch (err) {
+      if (wasRunning) {
+        await docker.raw("POST", `/containers/${info.Id}/start`, { timeoutMs: 60_000 }).catch(() => {});
+      }
+      throw new DockerError(400, `Konteyner güncellenemedi, önceki sürüm korundu: ${(err as Error).message}`);
+    }
+
+    const portBindings: Record<string, Array<{ HostIp: string; HostPort: string }>> = {};
+    for (const [port, bindings] of Object.entries(info.HostConfig.PortBindings ?? {})) {
+      if (Array.isArray(bindings) && bindings.some((binding) => binding.HostIp === "127.0.0.1")) {
+        portBindings[port] = [{ HostIp: "127.0.0.1", HostPort: "" }];
+      }
+    }
+
+    const mounts = (info.Mounts ?? [])
+      .filter((mount): mount is { Type: string; Name: string; Destination: string; RW?: boolean } => mount.Type === "volume" && Boolean(mount.Name))
+      .map((mount) => ({
+        Type: "volume",
+        Source: mount.Name,
+        Target: mount.Destination,
+        ReadOnly: Boolean(mount.RW === false),
+        VolumeOptions: { Labels: { [MANAGED]: "1" } },
+      }));
+
+    const memory = info.HostConfig.Memory || 256 * 1024 * 1024;
+    const createBody = {
+      Image: ref,
+      Env: info.Config.Env ?? [],
+      Labels: {
+        [MANAGED]: "1",
+        ...(info.Config.Labels?.["studio-panel.name"] ? { "studio-panel.name": info.Config.Labels["studio-panel.name"] } : {}),
+      },
+      ...(info.Config.ExposedPorts && Object.keys(info.Config.ExposedPorts).length > 0 ? { ExposedPorts: info.Config.ExposedPorts } : {}),
+      HostConfig: {
+        ...(Object.keys(portBindings).length > 0 ? { PortBindings: portBindings } : {}),
+        Mounts: mounts,
+        Memory: memory,
+        MemorySwap: info.HostConfig.MemorySwap || memory,
+        NanoCpus: info.HostConfig.NanoCpus || 500_000_000,
+        PidsLimit: 512,
+        CapDrop: ["NET_RAW", "MKNOD", "AUDIT_WRITE"],
+        SecurityOpt: ["no-new-privileges"],
+        RestartPolicy: info.HostConfig.RestartPolicy?.Name === "unless-stopped" ? { Name: "unless-stopped" } : { Name: "no" },
+        ...(info.HostConfig.NetworkMode && info.HostConfig.NetworkMode.startsWith(NAME_PREFIX)
+          ? { NetworkMode: info.HostConfig.NetworkMode }
+          : {}),
+      },
+    };
+
+    let newId: string | null = null;
+    try {
+      const created = await docker.json<{ Id: string }>("POST", `/containers/create?name=${encodeURIComponent(cleanName)}`, { body: createBody });
+      newId = created.Id;
+      if (wasRunning) {
+        await docker.raw("POST", `/containers/${newId}/start`, { timeoutMs: 60_000 });
+      }
+    } catch (err) {
+      if (newId) {
+        await docker.raw("DELETE", `/containers/${newId}?force=1&v=0`, { timeoutMs: 60_000 }).catch(() => {});
+      }
+      await docker.raw("POST", `/containers/${info.Id}/rename?name=${encodeURIComponent(cleanName)}`).catch(() => {});
+      if (wasRunning) {
+        await docker.raw("POST", `/containers/${info.Id}/start`, { timeoutMs: 60_000 }).catch(() => {});
+      }
+      throw new DockerError(400, `Konteyner güncellenemedi, önceki sürüm korundu: ${(err as Error).message}`);
+    }
+
+    return { id: newId.slice(0, 12), name: cleanName, image: ref, previous_image: info.Config.Image };
+  });
+
+  app.post("/v1/containers/:id/rollback", async (request) => {
+    const { id } = idParam.parse(request.params);
+    const info = await docker.json<InspectedContainer>("GET", `/containers/${id}/json`);
+    const cleanName = info.Name.replace(/^\//, "");
+    if (info.Config.Labels?.["studio-panel.app"]) {
+      throw new DockerError(409, "Bu konteyner bir uygulamanın sürümü. Uygulamalarım sayfasından yönetin.");
+    }
+    if (isPrev(cleanName)) {
+      throw new DockerError(409, "Önceki sürüm konteyneri doğrudan geri döndürülemez.");
+    }
+
+    const prevName = `${cleanName}.prev`;
+    let prev: InspectedContainer;
+    try {
+      prev = await docker.json<InspectedContainer>("GET", `/containers/${encodeURIComponent(prevName)}/json`);
+    } catch (err) {
+      if (err instanceof DockerError && err.status === 404) {
+        throw new DockerError(404, "Bu konteynerin geri dönülecek önceki sürümü yok.");
+      }
+      throw err;
+    }
+
+    const wasRunning = Boolean(info.State?.Running);
+    if (wasRunning) {
+      await docker.raw("POST", `/containers/${info.Id}/stop?t=15`, { timeoutMs: 60_000 });
+    }
+
+    const tmpName = `${cleanName}.rb-tmp`;
+    await docker.raw("DELETE", `/containers/${encodeURIComponent(tmpName)}?force=1&v=0`, { timeoutMs: 60_000 }).catch(() => {});
+
+    let renamedCurrent = false;
+    let renamedPrev = false;
+    try {
+      await docker.raw("POST", `/containers/${info.Id}/rename?name=${encodeURIComponent(tmpName)}`);
+      renamedCurrent = true;
+      await docker.raw("POST", `/containers/${prev.Id}/rename?name=${encodeURIComponent(cleanName)}`);
+      renamedPrev = true;
+      if (wasRunning) {
+        await docker.raw("POST", `/containers/${prev.Id}/start`, { timeoutMs: 60_000 });
+      }
+    } catch (err) {
+      if (renamedPrev) {
+        await docker.raw("POST", `/containers/${prev.Id}/rename?name=${encodeURIComponent(prevName)}`).catch(() => {});
+      }
+      if (renamedCurrent) {
+        await docker.raw("POST", `/containers/${info.Id}/rename?name=${encodeURIComponent(cleanName)}`).catch(() => {});
+      }
+      if (wasRunning) {
+        await docker.raw("POST", `/containers/${info.Id}/start`, { timeoutMs: 60_000 }).catch(() => {});
+      }
+      throw new DockerError(400, `Önceki sürüme dönülemedi: ${(err as Error).message}`);
+    }
+
+    await docker.raw("DELETE", `/containers/${encodeURIComponent(tmpName)}?force=1&v=0`, { timeoutMs: 60_000 }).catch(() => {});
+    return { id: prev.Id.slice(0, 12), name: cleanName, image: prev.Config.Image };
+  });
+
   app.delete("/v1/containers/:id", async (request) => {
     const { id } = idParam.parse(request.params);
-    const { Config } = await docker.json<{ Config: { Labels: Record<string, string> | null } }>("GET", `/containers/${id}/json`);
+    const { Name, Config } = await docker.json<{ Name: string; Config: { Labels: Record<string, string> | null } }>(
+      "GET",
+      `/containers/${id}/json`,
+    );
     if (Config.Labels?.["studio-panel.app"]) {
       throw new DockerError(409, "Bu konteyner bir uygulamanın sürümü. Uygulamalarım sayfasından yönetin.");
     }
+    const cleanName = Name.replace(/^\//, "");
     // v=0: adsız veri alanları da kendiliğinden silinmez.
     await docker.raw("DELETE", `/containers/${id}?force=1&v=0`, { timeoutMs: 60_000 });
+    await docker.raw("DELETE", `/containers/${encodeURIComponent(`${cleanName}.prev`)}?force=1&v=0`, { timeoutMs: 60_000 }).catch(() => {});
     return { ok: true };
   });
 

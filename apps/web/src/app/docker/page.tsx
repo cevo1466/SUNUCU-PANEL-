@@ -9,7 +9,7 @@ import { Panel } from "@/components/ui/Panel";
 import { EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
-import { Containers } from "@/components/features/docker/Containers";
+import { Containers, SystemContainers } from "@/components/features/docker/Containers";
 import { Images, Networks, Volumes } from "@/components/features/docker/Resources";
 import { errorText } from "@/components/features/docker/shared";
 
@@ -65,25 +65,29 @@ export default function DockerPage() {
           <LoadingRow label="Docker durumu okunuyor" />
         </Panel>
       ) : !status.enabled ? (
-        <Panel>
-          <EmptyState
-            icon={CubeIcon}
-            title="Uygulamalar modülü kapalı"
-            text="Açmak için sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın: sudo bash apps-module.sh enable"
-          />
-        </Panel>
+        <div className="sp-stack">
+          <Panel>
+            <EmptyState
+              icon={CubeIcon}
+              title="Uygulamalar modülü kapalı"
+              text="Açmak için sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın: sudo bash apps-module.sh enable"
+            />
+          </Panel>
+          <SystemContainers />
+        </div>
       ) : (
         <div className="sp-stack">
           {status.info && (
             <p className="sp-hint">
               Docker {status.info.version}, {status.info.cpus} çekirdek ve {formatBytes(status.info.memory_bytes)} bellekli sunucuda.
-              Uygulamalar panelden, sitelerden ve e-postadan ayrı çalışır; panelin kendi konteynerleri bu sayfada yer almaz.
+              Uygulamalar panelden, sitelerden ve e-postadan ayrı çalışır; panelin kendi korumalı konteynerleri aşağıda salt okunur olarak gösterilir.
             </p>
           )}
           <Tabs tabs={VIEWS} active={view} onChange={setView} label="Docker bölümleri" />
           <TabPanel id={view} active>
             {view === "containers" ? <Containers /> : view === "images" ? <Images /> : view === "volumes" ? <Volumes /> : <Networks />}
           </TabPanel>
+          <SystemContainers />
         </div>
       )}
     </AppShell>

@@ -1,5 +1,10 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
+import { rootArgs } from "../lib/root.js";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Docker yönetimi, yalnız yönetici. Buradaki her uç agent'ın tek bir işlemine
@@ -18,9 +23,26 @@ const dockerRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  async function forward(request: FastifyRequest, reply: FastifyReply, path: string, ok = 200) {
+  fastify.get("/api/docker/system-containers", async () => {
     try {
-      const result = await callAgent(request.method, path, request.body ?? undefined);
+      const { stdout } = await execFileAsync("sudo", rootArgs("system-containers"), { timeout: 10_000 });
+      return stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [id = "", name = "", image = "", state = "", status = "", created_at = ""] = line.split("\t");
+          return { id, name, image, state, status, created_at, protected: true, read_only: true };
+        })
+        .filter((item) => item.id && item.name);
+    } catch {
+      return [];
+    }
+  });
+
+  async function forward(request: FastifyRequest, reply: FastifyReply, path: string, ok = 200, timeoutMs?: number) {
+    try {
+      const result = await callAgent(request.method, path, request.body ?? undefined, timeoutMs);
       reply.code(ok);
       return result;
     } catch (err) {
@@ -57,6 +79,14 @@ const dockerRoutes: FastifyPluginAsync = async (fastify) => {
       return forward(request, reply, `/containers/${id(request)}/${action}`);
     });
   }
+  fastify.post("/api/docker/containers/:id/update", (request, reply) => {
+    request.auditTarget = (request.params as { id: string }).id;
+    return forward(request, reply, `/containers/${id(request)}/update`, 200, 600_000);
+  });
+  fastify.post("/api/docker/containers/:id/rollback", (request, reply) => {
+    request.auditTarget = (request.params as { id: string }).id;
+    return forward(request, reply, `/containers/${id(request)}/rollback`, 200, 120_000);
+  });
   fastify.put("/api/docker/containers/:id/limits", (request, reply) => {
     request.auditTarget = (request.params as { id: string }).id;
     return forward(request, reply, `/containers/${id(request)}/limits`);

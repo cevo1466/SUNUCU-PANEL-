@@ -32,6 +32,19 @@ export interface DockerContainer {
   created_at: string;
   ports: number[];
   project: string | null;
+  app?: string | null;
+  can_rollback?: boolean;
+  previous_image?: string | null;
+}
+export interface DockerSystemContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  created_at: string;
+  protected: boolean;
+  read_only: boolean;
 }
 export interface DockerContainerDetail {
   id: string;
@@ -1565,6 +1578,7 @@ export const api = {
       body: JSON.stringify({ confirm, delete_data: deleteData }),
     }),
   dockerStatus: () => request<DockerStatus>("/api/docker/status"),
+  dockerSystemContainers: () => request<DockerSystemContainer[]>("/api/docker/system-containers"),
   dockerContainers: () => request<DockerContainer[]>("/api/docker/containers"),
   dockerContainer: (id: string) => request<DockerContainerDetail>(`/api/docker/containers/${id}`),
   dockerLogs: (id: string) => request<{ lines: string[] }>(`/api/docker/containers/${id}/logs`),
@@ -1577,6 +1591,16 @@ export const api = {
     request<{ id: string; name: string }>("/api/docker/containers", { method: "POST", body: JSON.stringify(input) }),
   dockerAction: (id: string, action: "start" | "stop" | "restart") =>
     request<{ ok: boolean }>(`/api/docker/containers/${id}/${action}`, { method: "POST" }),
+  updateDockerContainer: (id: string, input: { image: string; pull?: boolean }) =>
+    request<{ id: string; name: string; image: string; previous_image: string }>(
+      `/api/docker/containers/${encodeURIComponent(id)}/update`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+  rollbackDockerContainer: (id: string) =>
+    request<{ id: string; name: string; image: string }>(
+      `/api/docker/containers/${encodeURIComponent(id)}/rollback`,
+      { method: "POST" },
+    ),
   setDockerLimits: (id: string, input: { memory_mb: number; cpus: number }) =>
     request<{ ok: boolean }>(`/api/docker/containers/${id}/limits`, { method: "PUT", body: JSON.stringify(input) }),
   pullDockerImage: (image: string) =>

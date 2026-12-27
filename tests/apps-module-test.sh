@@ -78,6 +78,30 @@ done
 agent DELETE /volumes/sp-veri; is 'kullanılan veri alanı silinmiyor' 409 "$CODE"
 agent POST "/containers/$ID/stop"; agent GET /containers; is 'durdurma' exited "$(jq -r '.[]|select(.name=="sp-ornek").state' <<< "$BODY")"
 agent POST "/containers/$ID/start"; is 'başlatma' 200 "$CODE"
+apps_docker tag "$APP_IMAGE" "sp-test-v2:1"
+agent POST "/containers/$ID/update" '{"image":"sp-test-v2:1"}'
+is 'konteyner güncellendi' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
+ID="$(jq -r .id <<< "$BODY")"
+agent GET /containers
+is 'güncel imaj görünüyor' 'sp-test-v2:1' "$(jq -r '.[]|select(.name=="sp-ornek").image' <<< "$BODY")"
+is 'geri dönüş açık' true "$(jq -r '.[]|select(.name=="sp-ornek").can_rollback' <<< "$BODY")"
+is 'önceki sürüm listede gizli' '' "$(jq -r '.[]|select(.name=="sp-ornek.prev").name' <<< "$BODY")"
+is 'güncelleme sonrası veri duruyor' kalici "$(apps_docker exec sp-ornek cat /veri/dosya)"
+agent GET "/containers/$ID"; has 'güncelleme sonrası değişken adı duruyor' GIZLI "$BODY"
+agent POST "/containers/$ID/update" '{"image":"nginx:boyle-bir-surum-yok"}'
+is 'hatalı güncelleme reddediliyor' 400 "$CODE"
+agent GET /containers
+is 'hatalı güncellemede mevcut sürüm çalışıyor' "running sp-test-v2:1" "$(jq -r '.[]|select(.name=="sp-ornek")|"\(.state) \(.image)"' <<< "$BODY")"
+agent POST "/containers/$ID/rollback"
+is 'önceki sürüme dönüldü' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
+ID="$(jq -r .id <<< "$BODY")"
+agent GET /containers
+is 'eski imaj geri geldi' "$APP_IMAGE" "$(jq -r '.[]|select(.name=="sp-ornek").image' <<< "$BODY")"
+is 'geri dönüş kapandı' false "$(jq -r '.[]|select(.name=="sp-ornek").can_rollback' <<< "$BODY")"
+is 'geri dönüş sonrası veri duruyor' kalici "$(apps_docker exec sp-ornek cat /veri/dosya)"
+has 'sistem konteynerleri proxy-server içeriyor' 'proxy-server' "$(px sudo /opt/panel-template/ops/scripts/root.sh system-containers)"
+agent POST /containers/proxy-server/stop; is 'agent sistem konteynerini durduramıyor' 404 "$CODE"
+agent DELETE /containers/proxy-server; is 'agent sistem konteynerini silemiyor' 404 "$CODE"
 
 echo '» Kapatma ve yeniden açma'
 module disable >/dev/null 2>&1; is 'modül kapandı' 0 $?

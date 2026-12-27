@@ -62,5 +62,11 @@ case "$ACTION" in
       kill -KILL "$pid" 2>/dev/null || true
     done
     ;;
+  system-containers)
+    [ "$#" -eq 0 ] || fail "system-containers argüman almaz."
+    if timeout 5 docker info >/dev/null 2>&1; then
+      timeout 5 docker ps -a --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.CreatedAt}}' || true
+    fi
+    ;;
   *) fail "Bilinmeyen işlem: ${ACTION:-(boş)}" ;;
 esac

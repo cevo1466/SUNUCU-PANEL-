@@ -109,6 +109,8 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/docker/containers/:id/start": "Konteyner başlatıldı",
   "POST /api/docker/containers/:id/stop": "Konteyner durduruldu",
   "POST /api/docker/containers/:id/restart": "Konteyner yeniden başlatıldı",
+  "POST /api/docker/containers/:id/update": "Konteyner güncellendi",
+  "POST /api/docker/containers/:id/rollback": "Konteyner önceki sürüme döndürüldü",
   "PUT /api/docker/containers/:id/limits": "Konteyner sınırları değiştirildi",
   "DELETE /api/docker/containers/:id": "Konteyner silindi",
   "POST /api/docker/images/pull": "İmaj indirme başlatıldı",

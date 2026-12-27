@@ -16,6 +16,7 @@ export const imageRef = z
 const memoryMb = z.number("Bellek sınırını sayı olarak yazın.").int("Bellek tam sayı olmalı.").min(32, "Bellek en az 32 MB olmalı.").max(65_536, "Bellek en çok 65536 MB olabilir.");
 const cpus = z.number("İşlemci sınırını sayı olarak yazın.").min(0.1, "İşlemci sınırı en az 0,1 olmalı.").max(64, "İşlemci sınırı en çok 64 olabilir.");
 export const limitsInput = z.object({ memory_mb: memoryMb, cpus }).strict();
+export const containerUpdateInput = z.object({ image: imageRef, pull: z.boolean().default(false) }).strict();
 
 export const containerInput = z
   .object({
