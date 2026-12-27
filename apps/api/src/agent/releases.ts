@@ -80,6 +80,13 @@ export const packageInput = z
         app_password_env: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
         command: z.array(z.string().max(200)).max(20),
         test: z.string().min(1).max(500),
+        stop: z
+          .object({
+            cmd: z.array(z.string().min(1).max(200)).min(1).max(20),
+            password_env: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+          })
+          .strict()
+          .optional(),
         memory_mb: containerInput.shape.memory_mb,
       })
       .strict()
@@ -144,6 +151,7 @@ interface Database {
   image: string;
   volume: string;
   password: string;
+  stop?: { cmd: string[]; password_env: string };
 }
 interface AppState {
   active: number;
@@ -261,11 +269,65 @@ export class Releases {
     const active = state?.releases.find((release) => release.id === state.active);
     return active ? [...Object.values(state.services ?? {}).map((item) => item.container), ...containersOf(active)] : [];
   }
+  private activeDatabase(app: string): Database | undefined {
+    const state = this.state[app];
+    return state?.releases.find((release) => release.id === state.active)?.data?.database;
+  }
+  private async startContainer(container: string, database?: Database) {
+    await this.docker.raw("POST", `/containers/${container}/start`);
+    if (database?.container === container && database.stop) {
+      await this.docker.raw("POST", `/containers/${container}/update`, { body: { RestartPolicy: { Name: "unless-stopped" } } }).catch(() => {});
+    }
+  }
+  /**
+   * Ubuntu 24.04'te sunucudaki /usr/sbin/mysqld AppArmor profili rootless
+   * Docker'dan gelen SIGTERM/SIGKILL sinyallerini engeller. İçten temiz kapatma
+   * komutu tanımlıysa RestartPolicy geçici kapatılıp komutla durdurulur.
+   */
+  private async stopContainer(container: string, database?: Database, timeoutSec = 30) {
+    if (database?.container === container && database.stop) {
+      const info = await this.docker.json<{ State?: { Running?: boolean } }>("GET", `/containers/${container}/json`).catch(() => null);
+      if (info && !info.State?.Running) return;
+      await this.docker.raw("POST", `/containers/${container}/update`, { body: { RestartPolicy: { Name: "no" } } }).catch(() => {});
+      const wait = this.docker.raw("POST", `/containers/${container}/wait`, { timeoutMs: (timeoutSec + 15) * 1000 });
+      wait.catch(() => {});
+      try {
+        const { Id } = await this.docker.json<{ Id: string }>("POST", `/containers/${container}/exec`, {
+          body: {
+            Cmd: database.stop.cmd,
+            Env: [`${database.stop.password_env}=${database.password}`],
+            AttachStdout: false,
+            AttachStderr: false,
+          },
+        });
+        await this.docker.raw("POST", `/exec/${Id}/start`, { body: { Detach: true, Tty: false }, timeoutMs: 15_000 });
+        const deadline = Date.now() + 15_000;
+        let exitCode: number | null = null;
+        while (Date.now() < deadline) {
+          const status = await this.docker.json<{ Running: boolean; ExitCode: number }>("GET", `/exec/${Id}/json`);
+          if (!status.Running) {
+            exitCode = status.ExitCode;
+            break;
+          }
+          await sleep(200);
+        }
+        if (exitCode === 0) {
+          await wait;
+          return;
+        }
+      } catch {
+        // Veritabanı henüz açılmadıysa veya exec yanıt vermediyse standart stop denenir.
+      }
+    }
+    await this.docker.raw("POST", `/containers/${container}/stop?t=${timeoutSec}`, { timeoutMs: (timeoutSec + 30) * 1000 });
+  }
   private async startAll(app: string) {
-    for (const container of this.running(app)) await this.docker.raw("POST", `/containers/${container}/start`);
+    const database = this.activeDatabase(app);
+    for (const container of this.running(app)) await this.startContainer(container, database);
   }
   private async stopAll(app: string) {
-    for (const container of this.running(app).reverse()) await this.docker.raw("POST", `/containers/${container}/stop?t=30`, { timeoutMs: 60_000 });
+    const database = this.activeDatabase(app);
+    for (const container of this.running(app).reverse()) await this.stopContainer(container, database, 30);
   }
 
   /** Sırayla yazar: bir uygulama silinirken diğeri yayınlanabilir, ikisi de aynı dosyayı değiştirir. */
@@ -565,12 +627,12 @@ export class Releases {
       const alone = Boolean(kept.data?.database);
       try {
         if (alone) await this.stopAll(app);
-        for (const container of containersOf(kept)) await this.docker.raw("POST", `/containers/${container}/start`);
+        for (const container of containersOf(kept)) await this.startContainer(container, kept.data?.database);
         await this.update(release, { status: "checking" });
         await this.waitHealthy(kept, log, alone ? PACKAGE_HEALTH_TIMEOUT : HEALTH_TIMEOUT, alone ? 5 : 0);
       } catch (err) {
         for (const container of containersOf(kept).reverse()) {
-          await this.docker.raw("POST", `/containers/${container}/stop?t=10`, { timeoutMs: 60_000 }).catch(() => {});
+          await this.stopContainer(container, kept.data?.database, 10).catch(() => {});
         }
         if (alone) await this.startAll(app);
         throw err;
@@ -630,6 +692,7 @@ export class Releases {
             memory_mb: service.memory_mb!, cpus: input.cpus,
           }),
           image: sideImage, volume: target, password,
+          ...(side.stop && { stop: side.stop }),
         };
       }
       const volumes: Record<string, string> = database ? { veri: volume, [DATABASE]: database.volume } : {};
@@ -672,7 +735,10 @@ export class Releases {
       if (container) await this.docker.raw("DELETE", `/containers/${container}?force=1`).catch(() => {});
       await this.docker.raw("DELETE", `/volumes/${volume}`).catch(() => {});
       if (side) {
-        if (database) await this.docker.raw("DELETE", `/containers/${database.container}?force=1`).catch(() => {});
+        if (database) {
+          await this.stopContainer(database.container, database, 15).catch(() => {});
+          await this.docker.raw("DELETE", `/containers/${database.container}?force=1`).catch(() => {});
+        }
         await this.docker.raw("DELETE", `/volumes/${volumePrefix(input.app)}${DATABASE}.${input.id}`).catch(() => {});
       }
       if (current && stopped) {
@@ -840,7 +906,7 @@ export class Releases {
     if (old && old.id !== next.id) {
       await sleep(10_000);
       for (const container of containersOf(old).reverse()) {
-        await this.docker.raw("POST", `/containers/${container}/stop?t=20`, { timeoutMs: 60_000 }).catch(() => {});
+        await this.stopContainer(container, old.data?.database, 20).catch(() => {});
       }
     }
     for (const expired of releases.slice(keep)) await this.discard(expired);
@@ -852,6 +918,7 @@ export class Releases {
     if (kept.data) await this.docker.raw("DELETE", `/volumes/${kept.data.volume}`).catch(() => {});
     const database = kept.data?.database;
     if (database) {
+      await this.stopContainer(database.container, database, 20).catch(() => {});
       await this.docker.raw("DELETE", `/containers/${database.container}?force=1&v=0`).catch(() => {});
       await this.docker.raw("DELETE", `/images/${encodeURIComponent(database.image)}`).catch(() => {});
       await this.docker.raw("DELETE", `/volumes/${database.volume}`).catch(() => {});

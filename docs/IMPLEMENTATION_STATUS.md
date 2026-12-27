@@ -31,7 +31,7 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 **Aşama 3–5 (ilk bölüm)**
 - Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları.
 - GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
-- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; 44 denetimin 43'ü geçti.
+- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; 44/44 denetim geçti (`8f28531`).
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
@@ -48,12 +48,8 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 ## Sıradaki iş
 
-1. 7079457 + 3827246 koşusu: identity 68/0, plans 43/0, backup 60/0, catalog 30/0, mail 22/0 (geçti/kaldı); TEST_REPORT.md'ye işle.
-2. Ghost: MySQL konteyneri test makinesinde durdurulamadı ("permission denied"), yedek alınamadı. Olası neden
-   sunucudaki MySQL'in AppArmor profili; `tests/probes/db-stop.sh` bunu sınayacaktı ama iki
-   Ubuntu'da da rootless Docker'ı açamadı; önce betik düzeltilecek (kurulumu apps-module.sh'ten al).
-   Compose (8b3f252): 43 geçti, 1 kaldı. Eski sürüme dönülmüşken alınan yedek yeniden açılınca veri doğru geldi
-   ama kod daldaki son sürümden yayınlandı. Yedekteki commit'in yayınlanması gerekip gerekmediğine bak.
+1. 7079457 + 3827246 + 8f28531 koşusu: identity 68/0, plans 43/0, backup 60/0, catalog 30/0, mail 22/0, compose 44/0 (geçti/kaldı); TEST_REPORT.md'ye işle.
+2. Ghost: `tests/probes/db-stop.sh` (`52164124417`) doğruladı — Ubuntu 24.04'te sunucudaki `/usr/sbin/mysqld` AppArmor profili `peer="rootlesskit"` kaynağından gelen `SIGTERM`/`SIGKILL` sinyallerini engelliyor. MySQL veritabanı konteynerine `mysqladmin shutdown` ile içten temiz kapatma eklendi; `apps-database-test.sh` doğrulanacak.
 3. Docker sayfasında konteyner güncelleme ve önceki sürüme dönme (başlanmadı).
 4. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
 5. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.

@@ -28,6 +28,8 @@ export interface StoreApp {
     app_password_env: string;
     command: string[];
     test: string;
+    /** Sunucu AppArmor'ı dış sinyali engellerse (ör. /usr/sbin/mysqld) içten temiz kapatır. */
+    stop?: { cmd: string[]; password_env: string };
     memory_mb: number;
   };
   env: (host: string) => Record<string, string>;
@@ -203,6 +205,7 @@ export const STORE_APPS: StoreApp[] = [
       app_password_env: "database__connection__password",
       command: ["--performance-schema=OFF", "--innodb-buffer-pool-size=64M", "--skip-log-bin"],
       test: 'mysql -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1" "$MYSQL_DATABASE"',
+      stop: { cmd: ["mysqladmin", "--protocol=TCP", "-h", "127.0.0.1", "-u", "root", "shutdown"], password_env: "MYSQL_PWD" },
       memory_mb: 512,
     },
     env: (host) => ({
