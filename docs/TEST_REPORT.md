@@ -72,6 +72,22 @@ Panel güncellemesinde uygulama yeniden başlamadı, ama Nginx panelin içinde o
 İlk yayın süreleri: Django 25, FastAPI 15, PHP 126 (eklenti derlemesi), Laravel 29 (PHP katmanları hazırken),
 Nuxt 46 sn. Boşta bellek: n8n 395 MiB, Uptime Kuma 115 MiB, Django 85, Laravel 47, FastAPI 38, Nuxt 25, PHP 22 MiB.
 
+### Sonraki koşular (`7079457` → `5e4a183`)
+
+| Paket | Sonuç | İçerik |
+| --- | --- | --- |
+| `plans` (`7079457`) | 43 / 0 | Hosting paketleri, müşteri kotaları, panel adı ve logosu |
+| `identity` (`7079457`) | 68 / 0 | 2FA, kurtarma kodları, oturumlar, API anahtarları |
+| `backup` (`7079457`) | 60 / 0 | Domain ve panel yedekleme, doğrulama, geri yükleme |
+| `apps-catalog-test.sh` (`7079457`) | 30 / 0 | Gitea, Grafana, Vaultwarden |
+| `mail` (`3827246`, `5e4a183`) | 22 / 0 | Dovecot yeniden yüklenmeden hesap değişikliği, aynı saniyede art arda parola değişimi |
+| `apps-compose-test.sh` (`8f28531`) | 44 / 0 | Çok servisli Compose, geri dönüş sonrası aktif sürüm commit+ortam yedeği ve geri yükleme |
+| `apps-database-test.sh` (`5e4a183`) | 33 / 0 | Nextcloud (MariaDB) + Ghost (MySQL 8, AppArmor altında içten temiz kapatma, güncelleme, arşivden taşıma) |
+
+`tests/probes/db-stop.sh` (`52164124417`, Ubuntu 22.04 ve 24.04) Ubuntu 24.04'te sunucunun `/etc/apparmor.d/usr.sbin.mysqld`
+profilinin `peer="rootlesskit"` kaynağından gelen `SIGTERM`/`SIGKILL` sinyallerini engellediğini kanıtladı; MySQL 8
+veritabanı konteynerleri artık `RestartPolicy: no` + Docker Exec (`mysqladmin shutdown`) ile içten temiz kapatılır.
+
 ## Zorunlu regresyon soruları
 
 | # | Soru | Nerede sınanıyor |

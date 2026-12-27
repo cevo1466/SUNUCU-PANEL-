@@ -36,7 +36,9 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 **Aşama 6 (ilk bölüm)**
 - Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud ve Ghost. Hiçbiri
-  kendiliğinden kurulmaz. Grafana ve Vaultwarden'ın giriş bilgisini panel üretir ve bir kez gösterir.
+  kendiliğinden kurulmaz. Grafana ve Vaultwarden'ın giriş bilgisini panel üretir ve bir kez gösterir. MySQL 8
+  veritabanı konteyneri Ubuntu 24.04 AppArmor altında `mysqladmin shutdown` ile içten temiz kapatılır;
+  `apps-database-test.sh` (Nextcloud + Ghost) 33/0 geçti (`5e4a183`).
 - Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
 - Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
   yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
@@ -48,13 +50,11 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 ## Sıradaki iş
 
-1. 7079457 + 3827246 + 8f28531 koşusu: identity 68/0, plans 43/0, backup 60/0, catalog 30/0, mail 22/0, compose 44/0 (geçti/kaldı); TEST_REPORT.md'ye işle.
-2. Ghost: `tests/probes/db-stop.sh` (`52164124417`) doğruladı — Ubuntu 24.04'te sunucudaki `/usr/sbin/mysqld` AppArmor profili `peer="rootlesskit"` kaynağından gelen `SIGTERM`/`SIGKILL` sinyallerini engelliyor. MySQL veritabanı konteynerine `mysqladmin shutdown` ile içten temiz kapatma eklendi; `apps-database-test.sh` doğrulanacak.
-3. Docker sayfasında konteyner güncelleme ve önceki sürüme dönme (başlanmadı).
-4. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
-5. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
-6. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
-7. Aşama 8'in kalanı: bayi, trafik/işlemci/bellek kotası, uygulama sınırı. Aşama 7: çoklu sunucu.
+1. Docker sayfasında konteyner güncelleme ve önceki sürüme dönme (başlanmadı).
+2. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
+3. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
+4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
+5. Aşama 8'in kalanı: bayi, trafik/işlemci/bellek kotası, uygulama sınırı. Aşama 7: çoklu sunucu.
 
 ## Bilinen eksikler
 
