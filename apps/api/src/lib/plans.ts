@@ -13,13 +13,11 @@ const count = (min: number) => z.number().int().min(min).max(100_000).nullable()
 const optionalInt = (min: number, max = 100_000) =>
   z.number().int().min(min).max(max).nullish().transform((value) => value ?? null);
 const optionalCpus = () =>
-  z.coerce
-    .number()
-    .min(0.1)
-    .max(64)
-    .transform((value) => Math.round(value * 10) / 10)
+  z
+    .union([z.number(), z.string().regex(/^\d+(?:\.\d+)?$/).transform(Number)])
+    .pipe(z.number().min(0.1).max(64))
     .nullish()
-    .transform((value) => value ?? null);
+    .transform((value) => (value == null ? null : Math.round(value * 10) / 10));
 
 /** null = sınırsız. Yeni kota alanları isteğe bağlıdır (eski istemci ve yedeklerle uyumlu). */
 export const planSchema = z.object({
@@ -33,12 +31,9 @@ export const planSchema = z.object({
   traffic_gb: optionalInt(1, 10_000_000),
   max_apps: optionalInt(0, 10_000),
   max_memory_mb: optionalInt(64, 10_000_000),
-  max_cpus: z.union([z.null(), z.undefined(), z.coerce.number().min(0.1).max(64)]).transform((value) =>
-    value === null || value === undefined ? null : Math.round(value * 10) / 10,
-  ),
+  max_cpus: optionalCpus(),
   max_customers: optionalInt(0, 10_000),
 });
-void optionalCpus;
 export type PlanInput = z.infer<typeof planSchema>;
 export const PLAN_COLUMNS = Object.keys(planSchema.shape) as Array<keyof PlanInput>;
 
