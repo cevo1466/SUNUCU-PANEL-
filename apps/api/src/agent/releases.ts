@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -69,6 +69,22 @@ export const packageInput = z
     data_path: containerInput.shape.volumes.unwrap().element.shape.path,
     memory_mb: containerInput.shape.memory_mb,
     cpus: containerInput.shape.cpus,
+    /** Yalnız bu uygulamanın ağından ulaşılan veritabanı. Parolasını agent üretir, panele vermez. */
+    database: z
+      .object({
+        image: imageRef.regex(/@sha256:[a-f0-9]{64}$/, "Mağaza imajı özetiyle sabitlenmiş olmalı."),
+        path: containerInput.shape.volumes.unwrap().element.shape.path,
+        env: containerInput.shape.env,
+        /** Parolanın yazılacağı değişkenler: veritabanında ve uygulamada. */
+        password_env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).min(1).max(4),
+        app_password_env: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
+        command: z.array(z.string().max(200)).max(20),
+        test: z.string().min(1).max(500),
+        memory_mb: containerInput.shape.memory_mb,
+      })
+      .strict()
+      .nullable()
+      .default(null),
     /** Verilirse yayındaki veri yerine bu yedekle açılır. */
     backup: z.string().regex(/^\d{1,15}$/).nullable().default(null),
   })
@@ -83,6 +99,8 @@ export interface AppBackup {
   data_path: string;
   size_bytes: number;
   sha256: string;
+  /** Yan veritabanı olan uygulamada; veri bu parolayla açılır. Tarayıcıya gitmez. */
+  db_password?: string;
 }
 export const backupId = packageInput.shape.backup.unwrap().unwrap();
 /** Panelin yedek arşivinden geri gelen veri; kimliği ve özeti arşivde yazar. */
@@ -94,6 +112,7 @@ export const importInput = z
     data_path: packageInput.shape.data_path,
     size_bytes: z.coerce.number().int().nonnegative(),
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    db_password: z.string().regex(/^[A-Za-z0-9_-]{20,64}$/).optional(),
   })
   .strict();
 
@@ -115,9 +134,16 @@ interface Kept {
   health_path: string;
   host: string;
   /** Yalnız mağaza uygulamasında: her sürümün kendi veri kopyası vardır. */
-  data?: { volume: string; path: string; version: string };
+  data?: { volume: string; path: string; version: string; database?: Database };
   /** Yan servisleri olmadan açılamaz. */
   compose?: boolean;
+}
+/** Mağaza uygulamasının veritabanı; uygulamanın her sürümüyle birlikte kopyalanır ve geri döner. */
+interface Database {
+  container: string;
+  image: string;
+  volume: string;
+  password: string;
 }
 interface AppState {
   active: number;
@@ -233,7 +259,7 @@ export class Releases {
   private running(app: string): string[] {
     const state = this.state[app];
     const active = state?.releases.find((release) => release.id === state.active);
-    return active ? [...Object.values(state.services ?? {}).map((item) => item.container), active.container] : [];
+    return active ? [...Object.values(state.services ?? {}).map((item) => item.container), ...containersOf(active)] : [];
   }
   private async startAll(app: string) {
     for (const container of this.running(app)) await this.docker.raw("POST", `/containers/${container}/start`);
@@ -274,7 +300,10 @@ export class Releases {
       container: releases.find((release) => release.id === active)?.container ?? null,
       releases: releases.map((release) => release.id),
       version: releases.find((release) => release.id === active)?.data?.version ?? null,
-      services: Object.entries(this.state[name].services ?? {}).map(([service, { container }]) => ({ name: service, container })),
+      services: Object.entries({
+        ...this.state[name].services,
+        ...(releases.find((release) => release.id === active)?.data?.database && { [DATABASE]: releases.find((release) => release.id === active)!.data!.database! }),
+      }).map(([service, { container }]) => ({ name: service, container })),
       has_volumes: Boolean(releases.find((release) => release.id === active)?.compose) && Object.keys(this.volumes[name] ?? {}).length > 0,
     }));
   }
@@ -532,12 +561,18 @@ export class Releases {
       const previous = this.jobs.get(target);
       await this.update(release, { status: "starting", commit: previous?.commit, message: previous?.message, kind: previous?.kind });
       log.add(`${target} numaralı sürüm yeniden açılıyor`);
-      await this.docker.raw("POST", `/containers/${kept.container}/start`);
-      await this.update(release, { status: "checking" });
+      // İki veritabanı aynı adı taşır; uygulama yanlışına bağlanmasın diye birlikte çalışmazlar.
+      const alone = Boolean(kept.data?.database);
       try {
-        await this.waitHealthy(kept, log);
+        if (alone) await this.stopAll(app);
+        for (const container of containersOf(kept)) await this.docker.raw("POST", `/containers/${container}/start`);
+        await this.update(release, { status: "checking" });
+        await this.waitHealthy(kept, log, alone ? PACKAGE_HEALTH_TIMEOUT : HEALTH_TIMEOUT, alone ? 5 : 0);
       } catch (err) {
-        await this.docker.raw("POST", `/containers/${kept.container}/stop?t=10`, { timeoutMs: 60_000 }).catch(() => {});
+        for (const container of containersOf(kept).reverse()) {
+          await this.docker.raw("POST", `/containers/${container}/stop?t=10`, { timeoutMs: 60_000 }).catch(() => {});
+        }
+        if (alone) await this.startAll(app);
         throw err;
       }
       await this.activate(app, kept, log);
@@ -546,8 +581,12 @@ export class Releases {
     });
   }
 
-  deployPackage(input: PackageInput): Promise<Release> {
-    return this.enqueue(input.id, input.app, (release, log) => this.runPackage(input, release, log), masker(Object.values(input.env)));
+  async deployPackage(input: PackageInput): Promise<Release> {
+    const active = this.state[input.app]?.releases.find((item) => item.id === this.state[input.app].active);
+    // Taşınan veri kendi parolasıyla açılır; yalnız ilk kurulumda yenisi üretilir.
+    const known = input.backup ? (await this.backups(input.app)).find((item) => item.id === input.backup)?.db_password : active?.data?.database?.password;
+    const password = known ?? randomBytes(24).toString("base64url");
+    return this.enqueue(input.id, input.app, (release, log) => this.runPackage(input, password, release, log), masker([...Object.values(input.env), password]));
   }
 
   /**
@@ -555,46 +594,75 @@ export class Releases {
    * durur: güncelleme bozulursa eskisi yeniden başlatılır. Kopya tutarlı olsun
    * diye uygulama kopyalama sırasında kapalıdır.
    */
-  private async runPackage(input: PackageInput, release: Release, log: Log) {
+  private async runPackage(input: PackageInput, password: string, release: Release, log: Log) {
     const current = this.state[input.app]?.releases.find((item) => item.id === this.state[input.app].active);
     if (current && !current.data) throw new ReleaseError("Bu ad başka türde bir uygulamaya ait.");
     // Yedek bitince uygulamayı yeniden açar; aynı anda iki sürüm çalışmasın.
     if (this.backingUp.has(input.app)) throw new ReleaseError("Bu uygulamanın yedeği alınıyor. Bitince yeniden deneyin.");
-    await this.requireRoom(Math.min(input.memory_mb, 1024), 3);
+    const side = input.database;
+    if (current && Boolean(current.data!.database) !== Boolean(side)) throw new ReleaseError("Bu ad başka türde bir uygulamaya ait.");
+    await this.requireRoom(Math.min(input.memory_mb + (side?.memory_mb ?? 0), 1536), side ? 5 : 3);
     // Etiket yalnız okunur kalsın diye saklanır; indirme özetle yapılır.
     const image = input.image.replace(/:[^/@]+@/, "@");
     await this.update(release, { status: "pulling", kind: "package", message: input.version });
     log.add(`İndiriliyor: ${input.image}`);
     await this.pull(image);
+    const sideImage = side && side.image.replace(/:[^/@]+@/, "@");
+    if (side && sideImage) {
+      log.add(`İndiriliyor: ${side.image}`);
+      await this.pull(sideImage);
+    }
 
     const volume = `${NAME_PREFIX}${input.app}-veri-${input.id}`;
     let container: string | null = null;
+    let database: Database | null = null;
     let stopped = false;
     try {
       const port = await this.freePort();
-      container = await this.create(input, input.port, image, port, [{ name: volume.slice(NAME_PREFIX.length), path: input.data_path }]);
+      const env = side ? { ...input.env, [side.app_password_env]: password } : input.env;
+      container = await this.create({ ...input, env }, input.port, image, port, [{ name: volume.slice(NAME_PREFIX.length), path: input.data_path }]);
+      const service = side && databaseService(side, password);
+      if (service && sideImage) {
+        const target = `${volumePrefix(input.app)}${DATABASE}.${input.id}`;
+        database = {
+          container: await createService(this.docker, {
+            app: input.app, service, name: `${input.app}_${DATABASE}-${input.id}`, image: sideImage, volumes: { [DATABASE]: target },
+            memory_mb: service.memory_mb!, cpus: input.cpus,
+          }),
+          image: sideImage, volume: target, password,
+        };
+      }
+      const volumes: Record<string, string> = database ? { veri: volume, [DATABASE]: database.volume } : {};
       if (input.backup) {
         await this.update(release, { status: "copying" });
         const { file, meta } = await this.checkedBackup(input.app, input.backup);
-        if (meta.data_path !== input.data_path) throw new ReleaseError("Yedek bu uygulamaya uymuyor.");
+        if (meta.data_path !== (database ? DATA_ROOT : input.data_path)) throw new ReleaseError("Yedek bu uygulamaya uymuyor.");
         log.add(`Yedekten yükleniyor: ${new Date(Number(meta.id)).toISOString()}`);
-        await this.putData(container, input.data_path, createReadStream(file).pipe(createGunzip()));
+        const data = createReadStream(file).pipe(createGunzip());
+        if (database) await withVolumes(this.docker, input.app, image, volumes, (helper) => writeData(this.docker, helper, data));
+        else await this.putData(container, input.data_path, data);
       }
       if (current) {
         await this.update(release, { status: "copying" });
         stopped = true;
-        await this.docker.raw("POST", `/containers/${current.container}/stop?t=30`, { timeoutMs: 60_000 });
+        await this.stopAll(input.app);
         if (!input.backup) {
           log.add("Uygulama durduruldu, verisi yeni sürüme kopyalanıyor.");
+          if (database) await copyVolume(this.docker, input.app, sideImage!, DATABASE, current.data!.database!.volume, database.volume);
           await this.putData(container, input.data_path, await this.docker.archive("GET", archivePath(current.container, current.data!.path)));
         }
       }
       await this.update(release, { status: "starting" });
+      if (database && service) {
+        await this.docker.raw("POST", `/containers/${database.container}/start`);
+        await this.waitReady(database.container, service, log);
+        log.add("Veritabanı hazır.");
+      }
       await this.docker.raw("POST", `/containers/${container}/start`);
       await this.update(release, { status: "checking" });
       const kept: Kept = {
         id: input.id, container, image, port, health_path: input.health_path, host: input.host,
-        data: { volume, path: input.data_path, version: input.version },
+        data: { volume, path: input.data_path, version: input.version, ...(database && { database }) },
       };
       await this.waitHealthy(kept, log, PACKAGE_HEALTH_TIMEOUT);
       await this.activate(input.app, kept, log);
@@ -603,8 +671,12 @@ export class Releases {
     } catch (err) {
       if (container) await this.docker.raw("DELETE", `/containers/${container}?force=1`).catch(() => {});
       await this.docker.raw("DELETE", `/volumes/${volume}`).catch(() => {});
+      if (side) {
+        if (database) await this.docker.raw("DELETE", `/containers/${database.container}?force=1`).catch(() => {});
+        await this.docker.raw("DELETE", `/volumes/${volumePrefix(input.app)}${DATABASE}.${input.id}`).catch(() => {});
+      }
       if (current && stopped) {
-        await this.docker.raw("POST", `/containers/${current.container}/start`);
+        await this.startAll(input.app);
         log.add("Önceki sürüm kendi verisiyle yeniden başlatıldı.");
       }
       throw err;
@@ -631,6 +703,9 @@ export class Releases {
   /** Uygulamanın kalıcı klasörü. Depodan yayınlananda bağlı veri alanından okunur. */
   private async dataOf(app: string, active: Kept | undefined): Promise<{ path: string; version: string; volumes?: Record<string, string> } | null> {
     if (!active) return null;
+    if (active.data?.database) {
+      return { path: DATA_ROOT, version: active.data.version, volumes: { veri: active.data.volume, [DATABASE]: active.data.database.volume } };
+    }
     if (active.data) return active.data;
     const version = this.jobs.get(active.id)?.commit?.slice(0, 7) ?? String(active.id);
     const volumes = this.volumes[app] ?? {};
@@ -674,6 +749,7 @@ export class Releases {
       const meta: AppBackup = {
         id, image: active.image, version: data.version, data_path: data.path,
         size_bytes: (await fs.stat(`${file}.new`)).size, sha256: await digest(`${file}.new`),
+        ...(active.data?.database && { db_password: active.data.database.password }),
       };
       await fs.rename(`${file}.new`, file);
       await this.write(`backups/${app}/${id}.json`, meta);
@@ -763,7 +839,9 @@ export class Releases {
     log.add("Trafik yeni konteynere çevrildi.");
     if (old && old.id !== next.id) {
       await sleep(10_000);
-      await this.docker.raw("POST", `/containers/${old.container}/stop?t=20`, { timeoutMs: 60_000 }).catch(() => {});
+      for (const container of containersOf(old).reverse()) {
+        await this.docker.raw("POST", `/containers/${container}/stop?t=20`, { timeoutMs: 60_000 }).catch(() => {});
+      }
     }
     for (const expired of releases.slice(keep)) await this.discard(expired);
   }
@@ -772,6 +850,12 @@ export class Releases {
     await this.docker.raw("DELETE", `/containers/${kept.container}?force=1&v=0`).catch(() => {});
     await this.docker.raw("DELETE", `/images/${encodeURIComponent(kept.image)}`).catch(() => {});
     if (kept.data) await this.docker.raw("DELETE", `/volumes/${kept.data.volume}`).catch(() => {});
+    const database = kept.data?.database;
+    if (database) {
+      await this.docker.raw("DELETE", `/containers/${database.container}?force=1&v=0`).catch(() => {});
+      await this.docker.raw("DELETE", `/images/${encodeURIComponent(database.image)}`).catch(() => {});
+      await this.docker.raw("DELETE", `/volumes/${database.volume}`).catch(() => {});
+    }
   }
 
   /**
@@ -1057,6 +1141,22 @@ export class Releases {
 
 /** Depodan yayınlanan uygulamanın kalıcı alanı (panelde lib/apps.ts dataVolume). */
 const dataVolume = (app: string) => `${NAME_PREFIX}${app}-veri`;
+
+/** Uygulamanın veritabanına ulaştığı ad. */
+const DATABASE = "db";
+/** Sürümün konteynerleri, başlatma sırasıyla. */
+const containersOf = (kept: Kept) => [...(kept.data?.database ? [kept.data.database.container] : []), kept.container];
+
+export function databaseService(input: NonNullable<PackageInput["database"]>, password: string): ComposeService {
+  return {
+    name: DATABASE, image: input.image, build: null, job: false,
+    env: { ...input.env, ...Object.fromEntries(input.password_env.map((name) => [name, password])) },
+    command: input.command.length ? input.command : null, entrypoint: null, user: null, working_dir: null,
+    volumes: [{ name: DATABASE, path: input.path, read_only: false }], tmpfs: [], ports: [], depends_on: [],
+    healthcheck: { test: ["CMD-SHELL", input.test], interval: 3e9, timeout: 5e9, retries: 60, start_period: 60e9 },
+    memory_mb: input.memory_mb,
+  };
+}
 
 const archivePath = (container: string, dataPath: string) => `/containers/${container}/archive?path=${encodeURIComponent(dataPath)}`;
 

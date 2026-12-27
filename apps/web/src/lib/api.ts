@@ -385,6 +385,8 @@ export interface StoreItem {
   summary: string;
   version: string;
   memory_mb: number;
+  /** Yanındaki veritabanının sınırı; veritabanı istemeyende null. */
+  database_memory_mb: number | null;
   licence: string;
   licence_note: string | null;
   website: string;

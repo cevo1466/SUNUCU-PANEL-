@@ -9,7 +9,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/apps-panel-lib.sh"
 : "${REPO:?}" "${COMMIT:?}" "${BRANCH:?}"
 settings() { # settings <env json> [ek alanlar]
   jq -nc --arg repo "$REPO" --arg branch "$BRANCH" --argjson env "$1" --argjson more "${2:-{\}}" \
-    '{repo:$repo,branch:$branch,root_dir:"tests/fixtures/apps/compose",memory_mb:256,cpus:1,env:$env} + $more'
+    '{repo:$repo,branch:$branch,root_dir:"tests/fixtures/apps/compose",compose_service:"web",memory_mb:256,cpus:1,env:$env} + $more'
 }
 side() { apps_docker ps --filter "label=studio-panel.app=depo" --filter "label=studio-panel.service=$1" --format '{{.ID}}'; }
 started() { apps_docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$(side "$1")"; }
@@ -24,7 +24,7 @@ new_domain depo.test; DEPO=$DOMAIN_ID; put_file "$DEPO" public/index.html eski-s
 echo '» İlk yayın'
 api POST /api/apps/detect "{\"repo\":\"$REPO\",\"branch\":\"$BRANCH\",\"root_dir\":\"tests/fixtures/apps/compose\"}"
 is 'birden çok servis port açınca hangisi olduğu soruluyor' 422 "$CODE"; has 'servislerin adı yazıyor' 'web, db' "$(json .error)"
-must POST /api/apps "$(settings '{}' "{\"name\":\"depo\",\"compose_service\":\"web\",\"domain_id\":$DEPO}")"; APP="$(json .id)"
+must POST /api/apps "$(settings '{}' "{\"name\":\"depo\",\"domain_id\":$DEPO}")"; APP="$(json .id)"
 expect 'eksik değişkenle yayınlanmıyor' failed "$APP"; has 'eksik değişkenin adı yazıyor' DB_PAROLA "$ERROR"
 is 'site eski içeriğinde kaldı' eski-site "$(site depo.test)"
 begin=$SECONDS; redeploy '{"DB_PAROLA":"ci-only-db-parola"}'; expect 'Compose projesi yayında' live "$APP"; note "ilk yayın: $((SECONDS - begin)) sn"

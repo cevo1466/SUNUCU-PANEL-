@@ -35,17 +35,17 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
-- Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana ve Vaultwarden. Hiçbiri kendiliğinden
-  kurulmaz. Grafana ve Vaultwarden'ın giriş bilgisini panel üretir ve bir kez gösterir.
+- Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud ve Ghost. Hiçbiri
+  kendiliğinden kurulmaz. Grafana ve Vaultwarden'ın giriş bilgisini panel üretir ve bir kez gösterir.
 - Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
 - Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
   yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
 
 ## Sıradaki iş
 
-1. `apps-compose-test.sh` ve `apps-catalog-test.sh` (Gitea, Grafana, Vaultwarden) sonuçlarını TEST_REPORT.md'ye işle.
-2. Nextcloud ve Ghost: yanlarında veritabanı ister; mağaza paketine Compose'un yan servis desteği bağlanacak.
-   Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
+1. `apps-compose-test.sh`, `apps-catalog-test.sh` (Gitea, Grafana, Vaultwarden) ve `apps-database-test.sh`
+   (Nextcloud, Ghost) sonuçlarını TEST_REPORT.md'ye işle.
+2. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
 3. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
 4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
 5. Aşama 7 ve 8.

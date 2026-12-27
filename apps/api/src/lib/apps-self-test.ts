@@ -43,6 +43,7 @@ export function runAppsSelfTest(): void {
     const input = {
       id: 1, app: item.id, image: item.image, version: item.version, port: item.port, health_path: item.health_path,
       host: "ornek.test", env: item.env("ornek.test"), data_path: item.data_path, memory_mb: item.memory_mb, cpus: 1,
+      database: item.database ?? null,
     };
     assert.equal(packageInput.safeParse(input).success, true, `${item.id} agent tarafından kabul edilmeli`);
     assert.ok(item.image.includes(`:${item.version}`), `${item.id} sürümü imajla aynı olmalı`);

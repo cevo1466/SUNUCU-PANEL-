@@ -3,7 +3,7 @@ import type { Readable } from "node:stream";
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
-import { appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
+import { type AppBackup, appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
@@ -249,11 +249,14 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
     return releases.deployPackage(packageInput.parse(request.body));
   });
   const backupParams = z.object({ name: appName, id: backupId });
-  app.get("/v1/apps/:name/backups", async (request) => releases.backups(appName.parse((request.params as { name: string }).name)));
+  /** Veritabanı parolası yalnız panelin kendi arşivine gider, yedek listesine girmez. */
+  const listed = ({ db_password: _hidden, ...backup }: AppBackup) => backup;
+  app.get("/v1/apps/:name/backups", async (request) => (await releases.backups(appName.parse((request.params as { name: string }).name))).map(listed));
   app.post("/v1/apps/:name/backups", async (request, reply) => {
     const { temporary } = z.object({ temporary: z.enum(["0", "1"]).default("0") }).strict().parse(request.query);
     reply.code(201);
-    return releases.backup(appName.parse((request.params as { name: string }).name), { temporary: temporary === "1" });
+    const backup = await releases.backup(appName.parse((request.params as { name: string }).name), { temporary: temporary === "1" });
+    return temporary === "1" ? backup : listed(backup);
   });
   app.get("/v1/apps/:name/backups/:id/data", async (request, reply) => {
     const { name, id } = backupParams.parse(request.params);
@@ -266,7 +269,7 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
     const { name, id } = backupParams.parse(request.params);
     const meta = importInput.parse({ ...(request.query as object), id });
     reply.code(201);
-    return releases.importBackup(name, meta, request.body as Readable);
+    return listed(await releases.importBackup(name, meta, request.body as Readable));
   });
   app.delete("/v1/apps/:name/backups/:id", async (request) => {
     const { name, id } = backupParams.parse(request.params);

@@ -40,6 +40,7 @@ const stateSchema = z.object({
       data_path: z.string().max(255),
       size_bytes: z.number().int().nonnegative(),
       sha256: z.string().regex(/^[a-f0-9]{64}$/),
+      db_password: z.string().max(64).optional(),
     })
     .nullable(),
 });

@@ -169,7 +169,7 @@ function Packages({ onInstall }: { onInstall: (item: StoreItem) => void }) {
                       </div>
                     </td>
                     <td data-label="Sürüm">{item.version}</td>
-                    <td data-label="Bellek">{item.memory_mb} MB</td>
+                    <td data-label="Bellek">{item.memory_mb + (item.database_memory_mb ?? 0)} MB</td>
                     <td data-label="Durum">
                       {item.installed.length === 0 ? (
                         <Badge>Kurulu değil</Badge>
@@ -256,7 +256,10 @@ function PackageForm({ item, onClose, onSecret }: { item: StoreItem; onClose: ()
           onChange={(event) => setName(event.target.value)}
         />
       </Field>
-      <Field label="Bellek sınırı (MB)">
+      <Field
+        label="Bellek sınırı (MB)"
+        hint={item.database_memory_mb ? `Yanında kurulan veritabanı ayrıca en çok ${item.database_memory_mb} MB kullanır.` : undefined}
+      >
         <input className="sp-input" type="number" min={64} value={memory} onChange={(event) => setMemory(event.target.value)} />
       </Field>
     </FormModal>

@@ -8,7 +8,7 @@ import { interpolate, readCompose } from "./compose.js";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
-import { masker, releaseInput, Releases } from "./releases.js";
+import { databaseService, masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
 import { serviceBody } from "./stack.js";
@@ -272,6 +272,15 @@ volumes: { veri: }
     assert.equal(body.HostConfig.Memory, 128 * 1024 * 1024);
     assert.deepEqual(body.HostConfig.SecurityOpt, ["no-new-privileges"]);
     assert.ok(!("PortBindings" in body.HostConfig), "yan servis sunucuda port açmamalı");
+
+    const own = databaseService(
+      { image: "mysql:8", path: "/var/lib/mysql", env: { A: "1" }, password_env: ["P1", "P2"], app_password_env: "X", command: [], test: "true", memory_mb: 256 },
+      "uretilen-parola",
+    );
+    assert.deepEqual(own.env, { A: "1", P1: "uretilen-parola", P2: "uretilen-parola" });
+    const side = serviceBody({ app: "ornek", service: own, name: "ornek_db-1", image: "mysql:8", volumes: { db: "sp-ornek_db.1" }, memory_mb: 256, cpus: 1 });
+    assert.ok(!("PortBindings" in side.HostConfig), "mağaza veritabanı sunucuda port açmamalı");
+    assert.deepEqual(side.NetworkingConfig.EndpointsConfig["sp-ornek"].Aliases, ["db"]);
 
     const service = (extra: string, rest = "") => `services: { web: { image: "nginx:1", ports: ["80"], ${extra} } }\n${rest}`;
     for (const [name, yaml] of Object.entries({

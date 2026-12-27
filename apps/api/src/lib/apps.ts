@@ -161,6 +161,7 @@ export async function startRelease(
           host,
           env: { ...item.env(host), ...readEnv(app) },
           data_path: item.data_path,
+          database: item.database ?? null,
           memory_mb: app.memory_mb,
           cpus: Number(app.cpus),
           backup: backup ?? app.restore_backup,

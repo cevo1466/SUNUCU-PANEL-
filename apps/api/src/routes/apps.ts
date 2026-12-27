@@ -80,8 +80,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     return {
       module_enabled: appsModuleEnabled(),
       wordpress_version: WORDPRESS.version,
-      apps: STORE_APPS.map(({ id, name, summary, version, memory_mb, licence, licence_note, website, first_run }) => ({
+      apps: STORE_APPS.map(({ id, name, summary, version, memory_mb, licence, licence_note, website, first_run, database }) => ({
         id, name, summary, version, memory_mb, licence, licence_note, website, first_run,
+        database_memory_mb: database?.memory_mb ?? null,
         installed: rows.filter((row) => row.store_id === id).map((row) => ({ id: row.id, name: row.name })),
       })),
     };

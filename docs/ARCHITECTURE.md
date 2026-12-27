@@ -53,6 +53,9 @@ hiçbir servisi çalışmaz ve klasik hosting ondan bağımsızdır. Ortak PHP h
   sağlık kontrolünden sonra devralır. Yan servis yalnız tanımı değişince yenilenir: verisi kopyalanır, yayın
   bozulursa eskisi kendi verisiyle geri açılır. Bu yenileme sırasında o servis kısa süre kapalıdır. Geri dönüş
   yalnız web servisini değiştirir, veritabanına dokunmaz.
+- **Yanında veritabanı isteyen mağaza uygulaması:** Veritabanı yalnız o uygulamanın ağındadır, sunucuda port açmaz.
+  Parolasını agent üretir ve yedeğin künyesinde saklar; panel ekranına ve günlüğe düşmez. Güncellemede dosyalar
+  ve veritabanı birlikte kopyalanır, bozulursa birlikte eski hâline döner.
 - **Yalıtım:** Uygulamalar panel konteynerinde değil, sunucudaki yetkisiz `sp-apps` kullanıcısının rootless
   Docker'ında çalışır. Panel sistem konteynerleri başka bir Docker'dadır; bu modülden görülmez ve silinemez.
 - **Agent** (`apps/api/src/agent/`): ayrı, ayrıcalıksız konteyner. Panel onunla Unix soketinden, yalnız tanımlı

@@ -19,6 +19,17 @@ export interface StoreApp {
   first_run: string;
   /** Kurulumda panelin ürettiği giriş bilgisi. Kullanıcıya bir kez gösterilir. */
   secret?: { label: string; user: string | null; env: string; hashed: boolean };
+  /** Yanında çalışan veritabanı. Uygulama ona "db" adıyla ulaşır; parolasını agent üretir. */
+  database?: {
+    image: string;
+    path: string;
+    env: Record<string, string>;
+    password_env: string[];
+    app_password_env: string;
+    command: string[];
+    test: string;
+    memory_mb: number;
+  };
   env: (host: string) => Record<string, string>;
 }
 
@@ -129,6 +140,81 @@ export const STORE_APPS: StoreApp[] = [
     first_run: "/admin adresine kurulumda gösterilen anahtarla girin, Users bölümünden kendi e-postanızı davet edin, sonra ana sayfadan hesabınızı oluşturun.",
     secret: { label: "Yönetim anahtarı", user: null, env: "ADMIN_TOKEN", hashed: true },
     env: (host) => ({ DOMAIN: `https://${host}`, ROCKET_PORT: "8080", SIGNUPS_ALLOWED: "false", TZ: "Europe/Istanbul" }),
+  },
+  {
+    id: "nextcloud",
+    name: "Nextcloud",
+    summary: "Dosya paylaşımı, takvim ve kişiler için kendi bulutunuz.",
+    version: "35.0.4",
+    image: "nextcloud:35.0.4-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1",
+    port: 80,
+    health_path: "/status.php",
+    data_path: "/var/www/html",
+    memory_mb: 768,
+    licence: "AGPL-3.0",
+    licence_note: "Yüklenen dosyalar sunucunun diskinde durur. Güncelleme ve yedek sırasında hepsi kopyalanır; en az o kadar boş alan bırakın.",
+    website: "https://nextcloud.com",
+    first_run: "Kurulumda gösterilen kullanıcı adı ve parolayla girin.",
+    secret: { label: "Yönetici parolası", user: "admin", env: "NEXTCLOUD_ADMIN_PASSWORD", hashed: false },
+    database: {
+      image: "mariadb:11.8.10-noble@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8",
+      path: "/var/lib/mysql",
+      env: { MARIADB_DATABASE: "nextcloud", MARIADB_USER: "nextcloud", MARIADB_AUTO_UPGRADE: "1" },
+      password_env: ["MARIADB_PASSWORD", "MARIADB_ROOT_PASSWORD"],
+      app_password_env: "MYSQL_PASSWORD",
+      command: ["--transaction-isolation=READ-COMMITTED", "--innodb-buffer-pool-size=128M"],
+      test: "healthcheck.sh --connect --innodb_initialized",
+      memory_mb: 384,
+    },
+    env: (host) => ({
+      MYSQL_HOST: "db",
+      MYSQL_DATABASE: "nextcloud",
+      MYSQL_USER: "nextcloud",
+      NEXTCLOUD_ADMIN_USER: "admin",
+      NEXTCLOUD_TRUSTED_DOMAINS: host,
+      OVERWRITEPROTOCOL: "https",
+      OVERWRITEHOST: host,
+      OVERWRITECLIURL: `https://${host}`,
+      // Uygulamanın ağına yalnız panelin aktarıcısı ulaşır.
+      TRUSTED_PROXIES: "10.0.0.0/8 172.16.0.0/12 192.168.0.0/16",
+      TZ: "Europe/Istanbul",
+    }),
+  },
+  {
+    id: "ghost",
+    name: "Ghost",
+    summary: "Blog ve üyelikli yayınlar için içerik yönetimi.",
+    version: "6.85.1",
+    image: "ghost:6.85.1-alpine@sha256:835ae2abd78903126254746aa4ec47e9fb2572d347dd92c29958780f252785b8",
+    port: 2368,
+    health_path: "/ghost/api/admin/site/",
+    data_path: "/var/lib/ghost/content",
+    memory_mb: 512,
+    licence: "MIT",
+    licence_note: "E-posta sunucusu ayarlanmaz: bülten ve parola sıfırlama iletilerine güvenmeyin.",
+    website: "https://ghost.org",
+    first_run: "Adresin sonuna /ghost ekleyip yönetici hesabını hemen oluşturun: ilk açan kişi yönetici olur.",
+    database: {
+      // Ghost yalnız MySQL 8'i destekler.
+      image: "mysql:8.4.13@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea",
+      path: "/var/lib/mysql",
+      env: { MYSQL_DATABASE: "ghost", MYSQL_USER: "ghost" },
+      password_env: ["MYSQL_PASSWORD", "MYSQL_ROOT_PASSWORD"],
+      app_password_env: "database__connection__password",
+      command: ["--performance-schema=OFF", "--innodb-buffer-pool-size=64M", "--skip-log-bin"],
+      test: 'mysql -h 127.0.0.1 -u"$MYSQL_USER" -p"$MYSQL_PASSWORD" -e "SELECT 1" "$MYSQL_DATABASE"',
+      memory_mb: 512,
+    },
+    env: (host) => ({
+      url: `https://${host}`,
+      database__client: "mysql",
+      database__connection__host: "db",
+      database__connection__user: "ghost",
+      database__connection__database: "ghost",
+      // Doğrulama kodu e-postayla gider; e-posta yokken yönetici dışarıda kalırdı.
+      security__staffDeviceVerification: "false",
+      TZ: "Europe/Istanbul",
+    }),
   },
 ];
 
