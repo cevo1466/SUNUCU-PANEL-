@@ -31,7 +31,7 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 **Aşama 3–5 (ilk bölüm)**
 - Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları.
 - GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
-- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı, gerçek testi sürüyor.
+- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; düzeltilen testi henüz geçmedi.
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
@@ -41,14 +41,21 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
   yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
 
+**Aşama 8 (ilk bölüm)**
+- Hosting paketleri, müşteri yönetimi, API anahtarları (docs/API.md), panel adı ve logosu yazıldı. Yerel
+  denetimler ve örnek verili tarayıcı denemesi geçti; gerçek kurulum testleri 7079457 koşusunda bekliyor.
+- Posta: hesap değişikliği artık Dovecot'u yeniden yüklemez; testi aynı koşuda.
+
 ## Sıradaki iş
 
-1. `apps-compose-test.sh`, `apps-catalog-test.sh` (Gitea, Grafana, Vaultwarden) ve `apps-database-test.sh`
-   (Nextcloud, Ghost) sonuçlarını TEST_REPORT.md'ye işle.
-2. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
-3. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
-4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
-5. Aşama 7 ve 8.
+1. 7079457 koşusunun sonuçları: plans, mail, identity, backup, catalog, compose. Kalanı düzelt, TEST_REPORT.md'ye işle.
+2. Ghost: MySQL konteyneri test makinesinde durdurulamadı ("permission denied"), yedek alınamadı. Olası neden
+   sunucudaki MySQL'in AppArmor profili; `tests/probes/db-stop.sh` sonucu bunu doğrulayacak ya da çürütecek.
+3. Docker sayfasında konteyner güncelleme ve önceki sürüme dönme (başlanmadı).
+4. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
+5. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
+6. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
+7. Aşama 8'in kalanı: bayi, trafik/işlemci/bellek kotası, uygulama sınırı. Aşama 7: çoklu sunucu.
 
 ## Bilinen eksikler
 
