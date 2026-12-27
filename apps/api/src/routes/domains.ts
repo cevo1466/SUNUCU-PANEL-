@@ -24,6 +24,7 @@ import {
   parseIdParam,
   VHOSTS_ROOT,
 } from "../lib/domain.js";
+import { zoneFilePath } from "../lib/localDns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
@@ -417,6 +418,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         ...(quarantined ? [quarantinedRoot] : []),
         domainBackupPath(rows[0].domain_name),
         domainConfPath(rows[0].domain_name),
+        zoneFilePath(rows[0].domain_name),
       ];
       const isolationErrors: string[] = [];
       if (isIsolated(rows[0].domain_name)) {
@@ -463,7 +465,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         data_removal: "completed",
         note:
           cleanupStatus === "completed"
-            ? "Domain, DNS/FTP kayıtları, tüm domain dizini, yedek ve üretilmiş Nginx config silindi."
+            ? "Domain, hesapları, DNS kayıtları ve dosyaları silindi. Alınmış yedekleri Yedekler sayfasında duruyor."
             : "Domain kayıtları silindi; kalan dosya temizliği operatör kuyruğuna alındı.",
       };
     } catch (err) {

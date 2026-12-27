@@ -6,7 +6,7 @@
 # yetim bir server bloğu bırakıyordu (bkz. apps/api/src/routes/domains.ts
 # DELETE /api/domains/:id). Gerçek nginx `proxy-server` container'ında
 # çalıştığı için (bkz. deploy-vhost.sh notu) silme sonrası orada da reload
-# tetiklenir.
+# tetiklenir. Domainin webmail HTTPS ayarı ve BIND bölgesi de kaldırılır.
 set -euo pipefail
 
 fail() { echo "HATA: $*" >&2; exit 1; }
@@ -18,6 +18,17 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]] \
   || fail "Geçersiz domain adı: $DOMAIN"
 
-rm -f "/etc/nginx/conf.d/${DOMAIN}.conf" "/etc/nginx/conf.d/${DOMAIN}.conf".bak.* "/etc/nginx/conf.d/${DOMAIN}.conf.paused"
+rm -f "/etc/nginx/conf.d/${DOMAIN}.conf" "/etc/nginx/conf.d/${DOMAIN}.conf".bak.* "/etc/nginx/conf.d/${DOMAIN}.conf.paused" \
+  "/etc/nginx/conf.d/webmail-ssl.${DOMAIN}.conf"
+
+# DNS: bölge kalırsa sunucu silinen domain için yanıt vermeyi sürdürür.
+NAMED_CONF_LOCAL=/etc/bind/named.conf.local
+if grep -qsF "zone \"${DOMAIN}\" {" "$NAMED_CONF_LOCAL"; then
+  sed -i "/^zone \"${DOMAIN//./\\.}\" {\$/,/^};\$/d" "$NAMED_CONF_LOCAL"
+  rm -f "/etc/bind/zones/${DOMAIN}.zone" "/etc/bind/zones/${DOMAIN}.zone".bak.*
+  # BIND kapalıysa bir sonraki açılışında bölge zaten okunmaz.
+  rndc reconfig || echo "UYARI: BIND yenilenemedi" >&2
+fi
+
 "$SCRIPT_DIR/nginx-reload.sh"
-echo "✓ /etc/nginx/conf.d/${DOMAIN}.conf kaldırıldı (varsa) ve proxy-server reload edildi."
+echo "✓ /etc/nginx/conf.d/${DOMAIN}.conf, webmail ayarı ve DNS bölgesi kaldırıldı (varsa), proxy-server reload edildi."

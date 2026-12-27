@@ -128,8 +128,11 @@ must POST "/api/domains/$SUB/publish/pause"; sleep 2
 hasnt 'durdurulan site içerik vermiyor' blog-sitesi "$(site blog.statik.test)"
 must POST "/api/domains/$SUB/publish/resume"; sleep 2
 is 'yayın geri açılıyor' blog-sitesi "$(site blog.statik.test)"
+is 'silinecek domainin DNS yanıtı var' "$IP" "$(dig +short +time=3 @"$IP" php.test A)"
 api DELETE "/api/domains/$PHP" '{"confirm":"php.test"}'
 is 'PHP domaini silme' completed "$(json .cleanup_status)"
 px test ! -e /var/www/vhosts/php.test && pass 'silinen domainin dosyaları kaldırıldı' || fail 'silinen domainin dosyaları kaldırıldı'
+is 'silinen domainin DNS bölgesi kaldırıldı' '' "$(dig +short +time=3 @"$IP" php.test A)"
+is 'diğer domainin DNS bölgesi duruyor' "$IP" "$(dig +short +time=3 @"$IP" statik.test A)"
 is 'diğer siteler silmeden etkilenmedi' '<h1>statik-site</h1>' "$(site statik.test)"
 has 'WordPress silmeden etkilenmedi' ci-wordpress "$(site wp.test)"
