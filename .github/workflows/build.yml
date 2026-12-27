@@ -204,6 +204,9 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         test: [module, deploy, accept, store]
+        include:
+          - { os: ubuntu-24.04, test: update }
+          - { os: ubuntu-24.04, test: stacks }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

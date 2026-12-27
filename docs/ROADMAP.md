@@ -6,7 +6,7 @@
 | 1 | Güvenlik, kimlik, yedek | Bitti |
 | 2 | Kaynak izleme, alarmlar, servis günlükleri ve işlemleri, müşteri cron'u | Bitti |
 | 3 | Docker yönetimi (yalıtılmış ortam ve agent) | Çalışıyor; Compose projeleri ve Debian/AlmaLinux denemesi eksik |
-| 4–5 | Uygulama yayınlama; Nginx, domain ve SSL bağlantısı | Next.js, Node.js, statik ve Dockerfile çalışıyor; Python, PHP/Laravel, Nuxt, Compose ve GitHub App eksik |
+| 4–5 | Uygulama yayınlama; Nginx, domain ve SSL bağlantısı | Next.js, Node.js, statik ve Dockerfile çalışıyor; Python, PHP/Laravel ve Nuxt yazıldı, testi sürüyor; Compose ve GitHub App eksik |
 | 6 | Uygulama mağazası | WordPress, n8n, Uptime Kuma ve uygulama yedekleri yazıldı, son testi sürüyor; diğerleri eksik |
 | 7 | Çoklu sunucu | Bekliyor |
 | 8 | Paketler, kotalar, bayi, API anahtarları, özel marka | Bekliyor |

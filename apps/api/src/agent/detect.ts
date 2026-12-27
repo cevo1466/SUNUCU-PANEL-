@@ -1,35 +1,8 @@
-import fs from "node:fs/promises";
-import path from "node:path";
+import { detectPhp, phpDockerfile } from "./php.js";
+import { detectPython, pythonDockerfile } from "./python.js";
+import { dataFolders, DetectError, readInside, runner, startShell, type Plan } from "./source.js";
 
-export class DetectError extends Error {}
-
-export type AppKind = "dockerfile" | "next" | "node" | "spa" | "static";
-
-export interface Plan {
-  kind: AppKind;
-  install_command: string | null;
-  build_command: string | null;
-  start_command: string | null;
-  /** Derlemeden sonra yayınlanacak klasör (spa). */
-  output_dir: string | null;
-  node_version: string;
-  port: number;
-}
-
-/**
- * Depodaki dosyayı okur. Depo güvenilmezdir: dosya adı depo dışını gösteren bir
- * bağ olabilir, bu yüzden gerçek yol depo içinde değilse yok sayılır.
- */
-export async function readInside(root: string, name: string, max = 1024 * 1024): Promise<string | null> {
-  try {
-    const [base, real] = await Promise.all([fs.realpath(root), fs.realpath(path.join(root, name))]);
-    if (!real.startsWith(base + path.sep)) return null;
-    const stat = await fs.stat(real);
-    return stat.isFile() && stat.size <= max ? await fs.readFile(real, "utf8") : null;
-  } catch {
-    return null;
-  }
-}
+export { DetectError, readInside, startShell, type Plan } from "./source.js";
 
 const NODE_VERSIONS = ["22", "24", "26"];
 
@@ -41,6 +14,9 @@ export async function detect(root: string): Promise<Plan> {
     start_command: null,
     output_dir: null,
     node_version: "24",
+    runtime_version: null,
+    system_packages: [],
+    assets: false,
     port: 80,
   };
   const dockerfile = await readInside(root, "Dockerfile");
@@ -48,7 +24,16 @@ export async function detect(root: string): Promise<Plan> {
     const exposed = [...dockerfile.matchAll(/^\s*EXPOSE\s+(\d{1,5})/gim)].at(-1)?.[1];
     return { ...base, kind: "dockerfile", port: Number(exposed ?? 3000) };
   }
+  // Django ve Laravel projelerinde ön yüz için package.json da bulunabilir; asıl tür onlardır.
+  if ((await readInside(root, "manage.py")) !== null) {
+    const python = await detectPython(root, base);
+    if (python) return python;
+  }
   const manifest = await readInside(root, "package.json");
+  if ((await readInside(root, "composer.json")) !== null) {
+    const php = await detectPhp(root, base, manifest === null ? null : await frontendBuild(root, manifest));
+    if (php) return php;
+  }
   if (manifest !== null) {
     let pkg: {
       scripts?: Record<string, string>;
@@ -62,14 +47,7 @@ export async function detect(root: string): Promise<Plan> {
       throw new DetectError("package.json okunamadı: geçerli JSON değil.");
     }
     const has = (name: string) => Boolean(pkg.dependencies?.[name] ?? pkg.devDependencies?.[name]);
-    const lock = async (name: string) => (await readInside(root, name, 32 * 1024 * 1024)) !== null;
-    const [manager, install] = (await lock("pnpm-lock.yaml"))
-      ? ["pnpm", "npm install -g pnpm@10 && pnpm install --frozen-lockfile"]
-      : (await lock("yarn.lock"))
-        ? ["yarn", "yarn install --frozen-lockfile"]
-        : (await lock("package-lock.json"))
-          ? ["npm", "npm ci"]
-          : ["npm", "npm install"];
+    const [manager, install] = await packageManager(root);
     const wanted = /(\d+)/.exec(pkg.engines?.node ?? "")?.[1];
     const plan: Plan = {
       ...base,
@@ -79,6 +57,9 @@ export async function detect(root: string): Promise<Plan> {
     };
     // npm her Node imajında vardır; pnpm yalnız derleme aşamasına kurulur.
     if (has("next")) return { ...plan, kind: "next", start_command: "npm run start", port: 3000 };
+    if (has("nuxt") && plan.build_command) {
+      return { ...plan, kind: "nuxt", start_command: pkg.scripts?.start ? "npm run start" : "node .output/server/index.mjs", port: 3000 };
+    }
     if (pkg.scripts?.start && !has("react-scripts")) {
       return { ...plan, kind: "node", start_command: "npm run start", port: 3000 };
     }
@@ -87,20 +68,32 @@ export async function detect(root: string): Promise<Plan> {
     }
     throw new DetectError('Başlatma komutu bulunamadı: package.json içine "start" ekleyin veya komutu elle yazın.');
   }
+  const other = (await detectPython(root, base)) ?? (await detectPhp(root, base, null));
+  if (other) return other;
   if ((await readInside(root, "index.html")) !== null) return base;
-  throw new DetectError("Proje türü anlaşılamadı: Dockerfile, package.json veya index.html bulunamadı. Klasörü kontrol edin.");
+  throw new DetectError(
+    "Proje türü anlaşılamadı: Dockerfile, package.json, requirements.txt, pyproject.toml, composer.json, index.php veya index.html bulunamadı. Klasörü kontrol edin.",
+  );
+}
+
+async function packageManager(root: string): Promise<[string, string]> {
+  const lock = async (name: string) => (await readInside(root, name, 32 * 1024 * 1024)) !== null;
+  if (await lock("pnpm-lock.yaml")) return ["pnpm", "npm install -g pnpm@10 && pnpm install --frozen-lockfile"];
+  if (await lock("yarn.lock")) return ["yarn", "yarn install --frozen-lockfile"];
+  return ["npm", (await lock("package-lock.json")) ? "npm ci" : "npm install"];
+}
+
+async function frontendBuild(root: string, manifest: string): Promise<string | null> {
+  try {
+    if (!(JSON.parse(manifest) as { scripts?: Record<string, string> }).scripts?.build) return null;
+  } catch {
+    return null;
+  }
+  const [manager, install] = await packageManager(root);
+  return `${install} && ${manager} run build`;
 }
 
 const NGINX_IMAGE = "nginx:1.31.11-alpine";
-/** Komut JSON biçiminde yazılır: içeriği Dockerfile'a yeni satır ekleyemez. */
-const shell = (command: string) => JSON.stringify(["sh", "-c", command]);
-
-/** Tek komut kabuğun yerine geçer ki durdurma sinyalini alsın; birleşik komut ve `AD=değer komut` olduğu gibi çalışır. */
-export function startShell(command: string): string {
-  const single = /^[\w./@-]+(\s|$)/.test(command) && !/[;&|<>()`\n]/.test(command);
-  return shell(single ? `exec ${command}` : command);
-}
-
 function webServer(fallback: string): string[] {
   return [
     "COPY <<'SP_CONF' /etc/nginx/conf.d/default.conf",
@@ -119,8 +112,9 @@ export function dockerfileFor(plan: Plan, secrets: string[], dataPaths: string[]
   if (plan.kind === "static") {
     return [`FROM ${NGINX_IMAGE}`, "COPY . /usr/share/nginx/html", ...webServer("=404"), ""].join("\n");
   }
-  const mounts = secrets.map((name) => `--mount=type=secret,id=${name},env=${name}`).join(" ");
-  const run = (command: string | null) => (command ? [`RUN ${mounts}${mounts && " "}${shell(command)}`] : []);
+  if (plan.kind === "django" || plan.kind === "fastapi" || plan.kind === "python") return pythonDockerfile(plan, secrets, dataPaths);
+  if (plan.kind === "laravel" || plan.kind === "php") return phpDockerfile(plan, secrets, dataPaths);
+  const run = runner(secrets);
   const build = [
     `FROM node:${plan.node_version}-slim AS build`,
     "WORKDIR /app",
@@ -141,8 +135,7 @@ export function dockerfileFor(plan: Plan, secrets: string[], dataPaths: string[]
     `ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=${plan.port}`,
     "WORKDIR /app",
     "COPY --from=build --chown=node:node /app /app",
-    // Kalıcı alan ilk kez bağlanırken klasörün sahibini imajdan alır.
-    ...dataPaths.flatMap((path) => [`RUN ${JSON.stringify(["mkdir", "-p", path])}`, `RUN ${JSON.stringify(["chown", "node:node", path])}`]),
+    ...dataFolders(dataPaths, "node:node"),
     "USER node",
     `EXPOSE ${plan.port}`,
     `CMD ${startShell(plan.start_command ?? "")}`,

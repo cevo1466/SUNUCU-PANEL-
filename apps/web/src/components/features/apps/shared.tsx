@@ -30,9 +30,15 @@ export function ReleaseBadge({ release, active }: { release: AppRelease; active?
 export const KIND_LABELS: Record<string, string> = {
   dockerfile: "Dockerfile",
   next: "Next.js",
+  nuxt: "Nuxt",
   node: "Node.js",
   spa: "Tek sayfa uygulaması (Vite, React, Vue)",
   static: "Statik site",
+  django: "Django",
+  fastapi: "FastAPI",
+  python: "Python",
+  laravel: "Laravel",
+  php: "PHP",
   package: "Mağaza uygulaması",
 };
 

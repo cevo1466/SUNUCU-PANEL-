@@ -1,0 +1,8 @@
+[project]
+name = "ornek-fastapi"
+version = "1.0.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi==0.169.0"]
+
+[tool.setuptools]
+py-modules = ["main"]

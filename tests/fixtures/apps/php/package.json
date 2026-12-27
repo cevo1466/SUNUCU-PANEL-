@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "scripts": { "build": "node -e \"require('fs').writeFileSync('public/on-yuz.js', 'derlendi')\"" }
+}

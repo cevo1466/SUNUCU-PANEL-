@@ -5,7 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
-import { detect, dockerfileFor, readInside, startShell } from "./detect.js";
+import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
 import { masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
@@ -118,7 +118,10 @@ async function testDetect(): Promise<void> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-detect-"));
   const project = async (files: Record<string, string>) => {
     const root = await fs.mkdtemp(path.join(dir, "p-"));
-    for (const [name, content] of Object.entries(files)) await fs.writeFile(path.join(root, name), content);
+    for (const [name, content] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(root, name)), { recursive: true });
+      await fs.writeFile(path.join(root, name), content);
+    }
     return root;
   };
   const pkg = (value: object) => JSON.stringify(value);
@@ -133,6 +136,35 @@ async function testDetect(): Promise<void> {
     assert.deepEqual([docker.kind, docker.port], ["dockerfile", 8080]);
     await assert.rejects(detect(await project({ "README.md": "x" })), /anlaşılamadı/);
     await assert.rejects(detect(await project({ "package.json": "{" })), /geçerli JSON değil/);
+
+    const django = await detect(await project({
+      "manage.py": 'os.environ.setdefault("DJANGO_SETTINGS_MODULE", "ornek.settings")',
+      "requirements.txt": "Django==6.1.4\n",
+      "ornek/wsgi.py": "",
+      "ornek/settings.py": "STATIC_ROOT = 'x'\n",
+      "package.json": pkg({ scripts: { start: "vite" } }),
+    }));
+    assert.deepEqual([django.kind, django.runtime_version, django.build_command, django.start_command], ["django", "3.14", "python manage.py collectstatic --noinput", "gunicorn ornek.wsgi --bind 0.0.0.0:$PORT --workers 2"]);
+    assert.match(django.install_command ?? "", /pip install gunicorn$/);
+    const fastapi = await detect(await project({ "pyproject.toml": 'dependencies = ["fastapi==0.169.0"]', "main.py": "app = FastAPI()\n" }));
+    assert.match(fastapi.start_command ?? "", /^uvicorn main:app /);
+    const php = await detect(await project({ "composer.json": pkg({ require: { php: "^8.3" } }), "public/index.php": "", "package.json": pkg({ scripts: { build: "vite build" } }) }));
+    assert.deepEqual([php.kind, php.output_dir, php.runtime_version, php.build_command, php.assets], ["php", "public", "8.4", "npm install && npm run build", true]);
+    assert.equal((await detect(await project({ "package.json": pkg({ dependencies: { nuxt: "4" }, scripts: { build: "nuxt build" } }) }))).start_command, "node .output/server/index.mjs");
+    assert.equal((await detect(await project({ "index.php": "<?php" }))).output_dir, ".");
+    const laravel = await detect(await project({ "composer.json": pkg({ require: { php: "~8.3.0", "laravel/framework": "^13" } }), artisan: "", "index.php": "" }));
+    assert.deepEqual([laravel.kind, laravel.runtime_version, laravel.assets], ["laravel", "8.3", false]);
+    const flask = await detect(await project({ "requirements.txt": "Flask==3\npsycopg2>=2\n", "app.py": "from flask import Flask\nsite = Flask(__name__)\n", ".python-version": "3.12\n" }));
+    assert.match(flask.start_command ?? "", /^gunicorn app:site /);
+    assert.deepEqual([flask.runtime_version, flask.system_packages.includes("libpq-dev")], ["3.12", true]);
+    assert.equal((await detect(await project({ "requirements.txt": "psycopg2-binary\n", "main.py": "" }))).system_packages.length, 0);
+    const unknown = await detect(await project({ "requirements.txt": "x\n" })).catch((err: unknown) => err);
+    assert.ok(unknown instanceof DetectError && unknown.plan?.kind === "python", "tür anlaşıldıysa elle yazılan komutla yayınlanabilmeli");
+    for (const plan of [{ ...django, start_command: "x\nUSER root" }, { ...php, start_command: "x\nUSER root", build_command: "y\nUSER root" }]) {
+      const text = dockerfileFor(plan, ["GIZLI"], ["/app/veri"]);
+      assert.ok(!/^USER root/m.test(text), "komut Dockerfile'a satır ekleyememeli");
+      assert.ok(/^USER (app|www-data)$/m.test(text), "uygulama yetkisiz kullanıcıyla çalışmalı");
+    }
 
     // Depo, dışarıdaki bir dosyayı bağ ile okutamaz.
     const evil = await project({});

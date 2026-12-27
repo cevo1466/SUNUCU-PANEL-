@@ -42,9 +42,10 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 ## Sıradaki iş
 
 1. Mağaza ve uygulama yedeği testlerinin sonucunu TEST_REPORT.md'ye işle.
-2. Modül açıkken panel güncellemesini sına.
+2. `apps-update-test.sh` (modül açıkken panel güncellemesi) ve `apps-stacks-test.sh` (Python, PHP, Laravel, Nuxt)
+   sonuçlarını işle.
 3. Aşama 3'ün kalanı: Compose projeleri, Debian/AlmaLinux denemesi.
-4. Aşama 4'ün kalanı: Python, PHP/Laravel, Nuxt; GitHub App (proje sahibi oluşturacak).
+4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
 5. Diğer mağaza uygulamaları, sonra Aşama 7 ve 8.
 
 ## Bilinen eksikler
@@ -58,4 +59,5 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
   Cloudflare hesabıyla denenmedi, yalnız başlıklar taklit edilerek sınandı.
 - Verisi olan uygulama, gece yedeği alınırken kısa süre durur. Modül kapalıysa uygulama yedeği atlanır.
 - Var olan bir uygulama, panel arşivindeki eski bir sürümüne doğrudan döndürülemez; önce uygulama silinir.
-- Modül açıkken panel güncellemesi (agent'ın yeni sürüme geçmesi) kodda var, testi henüz yok.
+- Django ve Laravel'de veritabanı taşıma kendiliğinden çalışmaz; başlatma komutuna elle eklenir.
+- Django'nun statik dosyaları için projede WhiteNoise gibi bir paket gerekir.

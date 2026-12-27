@@ -842,11 +842,12 @@ function sourceError(output: string): string {
 async function planFor(input: ReleaseInput, root: string): Promise<Plan> {
   const plan = await detect(root).catch((err: Error) => {
     // Başlatma komutu elle yazıldıysa package.json içinde "start" olması gerekmez.
-    if (err instanceof DetectError && input.start_command) return null;
+    if (err instanceof DetectError && input.start_command) return err.plan;
     throw err;
   });
   const base: Plan = plan ?? {
-    kind: "node", install_command: "npm install", build_command: null, start_command: null, output_dir: null, node_version: "24", port: 3000,
+    kind: "node", install_command: "npm install", build_command: null, start_command: null, output_dir: null, node_version: "24",
+    runtime_version: null, system_packages: [], assets: false, port: 3000,
   };
   return {
     ...base,
