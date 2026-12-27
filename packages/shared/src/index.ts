@@ -289,7 +289,7 @@ export interface AlertEvent {
  * tarafından okunuyor, böylece ikisi ayrışamaz.
  *
  * NEDEN 12 DEĞİL: 12 karakter dayatması kullanıcının makul parolalarını
- * ("Melih135." gibi) reddediyordu ve pratikte insanları parolayı boş bırakıp
+ * ("Ornek135." gibi) reddediyordu ve pratikte insanları parolayı boş bırakıp
  * üretilen rastgele diziyi bir yere yapıştırmaya itiyordu. Kural artık
  * uzunluk YA DA çeşitlilik istiyor:
  *
@@ -297,7 +297,7 @@ export interface AlertEvent {
  *     mavi deniz") tek başına güçlüdür ve karmaşıklık dayatması onu
  *     ezberlenemez hale getirir.
  *   - 8-11 karakter: büyük harf, küçük harf, rakam ve simgeden en az ÜÇÜ.
- *     "Melih135." dördünü de taşır ve geçer; "melih135" ikisini taşır ve
+ *     "Ornek135." dördünü de taşır ve geçer; "ornek135" ikisini taşır ve
  *     geçmez.
  *   - 8'in altı: kabul edilmez. Bu kutular internete açık (IMAP/SMTP/FTP)
  *     ve kaba kuvvet denemesi alıyorlar.

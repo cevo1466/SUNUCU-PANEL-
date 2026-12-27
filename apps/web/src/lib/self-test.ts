@@ -160,25 +160,25 @@ test("Modal odak efekti yalnizca `open` degistiginde calisir", () => {
 
 // --- Parola politikasi: kullanilabilir AMA zayif degil ---
 //
-// Kullanici (2026-09-02): "bu kadar kati olma, mesela Melih135. yapacak kadar
+// Kullanici (2026-09-02): "bu kadar kati olma, mesela Ornek135. yapacak kadar
 // efektif olsun". 12 karakter dayatmasi makul parolalari reddediyor ve
 // pratikte insanlari parolayi bos birakip uretilen rastgele diziyi bir yere
 // yapistirmaya itiyordu. Kural artik UZUNLUK YA DA CESITLILIK istiyor.
 test("parola kurali makul parolayi kabul, zayifi reddeder", () => {
   // Kullanicinin ornegi ve yakin varyantlari gecmeli.
-  for (const kabul of ["Melih135.", "Melih135", "Parolam2026", "kirmizi at mavi deniz"]) {
+  for (const kabul of ["Ornek135.", "Ornek135", "Parolam2026", "kirmizi at mavi deniz"]) {
     assert.equal(passwordProblem(kabul), null, `${kabul} kabul edilmeliydi`);
   }
   // Cesitlilik yoksa ve kisaysa gecmemeli.
-  for (const red of ["melih135", "12345678", "MELIH135"]) {
+  for (const red of ["ornek135", "12345678", "ORNEK135"]) {
     assert.ok(passwordProblem(red), `${red} reddedilmeliydi`);
   }
   // 8 karakterin altinda hicbir sey gecmez: bu kutular internete acik.
   assert.ok(passwordProblem("Ab1."));
-  assert.ok(passwordProblem("Melih1"));
+  assert.ok(passwordProblem("Ornek1"));
   // Sebep ayirt edilmeli — kullanici neyi duzeltecegini bilmeli.
-  assert.match(passwordProblem("Melih1") ?? "", /en az 8 karakter/);
-  assert.match(passwordProblem("melih135") ?? "", /en az 3/);
+  assert.match(passwordProblem("Ornek1") ?? "", /en az 8 karakter/);
+  assert.match(passwordProblem("ornek135") ?? "", /en az 3/);
 });
 
 // --- Panel guncellemesi: panel kapanirken hata gosterilmemeli ---

@@ -54,3 +54,28 @@ services:
       - ./data/vhosts:/var/www/vhosts
       - ./data/state:/var/lib/panel-state
     stop_grace_period: 60s
+
+  # Yalnız Uygulamalar modülü açıkken çalışır (apps-module.sh enable). Ana
+  # Docker'ı görmez; sp-apps kullanıcısının rootless Docker'ıyla konuşur.
+  app-agent:
+    profiles: ["apps"]
+    image: ${PANEL_CONTAINER_NAME}:local
+    container_name: ${PANEL_CONTAINER_NAME}-apps
+    entrypoint: ["node", "/opt/panel-template/apps/api/dist/agent/main.js"]
+    user: "${APPS_UID:-65534}:${APPS_GID:-65534}"
+    # Uygulamalar yalnız sunucunun 127.0.0.1 adresinde dinler.
+    network_mode: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 200
+    init: true
+    restart: unless-stopped
+    logging:
+      options: { max-size: 5m, max-file: "2" }
+    tmpfs: ["/tmp:size=64m"]
+    volumes:
+      - /var/lib/sp-apps/run:/run/apps-docker
+      - ./data/state/apps:/var/lib/apps
+      - ./data/vhosts/_apps:/var/lib/apps-sockets

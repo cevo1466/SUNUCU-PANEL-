@@ -25,6 +25,7 @@ import { decideUptime, initialUptimeState } from "./lib/uptime-policy.js";
 import { autoconfigLeftovers, findDnsConflicts } from "./lib/dns-conflicts.js";
 import { runWebmailSelfTest } from "./lib/webmail-self-test.js";
 import { runBackupSelfTest } from "./lib/backup-self-test.js";
+import { runAgentSelfTest } from "./agent/self-test.js";
 import { runArchiveSelfTest } from "./lib/archive-self-test.js";
 import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
 import { runIdentitySelfTest } from "./lib/identity-self-test.js";
@@ -1644,7 +1645,7 @@ async function main() {
             // "kisa1234": 8 karakter ama YALNIZCA kucuk harf + rakam (2 sinif).
             // Yeni politika 12'den kisa parolalarda 3 sinif istiyor.
             // NOT: "Kisa1234!" ARTIK GECERLIDIR (4 sinif) — kullanici
-            // "Melih135. yapacak kadar efektif olsun" dedi ve kural buna gore
+            // "Ornek135. yapacak kadar efektif olsun" dedi ve kural buna gore
             // gevsetildi; bu testin ilk hali onu reddediyordu.
             payload: { username: "denememusteri", email: "deneme@ornek.test", password: "kisa1234" },
           });
@@ -1662,7 +1663,7 @@ async function main() {
             method: "POST",
             url: `/api/domains/${musteriDomain}/customer-account`,
             cookies: authCookie,
-            payload: { username: "ab", email: "deneme@ornek.test", password: "Melih135." },
+            payload: { username: "ab", email: "deneme@ornek.test", password: "Ornek135." },
           });
           assert.equal(
             makulParola.statusCode,
@@ -1671,7 +1672,7 @@ async function main() {
           );
           assert.ok(
             !/parola/i.test(makulParola.json().error as string),
-            `"Melih135." gecerli bir parola olmali; hata parolayi suclamamali: ${makulParola.json().error}`,
+            `"Ornek135." gecerli bir parola olmali; hata parolayi suclamamali: ${makulParola.json().error}`,
           );
 
           const kisaAd = await server.inject({
@@ -3848,6 +3849,7 @@ async function main() {
 
     // --- Yedekleme: rotasyon kurallari ---
     await runBackupSelfTest();
+    await runAgentSelfTest();
 
     // --- Arsiv baglantilari, SQL ice aktarma ve geri yukleme ---
     await runArchiveSelfTest();

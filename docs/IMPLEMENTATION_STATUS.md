@@ -30,8 +30,8 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 ## Sıradaki iş
 
-1. Aşama 3: `apps-module.sh`, rootless Docker ve dar yetkili agent. İlk iş, uygulama trafiğinin yolunu denemek
-   (`host-gateway` veya Unix socket).
+1. Aşama 3: `apps-module.sh enable|disable|status` (sunucuda root ile), ardından compose içinde `apps` profilli agent
+   ve Docker ekranları. Trafik yolu ve ağ sınırı seçildi, ölçümler docs/ARCHITECTURE.md içinde.
 
 ## Bilinen eksikler
 

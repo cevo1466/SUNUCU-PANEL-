@@ -196,6 +196,27 @@ jobs:
         with:
           name: results-${{ matrix.suite }}
           path: ${{ matrix.suite }}.tsv
+  # Sunucuya kullanıcı ve paket ekler; bu yüzden panel testlerinden ayrı makinede.
+  apps-module:
+    needs: regression-image
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - run: sudo CI=true RESULTS="$PWD/apps.tsv" tests/apps-module-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-apps-${{ matrix.os }}
+          path: apps.tsv
   # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş.
   upgrade:
     runs-on: ubuntu-24.04

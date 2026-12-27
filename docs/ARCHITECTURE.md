@@ -42,8 +42,22 @@ dakikalık ortalamayı `metrics_minutes` tablosuna yazar (30 gün).
 - Dış kopya: S3 uyumlu depo; dosyalar gönderilmeden AES-256-GCM ile şifrelenir. Kurtarma anahtarı
   olmadan açılamaz. Depo bağlanmadıkça kapalıdır.
 
-## Uygulamalar modülü için karar (henüz yapılmadı)
+## Uygulamalar modülü için karar (yöntem denendi, modül henüz yazılmadı)
 
-Müşteri uygulamaları panel konteynerinde çalışmayacak. Sunucuda yetkisiz bir kullanıcının rootless Docker'ı
-ve yalnız tanımlı işlemleri kabul eden ayrı bir agent kullanılacak. Mevcut Nginx ve domain sistemi korunacak;
-80/443 üzerinde ikinci bir vekil çalışmayacak. Modül, sunucudaki bütün PHP siteleri izole edilmeden açılmayacak.
+Müşteri uygulamaları panel konteynerinde çalışmayacak. Sunucuda yetkisiz `sp-apps` kullanıcısının rootless
+Docker'ı ve yalnız tanımlı işlemleri kabul eden ayrı bir agent kullanılacak. Mevcut Nginx ve domain sistemi
+korunacak; 80/443 üzerinde ikinci bir vekil çalışmayacak. Modül, sunucudaki bütün PHP siteleri izole edilmeden
+açılmayacak.
+
+`tests/probes/apps-path.sh` Ubuntu 22.04 ve 24.04'te şunları gösterdi:
+
+| Konu | Karar | Gerekçe |
+| --- | --- | --- |
+| Nginx → uygulama | Unix soketi | ufw açılınca ağ geçidindeki port kesildi, soket çalıştı; hızları aynı ölçüldü |
+| Ağ sınırı | `user@<uid>.service` içinde `IPAddressDeny` | Özel ağlar, panel ve bulut üstveri adresi kapanıyor; sunucunun güvenlik duvarı değişmiyor |
+| Paket sürümü | `docker-ce-rootless-extras`, kurulu `docker-ce` ile aynı sürüm | Sürüm farkında 22.04'te rootless Docker açılmadı; ana Docker da yükselmiyor |
+| Oturum klasörü | Kurulum betiği kendisi belirler | Makine genelindeki `XDG_*` ayarı uygulama kullanıcısını yanlış klasöre yönlendirebiliyor |
+| Boşta bellek | 48-67 MiB | Yalnız modül açıkken |
+
+AlmaLinux/Rocky ve Debian'da henüz denenmedi. Sunucudaki `data/` klasörü yalnız root'a açık olduğu için soketleri
+`sp-apps` doğrudan `data/vhosts` altına açamaz; bunu agent konteynerine bağlanan klasör çözecek.

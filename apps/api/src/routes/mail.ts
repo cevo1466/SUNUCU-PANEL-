@@ -176,7 +176,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) {
       // Mesaj SEMADAN uretiliyor. Elle yazilmis uzunluk metni, kural
       // gevsetildikten sonra da eski sayiyi soyluyordu (2026-09-02):
-      // kullanici "Melih135." yaziyor, sunucu kabul ediyor ama reddettigi
+      // kullanici "Ornek135." yaziyor, sunucu kabul ediyor ama reddettigi
       // durumlarda eski siniri gosteriyordu. Sayiyi metne gomen her mesaj
       // kural degisiminde sessizce yalan soyler.
       reply.code(400);
