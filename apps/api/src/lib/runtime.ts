@@ -25,11 +25,12 @@ export async function discoverPhpVersions(): Promise<string[]> {
   try {
     const { stdout } = await execFileAsync("sh", [
       "-c",
-      "ls -d /etc/php/[0-9].[0-9] /etc/php[0-9].[0-9] 2>/dev/null || true",
+      "ls -d /etc/php/[0-9].[0-9] /etc/php[0-9].[0-9] /etc/php[0-9][0-9] 2>/dev/null || true",
     ]);
     for (const line of stdout.split("\n")) {
-      const match = line.trim().match(/(\d\.\d)$/);
-      if (match) found.add(match[1]);
+      // Alpine paketi noktasız adlandırır: /etc/php84.
+      const match = line.trim().match(/(\d)\.?(\d)$/);
+      if (match) found.add(`${match[1]}.${match[2]}`);
     }
   } catch {
     // execFile'ın kendisi başarısız olursa (sh yoksa) sessizce boş liste döner.
@@ -108,20 +109,33 @@ export const HYGIENE_DENY_BLOCK = [
   "",
 ].join("\n");
 
-export function buildLocationBlock(runtime: DomainRuntime): string {
-  return HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime);
+/** Kendi kullanıcısıyla çalışan site — bkz. lib/site-user.ts. */
+export interface IsolatedSite {
+  root: string;
+  phpSocket: string;
 }
 
-function buildRuntimeLocationBlock(runtime: DomainRuntime): string {
+export function buildLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null = null): string {
+  // Nginx bütün siteleri okuyabilir. İzole site kendi klasörüne başka bir
+  // sitenin dosyasını gösteren bir bağ koyup onu Nginx'e okutamasın. Denetim
+  // domain kökünden başlar: `public` klasörünün kendisi de bağ yapılabilir.
+  const links = site ? `    disable_symlinks if_not_owner from=${site.root};\n\n` : "";
+  return links + HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime, site);
+}
+
+function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null): string {
   if (runtime.runtime_type === "php") {
     return [
       "    location / {",
+      // Bu satır olmadan yalnız index.php içeren klasör 403 verir: $uri/
+      // eşleşir ve şablonun index listesinde PHP yoktur.
+      "        index index.html index.htm index.php;",
       "        try_files $uri $uri/ /index.php?$query_string;",
       "    }",
       "",
       "    location ~ \\.php$ {",
       "        include fastcgi_params;",
-      `        fastcgi_pass ${NGINX_UPSTREAM_HOST}:${PHP_FPM_PORT};`,
+      `        fastcgi_pass ${site ? `unix:${site.phpSocket}` : `${NGINX_UPSTREAM_HOST}:${PHP_FPM_PORT}`};`,
       "        fastcgi_index index.php;",
       "        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;",
       "    }",

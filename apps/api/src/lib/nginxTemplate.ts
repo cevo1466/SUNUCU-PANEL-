@@ -2,8 +2,9 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import { PROJECT_ROOT } from "../env.js";
-import { assertValidDomainName, domainConfPath, GENERATED_DIR } from "./domain.js";
+import { assertValidDomainName, domainConfPath, domainRootPath, GENERATED_DIR } from "./domain.js";
 import { buildLocationBlock, type DomainRuntime } from "./runtime.js";
+import { phpSocket } from "./site-user.js";
 
 const TEMPLATE_PATH = path.join(
   PROJECT_ROOT,
@@ -190,7 +191,11 @@ export async function renderVhostConfig(
   assertValidDomainName(domainName);
 
   const template = await fs.readFile(TEMPLATE_PATH, "utf8");
-  const locationBlock = buildLocationBlock(runtime);
+  const socket = phpSocket(domainName);
+  const locationBlock = buildLocationBlock(
+    runtime,
+    socket ? { root: domainRootPath(domainName), phpSocket: socket } : null,
+  );
   const rendered = template
     .replaceAll("{{HSTS_VALUE}}", HSTS_VALUE)
     .replaceAll("{{SERVER_NAMES}}", serverNamesFor(domainName))

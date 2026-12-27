@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { assertValidDomainName, domainRootPath, directoryExists } from "./domain.js";
+import { isIsolated, siteUserCtl } from "./site-user.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -78,10 +79,14 @@ async function measure(domainName: string): Promise<CacheEntry> {
   try {
     // Yol argüman olarak geçiyor (kabuk yok): execFile shell açmaz, bu yüzden
     // dizin adındaki hiçbir karakter komut olarak yorumlanamaz.
-    const { stdout } = await execFileAsync("du", ["-sk", root], {
-      timeout: MEASURE_TIMEOUT_MS,
-      maxBuffer: 1024 * 64,
-    });
+    const stdout = isIsolated(domainName)
+      ? await siteUserCtl("usage", domainName)
+      : (
+          await execFileAsync("du", ["-sk", root], {
+            timeout: MEASURE_TIMEOUT_MS,
+            maxBuffer: 1024 * 64,
+          })
+        ).stdout;
     // "365452\t/var/www/vhosts/example.com"
     const kib = Number.parseInt(stdout.trim().split(/\s+/)[0] ?? "", 10);
     if (!Number.isFinite(kib)) {

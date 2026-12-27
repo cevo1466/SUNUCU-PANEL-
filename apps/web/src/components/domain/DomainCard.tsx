@@ -6,11 +6,13 @@ import type { BackupVersion, Domain, DomainDiskUsage } from "@/lib/api";
 import { formatBytes, formatDate } from "@/lib/format";
 import { Panel } from "@/components/ui/Panel";
 import { Badge } from "@/components/ui/Bits";
+import { useShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { ToolGrid } from "./ToolGrid";
 import { buildDomainTools } from "./domainTools";
 
 export function DomainStatusBadges({ domain }: { domain: Domain }) {
+  const { user } = useShell();
   return (
     <>
       <Badge tone={domain.directory_exists ? "ok" : "warn"}>
@@ -28,6 +30,7 @@ export function DomainStatusBadges({ domain }: { domain: Domain }) {
       <Badge tone={domain.ssl_status ? "ok" : "neutral"}>
         {domain.ssl_status ? "SSL etkin" : "SSL yok"}
       </Badge>
+      {domain.shared_php && user?.role === "admin" && <Badge tone="warn">PHP ortak kullanıcıda</Badge>}
     </>
   );
 }

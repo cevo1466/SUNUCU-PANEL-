@@ -36,6 +36,7 @@ import { FtpManager } from "@/components/features/FtpManager";
 import { DatabaseManager } from "@/components/features/DatabaseManager";
 import { CustomerAccessManager } from "@/components/features/CustomerAccessManager";
 import { RuntimeManager } from "@/components/features/RuntimeManager";
+import { SiteIsolation } from "@/components/features/SiteIsolation";
 import { MailManager } from "@/components/features/MailManager";
 
 const TAB_IDS = ["panel", "files", "ftp", "mail", "databases", "dns", "ssl", "backups", "nginx", "runtime", "access"] as const;
@@ -248,7 +249,10 @@ function DomainWorkspace({ domainId }: { domainId: number }) {
         </TabPanel>
 
         <TabPanel id="runtime" active={activeTab === "runtime"}>
-          <RuntimeManager domainId={domain.id} onChange={reloadDomains} />
+          <div className="sp-stack">
+            <RuntimeManager domainId={domain.id} onChange={reloadDomains} />
+            {isAdmin && <SiteIsolation domain={domain} onChange={reloadDomains} />}
+          </div>
         </TabPanel>
 
         {isAdmin && (

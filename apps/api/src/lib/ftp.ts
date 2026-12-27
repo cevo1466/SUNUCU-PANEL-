@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { GENERATED_DIR, domainRootPath } from "./domain.js";
+import { siteUid } from "./site-user.js";
 import { sha512Crypt } from "./crypt.js";
 import { PROJECT_ROOT } from "../env.js";
 
@@ -110,13 +111,15 @@ export async function writePureFtpdPasswd(
   );
 
   const lines = rows.map((row) => {
+    // İzole sitede dosyalar sitenin kendi kullanıcısına aittir.
+    const isolated = row.domain_name ? siteUid(row.domain_name) : null;
     // size_quota megabayt değil BAYT bekleniyor.
     const sizeQuota = row.quota_mb ? String(row.quota_mb * 1024 * 1024) : "";
     return [
       row.username,
       row.password_hash,
-      String(uid),
-      String(gid),
+      String(isolated ?? uid),
+      String(isolated ?? gid),
       `Studio Panel FTP (${row.domain_name})`,
       // Sondaki "/." pure-ftpd'ye kullanıcıyı bu dizine chroot etmesini söyler.
       `${row.home_dir}/./`,

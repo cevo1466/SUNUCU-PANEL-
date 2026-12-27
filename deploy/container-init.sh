@@ -80,6 +80,10 @@ persist_dir postfix-spool /var/spool/postfix /var/spool/postfix
 persist_dir pure-ftpd /etc/pure-ftpd
 chmod 0755 "$STATE" "$STATE/postfix" "$STATE/dovecot" "$STATE/opendkim" \
   "$STATE/nginx-conf" "$STATE/postfix-spool" "$STATE/pure-ftpd"
+# Eski sürüm bunları yalnız root'a açık bırakabiliyordu: OpenDKIM anahtarları,
+# panel de yayındaki Nginx ayarını okuyamıyordu.
+if [[ -d "$STATE/opendkim/keys" ]]; then find "$STATE/opendkim/keys" -type d -exec chmod 0755 {} +; fi
+find "$STATE/nginx-conf" -maxdepth 1 -type f -name '*.conf*' -exec chmod 0644 {} +
 mkdir -p "$STATE/ssl" /var/bind /run/opendkim /var/run/named
 chown mysql:mysql "$STATE/mysql"
 chown named:named /var/bind /var/run/named
@@ -233,22 +237,9 @@ chown root:named /etc/bind/named.conf /etc/bind/named.conf.local /etc/bind/rndc.
 chmod 0640 /etc/bind/named.conf /etc/bind/named.conf.local /etc/bind/rndc.key
 chmod 0751 /etc/bind /etc/bind/zones
 
-if [[ ! -f /etc/php84/php-fpm.d/studio-panel.conf ]]; then
-  rm -f /etc/php84/php-fpm.d/www.conf
-  cat > /etc/php84/php-fpm.d/studio-panel.conf <<EOF
-[studio-panel]
-user = $PANEL_SHELL_USER
-group = $PANEL_SHELL_USER
-listen = 172.19.0.1:9000
-listen.allowed_clients = 172.19.0.2,127.0.0.1
-pm = dynamic
-pm.max_children = 4
-pm.start_servers = 1
-pm.min_spare_servers = 1
-pm.max_spare_servers = 2
-pm.max_requests = 500
-EOF
-fi
+# PHP-FPM ayarı konteynerin katmanındadır; ortak havuz ve izole siteler her
+# açılışta kayıttan yeniden kurulur.
+/opt/panel-template/ops/scripts/site-user.sh sync || die "PHP havuzları kurulamadı"
 
 if [[ ! -d "$STATE/mysql/mysql" ]]; then mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null; fi
 if ! redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
@@ -377,6 +368,9 @@ if [[ -d /etc/letsencrypt/live || -d /etc/letsencrypt/custom ]]; then
   docker exec proxy-server nginx -s reload || true
 fi
 
+# Yukarıdaki 077 yalnız sırları yazarken gerekir. Servisler devralsaydı panelden
+# açılan klasörler 0700, dosyalar 0600 olur ve Nginx siteyi okuyamazdı (404).
+umask 022
 cd "$PANEL"
 log "PostgreSQL başlıyor ve şema kuruluyor"
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" npm run db:start

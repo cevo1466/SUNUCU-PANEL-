@@ -165,11 +165,31 @@ export interface Domain {
   config_generated: boolean;
   nginx_deployed: boolean;
   publish_paused: boolean;
+  /** Site kendi yetkisiz kullanıcısıyla çalışıyor. */
+  isolated: boolean;
+  /** Yayındaki PHP sitesi hâlâ ortak kullanıcıyla çalışıyor. */
+  shared_php: boolean;
   has_customer_account: boolean;
   customer_email: string | null;
   runtime_type: "static" | "php" | "proxy";
   php_version: string | null;
   proxy_port: number | null;
+}
+
+export interface IsolationCheck {
+  acl: boolean;
+  files: number;
+  foreign: number;
+  outside_links: number;
+  other_paths: number;
+  shell_calls: number;
+  unreadable: number;
+}
+
+export interface IsolationStatus {
+  isolated: boolean;
+  shared_php: boolean;
+  check: IsolationCheck | { error: string };
 }
 
 export interface DomainRuntime {
@@ -1000,6 +1020,14 @@ export const api = {
     request<{ ok: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
+  getIsolation: (id: number) => request<IsolationStatus>(`/api/domains/${id}/isolation`),
+  setIsolation: (id: number, enabled: boolean) =>
+    request<{ ok: boolean; isolated: boolean }>(`/api/domains/${id}/isolation`, {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
+  repairPermissions: (id: number) =>
+    request<{ ok: boolean; check: IsolationCheck }>(`/api/domains/${id}/isolation/repair`, { method: "POST" }),
   setRuntime: (id: number, input: DomainRuntime) =>
     request<{ ok: boolean; runtime: DomainRuntime }>(`/api/domains/${id}/runtime`, {
       method: "PUT",

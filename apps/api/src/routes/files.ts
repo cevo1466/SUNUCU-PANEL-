@@ -1,24 +1,20 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
-import fsSync from "node:fs";
-import fsp from "node:fs/promises";
 import { invalidInput } from "../lib/validation.js";
+import { FileOpError, MAX_UPLOAD_BYTES, MAX_UPLOAD_FILES } from "../lib/files.js";
 import {
-  FileOpError,
-  MAX_UPLOAD_BYTES,
-  MAX_UPLOAD_FILES,
   createEntry,
   deleteEntries,
   deleteEntry,
   extractArchive,
   listDirectory,
+  openDownload,
   readFileContent,
   renameEntry,
-  resolveDownloadTarget,
   saveUploadedStream,
   updateFileContent,
-} from "../lib/files.js";
+} from "../lib/site-files.js";
 
 const pathQuerySchema = z.object({ path: z.string().optional().default("") });
 const createBodySchema = z.object({
@@ -272,7 +268,8 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
         // kontrol yazmadan önce yapılamaz; diske düşen yarım dosyayı burada
         // siliyoruz, aksi halde kullanıcı onu tam sanır.
         if (part.file.truncated) {
-          await fsp.rm(written.absolutePath, { force: true }).catch(() => {});
+          const partial = targetDir ? `${targetDir}/${written.name}` : written.name;
+          await deleteEntry(resolved.domain.domain_name, partial).catch(() => {});
           reply.code(413);
           return {
             error: `"${relName}" çok büyük. Sınır ${Math.floor(MAX_UPLOAD_BYTES / 1024 / 1024)} MB.`,
@@ -321,7 +318,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "path parametresi zorunlu." };
     }
     try {
-      const file = await resolveDownloadTarget(resolved.domain.domain_name, query.data.path);
+      const file = await openDownload(resolved.domain.domain_name, query.data.path);
       // Dosya adı ASCII dışı olabilir; RFC 5987 biçimi ile veriyoruz.
       const encoded = encodeURIComponent(file.fileName);
       reply
@@ -331,7 +328,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
           "Content-Disposition",
           `attachment; filename="${file.fileName.replace(/["\\]/g, "_")}"; filename*=UTF-8''${encoded}`,
         );
-      return reply.send(fsSync.createReadStream(file.absolutePath));
+      return reply.send(file.stream);
     } catch (err) {
       return handleFileError(err, reply);
     }

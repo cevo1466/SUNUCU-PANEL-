@@ -21,6 +21,9 @@ import {
   VHOSTS_ROOT,
 } from "../lib/domain.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
+import { applyNginxConfig } from "../lib/nginx-apply.js";
+import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
+import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
 import { env, PROJECT_ROOT } from "../env.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "../lib/ftp.js";
 import { applyMailReload, writeDovecotUsers } from "../lib/mail.js";
@@ -35,30 +38,8 @@ import { z } from "zod";
 import { invalidInput } from "../lib/validation.js";
 
 const execFileAsync = promisify(execFile);
-const DEPLOY_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "deploy-vhost.sh");
 const PAUSE_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "pause-vhost.sh");
 const REMOVE_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "remove-vhost.sh");
-
-// sudoers'ta SADECE bu script'e, SADECE domain adı argümanıyla şifresiz
-// çalışma izni tanımlanmalıdır (bkz. PROD-DEPLOYMENT.md). Script kendi içinde
-// domain adını regex ile doğrular. Gerçek nginx bu container'da DEĞİL, ayrı
-// bir Docker container'ında (`proxy-server`) çalışıyor — script config'i
-// paylaşılan /etc/nginx/conf.d/'ye kopyaladıktan sonra `docker exec
-// proxy-server nginx -t/-s reload` ile orada doğrulayıp devreye alır. Sudo
-// yapılandırılı değilse veya docker'a erişim yoksa hata yakalanıp kullanıcıya
-// "config üretildi ama uygulanamadı" olarak bildirilir.
-async function applyNginxConfig(domainName: string): Promise<{ applied: boolean; error?: string }> {
-  try {
-    await execFileAsync("sudo", [DEPLOY_VHOST_SCRIPT, domainName], { timeout: 15_000 });
-    return { applied: true };
-  } catch (err) {
-    const message =
-      err && typeof err === "object" && "stderr" in err && (err as { stderr?: string }).stderr
-        ? (err as { stderr: string }).stderr.trim()
-        : (err as Error).message;
-    return { applied: false, error: message };
-  }
-}
 
 const PENDING_DELETIONS_LOG = path.join(GENERATED_DIR, "pending-directory-deletions.jsonl");
 
@@ -105,6 +86,9 @@ function serializeDomain(row: {
     config_generated: isConfigGenerated(row.domain_name),
     nginx_deployed: isNginxDeployed(row.domain_name),
     publish_paused: isPublishPaused(row.domain_name),
+    isolated: isIsolated(row.domain_name),
+    // Bu site hâlâ bütün PHP sitelerinin ortak kullanıcısıyla çalışıyor.
+    shared_php: usesSharedPhp(row.domain_name),
     // owner_role "customer" ise bu domain için ayrı bir müşteri girişi var —
     // domainTools/DomainCustomerAccess panelinin göstereceği durum.
     has_customer_account: row.owner_role === "customer",
@@ -281,6 +265,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         [request.currentUser!.id, domain_name, directoryPath, dns_provider],
       );
 
+      // İzole siteler yeni domainin dosyalarını okuyamasın.
+      if (anyIsolated()) await siteUserCtl("gate", domain_name);
+
       // Claude-mem hafıza dizinini otomatik oluştur
       const memoryInit = await initializeClaudeMemory(domain_name);
 
@@ -426,6 +413,14 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         domainBackupPath(rows[0].domain_name),
         domainConfPath(rows[0].domain_name),
       ];
+      const isolationErrors: string[] = [];
+      if (isIsolated(rows[0].domain_name)) {
+        // Site süreçlerini durdurur ve dosyaları panele devreder; yoksa
+        // aşağıdaki silme başka bir kullanıcının dosyalarında takılırdı.
+        await siteUserCtl("remove", rows[0].domain_name, quarantinedRoot).catch((err: Error) => {
+          isolationErrors.push(`site kullanıcısı: ${err.message}`);
+        });
+      }
       const cleanupResults = await Promise.allSettled(
         cleanupTargets.map((target) => fs.rm(target, { recursive: true, force: true })),
       );
@@ -434,6 +429,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
           ? [`${cleanupTargets[index]}: ${String(result.reason)}`]
           : [],
       );
+      cleanupErrors.push(...isolationErrors);
 
       // Canlıya alınmış olabilecek /etc/nginx/conf.d/<domain>.conf, deploy-vhost.sh
       // gibi dar kapsamlı sudo kuralıyla (remove-vhost.sh) kaldırılır — reload
@@ -506,6 +502,16 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     const runtime = runtimeRows[0] as
       | { runtime_type: "static" | "php" | "proxy"; php_version: string | null; proxy_port: number | null }
       | undefined;
+    const sharedBefore = usesSharedPhp(domain_name);
+    if (runtime?.runtime_type === "php") {
+      try {
+        await ensureIsolatedForPhp(fastify.pg, id, domain_name);
+      } catch (err) {
+        if (!(err instanceof IsolationError)) throw err;
+        reply.code(err.status);
+        return { error: err.message };
+      }
+    }
     // ops/generated/<domain>.conf'a yazar, ardından dar kapsamlı sudo kuralıyla
     // ops/scripts/deploy-vhost.sh'i çalıştırıp /etc/nginx/conf.d'ye uygulamayı
     // dener (nginx -t + reload script içinde). Sudo yapılandırılı değilse veya
@@ -517,6 +523,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       runtime ?? { runtime_type: "static", php_version: null, proxy_port: null },
     );
     const apply = await applyNginxConfig(domain_name);
+    if (sharedBefore && !usesSharedPhp(domain_name)) {
+      await releaseSharedPool().catch((err: Error) => request.log.warn({ err }, "ortak PHP havuzu yenilenemedi"));
+    }
 
     return {
       ok: true,

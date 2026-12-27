@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { discoverPhpVersions, validateRuntimeInput, RuntimeError } from "../lib/runtime.js";
+import { ensureIsolatedForPhp, IsolationError } from "../lib/isolation.js";
 import { invalidInput } from "../lib/validation.js";
 
 const runtimeBodySchema = z.object({
@@ -65,6 +66,7 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const runtime = validateRuntimeInput(parsed.data);
+      if (runtime.runtime_type === "php") await ensureIsolatedForPhp(fastify.pg, id, owned.domain_name);
       await fastify.pg.query(
         "UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3 WHERE id = $4",
         [runtime.runtime_type, runtime.php_version, runtime.proxy_port, id],
@@ -76,7 +78,7 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
       // olarak "Nginx tamamla" ile uygulamasını sağlıyor.
       return { ok: true, runtime };
     } catch (err) {
-      if (err instanceof RuntimeError) {
+      if (err instanceof RuntimeError || err instanceof IsolationError) {
         reply.code(err.status);
         return { error: err.message };
       }

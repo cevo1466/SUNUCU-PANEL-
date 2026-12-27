@@ -15,6 +15,7 @@ import {
 import { dkimPrivateKeyPath } from "./dkim.js";
 import { zoneFilePath } from "./localDns.js";
 import { pgDumpBinary } from "./backup-pg.js";
+import { exportSiteFiles, isIsolated, siteUserCtl } from "./site-user.js";
 import { BACKUP_ROOT, backupNameForNow, freeBytes, localTarget, type StoredBackup } from "./backup-storage.js";
 
 const execFileAsync = promisify(execFile);
@@ -162,11 +163,17 @@ export async function createDomainSnapshot(
   // Disk korumasi: arsiv sikistirilmis olsa da gecici alan gerekir.
   // Kaynagin ~1.2 kati makul bir tavan; altindaysak BASLAMA. Diski doldurup
   // paneli dusurmek, yedek almamaktan kotudur.
-  const sourceBytes = await dirSizeBytes(sourceDir);
+  // İzole sitede hard link kurulamaz (dosyalar başka kullanıcının), içerik
+  // önce kopyalanır: kopya ile arşiv aynı anda diskte durur.
+  const isolated = isIsolated(domainName);
+  const spaceFactor = isolated ? 2.2 : 1.2;
+  const sourceBytes = isolated
+    ? Number(await siteUserCtl("usage", domainName)) * 1024
+    : await dirSizeBytes(sourceDir);
   const free = freeBytes();
-  if (free !== null && sourceBytes > 0 && free < sourceBytes * 1.2) {
+  if (free !== null && sourceBytes > 0 && free < sourceBytes * spaceFactor) {
     throw new BackupError(
-      `Disk yetersiz: yedek için ~${Math.ceil((sourceBytes * 1.2) / 1024 / 1024)} MB gerekiyor, ` +
+      `Disk yetersiz: yedek için ~${Math.ceil((sourceBytes * spaceFactor) / 1024 / 1024)} MB gerekiyor, ` +
         `${Math.floor(free / 1024 / 1024)} MB boş. Eski yedekleri silin veya disk açın.`,
       507,
     );
@@ -324,13 +331,29 @@ export async function createDomainSnapshot(
       }
     }
 
+    // --- Domain dizini ---
+    // Domain dizini stage'e HARD LINK olarak baglanir (`cp -al`: anlik, ek
+    // disk kullanmaz, symlink'ler symlink kalir). Izole sitede ayni duzen
+    // gercek kopyayla kurulur; posta kutulari panelde kaldigi icin ayri alinir.
+    const linkedDomain = path.join(stage, domainName);
+    if (isolated) {
+      await fs.mkdir(linkedDomain);
+      await exportSiteFiles(domainName, linkedDomain);
+      await fs.rm(path.join(linkedDomain, "mail"), { recursive: true, force: true });
+      await execFileAsync("cp", ["-a", path.join(sourceDir, "mail"), path.join(linkedDomain, "mail")], {
+        maxBuffer: 4 * 1024 * 1024,
+      });
+    } else {
+      await linkDomainTree(sourceDir, linkedDomain);
+    }
+
     const manifest: BackupManifest = {
       version: MANIFEST_VERSION,
       kind: "domain",
       domain_name: domainName,
       created_at: new Date().toISOString(),
       parts,
-      file_count: await countFiles(sourceDir),
+      file_count: await countFiles(linkedDomain),
       databases,
       produced_by: "studio-panel/backup-snapshot",
       warnings,
@@ -349,12 +372,8 @@ export async function createDomainSnapshot(
     // `-h` (symlink coz) ise ise yarardi ama SITE ICINDEKI symlink'leri de
     // kopyaya cevirirdi — bir hosting yedeginde kabul edilemez.
     //
-    // Cozum: domain dizini stage'e HARD LINK olarak baglanir (`cp -al`:
-    // anlik, ek disk kullanmaz, symlink'ler symlink kalir), meta yanina
-    // konur ve tek bir -C ile hepsi arsivlenir.
-    const linkedDomain = path.join(stage, domainName);
-    await linkDomainTree(sourceDir, linkedDomain);
-
+    // Cozum: domain dizini yukarida stage'e baglandi, meta yanina kondu;
+    // tek bir -C ile hepsi arsivlenir.
     const tmpArchive = path.join(stage, "archive.tar.gz.tmp");
     await execFileAsync("tar", ["-czf", tmpArchive, "-C", stage, domainName, "_studio-panel"], {
       maxBuffer: 1024 * 1024,
@@ -366,6 +385,8 @@ export async function createDomainSnapshot(
   } finally {
     // Hazirlik dizini her durumda temizlenir — icinde DKIM ozel anahtari ve
     // veritabani dokumu var, ortalikta birakilamaz.
+    // Sahibine kapali (0555) klasorlerin ici silinemez; once yazilabilir yapilir.
+    await execFileAsync("find", [stage, "-type", "d", "!", "-perm", "-700", "-exec", "chmod", "u+rwx", "{}", ";"]).catch(() => {});
     await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
   }
 }

@@ -8,6 +8,7 @@ import type { Pool } from "pg";
 import { assertValidDomainName, domainRootPath, VHOSTS_ROOT } from "./domain.js";
 import { quoteIdent, quoteLiteral, withMysql } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
+import { isIsolated, siteUserCtl } from "./site-user.js";
 import { BACKUP_ROOT, localTarget } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 import { BackupError, dumpDatabase } from "./backup-snapshot.js";
@@ -235,7 +236,9 @@ export async function restoreBackup(
     //    GERI ALIYORUZ — kullanici hicbir zaman iki durumdan da yoksun kalmaz.
     try {
       await fs.rename(extracted, targetDir);
+      if (isIsolated(domainName)) await siteUserCtl("adopt", domainName);
     } catch (err) {
+      if (fsSync.existsSync(targetDir)) await fs.rename(targetDir, `${quarantine}-yarim`).catch(() => {});
       if (fsSync.existsSync(quarantine)) await fs.rename(quarantine, targetDir).catch(() => {});
       throw new BackupError(`Geri yükleme başarısız, eski hal geri alındı: ${(err as Error).message}`, 500);
     }

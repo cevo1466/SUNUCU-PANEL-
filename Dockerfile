@@ -4,10 +4,14 @@ FROM docker:29.8.0-dind-alpine3.24
 # güncel güvenlik paketlerini alır.
 ARG PANEL_RELEASE=dev
 RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
-    bash bind bind-tools certbot cronie curl dovecot dovecot-lmtpd dovecot-pop3d \
+    acl bash bind bind-tools certbot cronie curl dovecot dovecot-lmtpd dovecot-pop3d \
+    libarchive-tools \
     mariadb mariadb-client net-tools nodejs npm opendkim openssl \
-    php84 php84-fpm php84-mbstring php84-mysqli php84-openssl php84-pdo \
-    php84-pdo_mysql php84-pdo_pgsql php84-pgsql php84-phar php84-session \
+    php84 php84-bcmath php84-ctype php84-curl php84-dom php84-exif \
+    php84-fileinfo php84-fpm php84-gd php84-iconv php84-intl php84-mbstring \
+    php84-mysqli php84-openssl php84-pdo php84-pdo_mysql php84-pdo_pgsql \
+    php84-pgsql php84-phar php84-session php84-simplexml php84-sodium \
+    php84-tokenizer php84-xml php84-xmlreader php84-xmlwriter php84-zip \
     postfix postgresql16 postgresql16-client pure-ftpd redis rsync sudo \
     tzdata unzip util-linux
 RUN if ! command -v php >/dev/null 2>&1; then ln -s /usr/bin/php84 /usr/bin/php; fi
@@ -29,6 +33,7 @@ COPY packages ./packages
 COPY ops ./ops
 RUN find apps packages ops -type f \( -name '*.sh' -o -name '*.ts' -o -name '*.tsx' -o -name '*.mjs' -o -name '*.sql' -o -name '*.php' \) \
       -exec sed -i "s/devuser/${PANEL_SHELL_USER}/g" {} + \
+    && chmod -R a+rX . \
     && npm ci --no-audit --no-fund \
     && npm run build --workspace=apps/api
 
