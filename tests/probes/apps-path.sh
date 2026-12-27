@@ -14,8 +14,7 @@ row() { printf '%s\t%s\n' "$1" "$2" | tee -a "$OUT"; }
 trap 'row "DURDU" "satır $LINENO"' ERR
 
 APP_USER=sp-apps APP_HOME=/var/lib/sp-apps
-IMAGE="$(sed -n 's/^FROM //p' deploy/proxy/proxy.Dockerfile 2>/dev/null || true)"
-IMAGE="${IMAGE:-nginx:1.31.11-alpine}"
+IMAGE="$(sed -n 's/^FROM //p' deploy/proxy/Dockerfile)"
 DIND="$(sed -n 's/^FROM \(docker:[^ ]*\).*/\1/p' Dockerfile | head -1)"
 GW=172.28.0.1 PANEL_IP=172.28.0.10 SHARED=/srv/probe/vhosts
 
@@ -43,7 +42,7 @@ sudo systemctl daemon-reload
 sudo loginctl enable-linger "$APP_USER"
 for _ in $(seq 30); do sudo test -S "/run/user/$APP_UID/bus" && break; sleep 1; done
 as_app() {
-  sudo runuser -u "$APP_USER" -- env -C "$APP_HOME" HOME="$APP_HOME" PATH=/usr/bin:/usr/sbin:/bin:/sbin \
+  sudo runuser -u "$APP_USER" -- env -i -C "$APP_HOME" USER="$APP_USER" HOME="$APP_HOME" PATH=/usr/bin:/usr/sbin:/bin:/sbin \
     XDG_RUNTIME_DIR="/run/user/$APP_UID" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$APP_UID/bus" \
     DOCKER_HOST="unix:///run/user/$APP_UID/docker.sock" "$@"
 }
@@ -83,10 +82,10 @@ EOF
 docker exec panel docker exec proxy-server nginx -t
 docker exec panel docker exec proxy-server nginx -s reload; sleep 1
 
-via() { curl -s -m 5 -w ' [%{http_code}]' "http://$PANEL_IP/$1/" | tr -d '\n' | tail -c 60; }
+via() { curl -s -m 5 -w ' [%{http_code}]' "http://$PANEL_IP/$1/" | tr -d '\n' | tail -c 60 || true; }
 speed() { # speed <yol>: 300 sıralı istek, milisaniye
   local start end; start=$(date +%s%N)
-  curl -s -o /dev/null "http://$PANEL_IP/$1/?[1-300]"
+  curl -s -o /dev/null "http://$PANEL_IP/$1/?[1-300]" || true
   end=$(date +%s%N); echo "$(( (end - start) / 300000 )) µs/istek"
 }
 paths() { row "$1: A geçit portu" "$(via tcp)"; row "$1: B Unix soketi" "$(via soket)"; }
@@ -112,7 +111,7 @@ reach 'bulut üstveri adresi' 169.254.169.254/
 echo '» Sunucu dosyaları'
 sudo install -d -m 0700 /srv/probe/data; echo gizli | sudo tee /srv/probe/data/.env >/dev/null
 row 'sunucu kökünü bağlayan konteyner' "$(as_app docker run --rm -v /:/host "$IMAGE" sh -c 'cat /host/etc/shadow /host/srv/probe/data/.env 2>&1; touch /host/etc/x 2>&1; true' | tr '\n' '·' | tail -c 260)"
-row 'ana Docker soketi' "$(as_app docker -H unix:///var/run/docker.sock ps 2>&1 | tail -c 120 | tr '\n' ' ')"
+row 'ana Docker soketi' "$(as_app docker -H unix:///var/run/docker.sock ps 2>&1 | tail -c 120 | tr '\n' ' ' || true)"
 
 echo '» Güvenlik duvarı açık'
 sudo ufw default deny incoming >/dev/null; sudo ufw allow 22/tcp >/dev/null; sudo ufw --force enable >/dev/null
@@ -121,7 +120,7 @@ sudo ufw --force disable >/dev/null
 
 echo '» Dayanıklılık'
 sudo systemctl restart docker; sleep 5
-row 'ana Docker yeniden başlayınca uygulama' "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:20002/)"
+row 'ana Docker yeniden başlayınca uygulama' "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:20002/ || true)"
 as_app systemctl --user restart docker; sleep 5
 row 'rootless Docker yeniden başlayınca (restart ilkesi yok)' "$(as_app docker ps -a --format '{{.Names}}={{.State}}' | xargs)"
 trap - ERR
