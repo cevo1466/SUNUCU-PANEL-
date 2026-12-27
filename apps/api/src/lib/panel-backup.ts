@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { env } from "../env.js";
+import { brandNameSchema, imageType, MAX_LOGO_BYTES, saveBranding } from "./branding.js";
 import { type FinishedBackup, listRecorded, recordBackup } from "./backup-runs.js";
 import { getBackupSchedule, setBackupSchedule } from "./backup-schedule.js";
 import type { SettingsResult } from "./backup-settings.js";
@@ -52,6 +53,7 @@ const stateSchema = z.object({
   ),
   /** Paketlerden önce alınmış yedekte yoktur. */
   plans: z.array(planSchema).optional(),
+  branding: z.object({ name: brandNameSchema.nullable(), logo: z.base64().max(Math.ceil(MAX_LOGO_BYTES / 3) * 4).nullable() }).nullish(),
   audit_events: z.array(
     z.object({
       created_at: timestamp,
@@ -84,6 +86,7 @@ async function readState(pg: Pool): Promise<PanelState> {
     users: Array<PanelState["users"][number] & { totp_secret_enc: string | null }>;
     audit_events: PanelState["audit_events"];
     plans: PanelState["plans"];
+    branding: PanelState["branding"];
     offsite_connected: boolean;
   }>(
     `SELECT
@@ -96,6 +99,7 @@ async function readState(pg: Pool): Promise<PanelState> {
                  (SELECT p.name FROM hosting_plans p WHERE p.id = users.plan_id) AS plan
             FROM users) u) AS users,
        (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id), '[]') FROM hosting_plans p) AS plans,
+       (SELECT jsonb_build_object('name', name, 'logo', translate(encode(logo, 'base64'), E'\\n', '')) FROM panel_branding) AS branding,
        (SELECT COALESCE(jsonb_agg(e ORDER BY e.id), '[]') FROM (
           SELECT id, created_at, kind, actor, action, target, outcome, ip FROM audit_events) e) AS audit_events,
        EXISTS (SELECT 1 FROM backup_offsite) AS offsite_connected`,
@@ -211,6 +215,12 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
     client.release();
   }
 
+  // Bu panelde seçilmiş ad ve logo korunur.
+  if (state.branding && !(await pg.query("SELECT 1 FROM panel_branding")).rowCount) {
+    const logo = state.branding.logo ? Buffer.from(state.branding.logo, "base64") : null;
+    await saveBranding(pg, { name: state.branding.name, logo: logo && imageType(logo) ? logo : null });
+    result.restored.push("panel adı ve logosu");
+  }
   if (state.automatic_backups && !(await getBackupSchedule()).enabled) {
     await setBackupSchedule(true);
     result.restored.push("otomatik yedekleme");

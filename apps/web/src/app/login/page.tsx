@@ -2,8 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ServerStackIcon } from "@heroicons/react/24/outline";
 import { api, ApiError } from "@/lib/api";
+import { BrandMark, useBrand } from "@/components/layout/Brand";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/Bits";
 
@@ -29,6 +29,7 @@ function nextPathFromQuery(): string {
 }
 
 export default function LoginPage() {
+  const brand = useBrand();
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -90,10 +91,8 @@ export default function LoginPage() {
     <main className="sp-auth">
       <div className="sp-auth-card">
         <div className="sp-auth-head">
-          <span className="sp-nav-brand-mark" aria-hidden="true">
-            <ServerStackIcon />
-          </span>
-          <span className="sp-auth-title">{process.env.NEXT_PUBLIC_PANEL_DISPLAY_NAME ?? "Studio Panel"}</span>
+          <BrandMark />
+          <span className="sp-auth-title">{brand.name}</span>
         </div>
 
         {challenge ? (

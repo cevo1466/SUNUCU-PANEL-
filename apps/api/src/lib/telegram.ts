@@ -1,4 +1,5 @@
 import { env } from "../env.js";
+import { panelName } from "./branding.js";
 
 const DIVIDER = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬";
 
@@ -54,7 +55,7 @@ export function formatAlertCard(
     DIVIDER,
     ...fields.map(([label, value]) => `🔹 ${escapeHtml(label)}: <b>${escapeHtml(value)}</b>`),
     DIVIDER,
-    `🖥 Studio Panel · 🕒 ${formatTimestamp()}`,
+    `🖥 ${escapeHtml(panelName())} · 🕒 ${formatTimestamp()}`,
   ];
   return lines.join("\n");
 }

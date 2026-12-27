@@ -71,6 +71,19 @@ api GET "/api/domains/$TWO/databases"; is 'paket küçülünce var olan silinmiy
 api DELETE "/api/plans/$PLAN"; is 'kullanılan paket silinemiyor' 409 "$CODE"
 must DELETE "/api/plans/$BIG"
 
+echo '» Panel adı ve logosu'
+LOGO="$(python3 -c "
+import base64,struct,zlib
+c=lambda t,d: struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d))
+print(base64.b64encode(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',1,1,8,2,0,0,0))+c(b'IDAT',zlib.compress(b'\0\0\x80\xff'))+c(b'IEND',b'')).decode())")"
+request "$WORK/bos.jar" GET /api/branding; is 'kurulumdaki ad oturumsuz okunuyor' 'Deneme Paneli null' "$(json '"\(.name) \(.logo_url)"')"
+api_as "$CJ" PUT /api/branding '{"name":"Ele Gecirildi"}'; is 'müşteri değiştiremiyor' 403 "$CODE"
+api PUT /api/branding "{\"name\":null,\"logo\":\"$(printf '<svg onload="alert(1)"/>' | base64 -w0)\"}"; is 'SVG reddediliyor' 400 "$CODE"
+api PUT /api/branding '{"name":"<b>ad</b>"}'; is 'addaki etiket reddediliyor' 400 "$CODE"
+must PUT /api/branding "{\"name\":\"Ornek Hosting\",\"logo\":\"$LOGO\"}"
+is 'logo aynı içerik ve türle geliyor' "image/png $(base64 -d <<<"$LOGO" | sha256sum | cut -c1-64)" "$(curl -sS -m 20 -o "$WORK/logo" -w '%{content_type}' "http://$IP$(json .logo_url)") $(sha256sum "$WORK/logo" | cut -c1-64)"
+has 'giriş ekranı ve sekme yeni adı gösteriyor' '<title>Ornek Hosting</title>' "$(curl -sS -m 30 "http://$IP/login")"
+
 echo '» Yedek'
 must POST /api/customers "{\"username\":\"domainsiz\",\"email\":\"domainsiz@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":$PLAN}"
 must POST /api/backups/panel
@@ -78,6 +91,7 @@ move_to_new_server
 api GET /api/plans; is 'yeni sunucuda paket yok' 0 "$(json '.plans|length')"
 must GET /api/backups/panel; must POST /api/backups/panel/restore "{\"name\":\"$(json '.backups[0].name')\"}"
 api GET /api/plans; is 'paket sınırlarıyla geri geldi' 'Baslangic 2 20 1 2 0 1' "$(json '.plans[0]|"\(.name) \(.max_domains) \(.disk_mb) \(.max_databases) \(.max_mail_accounts) \(.max_ftp_accounts) \(.max_cron_jobs)"')"
+request "$WORK/bos.jar" GET /api/branding; is 'panel adı ve logosu geri geldi' 'Ornek Hosting true' "$(json '"\(.name) \(.logo_url!=null)"')"
 api GET /api/customers; is 'müşteri paketiyle geri geldi' 'domainsiz true' "$(json '.customers|map("\(.username) \(.plan_id!=null)")|join(",")')"
 
 echo '» Hesap silme'

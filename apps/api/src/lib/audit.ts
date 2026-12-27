@@ -101,6 +101,7 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "PUT /api/backups/schedule": "Yedek zamanlaması değiştirildi",
   "POST /api/server/update": "Panel güncellemesi başlatıldı",
   "POST /api/server/update/check": null,
+  "PUT /api/branding": "Panel adı veya logosu değiştirildi",
   "PUT /api/server/alerts": "Alarm eşikleri değiştirildi",
   "POST /api/server/services/:name/restart": "Servis yeniden başlatıldı",
   "POST /api/adminer/php-version": "Adminer PHP sürümü değiştirildi",

@@ -29,6 +29,7 @@ import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
 import dockerRoutes from "./routes/docker.js";
+import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startReleaseSync } from "./lib/apps.js";
@@ -158,6 +159,7 @@ export async function buildServer() {
   await fastify.register(cronRoutes);
   await fastify.register(domainsRoutes);
   await fastify.register(customersRoutes);
+  await fastify.register(brandingRoutes);
   await fastify.register(filesRoutes);
   await fastify.register(backupsRoutes);
   await fastify.register(offsiteRoutes);

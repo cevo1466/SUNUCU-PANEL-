@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { headers } from "next/headers";
+import { BrandProvider } from "@/components/layout/Brand";
 import { ToastProvider } from "@/components/ui/Toast";
+import { readBranding } from "@/lib/branding";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -20,10 +22,10 @@ import "./globals.css";
   Aile tanımları globals.css'teki @theme bloğunda.
 */
 
-export const metadata: Metadata = {
-  title: process.env.PANEL_DISPLAY_NAME ?? "Studio Panel",
-  description: "Web hosting kontrol paneli",
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const { name, logo_url } = await readBranding();
+  return { title: name, description: "Web hosting kontrol paneli", ...(logo_url && { icons: { icon: logo_url } }) };
+}
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   // middleware.ts CSP'sinin script-src'sindeki nonce'un AYNISI — eslesmezse
@@ -45,7 +47,9 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <script nonce={nonce ?? undefined} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
-        <ToastProvider>{children}</ToastProvider>
+        <BrandProvider value={await readBranding()}>
+          <ToastProvider>{children}</ToastProvider>
+        </BrandProvider>
       </body>
     </html>
   );

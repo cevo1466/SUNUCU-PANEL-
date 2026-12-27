@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
+import { panelName } from "./branding.js";
 import { hitRateLimit } from "./rate-limit.js";
 import { secretBox } from "./secret-box.js";
 import { base32Encode, matchTotp } from "./totp.js";
@@ -19,7 +20,7 @@ export async function beginSetup(pg: Pool, user: { id: number; email: string }) 
     [box.encrypt(secret), user.id],
   );
   if (!rowCount) return null;
-  const issuer = process.env.PANEL_DISPLAY_NAME || "Studio Panel";
+  const issuer = panelName();
   const params = new URLSearchParams({ secret, issuer }).toString().replaceAll("+", "%20");
   return { secret, uri: `otpauth://totp/${encodeURIComponent(`${issuer}:${user.email}`)}?${params}` };
 }

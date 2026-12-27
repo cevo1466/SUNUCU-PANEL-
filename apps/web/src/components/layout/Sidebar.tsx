@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ServerStackIcon } from "@heroicons/react/24/outline";
+import { BrandMark, useBrand } from "@/components/layout/Brand";
 import { NAV_GROUPS, isNavItemActive, isNavItemVisible } from "@/lib/nav";
 import { StatusDot } from "@/components/ui/Bits";
 
@@ -21,13 +21,12 @@ export function SidebarContent({
   appsModule: boolean;
   onNavigate?: () => void;
 }) {
+  const brand = useBrand();
   return (
     <>
       <Link href="/dashboard" className="sp-nav-brand" onClick={onNavigate}>
-        <span className="sp-nav-brand-mark" aria-hidden="true">
-          <ServerStackIcon />
-        </span>
-        <span className="sp-nav-brand-name">{process.env.NEXT_PUBLIC_PANEL_DISPLAY_NAME ?? "Studio Panel"}</span>
+        <BrandMark />
+        <span className="sp-nav-brand-name">{brand.name}</span>
       </Link>
 
       <nav className="sp-nav-scroll" aria-label="Ana menü">

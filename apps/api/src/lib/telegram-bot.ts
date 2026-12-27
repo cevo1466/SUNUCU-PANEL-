@@ -1,5 +1,6 @@
 import { env } from "../env.js";
 import { buildStatusReport } from "./alerts.js";
+import { panelName } from "./branding.js";
 import {
   clip,
   escapeHtml,
@@ -23,8 +24,8 @@ const ERROR_BACKOFF_MS = 5_000;
 /** Iki tur arasindaki asgari bekleme; Telegram ani donse bile CPU yakmayalim. */
 const MIN_LOOP_DELAY_MS = 500;
 
-const HELP = [
-  "🤖 <b>Studio Panel bot</b>",
+const help = () => [
+  `🤖 <b>${escapeHtml(panelName())} bot</b>`,
   "",
   "/durum — CPU, bellek, disk ve uptime özeti",
   "/yardim — bu mesaj",
@@ -69,12 +70,12 @@ async function handleCommand(command: string, chatId: string): Promise<void> {
     case "/start":
     case "/yardim":
     case "/help":
-      await sendTelegramMessage(HELP, chatId).catch(() => undefined);
+      await sendTelegramMessage(help(), chatId).catch(() => undefined);
       return;
     default:
       // Bilinmeyen komut: sessiz kalmak yerine ne yapabildigini soyler.
       if (command.startsWith("/")) {
-        await sendTelegramMessage(HELP, chatId).catch(() => undefined);
+        await sendTelegramMessage(help(), chatId).catch(() => undefined);
       }
   }
 }
