@@ -102,3 +102,26 @@ api DELETE "/api/customers/$CUSTOMER/domains/$DOMAIN_ID"; is 'domain hesap silin
 must POST "/api/customers/$CUSTOMER/domains" "{\"domain_id\":$DOMAIN_ID}"
 must DELETE "/api/customers/$CUSTOMER"
 api GET /api/domains; is 'müşteri silinince domaini duruyor' dort.test "$(json '[.domains[].domain_name]|join(",")')"
+
+echo '» Bayi ve yeni kotalar'
+must POST /api/plans "$(plan BayiPaketi '{"max_domains":2,"traffic_gb":50,"max_apps":1,"max_memory_mb":512,"max_cpus":1.5,"max_customers":1}')"; RPLAN="$(json .plan.id)"
+api GET /api/plans; is 'yeni kota alanları saklandı' '50 1 512 1.5 1' "$(json '.plans[]|select(.name=="BayiPaketi")|"\(.traffic_gb) \(.max_apps) \(.max_memory_mb) \(.max_cpus) \(.max_customers)"')"
+must POST /api/customers "{\"username\":\"bayi1\",\"email\":\"bayi1@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":$RPLAN,\"role\":\"reseller\"}"; RESELLER="$(json .id)"
+new_domain bayisite.test; BDOM=$DOMAIN_ID
+must POST "/api/customers/$RESELLER/domains" "{\"domain_id\":$BDOM}"
+RJ="$WORK/bayi1.jar"; login "$RJ" bayi1@example.com "$TEST_PASSWORD"; is 'bayi giriş yapıyor' 200 "$CODE"
+api_as "$RJ" GET /api/plans; is 'bayi paket listesini salt okunur görüyor' 200 "$CODE"
+api_as "$RJ" POST /api/plans "$(plan Yasak)"; is 'bayi paket açamıyor' 403 "$CODE"
+api_as "$RJ" GET /api/server/health; is 'bayi sunucu sağlığına giremiyor' 403 "$CODE"
+api_as "$RJ" POST /api/customers "{\"username\":\"bayimusteri\",\"email\":\"bayimusteri@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":null,\"role\":\"reseller\"}"; is 'bayi başka bayi açamıyor' 403 "$CODE"
+must_r() { api_as "$RJ" "$@"; [[ "$CODE" == 2* ]] || { fail "bayi $1 $2: $CODE $BODY"; exit 1; }; }
+must_r POST /api/customers "{\"username\":\"bm1\",\"email\":\"bm1@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":null}"; BM1="$(json .id)"
+api_as "$RJ" POST /api/customers "{\"username\":\"bm2\",\"email\":\"bm2@example.com\",\"password\":\"$TEST_PASSWORD\",\"plan_id\":null}"; is 'bayi müşteri sayısı sınırı uygulanıyor' 409 "$CODE"
+must_r POST "/api/customers/$BM1/domains" "{\"domain_id\":$BDOM}"
+api_as "$RJ" POST "/api/customers/$BM1/domains" "{\"domain_id\":$ONE}"; is 'bayi yöneticinin domainini devredemiyor' 409 "$CODE"
+api_as "$RJ" GET /api/domains; is 'bayi yalnız kendi ve müşterisinin domainini görüyor' bayisite.test "$(json '[.domains[].domain_name]|join(",")')"
+api_as "$RJ" GET /api/customers/traffic; is 'bayi trafik ölçümünü okuyabiliyor' 200 "$CODE"
+must_r DELETE "/api/customers/$BM1"
+api_as "$RJ" GET /api/domains; is 'bayi müşterisi silinince domain bayiye dönüyor' bayisite.test "$(json '[.domains[].domain_name]|join(",")')"
+must DELETE "/api/customers/$RESELLER"
+must DELETE "/api/plans/$RPLAN"

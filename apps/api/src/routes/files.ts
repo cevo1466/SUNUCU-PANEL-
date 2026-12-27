@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import type { Role } from "@studio-panel/shared";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { diskGuard } from "../lib/plans.js";
@@ -37,7 +38,7 @@ const filesRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
   const withinDisk = { preHandler: diskGuard(fastify) };
 
-  async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: "admin" | "customer" } | null }) {
+  async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: Role } | null }) {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) return { error: { status: 400, body: { error: "Geçersiz domain id." } } };
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);

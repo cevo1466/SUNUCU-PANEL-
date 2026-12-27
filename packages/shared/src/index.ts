@@ -360,7 +360,7 @@ export const passwordField = z
     if (problem) ctx.addIssue({ code: "custom", message: problem });
   });
 
-export type Role = "admin" | "customer";
+export type Role = "admin" | "reseller" | "customer";
 
 /**
  * Bütün sunucuyu ilgilendiren yetkiler. Domain içindeki işler burada yer almaz:
@@ -370,6 +370,7 @@ export type Permission = "server.read" | "server.manage" | "audit.read";
 
 const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   admin: ["server.read", "server.manage", "audit.read"],
+  reseller: [],
   customer: [],
 };
 

@@ -60,7 +60,7 @@ export function Topbar({
 
     const pages: Hit[] = NAV_ITEMS.filter(
       (item) =>
-        isNavItemVisible(item, user?.role === "admin", appsModule) &&
+        isNavItemVisible(item, user?.role, appsModule) &&
         (normalize(item.label).includes(needle) ||
           item.keywords.some((keyword) => normalize(keyword).includes(needle))),
     ).map((item) => ({ href: item.href, label: item.label, note: "Sayfa", icon: item.icon }));

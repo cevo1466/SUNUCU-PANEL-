@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import type { FastifyPluginAsync } from "fastify";
+import type { Role } from "@studio-panel/shared";
 import { z } from "zod";
 import { getOwnedDomain, InvalidDomainError, parseIdParam } from "../lib/domain.js";
 import { env } from "../env.js";
@@ -38,7 +39,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
 
   async function requireOwnedDomain(request: {
     params: unknown;
-    currentUser: { id: number; role: "admin" | "customer" } | null;
+    currentUser: { id: number; role: Role } | null;
   }) {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) return { error: { status: 400, body: { error: "Geçersiz domain id." } } };

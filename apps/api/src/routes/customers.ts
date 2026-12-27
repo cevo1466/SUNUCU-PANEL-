@@ -5,7 +5,7 @@ import { env } from "../env.js";
 import { generateDbPassword } from "../lib/databases.js";
 import { parseIdParam } from "../lib/domain.js";
 import { hashPassword } from "../lib/password.js";
-import { accountPlan, accountsDisk, limitMessage, PLAN_COLUMNS, planSchema, USAGE_SQL } from "../lib/plans.js";
+import { accountPlan, accountsDisk, accountsTraffic, limitMessage, PLAN_COLUMNS, planSchema, USAGE_SQL } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 
 const id = z.number().int().positive();
@@ -14,18 +14,21 @@ const customerSchema = z.object({
   email: z.string().trim().email().max(255),
   password: passwordField.optional(),
   plan_id: id.nullable(),
+  role: z.enum(["customer", "reseller"]).optional().default("customer"),
 });
 const pgCode = (err: unknown) => (err as { code?: string }).code;
 
-/** Müşteri hesapları ve hosting paketleri. */
+/** Müşteri/bayi hesapları ve hosting paketleri. */
 const customersRoutes: FastifyPluginAsync = async (fastify) => {
   const admin = { preHandler: [fastify.requireAuth, fastify.requireAdmin] };
+  const adminOrReseller = { preHandler: [fastify.requireAuth, fastify.requireAdminOrReseller] };
   const missing = (reply: FastifyReply, error: string) => {
     reply.code(404);
     return { error };
   };
 
-  fastify.get("/api/plans", admin, async () => {
+  // Bayiler paket listesini salt okunur görebilir; oluşturma/düzenleme/silme yalnız yönetici.
+  fastify.get("/api/plans", adminOrReseller, async () => {
     const { rows } = await fastify.pg.query(
       `SELECT id, ${PLAN_COLUMNS.join(", ")},
               (SELECT COUNT(*)::int FROM users WHERE plan_id = hosting_plans.id) AS customers
@@ -91,43 +94,86 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.get("/api/customers", admin, async () => {
-    const { rows } = await fastify.pg.query(
-      `SELECT id, username, email, created_at, plan_id, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
-              (SELECT COALESCE(json_agg(json_build_object('id', d.id, 'domain_name', d.domain_name) ORDER BY d.domain_name), '[]')
-                 FROM domains d WHERE d.user_id = users.id) AS domains
-         FROM users WHERE role = 'customer' ORDER BY username`,
-    );
+  fastify.get("/api/customers", adminOrReseller, async (request) => {
+    const isAdmin = request.currentUser!.role === "admin";
+    const { rows } = isAdmin
+      ? await fastify.pg.query(
+          `SELECT id, username, email, role, reseller_id,
+                  (SELECT r.username FROM users r WHERE r.id = users.reseller_id) AS reseller_username,
+                  created_at, plan_id, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
+                  (SELECT COALESCE(json_agg(json_build_object('id', d.id, 'domain_name', d.domain_name) ORDER BY d.domain_name), '[]')
+                     FROM domains d WHERE d.user_id = users.id) AS domains
+             FROM users WHERE role IN ('customer', 'reseller') ORDER BY role DESC, username`,
+        )
+      : await fastify.pg.query(
+          `SELECT id, username, email, role, reseller_id, NULL::text AS reseller_username,
+                  created_at, plan_id, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
+                  (SELECT COALESCE(json_agg(json_build_object('id', d.id, 'domain_name', d.domain_name) ORDER BY d.domain_name), '[]')
+                     FROM domains d WHERE d.user_id = users.id) AS domains
+             FROM users WHERE role = 'customer' AND reseller_id = $1 ORDER BY username`,
+          [request.currentUser!.id],
+        );
     return { customers: rows };
   });
 
   // Ayrı uç: dizinleri gezmek saniyeler sürebilir, liste onu beklemesin.
-  fastify.get("/api/customers/disk", admin, async () => {
-    const { rows } = await fastify.pg.query<{ id: number }>("SELECT id FROM users WHERE role = 'customer'");
+  fastify.get("/api/customers/disk", adminOrReseller, async (request) => {
+    const isAdmin = request.currentUser!.role === "admin";
+    const { rows } = isAdmin
+      ? await fastify.pg.query<{ id: number }>("SELECT id FROM users WHERE role IN ('customer', 'reseller')")
+      : await fastify.pg.query<{ id: number }>("SELECT id FROM users WHERE role = 'customer' AND reseller_id = $1", [
+          request.currentUser!.id,
+        ]);
     const totals = await accountsDisk(fastify.pg, rows.map((row) => row.id));
     return { disk: [...totals].map(([customerId, total]) => ({ id: customerId, ...total })) };
   });
 
-  fastify.post("/api/customers", admin, async (request, reply) => {
+  fastify.get("/api/customers/traffic", adminOrReseller, async (request) => {
+    const isAdmin = request.currentUser!.role === "admin";
+    const { rows } = isAdmin
+      ? await fastify.pg.query<{ id: number }>("SELECT id FROM users WHERE role IN ('customer', 'reseller')")
+      : await fastify.pg.query<{ id: number }>("SELECT id FROM users WHERE role = 'customer' AND reseller_id = $1", [
+          request.currentUser!.id,
+        ]);
+    const totals = await accountsTraffic(fastify.pg, rows.map((row) => row.id));
+    return { traffic: [...totals].map(([customerId, total]) => ({ id: customerId, ...total })) };
+  });
+
+  fastify.post("/api/customers", adminOrReseller, async (request, reply) => {
     const input = customerSchema.safeParse(request.body);
     if (!input.success) {
       reply.code(400);
       return invalidInput(input.error.issues);
     }
+    const actor = request.currentUser!;
+    const isAdmin = actor.role === "admin";
     const { username, email, plan_id } = input.data;
+    const role = isAdmin ? input.data.role : "customer";
+    if (!isAdmin && input.data.role === "reseller") {
+      reply.code(403);
+      return { error: "Bayi hesabı yalnızca yönetici tarafından açılabilir." };
+    }
     request.auditTarget = email;
     if (email === env.OWNER_EMAIL) {
       reply.code(400);
       return { error: "Bu e-posta yönetici hesabına ait, müşteri hesabında kullanılamaz." };
     }
+    if (!isAdmin) {
+      const { plan, usage } = await accountPlan(fastify.pg, actor.id);
+      if (plan && plan.max_customers !== null && usage.customers >= plan.max_customers) {
+        reply.code(409);
+        return { error: limitMessage(plan, plan.max_customers, "müşteri") };
+      }
+    }
     const password = input.data.password ?? generateDbPassword();
     try {
       const { rows } = await fastify.pg.query<{ id: number }>(
-        `INSERT INTO users (username, email, password_hash, role, plan_id) VALUES ($1, $2, $3, 'customer', $4) RETURNING id`,
-        [username, email, await hashPassword(password), plan_id],
+        `INSERT INTO users (username, email, password_hash, role, plan_id, reseller_id)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+        [username, email, await hashPassword(password), role, plan_id, isAdmin ? null : actor.id],
       );
       reply.code(201);
-      return { id: rows[0].id, email, password };
+      return { id: rows[0].id, email, role, password };
     } catch (err) {
       if (pgCode(err) === "23503") return missing(reply, "Paket bulunamadı.");
       if (pgCode(err) !== "23505") throw err;
@@ -136,17 +182,24 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.put("/api/customers/:id/plan", admin, async (request, reply) => {
+  fastify.put("/api/customers/:id/plan", adminOrReseller, async (request, reply) => {
     const input = z.object({ plan_id: id.nullable() }).safeParse(request.body);
     if (!input.success) {
       reply.code(400);
       return invalidInput(input.error.issues);
     }
+    const actor = request.currentUser!;
+    const isAdmin = actor.role === "admin";
     try {
-      const { rows } = await fastify.pg.query<{ email: string }>(
-        "UPDATE users SET plan_id = $2 WHERE id = $1 AND role = 'customer' RETURNING email",
-        [parseIdParam((request.params as { id: string }).id), input.data.plan_id],
-      );
+      const { rows } = isAdmin
+        ? await fastify.pg.query<{ email: string }>(
+            "UPDATE users SET plan_id = $2 WHERE id = $1 AND role IN ('customer', 'reseller') RETURNING email",
+            [parseIdParam((request.params as { id: string }).id), input.data.plan_id],
+          )
+        : await fastify.pg.query<{ email: string }>(
+            "UPDATE users SET plan_id = $2 WHERE id = $1 AND role = 'customer' AND reseller_id = $3 RETURNING email",
+            [parseIdParam((request.params as { id: string }).id), input.data.plan_id, actor.id],
+          );
       if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
       request.auditTarget = rows[0].email;
       return { ok: true };
@@ -156,20 +209,27 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // Yalnız yöneticinin üzerindeki domain verilir; başka müşterininki alınmaz.
-  fastify.post("/api/customers/:id/domains", admin, async (request, reply) => {
+  // Yönetici kendi/yönetici domainini her hesaba; bayi yalnız kendi üzerindeki domaini kendi müşterisine verebilir.
+  fastify.post("/api/customers/:id/domains", adminOrReseller, async (request, reply) => {
     const input = z.object({ domain_id: id }).safeParse(request.body);
     if (!input.success) {
       reply.code(400);
       return invalidInput(input.error.issues);
     }
+    const actor = request.currentUser!;
+    const isAdmin = actor.role === "admin";
     const client = await fastify.pg.connect();
     try {
       await client.query("BEGIN");
-      const { rows } = await client.query<{ id: number; email: string }>(
-        "SELECT id, email FROM users WHERE id = $1 AND role = 'customer' FOR UPDATE",
-        [parseIdParam((request.params as { id: string }).id)],
-      );
+      const { rows } = isAdmin
+        ? await client.query<{ id: number; email: string }>(
+            "SELECT id, email FROM users WHERE id = $1 AND role IN ('customer', 'reseller') FOR UPDATE",
+            [parseIdParam((request.params as { id: string }).id)],
+          )
+        : await client.query<{ id: number; email: string }>(
+            "SELECT id, email FROM users WHERE id = $1 AND role = 'customer' AND reseller_id = $2 FOR UPDATE",
+            [parseIdParam((request.params as { id: string }).id), actor.id],
+          );
       if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
       request.auditTarget = rows[0].email;
       const { plan, usage } = await accountPlan(client, rows[0].id);
@@ -177,14 +237,19 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(409);
         return { error: limitMessage(plan, plan.max_domains, "domain") };
       }
-      const { rowCount } = await client.query(
-        `UPDATE domains SET user_id = $1
-          WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = domains.user_id AND u.role = 'customer')`,
-        [rows[0].id, input.data.domain_id],
-      );
+      const { rowCount } = isAdmin
+        ? await client.query(
+            `UPDATE domains SET user_id = $1
+              WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = domains.user_id AND u.role IN ('customer', 'reseller'))`,
+            [rows[0].id, input.data.domain_id],
+          )
+        : await client.query(
+            `UPDATE domains SET user_id = $1 WHERE id = $2 AND user_id = $3`,
+            [rows[0].id, input.data.domain_id, actor.id],
+          );
       if (!rowCount) {
         reply.code(409);
-        return { error: "Domain bulunamadı veya başka bir müşteriye ait." };
+        return { error: "Domain bulunamadı veya başka bir hesaba ait." };
       }
       await client.query("COMMIT");
       return { ok: true };
@@ -195,31 +260,46 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.delete("/api/customers/:id/domains/:domainId", admin, async (request, reply) => {
+  fastify.delete("/api/customers/:id/domains/:domainId", adminOrReseller, async (request, reply) => {
     const params = request.params as { id: string; domainId: string };
-    const { rows } = await fastify.pg.query<{ domain_name: string }>(
-      `UPDATE domains SET user_id = $1 FROM users u
-        WHERE domains.id = $2 AND domains.user_id = $3 AND u.id = $3 AND u.role = 'customer' RETURNING domain_name`,
-      [request.currentUser!.id, parseIdParam(params.domainId), parseIdParam(params.id)],
-    );
+    const actor = request.currentUser!;
+    const isAdmin = actor.role === "admin";
+    const { rows } = isAdmin
+      ? await fastify.pg.query<{ domain_name: string }>(
+          `UPDATE domains SET user_id = $1 FROM users u
+            WHERE domains.id = $2 AND domains.user_id = $3 AND u.id = $3 AND u.role IN ('customer', 'reseller') RETURNING domain_name`,
+          [actor.id, parseIdParam(params.domainId), parseIdParam(params.id)],
+        )
+      : await fastify.pg.query<{ domain_name: string }>(
+          `UPDATE domains SET user_id = $1 FROM users u
+            WHERE domains.id = $2 AND domains.user_id = $3 AND u.id = $3 AND u.role = 'customer' AND u.reseller_id = $1 RETURNING domain_name`,
+          [actor.id, parseIdParam(params.domainId), parseIdParam(params.id)],
+        );
     if (!rows[0]) return missing(reply, "Bu müşteride böyle bir domain yok.");
     request.auditTarget = rows[0].domain_name;
     return { ok: true };
   });
 
-  // Domainler silinmez, yöneticiye geçer (domains.user_id CASCADE'dir).
-  fastify.delete("/api/customers/:id", admin, async (request, reply) => {
+  // Domainler silinmez, işlemi yapan yöneticiye veya bayiye geri döner (domains.user_id CASCADE'dir).
+  fastify.delete("/api/customers/:id", adminOrReseller, async (request, reply) => {
     const customerId = parseIdParam((request.params as { id: string }).id);
+    const actor = request.currentUser!;
+    const isAdmin = actor.role === "admin";
     const client = await fastify.pg.connect();
     try {
       await client.query("BEGIN");
-      const { rows } = await client.query<{ email: string }>(
-        "SELECT email FROM users WHERE id = $1 AND role = 'customer' FOR UPDATE",
-        [customerId],
-      );
+      const { rows } = isAdmin
+        ? await client.query<{ email: string }>(
+            "SELECT email FROM users WHERE id = $1 AND role IN ('customer', 'reseller') FOR UPDATE",
+            [customerId],
+          )
+        : await client.query<{ email: string }>(
+            "SELECT email FROM users WHERE id = $1 AND role = 'customer' AND reseller_id = $2 FOR UPDATE",
+            [customerId, actor.id],
+          );
       if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
       request.auditTarget = rows[0].email;
-      await client.query("UPDATE domains SET user_id = $1 WHERE user_id = $2", [request.currentUser!.id, customerId]);
+      await client.query("UPDATE domains SET user_id = $1 WHERE user_id = $2", [actor.id, customerId]);
       await client.query("DELETE FROM users WHERE id = $1", [customerId]);
       await client.query("COMMIT");
       return { ok: true };
@@ -229,12 +309,17 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  /** Hesabın kendi paketi ve kullanımı. */
+  /** Hesabın kendi paketi, kullanımı, diski ve aylık trafiği. */
   fastify.get("/api/account/plan", { preHandler: fastify.requireAuth }, async (request) => {
     const userId = request.currentUser!.id;
     const { plan, usage } = await accountPlan(fastify.pg, userId);
-    const disk = plan ? (await accountsDisk(fastify.pg, [userId])).get(userId)! : null;
-    return { plan, usage, disk };
+    const [disk, traffic] = plan
+      ? await Promise.all([
+          accountsDisk(fastify.pg, [userId]).then((m) => m.get(userId)!),
+          accountsTraffic(fastify.pg, [userId]).then((m) => m.get(userId)!),
+        ])
+      : [null, null];
+    return { plan, usage, disk, traffic };
   });
 };
 

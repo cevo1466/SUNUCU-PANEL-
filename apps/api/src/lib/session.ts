@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
+import type { Role } from "@studio-panel/shared";
 
 export const SESSION_COOKIE_NAME = "studio_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 gün
@@ -30,7 +31,7 @@ export async function createSession(
 
 export interface ResolvedSession {
   sessionId: string;
-  user: { id: number; username: string; email: string; role: "admin" | "customer" };
+  user: { id: number; username: string; email: string; role: Role };
 }
 
 export async function resolveSession(pg: Pool, token: string): Promise<ResolvedSession | null> {

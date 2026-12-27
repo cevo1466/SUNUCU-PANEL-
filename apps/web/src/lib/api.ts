@@ -109,15 +109,33 @@ export interface PlanLimits {
   max_mail_accounts: number | null;
   max_ftp_accounts: number | null;
   max_cron_jobs: number | null;
+  traffic_gb: number | null;
+  max_apps: number | null;
+  max_memory_mb: number | null;
+  max_cpus: number | null;
+  max_customers: number | null;
 }
 export type PlanInput = PlanLimits & { name: string };
 export type HostingPlan = PlanInput & { id: number; customers: number };
-export type PlanUsageCounts = Record<"domains" | "databases" | "mail" | "ftp" | "cron", number>;
+export interface PlanUsageCounts {
+  domains: number;
+  databases: number;
+  mail: number;
+  ftp: number;
+  cron: number;
+  apps?: number;
+  memory_mb?: number;
+  cpus?: number;
+  customers?: number;
+}
 
 export interface Customer {
   id: number;
   username: string;
   email: string;
+  role?: "reseller" | "customer";
+  reseller_id?: number | null;
+  reseller_username?: string | null;
   created_at: string;
   plan_id: number | null;
   two_factor: boolean;
@@ -136,6 +154,7 @@ export interface AccountPlan {
   plan: (PlanInput & { id: number }) | null;
   usage: PlanUsageCounts;
   disk: { bytes: number; complete: boolean } | null;
+  traffic?: CustomerDisk | null;
 }
 
 export interface DomainDiskUsage {
@@ -271,7 +290,7 @@ export interface CurrentUser {
   id: number;
   username: string;
   email: string;
-  role: "admin" | "customer";
+  role: "admin" | "reseller" | "customer";
 }
 
 /** Giriş yanıtı: oturum açıldı ya da ikinci adım bekleniyor. */
@@ -1518,7 +1537,8 @@ export const api = {
     request<{ ok: boolean; account_kept: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
   customers: () => request<{ customers: Customer[] }>("/api/customers"),
   customersDisk: () => request<{ disk: CustomerDisk[] }>("/api/customers/disk"),
-  createCustomer: (input: { username: string; email: string; password?: string; plan_id: number | null }) =>
+  customersTraffic: () => request<{ traffic: CustomerDisk[] }>("/api/customers/traffic"),
+  createCustomer: (input: { username: string; email: string; password?: string; plan_id: number | null; role?: "customer" | "reseller" }) =>
     request<{ id: number; email: string; password: string }>("/api/customers", { method: "POST", body: JSON.stringify(input) }),
   setCustomerPlan: (id: number, plan_id: number | null) =>
     request<{ ok: boolean }>(`/api/customers/${id}/plan`, { method: "PUT", body: JSON.stringify({ plan_id }) }),

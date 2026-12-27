@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import type { Role } from "@studio-panel/shared";
 import { z } from "zod";
 import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
@@ -60,7 +61,7 @@ interface LoginUser {
   id: number;
   username: string;
   email: string;
-  role: "admin" | "customer";
+  role: Role;
 }
 
 const authRoutes: FastifyPluginAsync = async (fastify) => {

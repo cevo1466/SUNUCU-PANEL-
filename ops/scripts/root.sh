@@ -68,5 +68,26 @@ case "$ACTION" in
       timeout 5 docker ps -a --format '{{.ID}}\t{{.Names}}\t{{.Image}}\t{{.State}}\t{{.Status}}\t{{.CreatedAt}}' || true
     fi
     ;;
+  domain-traffic)
+    # Aylık Nginx erişim günlüklerinden her domain için gönderilen bayt toplamını okur.
+    [ "$#" -gt 0 ] || exit 0
+    for d in "$@"; do
+      [[ "$d" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]] \
+        || fail "Geçersiz domain adı: $d"
+    done
+    month="$(LC_ALL=C date '+/%b/%Y:')"
+    docker exec proxy-server sh -c '
+      month="$1"; shift
+      for d in "$@"; do
+        bytes=0
+        for f in "/var/log/nginx/${d}.access.log" "/var/log/nginx/${d}.access.log.1"; do
+          [ -r "$f" ] || continue
+          add="$(awk -v m="$month" "index(\$4, m) > 0 && \$10 ~ /^[0-9]+$/ { s += \$10 } END { printf \"%.0f\", s + 0 }" "$f" 2>/dev/null || echo 0)"
+          bytes=$((bytes + add))
+        done
+        printf "%s\t%s\n" "$d" "$bytes"
+      done
+    ' sh "$month" "$@"
+    ;;
   *) fail "Bilinmeyen işlem: ${ACTION:-(boş)}" ;;
 esac

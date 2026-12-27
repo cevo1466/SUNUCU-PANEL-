@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { Role } from "@studio-panel/shared";
 import { BrandMark, useBrand } from "@/components/layout/Brand";
 import { NAV_GROUPS, isNavItemActive, isNavItemVisible } from "@/lib/nav";
 import { StatusDot } from "@/components/ui/Bits";
@@ -10,6 +11,7 @@ export function SidebarContent({
   domainCount,
   dbState,
   isAdmin,
+  role,
   appsModule,
   onNavigate,
 }: {
@@ -18,10 +20,12 @@ export function SidebarContent({
   /** /api/health sonucundan gelir; sabit "her şey yolunda" yazısı yok. */
   dbState: "ok" | "err" | "idle";
   isAdmin: boolean;
+  role?: Role;
   appsModule: boolean;
   onNavigate?: () => void;
 }) {
   const brand = useBrand();
+  const actor = role ?? isAdmin;
   return (
     <>
       <Link href="/dashboard" className="sp-nav-brand" onClick={onNavigate}>
@@ -32,7 +36,7 @@ export function SidebarContent({
       <nav className="sp-nav-scroll" aria-label="Ana menü">
         {NAV_GROUPS.map((group) => ({
           ...group,
-          items: group.items.filter((item) => isNavItemVisible(item, isAdmin, appsModule)),
+          items: group.items.filter((item) => isNavItemVisible(item, actor, appsModule)),
         })).filter((group) => group.items.length > 0).map((group) => (
           <div className="sp-nav-group" key={group.title}>
             <p className="sp-nav-group-title">{group.title}</p>

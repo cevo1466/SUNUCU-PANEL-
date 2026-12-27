@@ -1,4 +1,5 @@
 import type { ComponentType, SVGProps } from "react";
+import type { Role } from "@studio-panel/shared";
 import {
   ArchiveBoxIcon,
   ChartBarIcon,
@@ -29,6 +30,8 @@ export interface NavItem {
   keywords: string[];
   /** Müşteri hesabı bu sayfanın verisini okuyamaz; menüde de görünmez. */
   adminOnly?: boolean;
+  /** İzinli roller. Tanımlıysa `adminOnly` yerine bu liste kullanılır. */
+  roles?: readonly Role[];
   /** Yalnız Uygulamalar modülü açıkken görünür. */
   appsModule?: boolean;
 }
@@ -77,8 +80,8 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/customers",
         label: "Müşteriler ve paketler",
         icon: UserGroupIcon,
-        adminOnly: true,
-        keywords: ["musteri", "müşteri", "paket", "kota", "limit", "sinir", "sınır", "hesap", "kullanici", "kullanıcı"],
+        roles: ["admin", "reseller"],
+        keywords: ["musteri", "müşteri", "bayi", "paket", "kota", "limit", "sinir", "sınır", "hesap", "kullanici", "kullanıcı"],
       },
     ],
   },
@@ -195,8 +198,15 @@ export const NAV_GROUPS: NavGroup[] = [
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
 
 /** Hesabın görebileceği menü öğesi mi? */
-export function isNavItemVisible(item: NavItem, isAdmin: boolean, appsModule: boolean): boolean {
-  return (isAdmin || !item.adminOnly) && (appsModule || !item.appsModule);
+export function isNavItemVisible(item: NavItem, roleOrIsAdmin: Role | boolean | undefined, appsModule: boolean): boolean {
+  const role: Role =
+    roleOrIsAdmin === true
+      ? "admin"
+      : roleOrIsAdmin === false || roleOrIsAdmin === undefined
+        ? "customer"
+        : roleOrIsAdmin;
+  const roleAllowed = item.roles ? item.roles.includes(role) : !item.adminOnly || role === "admin";
+  return roleAllowed && (appsModule || !item.appsModule);
 }
 
 /** Aktif menü öğesi. /domains/12 gibi alt yollar üst öğeyi işaretler. */

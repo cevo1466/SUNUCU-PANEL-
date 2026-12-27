@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import type { Role } from "@studio-panel/shared";
 import { createDnsRecordInputSchema, updateDnsRecordInputSchema } from "@studio-panel/shared";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { getCloudflareClient, CloudflareError, type CloudflareClient, type CloudflareZone } from "../lib/cloudflare.js";
@@ -46,7 +47,7 @@ async function pushSingleRecordToCloudflare(
 const dnsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
 
-  async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: "admin" | "customer" } | null }) {
+  async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: Role } | null }) {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) return { error: { status: 400, body: { error: "Geçersiz domain id." } } };
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);

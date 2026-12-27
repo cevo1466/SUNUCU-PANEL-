@@ -1,7 +1,7 @@
 import fp from "fastify-plugin";
 import cookie from "@fastify/cookie";
 import type { FastifyPluginAsync } from "fastify";
-import { can, type Permission } from "@studio-panel/shared";
+import { can, type Permission, type Role } from "@studio-panel/shared";
 import { env } from "../env.js";
 import { bearerToken, KEY_REQUESTS_PER_MINUTE, keyProblem, resolveApiKey } from "../lib/api-keys.js";
 import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
@@ -12,7 +12,7 @@ export interface CurrentUser {
   id: number;
   username: string;
   email: string;
-  role: "admin" | "customer";
+  role: Role;
 }
 
 declare module "fastify" {
@@ -85,6 +85,19 @@ const authPlugin: FastifyPluginAsync = async (fastify) => {
   );
 
   fastify.decorate(
+    "requireAdminOrReseller",
+    async (request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
+      if (!request.currentUser) {
+        reply.code(401).send({ error: "Yetkisiz — giriş yapmalısınız." });
+        return;
+      }
+      if (request.currentUser.role !== "admin" && request.currentUser.role !== "reseller") {
+        reply.code(403).send({ error: "Bu işlem yalnızca yönetici veya bayi hesabına açık." });
+      }
+    },
+  );
+
+  fastify.decorate(
     "requirePermission",
     (permission: Permission) =>
       async (request: import("fastify").FastifyRequest, reply: import("fastify").FastifyReply) => {
@@ -104,6 +117,10 @@ declare module "fastify" {
       reply: import("fastify").FastifyReply,
     ) => Promise<void>;
     requireAdmin: (
+      request: import("fastify").FastifyRequest,
+      reply: import("fastify").FastifyReply,
+    ) => Promise<void>;
+    requireAdminOrReseller: (
       request: import("fastify").FastifyRequest,
       reply: import("fastify").FastifyReply,
     ) => Promise<void>;

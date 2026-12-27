@@ -3,6 +3,7 @@ import { deleteAllApiKeys } from "../lib/api-keys.js";
 import { destroyUserSessions } from "../lib/session.js";
 import { disableTwoFactor } from "../lib/two-factor.js";
 import type { FastifyPluginAsync } from "fastify";
+import type { Role } from "@studio-panel/shared";
 import fs from "node:fs/promises";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -80,7 +81,7 @@ function serializeDomain(row: {
   dns_provider: string;
   created_at: Date;
   owner_email?: string | null;
-  owner_role?: "admin" | "customer" | null;
+  owner_role?: Role | null;
   owner_two_factor?: boolean;
   runtime_type?: RuntimeType;
   php_version?: string | null;
@@ -165,10 +166,10 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
 
   fastify.get("/api/domains", async (request) => {
-    // Admin devredilmiş (müşteri hesabına bağlı) domainler dahil HEPSİNİ
-    // görür; müşteri yalnızca kendi user_id'sine bağlı domain(ler)i görür.
+    // Admin hepsini, bayi kendi + müşterilerinin domainlerini, müşteri yalnız kendininkileri görür.
+    const role = request.currentUser!.role;
     const { rows } =
-      request.currentUser!.role === "admin"
+      role === "admin"
         ? await fastify.pg.query(
             `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
                     d.runtime_type, d.php_version, d.proxy_port, d.dns_provider,
@@ -177,12 +178,23 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
                FROM domains d JOIN users u ON u.id = d.user_id
                ORDER BY d.created_at DESC`,
           )
-        : await fastify.pg.query(
-            `SELECT id, domain_name, directory_path, ssl_status, ssl_expiry, created_at,
-                    runtime_type, php_version, proxy_port, dns_provider
-               FROM domains WHERE user_id = $1 ORDER BY created_at DESC`,
-            [request.currentUser!.id],
-          );
+        : role === "reseller"
+          ? await fastify.pg.query(
+              `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
+                      d.runtime_type, d.php_version, d.proxy_port, d.dns_provider,
+                      u.email AS owner_email, u.role AS owner_role,
+                      u.totp_enabled_at IS NOT NULL AS owner_two_factor
+                 FROM domains d JOIN users u ON u.id = d.user_id
+                WHERE d.user_id = $1 OR u.reseller_id = $1
+                ORDER BY d.created_at DESC`,
+              [request.currentUser!.id],
+            )
+          : await fastify.pg.query(
+              `SELECT id, domain_name, directory_path, ssl_status, ssl_expiry, created_at,
+                      runtime_type, php_version, proxy_port, dns_provider
+                 FROM domains WHERE user_id = $1 ORDER BY created_at DESC`,
+              [request.currentUser!.id],
+            );
     return { domains: rows.map(serializeDomain) };
   });
 
@@ -200,15 +212,22 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
    * `?refresh=1` önbelleği atlar (sayfadaki "Yenile" düğmesi bunu kullanır).
    */
   fastify.get("/api/domains/disk-usage", async (request) => {
+    const role = request.currentUser!.role;
     const { rows } =
-      request.currentUser!.role === "admin"
+      role === "admin"
         ? await fastify.pg.query<{ id: number; domain_name: string }>(
             `SELECT id, domain_name FROM domains ORDER BY domain_name`,
           )
-        : await fastify.pg.query<{ id: number; domain_name: string }>(
-            `SELECT id, domain_name FROM domains WHERE user_id = $1 ORDER BY domain_name`,
-            [request.currentUser!.id],
-          );
+        : role === "reseller"
+          ? await fastify.pg.query<{ id: number; domain_name: string }>(
+              `SELECT d.id, d.domain_name FROM domains d JOIN users u ON u.id = d.user_id
+                WHERE d.user_id = $1 OR u.reseller_id = $1 ORDER BY d.domain_name`,
+              [request.currentUser!.id],
+            )
+          : await fastify.pg.query<{ id: number; domain_name: string }>(
+              `SELECT id, domain_name FROM domains WHERE user_id = $1 ORDER BY domain_name`,
+              [request.currentUser!.id],
+            );
 
     const refresh = (request.query as { refresh?: string } | undefined)?.refresh === "1";
     const usage = await domainsDiskUsage(
@@ -631,7 +650,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         "SELECT u.id, u.role FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = $1",
         [id],
       );
-      const currentOwner = ownerRows[0] as { id: number; role: "admin" | "customer" } | undefined;
+      const currentOwner = ownerRows[0] as { id: number; role: Role } | undefined;
 
       try {
         if (currentOwner && currentOwner.role === "customer") {
@@ -723,7 +742,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         "SELECT u.id, u.role FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = $1",
         [id],
       );
-      const currentOwner = ownerRows[0] as { id: number; role: "admin" | "customer" } | undefined;
+      const currentOwner = ownerRows[0] as { id: number; role: Role } | undefined;
       if (!currentOwner || currentOwner.role !== "customer") {
         reply.code(404);
         return { error: "Bu domain için tanımlı bir müşteri hesabı yok." };

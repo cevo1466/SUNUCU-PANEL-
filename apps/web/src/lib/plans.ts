@@ -2,7 +2,14 @@ import type { PlanLimits } from "./api";
 import { formatBytes } from "./format";
 
 /** Paket sınırlarının ekrandaki sırası ve adları. */
-export const PLAN_FIELDS: Array<{ key: keyof PlanLimits; label: string; unit: string; min: number; hint?: string }> = [
+export const PLAN_FIELDS: Array<{
+  key: keyof PlanLimits;
+  label: string;
+  unit: string;
+  min: number;
+  decimal?: boolean;
+  hint?: string;
+}> = [
   { key: "max_domains", label: "Domain sayısı", unit: "domain", min: 1 },
   {
     key: "disk_mb",
@@ -11,17 +18,36 @@ export const PLAN_FIELDS: Array<{ key: keyof PlanLimits; label: string; unit: st
     min: 1,
     hint: "Site dosyaları, posta kutuları ve veritabanları. Dolunca panelden yükleme durur; sitenin kendi yazdığı dosyalar ve gelen posta durdurulmaz.",
   },
+  {
+    key: "traffic_gb",
+    label: "Aylık trafik (GB)",
+    unit: "GB trafik",
+    min: 1,
+    hint: "Nginx erişim günlüklerinden ölçülen aylık toplam trafik.",
+  },
   { key: "max_databases", label: "Veritabanı sayısı", unit: "veritabanı", min: 0 },
   { key: "max_mail_accounts", label: "E-posta hesabı sayısı", unit: "e-posta", min: 0 },
   { key: "max_ftp_accounts", label: "FTP hesabı sayısı", unit: "FTP", min: 0 },
   { key: "max_cron_jobs", label: "Zamanlanmış görev sayısı", unit: "görev", min: 0 },
+  { key: "max_apps", label: "Uygulama sayısı", unit: "uygulama", min: 0 },
+  { key: "max_memory_mb", label: "Uygulama belleği (MB)", unit: "MB bellek", min: 64 },
+  { key: "max_cpus", label: "Uygulama işlemcisi (çekirdek)", unit: "çekirdek", min: 0.1, decimal: true },
+  {
+    key: "max_customers",
+    label: "Bayi müşteri sayısı",
+    unit: "müşteri",
+    min: 0,
+    hint: "Yalnız bayi hesaplarında açabilecekleri müşteri sayısını sınırlar.",
+  },
 ];
 
 export function planSummary(plan: PlanLimits): string {
-  const parts = PLAN_FIELDS.flatMap(({ key, unit }) => {
+  const parts = PLAN_FIELDS.flatMap(({ key, unit, decimal }) => {
     const value = plan[key];
-    if (value === null) return [];
-    return [key === "disk_mb" ? `${formatBytes(value * 1024 * 1024)} disk` : `${value} ${unit}`];
+    if (value === null || value === undefined) return [];
+    if (key === "disk_mb") return [`${formatBytes(value * 1024 * 1024)} disk`];
+    if (decimal) return [`${value.toLocaleString("tr-TR")} ${unit}`];
+    return [`${value} ${unit}`];
   });
   return parts.length ? parts.join(", ") : "Sınır yok";
 }

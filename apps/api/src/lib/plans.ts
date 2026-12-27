@@ -1,12 +1,27 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { withAccountLock, withMysql } from "./databases.js";
 import { domainsDiskUsage } from "./disk-usage.js";
+import { rootArgs } from "./root.js";
+
+const execFileAsync = promisify(execFile);
 
 const count = (min: number) => z.number().int().min(min).max(100_000).nullable();
+const optionalInt = (min: number, max = 100_000) =>
+  z.number().int().min(min).max(max).nullish().transform((value) => value ?? null);
+const optionalCpus = () =>
+  z.coerce
+    .number()
+    .min(0.1)
+    .max(64)
+    .transform((value) => Math.round(value * 10) / 10)
+    .nullish()
+    .transform((value) => value ?? null);
 
-/** null = sınırsız. */
+/** null = sınırsız. Yeni kota alanları isteğe bağlıdır (eski istemci ve yedeklerle uyumlu). */
 export const planSchema = z.object({
   name: z.string().trim().min(1).max(60),
   max_domains: count(1),
@@ -15,7 +30,15 @@ export const planSchema = z.object({
   max_mail_accounts: count(0),
   max_ftp_accounts: count(0),
   max_cron_jobs: count(0),
+  traffic_gb: optionalInt(1, 10_000_000),
+  max_apps: optionalInt(0, 10_000),
+  max_memory_mb: optionalInt(64, 10_000_000),
+  max_cpus: z.union([z.null(), z.undefined(), z.coerce.number().min(0.1).max(64)]).transform((value) =>
+    value === null || value === undefined ? null : Math.round(value * 10) / 10,
+  ),
+  max_customers: optionalInt(0, 10_000),
 });
+void optionalCpus;
 export type PlanInput = z.infer<typeof planSchema>;
 export const PLAN_COLUMNS = Object.keys(planSchema.shape) as Array<keyof PlanInput>;
 
@@ -35,9 +58,13 @@ export const USAGE_SQL = `json_build_object(
       ([key, { table }]) =>
         `,\n  '${key}', (SELECT COUNT(*) FROM ${table} x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)`,
     )
-    .join("")})`;
+    .join("")},
+  'apps', (SELECT COUNT(*) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
+  'memory_mb', (SELECT COALESCE(SUM(a.memory_mb), 0) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
+  'cpus', (SELECT COALESCE(SUM(a.cpus), 0)::float8 FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
+  'customers', (SELECT COUNT(*) FROM users c WHERE c.reseller_id = users.id))`;
 
-export type Usage = Record<Counted | "domains", number>;
+export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "customers", number>;
 export type Plan = PlanInput & { id: number };
 
 export async function accountPlan(pg: Pool | PoolClient, userId: number): Promise<{ plan: Plan | null; usage: Usage }> {
@@ -147,9 +174,79 @@ export function diskGuard(fastify: FastifyInstance) {
       (await accountsDisk(fastify.pg, [user.id], refresh)).get(user.id)!.bytes + incoming > limit;
     // Ölçüm iki dakika saklanır: yer açan müşteri eski değere takılmasın.
     if ((await over(false)) && (await over(true))) {
-      await reply.code(409).send({
+      await reply.code(409);
+      return reply.send({
         error: `${plan.name} paketinin ${plan.disk_mb} MB disk sınırı bu işlem için yetmiyor. Yer açın veya hosting sağlayıcınızla görüşün.`,
       });
     }
   };
+}
+
+/** Hesapların aylık Nginx erişim trafiğini bayt cinsinden ölçer; ölçülemeyen complete=false döner. */
+export async function accountsTraffic(pg: Pool, userIds: number[]): Promise<Map<number, DiskTotal>> {
+  const totals = new Map<number, DiskTotal>(userIds.map((id) => [id, { bytes: 0, complete: true }]));
+  if (!userIds.length) return totals;
+  const { rows } = await pg.query<{ user_id: number; domain_name: string }>(
+    "SELECT user_id, domain_name FROM domains WHERE user_id = ANY($1) ORDER BY domain_name",
+    [userIds],
+  );
+  if (!rows.length) return totals;
+  const uniqueDomains = [...new Set(rows.map((row) => row.domain_name))];
+  try {
+    const { stdout } = await execFileAsync("sudo", rootArgs("domain-traffic", ...uniqueDomains), { timeout: 15_000 });
+    const byDomain = new Map<string, number>();
+    for (const line of stdout.split("\n")) {
+      const [domain, raw] = line.trim().split("\t");
+      const bytes = Number(raw);
+      if (domain && Number.isFinite(bytes) && bytes >= 0) byDomain.set(domain, bytes);
+    }
+    for (const row of rows) {
+      const entry = totals.get(row.user_id)!;
+      const measured = byDomain.get(row.domain_name);
+      if (measured === undefined) entry.complete = false;
+      else entry.bytes += measured;
+    }
+  } catch {
+    for (const entry of totals.values()) entry.complete = false;
+  }
+  return totals;
+}
+
+/**
+ * Bir domainin sahibinin paketindeki uygulama sayısı, toplam bellek (MB) ve
+ * toplam işlemci (çekirdek) kotalarını doğrular. Sınır aşılırsa açıklayıcı hata döner.
+ */
+export async function checkAppQuota(
+  pg: Pool | PoolClient,
+  domainId: number | null,
+  next: { memory_mb: number; cpus: number; excludeAppId?: number },
+): Promise<string | null> {
+  if (!domainId) return null;
+  const { rows } = await pg.query<{ user_id: number; role: string }>(
+    "SELECT d.user_id, u.role FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = $1",
+    [domainId],
+  );
+  if (!rows[0] || rows[0].role === "admin") return null;
+  const { plan } = await accountPlan(pg, rows[0].user_id);
+  if (!plan) return null;
+  const { rows: usedRows } = await pg.query<{ apps: string; memory_mb: string; cpus: string }>(
+    `SELECT COUNT(*)::text AS apps, COALESCE(SUM(a.memory_mb), 0)::text AS memory_mb,
+            COALESCE(SUM(a.cpus), 0)::float8::text AS cpus
+       FROM apps a JOIN domains d ON d.id = a.domain_id
+      WHERE d.user_id = $1 AND ($2::int IS NULL OR a.id <> $2)`,
+    [rows[0].user_id, next.excludeAppId ?? null],
+  );
+  const usedApps = Number(usedRows[0]?.apps ?? 0);
+  const usedMemory = Number(usedRows[0]?.memory_mb ?? 0);
+  const usedCpus = Number(usedRows[0]?.cpus ?? 0);
+  if (plan.max_apps !== null && usedApps + 1 > plan.max_apps) {
+    return limitMessage(plan, plan.max_apps, "uygulama");
+  }
+  if (plan.max_memory_mb !== null && usedMemory + next.memory_mb > plan.max_memory_mb) {
+    return `${plan.name} paketinin toplam ${plan.max_memory_mb} MB uygulama bellek sınırı aşılıyor.`;
+  }
+  if (plan.max_cpus !== null && usedCpus + next.cpus > Number(plan.max_cpus) + 1e-6) {
+    return `${plan.name} paketinin toplam ${plan.max_cpus} çekirdek uygulama işlemci sınırı aşılıyor.`;
+  }
+  return null;
 }

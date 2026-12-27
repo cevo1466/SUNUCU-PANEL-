@@ -2,6 +2,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import type { Pool } from "pg";
+import type { Role } from "@studio-panel/shared";
 import { env, PROJECT_ROOT } from "../env.js";
 import { makeSafeRoot, resolveWithinRoot, PathTraversalError } from "./safe-path.js";
 
@@ -128,20 +129,30 @@ export interface OwnedDomainRow {
 //
 // role: "admin" tüm domainlere erişebilir (domain başka bir müşteri hesabına
 // devredilmiş olsa bile — bkz. POST /api/domains/:id/customer-account).
+// "reseller" kendi domainlerine ve kendi müşterilerinin (reseller_id = userId)
+// domainlerine erişebilir; yöneticiye veya başka bayiye ait domainlere ulaşamaz.
 // "customer" yalnızca kendi user_id'sine bağlı domain(ler)i görebilir.
 export async function getOwnedDomain(
   pg: Pool,
   id: number,
   userId: number,
-  role: "admin" | "customer" = "customer",
+  role: Role = "customer",
 ): Promise<OwnedDomainRow | null> {
   const { rows } =
     role === "admin"
       ? await pg.query(`SELECT id, domain_name, directory_path FROM domains WHERE id = $1`, [id])
-      : await pg.query(
-          `SELECT id, domain_name, directory_path FROM domains WHERE id = $1 AND user_id = $2`,
-          [id, userId],
-        );
+      : role === "reseller"
+        ? await pg.query(
+            `SELECT d.id, d.domain_name, d.directory_path
+               FROM domains d
+               LEFT JOIN users u ON u.id = d.user_id
+              WHERE d.id = $1 AND (d.user_id = $2 OR u.reseller_id = $2)`,
+            [id, userId],
+          )
+        : await pg.query(
+            `SELECT id, domain_name, directory_path FROM domains WHERE id = $1 AND user_id = $2`,
+            [id, userId],
+          );
   return rows[0] ?? null;
 }
 

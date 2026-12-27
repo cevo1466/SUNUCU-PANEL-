@@ -27,7 +27,7 @@ import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
 import { hashPassword } from "../lib/password.js";
 import { sha512Crypt } from "../lib/crypt.js";
-import { planned } from "../lib/plans.js";
+import { checkAppQuota, planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import { installWordPress, WORDPRESS } from "../lib/wordpress.js";
 
@@ -99,6 +99,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     request.auditTarget = `${item.name} (${body.name})`;
     if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
     await requireSecureDomain(body.domain_id);
+    const quotaError = await checkAppQuota(fastify.pg, body.domain_id, { memory_mb: body.memory_mb, cpus: 1 });
+    if (quotaError) throw new AppError(409, quotaError);
     const secret = item.secret && crypto.randomBytes(18).toString("base64url");
     let env: Record<string, string> = {};
     if (item.secret && secret) {
@@ -176,6 +178,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     request.auditTarget = fields.name;
     if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
     await checkDomain(fields.domain_id);
+    const quotaError = await checkAppQuota(fastify.pg, fields.domain_id, { memory_mb: fields.memory_mb, cpus: fields.cpus });
+    if (quotaError) throw new AppError(409, quotaError);
     const { rows } = await fastify.pg.query<AppRow>(
       `INSERT INTO apps (repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
                          compose_service, name, domain_id, env_encrypted, token_encrypted)
@@ -235,6 +239,12 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const { remove_token, ...body } = z.object({ remove_token: z.boolean().default(false) }).loose().parse(request.body);
     const fields = appFields.parse({ ...body, name: app.name });
     const token = fields.token ? seal(fields.token) : remove_token ? null : app.token_encrypted;
+    const quotaError = await checkAppQuota(fastify.pg, app.domain_id, {
+      memory_mb: fields.memory_mb,
+      cpus: fields.cpus,
+      excludeAppId: app.id,
+    });
+    if (quotaError) throw new AppError(409, quotaError);
     await fastify.pg.query(
       `UPDATE apps SET repo = $1, branch = $2, root_dir = $3, build_command = $4, start_command = $5, port = $6, health_path = $7,
               data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13 WHERE id = $14`,

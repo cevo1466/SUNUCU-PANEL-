@@ -41,7 +41,7 @@ const stateSchema = z.object({
       username: z.string().min(1).max(100),
       email: z.string().min(3).max(255),
       password_hash: z.string().max(255).regex(/^\$argon2/, "parola özeti tanınmıyor"),
-      role: z.enum(["admin", "customer"]),
+      role: z.enum(["admin", "reseller", "customer"]),
       created_at: timestamp.nullable(),
       /** Yeni sunucunun anahtarı farklıdır; arşivde çözülmüş durur, yazılırken yeniden şifrelenir. */
       totp_secret: z.string().regex(/^[A-Z2-7]{16,64}$/).nullable(),
@@ -49,6 +49,7 @@ const stateSchema = z.object({
       recovery_codes: z.array(z.object({ code_hash: z.string().regex(/^[0-9a-f]{64}$/), used_at: timestamp.nullable() })),
       domains: z.array(z.string().max(255)),
       plan: z.string().max(60).nullable().optional(),
+      reseller_email: z.string().max(255).nullable().optional(),
     }),
   ),
   /** Paketlerden önce alınmış yedekte yoktur. */
@@ -96,7 +97,8 @@ async function readState(pg: Pool): Promise<PanelState> {
                     FROM user_recovery_codes c WHERE c.user_id = users.id) AS recovery_codes,
                  (SELECT COALESCE(jsonb_agg(d.domain_name ORDER BY d.domain_name), '[]')
                     FROM domains d WHERE d.user_id = users.id) AS domains,
-                 (SELECT p.name FROM hosting_plans p WHERE p.id = users.plan_id) AS plan
+                 (SELECT p.name FROM hosting_plans p WHERE p.id = users.plan_id) AS plan,
+                 (SELECT r.email FROM users r WHERE r.id = users.reseller_id) AS reseller_email
             FROM users) u) AS users,
        (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id), '[]') FROM hosting_plans p) AS plans,
        (SELECT jsonb_build_object('name', name, 'logo', translate(encode(logo, 'base64'), E'\\n', '')) FROM panel_branding) AS branding,
@@ -238,17 +240,19 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
 }
 
 async function addUsers(client: PoolClient, users: PanelState["users"], result: SettingsResult): Promise<void> {
-  const added = { admin: 0, customer: 0 };
+  const added = { admin: 0, reseller: 0, customer: 0 };
   let linked = 0;
   const waiting: string[] = [];
-  for (const user of users) {
-    // Yalnız yöneticinin üzerindeki domain devredilir; başka müşteriye ait olan alınmaz.
+  // Bayiler müşterilerden önce eklenir ki reseller_id eşleşebilsin.
+  const ordered = [...users].sort((a, b) => (a.role === "reseller" ? 0 : 1) - (b.role === "reseller" ? 0 : 1));
+  for (const user of ordered) {
+    // Yalnız yöneticinin üzerindeki domain devredilir; başka hesaba ait olan alınmaz.
     const free =
-      user.role === "customer"
+      user.role !== "admin"
         ? (
             await client.query<{ id: number }>(
               `SELECT d.id FROM domains d LEFT JOIN users u ON u.id = d.user_id
-                WHERE d.domain_name = ANY($1) AND u.role IS DISTINCT FROM 'customer'`,
+                WHERE d.domain_name = ANY($1) AND u.role IS DISTINCT FROM 'customer' AND u.role IS DISTINCT FROM 'reseller'`,
               [user.domains],
             )
           ).rows.map((row) => row.id)
@@ -263,14 +267,15 @@ async function addUsers(client: PoolClient, users: PanelState["users"], result: 
       continue;
     }
     if (!id) {
-      if (user.role === "customer" && user.domains.length && !free.length) {
+      if (user.role !== "admin" && user.domains.length && !free.length) {
         waiting.push(user.email);
         continue;
       }
       const { rows } = await client.query<{ id: number }>(
-        `INSERT INTO users (username, email, password_hash, role, created_at, totp_secret_enc, totp_enabled_at, plan_id)
+        `INSERT INTO users (username, email, password_hash, role, created_at, totp_secret_enc, totp_enabled_at, plan_id, reseller_id)
          VALUES ($1, $2, $3, $4, COALESCE($5::timestamp, NOW()), $6, $7,
-                 (SELECT id FROM hosting_plans WHERE name = $8)) RETURNING id`,
+                 (SELECT id FROM hosting_plans WHERE name = $8),
+                 (SELECT id FROM users WHERE email = $9 AND role = 'reseller')) RETURNING id`,
         [
           user.username,
           user.email,
@@ -280,6 +285,7 @@ async function addUsers(client: PoolClient, users: PanelState["users"], result: 
           user.totp_secret && box.encrypt(user.totp_secret),
           user.totp_secret && user.totp_enabled_at,
           user.plan ?? null,
+          user.reseller_email ?? null,
         ],
       );
       id = rows[0].id;
@@ -296,6 +302,7 @@ async function addUsers(client: PoolClient, users: PanelState["users"], result: 
     }
   }
   if (added.admin) result.restored.push(`${added.admin} yönetici hesabı`);
+  if (added.reseller) result.restored.push(`${added.reseller} bayi hesabı`);
   if (added.customer) result.restored.push(`${added.customer} müşteri hesabı`);
   if (linked) result.restored.push(`${linked} domain sahipliği`);
   if (waiting.length) {

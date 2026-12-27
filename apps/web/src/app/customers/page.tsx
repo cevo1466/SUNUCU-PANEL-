@@ -8,7 +8,7 @@ import { formatBytes } from "@/lib/format";
 import { PLAN_FIELDS, planSummary } from "@/lib/plans";
 import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
 import { FormModal, ListError, useAction, usePolled } from "@/components/features/docker/shared";
-import { EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
+import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
@@ -30,7 +30,10 @@ function Customers() {
   }, []);
   const { data, error, reload } = usePolled(read, 30_000);
   const act = useAction(reload);
+  const isAdmin = user?.role === "admin";
+  const canAccess = user?.role === "admin" || user?.role === "reseller";
   const [disk, setDisk] = useState<Map<number, CustomerDisk> | "failed" | null>(null);
+  const [traffic, setTraffic] = useState<Map<number, CustomerDisk> | "failed" | null>(null);
   const [adding, setAdding] = useState(false);
   const [access, setAccess] = useState<{ email: string; password: string } | null>(null);
   const [managedId, setManagedId] = useState<number | null>(null);
@@ -39,20 +42,36 @@ function Customers() {
   const [removingPlan, setRemovingPlan] = useState<HostingPlan | null>(null);
 
   useEffect(() => {
-    if (user?.role !== "admin") return;
+    if (!canAccess) return;
+    let active = true;
     api.customersDisk().then(
-      (result) => setDisk(new Map(result.disk.map((row) => [row.id, row]))),
-      () => setDisk("failed"),
+      (result) => {
+        if (active) setDisk(new Map(result.disk.map((row) => [row.id, row])));
+      },
+      () => {
+        if (active) setDisk("failed");
+      },
     );
-  }, [user?.role]);
+    api.customersTraffic().then(
+      (result) => {
+        if (active) setTraffic(new Map(result.traffic.map((row) => [row.id, row])));
+      },
+      () => {
+        if (active) setTraffic("failed");
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [canAccess]);
 
   const header = <PageHeader title="Müşteriler ve paketler" breadcrumb="Web siteleri" />;
-  if (user && user.role !== "admin") {
+  if (user && !canAccess) {
     return (
       <>
         {header}
         <Panel>
-          <EmptyState icon={UserGroupIcon} title="Bu sayfa yalnız yöneticiye açık" text="Kendi paketinizi Panel özeti sayfasında görebilirsiniz." />
+          <EmptyState icon={UserGroupIcon} title="Bu sayfa yalnız yönetici ve bayilere açık" text="Kendi paketinizi Panel özeti sayfasında görebilirsiniz." />
         </Panel>
       </>
     );
@@ -67,6 +86,14 @@ function Customers() {
     if (!row) return "Ölçülemedi";
     const limit = planOf(customer)?.disk_mb;
     return `${row.complete ? "" : "En az "}${formatBytes(row.bytes)}${limit ? ` / ${formatBytes(limit * 1024 * 1024)}` : ""}`;
+  }
+
+  function trafficText(customer: Customer): string {
+    if (traffic === null) return "Ölçülüyor";
+    const row = traffic === "failed" ? undefined : traffic.get(customer.id);
+    if (!row) return "Ölçülemedi";
+    const limit = planOf(customer)?.traffic_gb;
+    return `${row.complete ? "" : "En az "}${formatBytes(row.bytes)}${limit ? ` / ${limit} GB` : ""}`;
   }
 
   return (
@@ -97,6 +124,7 @@ function Customers() {
                       <th>Paket</th>
                       <th>Domain</th>
                       <th>Disk</th>
+                      <th>Trafik</th>
                       <th className="sp-cell-actions">İşlem</th>
                     </tr>
                   </thead>
@@ -104,8 +132,14 @@ function Customers() {
                     {data.customers.map((customer) => (
                       <tr key={customer.id}>
                         <td style={{ overflowWrap: "anywhere" }}>
-                          <strong>{customer.username}</strong>
-                          <div className="sp-hint">{customer.email}</div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                            <strong>{customer.username}</strong>
+                            {customer.role === "reseller" && <Badge tone="info">Bayi</Badge>}
+                          </div>
+                          <div className="sp-hint">
+                            {customer.email}
+                            {customer.reseller_username ? ` · Bayi: ${customer.reseller_username}` : ""}
+                          </div>
                         </td>
                         <td data-label="Paket">{planOf(customer)?.name ?? "Sınırsız"}</td>
                         <td data-label="Domain">
@@ -113,6 +147,7 @@ function Customers() {
                           {planOf(customer)?.max_domains ? ` / ${planOf(customer)!.max_domains}` : ""}
                         </td>
                         <td data-label="Disk">{diskText(customer)}</td>
+                        <td data-label="Trafik">{trafficText(customer)}</td>
                         <td className="sp-cell-actions">
                           <Button size="sm" aria-label={`${customer.username} hesabını yönet`} onClick={() => setManagedId(customer.id)}>
                             Yönet
@@ -135,16 +170,18 @@ function Customers() {
             title="Hosting paketleri"
             note="Paketi olmayan müşteri sınırsızdır"
             actions={
-              <Button size="sm" disabled={!data} onClick={() => setEditing("new")}>
-                Paket oluştur
-              </Button>
+              isAdmin ? (
+                <Button size="sm" disabled={!data} onClick={() => setEditing("new")}>
+                  Paket oluştur
+                </Button>
+              ) : undefined
             }
           />
           <PanelBody flush>
             {!data ? (
               !error && <LoadingRow label="Paketler okunuyor" />
             ) : data.plans.length === 0 ? (
-              <EmptyState title="Henüz paket yok" text="Paket; domain, disk, veritabanı, e-posta, FTP ve görev sayısını sınırlar." />
+              <EmptyState title="Henüz paket yok" text="Paket; domain, disk, trafik, veritabanı, e-posta, FTP, görev, uygulama ve bayi müşteri sınırlarını belirler." />
             ) : (
               <div className="sp-table-wrap">
                 <table className="sp-table sp-table--stack">
@@ -153,7 +190,7 @@ function Customers() {
                       <th>Paket</th>
                       <th>Sınırlar</th>
                       <th>Müşteri</th>
-                      <th className="sp-cell-actions">İşlem</th>
+                      {isAdmin && <th className="sp-cell-actions">İşlem</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -164,14 +201,16 @@ function Customers() {
                         </td>
                         <td data-label="Sınırlar">{planSummary(plan)}</td>
                         <td data-label="Müşteri">{plan.customers}</td>
-                        <td className="sp-cell-actions">
-                          <Button size="sm" aria-label={`${plan.name} paketini düzenle`} onClick={() => setEditing(plan)}>
-                            Düzenle
-                          </Button>{" "}
-                          <Button size="sm" variant="ghost" aria-label={`${plan.name} paketini sil`} onClick={() => setRemovingPlan(plan)}>
-                            Sil
-                          </Button>
-                        </td>
+                        {isAdmin && (
+                          <td className="sp-cell-actions">
+                            <Button size="sm" aria-label={`${plan.name} paketini düzenle`} onClick={() => setEditing(plan)}>
+                              Düzenle
+                            </Button>{" "}
+                            <Button size="sm" variant="ghost" aria-label={`${plan.name} paketini sil`} onClick={() => setRemovingPlan(plan)}>
+                              Sil
+                            </Button>
+                          </td>
+                        )}
                       </tr>
                     ))}
                   </tbody>
@@ -185,6 +224,7 @@ function Customers() {
       {adding && data && (
         <CustomerForm
           plans={data.plans}
+          isAdmin={isAdmin}
           onClose={() => setAdding(false)}
           onSaved={async (result) => {
             setAccess(result);
@@ -192,7 +232,7 @@ function Customers() {
           }}
         />
       )}
-      {editing && (
+      {isAdmin && editing && (
         <PlanForm plan={editing === "new" ? null : editing} onClose={() => setEditing(null)} onSaved={reload} />
       )}
       {managed && data && <ManageCustomer customer={managed} plans={data.plans} reload={reload} onClose={() => setManagedId(null)} />}
@@ -235,17 +275,19 @@ function Customers() {
           setRemoving(null);
         }}
       />
-      <ConfirmDialog
-        open={removingPlan !== null}
-        onClose={() => setRemovingPlan(null)}
-        title="Paketi sil"
-        description={`${removingPlan?.name ?? ""} paketi silinecek. Müşterisi olan paket silinemez.`}
-        onConfirm={async () => {
-          const target = removingPlan!;
-          await act(() => api.deletePlan(target.id), "Paket silindi", "Paket silinemedi", target.name);
-          setRemovingPlan(null);
-        }}
-      />
+      {isAdmin && (
+        <ConfirmDialog
+          open={removingPlan !== null}
+          onClose={() => setRemovingPlan(null)}
+          title="Paketi sil"
+          description={`${removingPlan?.name ?? ""} paketi silinecek. Müşterisi olan paket silinemez.`}
+          onConfirm={async () => {
+            const target = removingPlan!;
+            await act(() => api.deletePlan(target.id), "Paket silindi", "Paket silinemedi", target.name);
+            setRemovingPlan(null);
+          }}
+        />
+      )}
     </>
   );
 }
@@ -268,16 +310,19 @@ function PlanSelect({ plans, value, onChange }: { plans: HostingPlan[]; value: n
 
 function CustomerForm({
   plans,
+  isAdmin,
   onClose,
   onSaved,
 }: {
   plans: HostingPlan[];
+  isAdmin: boolean;
   onClose: () => void;
   onSaved: (access: { email: string; password: string }) => Promise<void>;
 }) {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [role, setRole] = useState<"customer" | "reseller">("customer");
   const [planId, setPlanId] = useState<number | null>(null);
 
   async function save() {
@@ -286,7 +331,13 @@ function CustomerForm({
     const problem = password ? passwordProblem(password) : null;
     if (problem) throw new Error(problem);
     await onSaved(
-      await api.createCustomer({ username: username.trim(), email: email.trim(), password: password || undefined, plan_id: planId }),
+      await api.createCustomer({
+        username: username.trim(),
+        email: email.trim(),
+        password: password || undefined,
+        plan_id: planId,
+        ...(isAdmin ? { role } : {}),
+      }),
     );
   }
 
@@ -301,6 +352,17 @@ function CustomerForm({
       <Field label="Parola" hint={`Boş bırakırsanız panel üretir. ${PASSWORD_HINT}`}>
         <input className="sp-input" type="password" value={password} autoComplete="new-password" onChange={(event) => setPassword(event.target.value)} />
       </Field>
+      {isAdmin && (
+        <Field
+          label="Hesap türü"
+          hint={role === "reseller" ? "Bayi kendi müşterilerini açabilir ve onlara domain verebilir." : "Müşteri yalnız kendisine verilen domainleri yönetir."}
+        >
+          <select className="sp-select" value={role} onChange={(event) => setRole(event.target.value as "customer" | "reseller")}>
+            <option value="customer">Müşteri</option>
+            <option value="reseller">Bayi</option>
+          </select>
+        </Field>
+      )}
       <PlanSelect plans={plans} value={planId} onChange={setPlanId} />
     </FormModal>
   );
@@ -309,16 +371,31 @@ function CustomerForm({
 function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClose: () => void; onSaved: () => Promise<void> }) {
   const [name, setName] = useState(plan?.name ?? "");
   const [values, setValues] = useState(() =>
-    Object.fromEntries(PLAN_FIELDS.map(({ key }) => [key, plan?.[key]?.toString() ?? ""])) as Record<keyof PlanLimits, string>,
+    Object.fromEntries(PLAN_FIELDS.map(({ key }) => [key, plan?.[key] != null ? String(plan[key]) : ""])) as Record<keyof PlanLimits, string>,
   );
 
   async function save() {
     if (!name.trim()) throw new Error("Pakete bir ad verin.");
     const limits = {} as PlanLimits;
-    for (const { key, label, min } of PLAN_FIELDS) {
+    for (const { key, label, min, decimal } of PLAN_FIELDS) {
       const text = values[key].trim();
-      if (text && (!/^\d{1,9}$/.test(text) || Number(text) < min)) throw new Error(`${label}: ${min} veya daha büyük bir tam sayı yazın.`);
-      limits[key] = text ? Number(text) : null;
+      if (!text) {
+        limits[key] = null;
+        continue;
+      }
+      if (decimal) {
+        const normalized = text.replace(",", ".");
+        const parsed = Number(normalized);
+        if (!/^\d{1,6}(?:\.\d{1,3})?$/.test(normalized) || !Number.isFinite(parsed) || parsed < min) {
+          throw new Error(`${label}: ${min.toLocaleString("tr-TR")} veya daha büyük bir sayı yazın.`);
+        }
+        limits[key] = parsed;
+      } else {
+        if (!/^\d{1,9}$/.test(text) || Number(text) < min) {
+          throw new Error(`${label}: ${min} veya daha büyük bir tam sayı yazın.`);
+        }
+        limits[key] = Number(text);
+      }
     }
     const input = { name: name.trim(), ...limits };
     await (plan ? api.updatePlan(plan.id, input) : api.createPlan(input));
@@ -331,11 +408,11 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
         <input className="sp-input" value={name} maxLength={60} autoComplete="off" onChange={(event) => setName(event.target.value)} />
       </Field>
       <Note>Boş bırakılan sınır uygulanmaz. Sınırı düşürmek var olan hesapları silmez, yalnız yenisini engeller.</Note>
-      {PLAN_FIELDS.map(({ key, label, hint }) => (
+      {PLAN_FIELDS.map(({ key, label, decimal, hint }) => (
         <Field key={key} label={label} hint={hint}>
           <input
             className="sp-input"
-            inputMode="numeric"
+            inputMode={decimal ? "decimal" : "numeric"}
             placeholder="Sınırsız"
             value={values[key]}
             onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))}
