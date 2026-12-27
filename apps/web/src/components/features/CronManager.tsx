@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ClockIcon, PencilSquareIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
 import { cronJobInputSchema } from "@studio-panel/shared";
 import { api, ApiError, type CronJob, type CronJobs, type CronRun } from "@/lib/api";
@@ -25,7 +25,18 @@ function message(error: unknown): string {
   return error instanceof ApiError ? error.message : "Sunucuya ulaşılamadı.";
 }
 
-function RunBadge({ started, finished, code }: { started: string | null; finished: string | null; code: number | null }) {
+function RunBadge({
+  started,
+  finished,
+  code,
+  active = false,
+}: {
+  started: string | null;
+  finished: string | null;
+  code: number | null;
+  active?: boolean;
+}) {
+  if (active && (!started || finished)) return <Badge tone="neutral">Sırada</Badge>;
   if (!started) return <Badge tone="neutral">Çalışmadı</Badge>;
   if (!finished) return <Badge tone="neutral">Sürüyor</Badge>;
   if (code === null) return <Badge tone="warn">Yarıda kaldı</Badge>;
@@ -40,6 +51,9 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
   const [editing, setEditing] = useState<CronJob | "new" | null>(null);
   const [deleting, setDeleting] = useState<CronJob | null>(null);
   const [history, setHistory] = useState<CronJob | null>(null);
+  const [starting, setStarting] = useState<number | null>(null);
+  /** Bu ekrandan başlatılan görevler: id → başlatmadan önceki son çalışma. Bitince haber verilir. */
+  const started = useRef(new Map<number, string | null>());
 
   const load = useCallback(async () => {
     try {
@@ -55,12 +69,34 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
   }, [load]);
 
   // Süren bir görev varken sonucu kendiliğinden gelsin.
-  const busy = data?.jobs.some((job) => job.last_started_at && !job.last_finished_at) ?? false;
+  const busy = data?.jobs.some((job) => job.active) ?? false;
   useEffect(() => {
     if (!busy) return;
-    const timer = setInterval(() => void load(), 3000);
-    return () => clearInterval(timer);
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      timer = setTimeout(async () => {
+        // Görünmeyen sekme için istek atılmaz.
+        if (!document.hidden) await load();
+        if (!cancelled) arm();
+      }, 3000);
+    };
+    arm();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [busy, load]);
+
+  useEffect(() => {
+    for (const job of data?.jobs ?? []) {
+      const previous = started.current.get(job.id);
+      if (previous === undefined || job.active || job.last_started_at === previous) continue;
+      started.current.delete(job.id);
+      if (job.last_exit_code === 0) toast.ok("Görev bitti", job.name);
+      else toast.error("Görev hata verdi", `${job.name}: ayrıntısı Geçmiş'te.`);
+    }
+  }, [data, toast]);
 
   async function act(run: () => Promise<unknown>, done: string, failed: string, detail: string) {
     try {
@@ -73,6 +109,9 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
   }
 
   const blocked = data?.blocked ?? null;
+  // Zamanlama sunucu saatiyle, "Sonraki" tarayıcı saatiyle yazılır; farklıysa belirtilir.
+  const otherZone =
+    data && data.timezone !== Intl.DateTimeFormat().resolvedOptions().timeZone ? data.timezone : null;
 
   return (
     <>
@@ -100,11 +139,9 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
                 ? `Görevler alınamadı: ${loadError}`
                 : blocked === "paused"
                   ? "Site durdurulduğu için görevler çalışmıyor. Site yeniden açılınca kaldığı yerden sürer."
-                  : `Görevler yalnız kendi kullanıcısıyla çalışan PHP sitelerinde kullanılabilir. ${
-                      isAdmin
-                        ? "Runtime sekmesinden siteyi PHP'ye geçirin veya izolasyonu açın."
-                        : "Site PHP kullanıyorsa yöneticinizden izolasyonu açmasını isteyin."
-                    }`}
+                  : isAdmin
+                    ? "Görevler yalnız kendi kullanıcısıyla çalışan PHP sitelerinde kullanılabilir. Runtime sekmesinden siteyi PHP'ye geçirin veya izolasyonu açın."
+                    : "Bu sitede zamanlanmış görev şu anda kullanılamıyor. Siteniz PHP ile çalışıyorsa yöneticinizden site izolasyonunu açmasını isteyin."}
             </Note>
           </div>
         )}
@@ -121,7 +158,7 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
             />
           ) : (
             <div className="sp-table-wrap">
-              <table className="sp-table">
+              <table className="sp-table sp-table--stack">
                 <thead>
                   <tr>
                     <th>Görev</th>
@@ -144,21 +181,40 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
                         {PRESETS.find((preset) => preset.value === job.schedule)?.label ?? (
                           <span className="sp-mono">{job.schedule}</span>
                         )}
+                        {otherZone && <div className="sp-hint">{otherZone} saatiyle</div>}
                       </td>
-                      <td style={{ minWidth: 100 }}>
-                        <RunBadge started={job.last_started_at} finished={job.last_finished_at} code={job.last_exit_code} />
+                      <td style={{ minWidth: 100 }} data-label="Son çalışma">
+                        <RunBadge
+                          started={job.last_started_at}
+                          finished={job.last_finished_at}
+                          code={job.last_exit_code}
+                          active={job.active}
+                        />
                         {job.last_started_at && <div className="sp-hint">{formatDateTime(job.last_started_at)}</div>}
                       </td>
-                      <td style={{ minWidth: 100 }}>{job.next_run_at ? formatDateTime(job.next_run_at) : job.enabled ? "—" : "Kapalı"}</td>
+                      <td style={{ minWidth: 100 }} data-label="Sonraki">
+                        {job.next_run_at ? formatDateTime(job.next_run_at) : job.enabled ? "—" : "Duraklatıldı"}
+                      </td>
                       <td className="sp-cell-actions">
                         <Button
                           size="sm"
                           variant="ghost"
-                          disabled={blocked !== null}
+                          disabled={blocked !== null || job.active}
+                          loading={starting === job.id}
                           aria-label={`${job.name} görevini şimdi çalıştır`}
-                          onClick={() =>
-                            void act(() => api.runCronJob(domainId, job.id), "Görev başlatıldı", "Görev başlatılamadı", job.name)
-                          }
+                          onClick={async () => {
+                            setStarting(job.id);
+                            await act(
+                              async () => {
+                                await api.runCronJob(domainId, job.id);
+                                started.current.set(job.id, job.last_started_at);
+                              },
+                              "Görev başlatıldı",
+                              "Görev başlatılamadı",
+                              job.name,
+                            );
+                            setStarting(null);
+                          }}
                         >
                           Çalıştır
                         </Button>
@@ -173,7 +229,7 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
                         <Button
                           size="sm"
                           variant="ghost"
-                          aria-label={job.enabled ? `${job.name} görevini durdur` : `${job.name} görevini etkinleştir`}
+                          aria-label={job.enabled ? `${job.name} görevini duraklat` : `${job.name} görevini sürdür`}
                           onClick={() =>
                             void act(
                               () =>
@@ -183,13 +239,13 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
                                   command: job.command,
                                   enabled: !job.enabled,
                                 }),
-                              job.enabled ? "Görev durduruldu" : "Görev etkinleştirildi",
+                              job.enabled ? "Görev duraklatıldı" : "Görev sürdürülüyor",
                               "Görev değiştirilemedi",
-                              job.name,
+                              job.enabled && job.active ? `${job.name}: süren çalışma tamamlanır.` : job.name,
                             )
                           }
                         >
-                          {job.enabled ? "Durdur" : "Etkinleştir"}
+                          {job.enabled ? "Duraklat" : "Sürdür"}
                         </Button>
                         <Button
                           size="icon"
@@ -230,7 +286,13 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
           }}
         />
       )}
-      {history && <RunHistory domainId={domainId} job={history} onClose={() => setHistory(null)} />}
+      {history && (
+        <RunHistory
+          domainId={domainId}
+          job={data?.jobs.find((job) => job.id === history.id) ?? history}
+          onClose={() => setHistory(null)}
+        />
+      )}
       <ConfirmDialog
         open={deleting !== null}
         onClose={() => setDeleting(null)}
@@ -324,7 +386,7 @@ function JobForm({
             onChange={(event) => setCommand(event.target.value)}
           />
         </Field>
-        <Field label="Ne zaman" hint={`Sunucu saati: ${timezone}`} error={custom ? undefined : errors.schedule}>
+        <Field label="Ne zaman" hint={`Saatler sunucu saatidir (${timezone}). Listedeki "Sonraki" sizin saatinizle gösterilir.`} error={custom ? undefined : errors.schedule}>
           <select
             className="sp-select"
             value={custom ? "custom" : schedule}
@@ -366,12 +428,17 @@ function RunHistory({ domainId, job, onClose }: { domainId: number; job: CronJob
     let cancelled = false;
     api
       .listCronRuns(domainId, job.id)
-      .then((result) => !cancelled && setRuns(result.runs))
+      .then((result) => {
+        if (cancelled) return;
+        setRuns(result.runs);
+        setError(null);
+      })
       .catch((err) => !cancelled && setError(message(err)));
     return () => {
       cancelled = true;
     };
-  }, [domainId, job.id]);
+    // Görev açıkken başlar veya biterse geçmiş yeniden okunur.
+  }, [domainId, job.id, job.last_started_at, job.last_finished_at]);
 
   return (
     <Modal open onClose={onClose} title={`${job.name} geçmişi`} wide>

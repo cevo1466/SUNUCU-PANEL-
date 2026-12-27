@@ -15,6 +15,10 @@ SMTP/IMAP, FTP ve veritabanı kullanır; mock yoktur.
 | persistence | 18 / 0 | 18 / 0 |
 | isolation, identity, offsite | yoktu | 64, 49, 45 / 0 |
 
+Aşama 2 ve güvenlik sıkılaştırması sonrası (`e6261fc`): hosting 59, access 34, isolation 72, cron 35, monitoring 23;
+diğerleri aynı. isolation'da bir denetim, komut kapalı olduğu hâlde beklenen hata metni farklı diye kaldı; test
+düzeltildi. services 45 / 0 (`ed40717`).
+
 Paketler geliştirme boyunca büyüdü; sayılar birebir aynı denetimler değildir. Aynı koşuda iki Ubuntu sürümünde
 derleme, dört dağıtımda ön koşul kurulumu ve v1.0.0'dan yükseltme/geri dönüş testi de geçti (17 iş).
 
@@ -25,6 +29,8 @@ derleme, dört dağıtımda ön koşul kurulumu ve v1.0.0'dan yükseltme/geri d�
 | Boş panel | %0,22 CPU, 492 MiB | %0,20 CPU, 504 MiB |
 | Bir siteli panel | %0,28 CPU, 408 MiB | %0,30 CPU, 420 MiB |
 | İmaj | 1714 MiB | 1754 MiB |
+
+Aşama 2 sonrası (`ed40717`): boş panel %0,36 CPU, 516 MiB; bir siteli panel %0,22 CPU, 428 MiB; imaj 1759 MiB.
 
 ## Zorunlu regresyon soruları
 
@@ -43,5 +49,5 @@ derleme, dört dağıtımda ön koşul kurulumu ve v1.0.0'dan yükseltme/geri d�
 ## Sınanmayanlar
 
 - İnternetten gerçek posta alışverişi ve gerçek Let's Encrypt sertifikası.
-- Gerçek Cloudflare, Telegram ve HetrixTools hesapları.
+- Gerçek Cloudflare (ziyaretçi adresi ayarı başlıklar taklit edilerek sınandı), Telegram ve HetrixTools hesapları.
 - Uygulama yayınlama testleri ve özel kabul senaryosu: ilgili modül henüz yazılmadı.

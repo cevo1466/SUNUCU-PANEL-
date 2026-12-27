@@ -27,7 +27,7 @@ function BackupRow({
   onCreated,
 }: {
   domain: Domain;
-  /** undefined = henuz okunmadi, null = hic yedek yok. */
+  /** undefined = okunamadi, null = hic yedek yok. */
   info: BackupVersion | null | undefined;
   onCreated: () => void;
 }) {
@@ -61,7 +61,7 @@ function BackupRow({
       </td>
       <td>
         {info === undefined ? (
-          <span className="sp-hint">okunuyor…</span>
+          <Badge tone="warn">Okunamadı</Badge>
         ) : info === null ? (
           <Badge tone="neutral">Yedek yok</Badge>
         ) : info.verify_status === "ok" ? (

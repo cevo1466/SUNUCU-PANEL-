@@ -250,7 +250,7 @@ export async function checkResources(pg?: Pool): Promise<void> {
       "resource",
       isBadWithDeadband(key, percent, limit, limit - RECOVER_MARGIN[metric]),
       resourceConfig(minutes),
-      [["Kullanım", `%${percent.toFixed(1)}`], ["Eşik", `%${limit}`], ...extra],
+      [["Kullanım", `%${percent.toFixed(1).replace(".", ",")}`], ["Eşik", `%${limit}`], ...extra],
     );
   };
 
@@ -272,7 +272,7 @@ export async function checkResources(pg?: Pool): Promise<void> {
 
   // Kota bekleme oranı değil doğrudan kullanım: tek sivrilme zararsızdır,
   // güvence süre şartındadır.
-  await check("cpu", "CPU", "cpu", metrics.cpu.usagePercent, [["Limit", `${metrics.cpu.vcpus ?? "?"} vCPU`]]);
+  await check("cpu", "İşlemci", "cpu", metrics.cpu.usagePercent, [["Limit", `${metrics.cpu.vcpus ?? "?"} vCPU`]]);
 }
 
 /** 5 sn zaman asimiyla basit bir HTTP saglik yoklamasi. service.sh port_healthy ile AYNI kural: sadece 000/502/503/504 saglıksız sayilir. */

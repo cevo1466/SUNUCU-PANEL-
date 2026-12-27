@@ -524,6 +524,8 @@ export interface CronJob {
   last_finished_at: string | null;
   /** Bitmiş çalışmada null = yarıda kaldı. */
   last_exit_code: number | null;
+  /** Sürüyor veya sırada bekliyor. */
+  active: boolean;
   next_run_at: string | null;
 }
 

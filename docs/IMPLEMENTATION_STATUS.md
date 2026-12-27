@@ -13,6 +13,9 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Domainin tamamını geri yükleme, silinen domaini yedekten açma, panel hesaplarının yedeği.
 - Şifreli S3 uyumlu dış yedek, haftalık doğrulama, kayıp sunucudan kurtarma.
 - Silinen domainin DNS bölgesi ve webmail ayarı artık kaldırılıyor.
+- Bilinen açığı olan bağımlılıklar yükseltildi; Redis'in yönetim komutları kapatıldı; Adminer oturumu API'ye
+  doğrulatıyor; giriş sınırı IPv6'da bloğa göre sayılıyor.
+- İsteğe bağlı: panel Cloudflare arkasındayken gerçek ziyaretçi adresi (`cloudflare-edge.sh`, docs/CLOUDFLARE.md).
 
 **Aşama 2**
 - Kaynak izleme sayfası: 1 saat, 24 saat, 7 gün, 30 gün.
@@ -23,11 +26,11 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
   bir syslog'a yazar. Büyüyen günlükler 10 dakikada bir bölünür.
 - Onaylı yeniden başlatma; veritabanları bilerek kapalı. DNS, posta ve FTP'yi gözetmen dakikada bir denetler.
 - Zamanlanmış görevler: site kullanıcısıyla, süre/bellek/süreç sınırıyla. Yalnız izole PHP sitelerinde.
+- Yeni ekranlar tasarım ve etkileşim incelemesinden geçti; bulgular uygulandı.
 
 ## Sıradaki iş
 
-1. Aşama 2'nin yeni ekranları için tasarım ve hareket incelemesi.
-2. Aşama 3: `apps-module.sh`, rootless Docker ve dar yetkili agent. İlk iş, uygulama trafiğinin yolunu denemek
+1. Aşama 3: `apps-module.sh`, rootless Docker ve dar yetkili agent. İlk iş, uygulama trafiğinin yolunu denemek
    (`host-gateway` veya Unix socket).
 
 ## Bilinen eksikler
@@ -37,4 +40,5 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Zamanlanmış görevlerin kaçırdığı dakikalar sonradan çalıştırılmaz; panel yeniden başlarken süren görevin sonucu
   "yarıda kaldı" görünür.
 - Görev komutundaki parametreler, çalıştığı sürece sunucudaki diğer sitelerin süreç listesinde görünebilir.
-- Dış yedek, panel yedeği, izleme, günlük ve görev ekranları tasarım incelemesinden geçmedi.
+- Cloudflare gerçek adres ayarı yalnız panel adresini kapsar; webmail ve siteler kapsam dışı. Gerçek bir
+  Cloudflare hesabıyla denenmedi, yalnız başlıklar taklit edilerek sınandı.

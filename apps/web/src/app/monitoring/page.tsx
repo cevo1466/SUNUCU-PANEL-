@@ -241,7 +241,7 @@ function MonitoringView({ data }: { data: Monitoring }) {
         <div className="sp-metric-grid">
           <ChartPanel
             {...chart}
-            title="İşlemci"
+            title="Barındırma işlemcisi"
             icon={CubeIcon}
             points={toPoints(data, "panelCpu")}
             unitLabel="Kullanım"
@@ -256,7 +256,7 @@ function MonitoringView({ data }: { data: Monitoring }) {
           />
           <ChartPanel
             {...chart}
-            title="Bellek"
+            title="Barındırma belleği"
             icon={CubeIcon}
             points={panelMemory}
             unitLabel="Kullanım"
@@ -356,6 +356,12 @@ export default function MonitoringPage() {
               {data && ` Gösterilen son ölçüm: ${formatDateTime(data.panel.sampledAt)}. Yeniden deneniyor.`}
             </Note>
           </div>
+        )}
+        {data && data.range !== range && (
+          <p role="status" className="sp-hint">
+            Seçilen aralık okunuyor. Grafikler şimdilik önceki aralığı gösteriyor:{" "}
+            {RANGES.find((item) => item.id === data.range)?.label}.
+          </p>
         )}
         {data ? (
           <MonitoringView data={data} />

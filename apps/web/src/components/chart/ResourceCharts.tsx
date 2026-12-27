@@ -84,7 +84,7 @@ export function MetricValue({
         {threshold && threshold !== "ok" && (
           <span
             className="sp-metric-unit"
-            style={{ color: threshold === "err" ? "var(--sp-err)" : "var(--sp-warn-ink)" }}
+            style={{ color: threshold === "err" ? "var(--sp-err-ink)" : "var(--sp-warn-ink)" }}
           >
             · {THRESHOLD_LABEL[threshold]}
           </span>
@@ -198,7 +198,7 @@ export function ChartPanel({
               type="button"
               className="sp-btn sp-btn--ghost sp-btn--sm"
               onClick={() => setShowTable((current) => !current)}
-              aria-pressed={showTable}
+              aria-label={`${title}: ${showTable ? "grafiği göster" : "tabloyu göster"}`}
             >
               {showTable ? "Grafiği göster" : "Tabloyu göster"}
             </button>

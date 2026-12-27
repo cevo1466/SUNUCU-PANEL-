@@ -87,7 +87,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="sp-toasts" role="status" aria-live="polite">
+      <div className="sp-toasts" role="status" aria-live="polite" aria-atomic="false">
         {toasts.map((toast) => {
           const Icon = ICONS[toast.tone];
           return (

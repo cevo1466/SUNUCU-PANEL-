@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { cronJobInputSchema, nextCronRun, parseCron } from "@studio-panel/shared";
-import { cronBlocked, enqueueJob, MAX_JOBS_PER_DOMAIN } from "../lib/cron.js";
+import { cronBlocked, enqueueJob, isJobActive, MAX_JOBS_PER_DOMAIN } from "../lib/cron.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -59,7 +59,11 @@ const cronRoutes: FastifyPluginAsync = async (fastify) => {
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       jobs: rows.map((job) => {
         const schedule = parseCron(job.schedule);
-        return { ...job, next_run_at: job.enabled && !blocked && schedule ? nextCronRun(schedule, now) : null };
+        return {
+          ...job,
+          active: isJobActive(job.id),
+          next_run_at: job.enabled && !blocked && schedule ? nextCronRun(schedule, now) : null,
+        };
       }),
     };
   });

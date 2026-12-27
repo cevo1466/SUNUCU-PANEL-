@@ -7,7 +7,8 @@ const POLL_MS = 5000;
 
 /**
  * Günlüğün son satırları; açık kaldıkça 5 saniyede bir yenilenir. Kullanıcı yukarı
- * kaydırdıysa yeni satırlar okuduğu yeri kaydırmaz.
+ * kaydırdıysa veya metin seçtiyse yenileme durur: satır sınırı dolunca her yeni
+ * satır baştan bir satır düşürür, okunan yer kayar ve seçim silinirdi.
  *
  * `load` değişince günlük baştan okunur; çağıran taraf useCallback ile sabitler.
  */
@@ -23,8 +24,14 @@ export function LogView({ label, load }: { label: string; load: () => Promise<{ 
     setLines(null);
     setError(null);
     atEnd.current = true;
+    const reading = () => {
+      if (!box.current) return false;
+      const selection = window.getSelection();
+      const selecting = !!selection && !selection.isCollapsed && box.current.contains(selection.anchorNode);
+      return !atEnd.current || selecting;
+    };
     async function tick() {
-      if (!document.hidden) {
+      if (!document.hidden && !reading()) {
         try {
           const result = await load();
           if (cancelled) return;
@@ -64,7 +71,7 @@ export function LogView({ label, load }: { label: string; load: () => Promise<{ 
           <pre
             ref={box}
             className="sp-code"
-            style={{ maxHeight: "min(56vh, 520px)", overflowY: "auto" }}
+            style={{ maxHeight: "min(56vh, 520px)", overflowY: "auto", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
             tabIndex={0}
             role="region"
             aria-label={label}
@@ -75,7 +82,10 @@ export function LogView({ label, load }: { label: string; load: () => Promise<{ 
           >
             {lines.join("\n")}
           </pre>
-          <p className="sp-hint">Son {lines.length} satır, 5 saniyede bir yenilenir. Parola ve anahtarlar gizlenir.</p>
+          <p className="sp-hint">
+            Son {lines.length} satır, 5 saniyede bir yenilenir; yukarı kaydırınca veya metin seçince durur. Parola ve
+            anahtarlar gizlenir.
+          </p>
         </>
       )}
     </div>

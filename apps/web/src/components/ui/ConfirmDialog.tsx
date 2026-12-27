@@ -18,6 +18,7 @@ export function ConfirmDialog({
   confirmLabel = "Sil",
   confirmPhrase,
   destructive = true,
+  busyText,
 }: {
   open: boolean;
   onClose: () => void;
@@ -27,6 +28,8 @@ export function ConfirmDialog({
   confirmLabel?: string;
   confirmPhrase?: string;
   destructive?: boolean;
+  /** Uzun süren işlemde pencerede yazar ve ekran okuyucuya duyurulur. */
+  busyText?: string;
 }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +44,7 @@ export function ConfirmDialog({
   const phraseOk = !confirmPhrase || typed === confirmPhrase;
 
   async function confirm() {
-    if (!phraseOk) return;
+    if (!phraseOk || busy) return;
     setBusy(true);
     try {
       await onConfirm();
@@ -77,6 +80,11 @@ export function ConfirmDialog({
         <div className="sp-hint" style={{ lineHeight: 1.55 }}>
           {description}
         </div>
+        {busyText && (
+          <p role="status" className="sp-hint">
+            {busy ? busyText : ""}
+          </p>
+        )}
         {confirmPhrase && (
           <label className="sp-field">
             <span className="sp-label">
@@ -85,9 +93,10 @@ export function ConfirmDialog({
             <input
               className="sp-input sp-mono"
               value={typed}
+              readOnly={busy}
               onChange={(event) => setTyped(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && phraseOk) confirm();
+                if (event.key === "Enter" && !event.repeat) void confirm();
               }}
               autoComplete="off"
               spellCheck={false}

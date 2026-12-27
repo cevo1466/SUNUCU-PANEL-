@@ -37,7 +37,7 @@ must PUT /api/server/alerts '{"cpu":{"percent":50,"minutes":1},"memory":{"percen
 must GET /api/server/alerts
 is 'eşik kaydedildi' 50/1 "$(json '"\(.thresholds.cpu.percent)/\(.thresholds.cpu.minutes)"')"
 is 'Telegram tanımlı değil' false "$(json .telegram)"
-events() { must GET /api/server/alerts; json "[.events[]|select(.name==\"CPU\" and .kind==\"$1\")]|length"; }
+events() { must GET /api/server/alerts; json "[.events[]|select(.name==\"İşlemci\" and .kind==\"$1\")]|length"; }
 is 'yük yokken alarm yok' 0 "$(events down)"
 px sh -c 'for i in 1 2 3; do timeout 200 sh -c "while :; do :; done" & done' >/dev/null 2>&1 &
 ok 'işlemci yükü görünüyor' until_ok 60 over panelCpu 50

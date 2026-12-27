@@ -35,15 +35,22 @@ import { PanelUpdate } from "@/components/features/PanelUpdate";
  */
 type Service = ServerHealth["services"][number];
 
-/** Panelin kendisi yeniden başlarken istekler düşer; yanıt gelene kadar beklenir. */
-async function waitForPanel(): Promise<boolean> {
+/**
+ * Panelin kendisi yeniden başlarken istekler düşer; yanıt gelene kadar beklenir.
+ * İlk saniyelerde yanıt veren hâlâ eski süreç olabilir: ya kesinti görülmeli ya
+ * da 8 saniye geçmeli.
+ */
+async function waitForPanel(name: string): Promise<boolean> {
+  let sawDown = false;
   for (let attempt = 0; attempt < 30; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2000));
     try {
       const { services } = await api.serverHealth();
-      if (services.filter((service) => ["web", "api", "adminer"].includes(service.name)).every((s) => s.running)) return true;
+      const running = services.find((service) => service.name === name)?.running === true;
+      if (running && (sawDown || attempt >= 3)) return true;
+      if (!running) sawDown = true;
     } catch {
-      // Henüz açılmadı.
+      sawDown = true;
     }
   }
   return false;
@@ -65,11 +72,11 @@ function ServicesPanel({
   async function restart(service: Service) {
     try {
       const { pending } = await api.restartService(service.name);
-      if (pending && !(await waitForPanel())) {
+      if (pending && !(await waitForPanel(service.name))) {
         toast.error("Servis bir dakikada açılmadı", `${service.label} günlüğüne bakın.`);
-        return;
+      } else {
+        toast.ok("Yeniden başlatıldı", service.label);
       }
-      toast.ok("Yeniden başlatıldı", service.label);
     } catch (err) {
       toast.error("Yeniden başlatılamadı", err instanceof ApiError ? err.message : "Panele ulaşılamıyor.");
     }
@@ -99,7 +106,7 @@ function ServicesPanel({
             <LoadingRow label="Servisler ölçülüyor" />
           ) : (
             <div className="sp-table-wrap">
-              <table className="sp-table">
+              <table className="sp-table sp-table--stack">
                 <thead>
                   <tr>
                     <th style={{ width: 150 }}>Durum</th>
@@ -125,7 +132,7 @@ function ServicesPanel({
                         <strong>{service.label}</strong>
                       </td>
                       <td style={{ color: "var(--sp-ink-muted)" }}>{service.role}</td>
-                      <td className="sp-num sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
+                      <td className="sp-num sp-mono" style={{ color: "var(--sp-ink-muted)" }} data-label="Adres">
                         {service.port === null ? "—" : `${service.host}:${service.port}`}
                       </td>
                       <td className="sp-cell-actions">
@@ -162,6 +169,7 @@ function ServicesPanel({
         title={`${restarting?.label ?? "Servis"} yeniden başlatılsın mı?`}
         description={restarting?.restart}
         confirmLabel="Yeniden başlat"
+        busyText="Yeniden başlatılıyor. Bir dakika kadar sürebilir, sayfayı kapatmayın."
         destructive={false}
         onConfirm={() => restart(restarting!)}
         onClose={() => setRestarting(null)}
@@ -481,7 +489,11 @@ export default function ServerPage() {
         }
       />
       <div className="sp-stack">
-        {error && <Note tone="warn">{error}</Note>}
+        {error && (
+          <div role="alert">
+            <Note tone="warn">{error}</Note>
+          </div>
+        )}
         {down.length > 0 && (
           <Note tone="err">
             <strong>{down.length} servis çalışmıyor:</strong>{" "}
@@ -498,9 +510,14 @@ export default function ServerPage() {
           </Note>
         )}
         <PanelUpdate />
-        <ServicesPanel health={health} onLog={showLog} onChanged={load} />
-        <CertificatesPanel health={health} />
-        <JobsPanel health={health} onLog={showLog} />
+        {/* Durum hiç okunamadıysa sonsuza dek "ölçülüyor" yazmasın; hata yukarıda. */}
+        {(health || !error) && (
+          <>
+            <ServicesPanel health={health} onLog={showLog} onChanged={load} />
+            <CertificatesPanel health={health} />
+            <JobsPanel health={health} onLog={showLog} />
+          </>
+        )}
         <UptimePanel />
       </div>
       <Modal open={log !== null} onClose={() => setLog(null)} title={`${log?.title ?? ""} günlüğü`} wide>

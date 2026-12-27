@@ -186,7 +186,7 @@ export function Topbar({
       <div className="sp-topbar-right">
         <span className="sp-health">
           <StatusDot state={dbState} />
-          {dbState === "ok" ? "Servisler çalışıyor" : dbState === "err" ? "Servis hatası" : "Kontrol ediliyor"}
+          {dbState === "ok" ? "Panel çalışıyor" : dbState === "err" ? "Panel hatası" : "Kontrol ediliyor"}
         </span>
         <ThemeToggle />
         <div className="sp-user">

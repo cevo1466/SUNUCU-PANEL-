@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/Toast";
 
 const LABEL: Record<AlertMetric, { name: string; hint: string }> = {
   cpu: { name: "İşlemci", hint: "Barındırmanın işlemci kullanımı" },
-  memory: { name: "Bellek", hint: "Sunucunun toplam bellek kullanımı" },
+  memory: { name: "Bellek", hint: "Sunucu veya barındırma belleğinden daha dolu olanı" },
   disk: { name: "Disk", hint: "Alan ve dosya sayısı (inode)" },
 };
 

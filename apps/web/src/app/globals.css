@@ -540,6 +540,7 @@ a { color: inherit; text-decoration: none; }
   margin: 0 auto;
   padding: 16px 20px 40px;
 }
+.sp-content:focus { outline: none; }
 
 .sp-page-head {
   display: flex;
@@ -851,6 +852,19 @@ a { color: inherit; text-decoration: none; }
 .sp-table tbody tr:hover { background: var(--sp-surface-alt); }
 .sp-table td.sp-num { text-align: right; font-variant-numeric: tabular-nums; }
 .sp-table .sp-cell-actions { width: 1%; white-space: nowrap; text-align: right; }
+
+/* Telefonda işlem düğmeleri ekran dışında kalmasın: satır alt alta dizilir. */
+@media (max-width: 620px) {
+  .sp-table--stack thead { display: none; }
+  .sp-table--stack tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--sp-line); }
+  .sp-table--stack tr:last-child { border-bottom: 0; }
+  .sp-table--stack td,
+  .sp-table--stack td.sp-num { display: block; border: 0; padding: 3px 14px; text-align: left; }
+  .sp-table--stack td[data-label]::before { content: attr(data-label) ": "; color: var(--sp-ink-muted); }
+  .sp-table--stack td[data-label] > .sp-hint { display: inline; margin-left: 6px; }
+  .sp-table--stack .sp-cell-actions { width: auto; white-space: normal; text-align: left; }
+  .sp-table--stack .sp-btn { height: 36px; min-width: 36px; }
+}
 
 /* ---------- domain kartı ve araç kutucukları ---------- */
 

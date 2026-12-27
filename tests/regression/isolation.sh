@@ -50,7 +50,10 @@ echo '» Ortak Redis'
 redis() { run_in a.test "redis-cli -h 127.0.0.1 $1"; }
 redis 'set deneme deger' >/dev/null; is 'site Redis önbelleğini kullanabiliyor' deger "$(redis 'get deneme')"
 for command in 'config get dir' 'replicaof 127.0.0.1 1' 'module list' 'debug sleep 0' 'acl list' save shutdown; do
-  has "Redis yönetim komutu kapalı: ${command%% *}" NOPERM "$(redis "$command")"
+  answer="$(redis "$command")"
+  # DEBUG'ı Redis yetki listesinden önce kendisi reddeder.
+  [[ "$answer" == *NOPERM* || "$answer" == *'command not allowed'* ]] \
+    && pass "Redis yönetim komutu kapalı: ${command%% *}" || fail "Redis yönetim komutu kapalı: ${command%% *} — $answer"
 done
 is 'Redis kendi kullanıcısıyla çalışıyor' redis "$(px sh -c 'stat -c %U /proc/$(pidof redis-server)')"
 

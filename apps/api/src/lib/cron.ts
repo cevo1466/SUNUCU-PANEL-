@@ -32,6 +32,9 @@ const active = new Set<number>();
 const waiting: DueJob[] = [];
 let running = 0;
 
+/** Görev sürüyor veya sırasını bekliyor; bekleyen görevin geçmişte henüz satırı yoktur. */
+export const isJobActive = (id: number): boolean => active.has(id);
+
 function execute(job: DueJob): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     const child = spawn("sudo", rootArgs("site-user.sh", "cron", job.domain_name, String(job.id)), {

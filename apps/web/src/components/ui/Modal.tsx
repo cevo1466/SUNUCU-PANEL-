@@ -93,7 +93,11 @@ export function Modal({
 
     restoreFocusTo.current = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
+    const previousPadding = document.body.style.paddingRight;
+    // Kaydırma çubuğu kalkınca sayfa yana sıçramasın.
+    const scrollbar = window.innerWidth - document.documentElement.clientWidth;
     document.body.style.overflow = "hidden";
+    if (scrollbar > 0) document.body.style.paddingRight = `${scrollbar}px`;
     const listener = (event: KeyboardEvent) => keyHandlerRef.current(event);
     document.addEventListener("keydown", listener, true);
 
@@ -106,7 +110,12 @@ export function Modal({
     return () => {
       document.removeEventListener("keydown", listener, true);
       document.body.style.overflow = previousOverflow;
-      restoreFocusTo.current?.focus?.();
+      document.body.style.paddingRight = previousPadding;
+      // Pencereyi açan düğme silinmiş olabilir (ör. satırı silinen kayıt).
+      const target = restoreFocusTo.current?.isConnected
+        ? restoreFocusTo.current
+        : document.querySelector<HTMLElement>("main.sp-content");
+      target?.focus();
     };
     // Bilerek yalnızca `open`: bkz. yukarıdaki açıklama.
   }, [open]);

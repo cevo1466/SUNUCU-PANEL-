@@ -175,7 +175,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onOpenMenu={() => setDrawerOpen(true)}
             onLogout={logout}
           />
-          <main className="sp-content">{children}</main>
+          <main className="sp-content" tabIndex={-1}>{children}</main>
         </div>
       </div>
     </ShellContext.Provider>

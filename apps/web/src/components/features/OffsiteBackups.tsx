@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ClipboardIcon, CloudArrowUpIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type OffsiteArchive, type OffsiteStatus } from "@/lib/api";
 import { formatBytes, formatDateTime } from "@/lib/format";
@@ -44,6 +44,12 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
   const [archives, setArchives] = useState<OffsiteArchive[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const formError = useRef<HTMLDivElement>(null);
+
+  // Form ekrana sığmayabilir; düğme altta, hata üstte kalıyordu.
+  useEffect(() => {
+    if (error) formError.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
 
   const load = useCallback(async () => {
     try {
@@ -277,7 +283,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
       >
         <form id="offsite-form" className="sp-stack" onSubmit={connect}>
           {error && (
-            <div role="alert">
+            <div role="alert" ref={formError}>
               <Note tone="err">{error}</Note>
             </div>
           )}
