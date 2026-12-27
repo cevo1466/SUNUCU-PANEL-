@@ -518,10 +518,16 @@ export interface ServerHealth {
   services: Array<{
     name: string;
     label: string;
-    port: number;
+    /** null = ağ portu yok. */
+    port: number | null;
     host: string;
-    running: boolean;
+    /** null = ölçülemedi. */
+    running: boolean | null;
     role: string;
+    /** Günlük kaynağı; yoksa panelden okunamaz. */
+    log?: string;
+    /** Yeniden başlatılabiliyorsa o sırada neyin etkileneceği. */
+    restart?: string;
   }>;
   certificates: Array<{
     name: string;
@@ -534,6 +540,7 @@ export interface ServerHealth {
     label: string;
     schedule: string;
     command: string;
+    logPath: string | null;
     /** "Son çalışma" DEĞİL "son çıktı" — sessiz işler müdahale etmedikçe yazmaz. */
     lastOutputAt: string | null;
     quiet: boolean;
@@ -1079,6 +1086,11 @@ export const api = {
   },
   /** Sunucu sağlığı: servisler, sertifika envanteri, zamanlanmış işler. */
   serverHealth: () => request<ServerHealth>("/api/server/health"),
+  serverLog: (source: string) => request<{ lines: string[] }>(`/api/server/logs/${source}`),
+  siteLog: (id: number, type: "access" | "error") =>
+    request<{ lines: string[] }>(`/api/domains/${id}/logs?type=${type}`),
+  restartService: (name: string) =>
+    request<{ ok: boolean; pending: boolean }>(`/api/server/services/${name}/restart`, { method: "POST" }),
   monitoring: (range: MonitoringRange) => request<Monitoring>(`/api/server/monitoring?range=${range}`),
   alerts: () => request<AlertSettings>("/api/server/alerts"),
   saveAlertThresholds: (thresholds: AlertThresholds) =>

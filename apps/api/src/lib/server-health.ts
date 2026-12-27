@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import { promisify } from "node:util";
 import { rootArgs } from "./root.js";
+import type { LogSource } from "./server-logs.js";
 import { getBackupSchedule } from "./backup-schedule.js";
 
 const execFileAsync = promisify(execFile);
@@ -23,12 +24,18 @@ const execFileAsync = promisify(execFile);
 export interface ServiceStatus {
   name: string;
   label: string;
-  port: number;
-  running: boolean;
+  /** null = ağ portu yok; durumu süreçten okunur. */
+  port: number | null;
+  /** null = ölçülemedi. */
+  running: boolean | null;
   /** Ne ise yaradigi — operatorun "bu neydi" diye sormamasi icin. */
   role: string;
   /** Hangi adreste dinledigi. Cogu 127.0.0.1; php-fpm koprude. */
   host: string;
+  /** Günlük kaynağı (lib/server-logs.ts). */
+  log?: LogSource;
+  /** Panelden yeniden başlatılabiliyorsa, o sırada neyin etkileneceği. */
+  restart?: string;
 }
 
 export interface CertificateStatus {
@@ -87,19 +94,104 @@ const LOOPBACK = "127.0.0.1";
  */
 const BRIDGE = process.env.NGINX_UPSTREAM_HOST ?? "172.19.0.1";
 
-const SERVICES: Array<Omit<ServiceStatus, "running">> = [
-  { name: "web", label: "Panel arayüzü", port: 3000, host: LOOPBACK, role: "Next.js — panelin kendisi" },
-  { name: "api", label: "Panel API", port: 3001, host: LOOPBACK, role: "Fastify — bütün panel işlemleri" },
-  { name: "postgres", label: "PostgreSQL", port: 5433, host: LOOPBACK, role: "Panelin kendi veritabanı" },
-  { name: "mariadb", label: "MariaDB", port: 3306, host: LOOPBACK, role: "Müşteri veritabanları" },
-  { name: "php-fpm", label: "PHP-FPM", port: 9000, host: BRIDGE, role: "PHP çalıştıran siteler" },
-  { name: "adminer", label: "Adminer", port: 8098, host: LOOPBACK, role: "Veritabanı yönetim arayüzü" },
-  { name: "postfix", label: "Postfix (SMTP)", port: 25, host: LOOPBACK, role: "Gelen posta" },
-  { name: "submission", label: "Postfix (gönderim)", port: 587, host: LOOPBACK, role: "Giden posta — kimlik doğrulamalı" },
-  { name: "dovecot", label: "Dovecot (IMAPS)", port: 993, host: LOOPBACK, role: "Posta kutularına erişim" },
-  { name: "opendkim", label: "OpenDKIM", port: 8891, host: LOOPBACK, role: "Giden postayı imzalar" },
-  { name: "pure-ftpd", label: "FTP", port: 21, host: LOOPBACK, role: "Dosya aktarımı" },
-  { name: "named", label: "BIND9 (DNS)", port: 53, host: LOOPBACK, role: "Sunucunun kendi DNS'i" },
+export const SERVICES: Array<Omit<ServiceStatus, "running">> = [
+  {
+    name: "nginx",
+    label: "Nginx",
+    port: 80,
+    host: LOOPBACK,
+    role: "Sitelerin ve panelin web sunucusu",
+    log: "nginx",
+    restart: "Ayarlar önce denetlenir, sonra bağlantılar kesilmeden yeniden yüklenir.",
+  },
+  {
+    name: "web",
+    label: "Panel arayüzü",
+    port: 3000,
+    host: LOOPBACK,
+    role: "Next.js — panelin kendisi",
+    log: "web",
+    restart: "Panel birkaç saniye açılmaz. Siteler ve e-posta etkilenmez.",
+  },
+  {
+    name: "api",
+    label: "Panel API",
+    port: 3001,
+    host: LOOPBACK,
+    role: "Fastify — bütün panel işlemleri",
+    log: "api",
+    restart: "Panel birkaç saniye yanıt vermez; süren yükleme ve yedekler yarıda kalır. Siteler ve e-posta etkilenmez.",
+  },
+  { name: "postgres", label: "PostgreSQL", port: 5433, host: LOOPBACK, role: "Panelin kendi veritabanı", log: "postgres" },
+  { name: "mariadb", label: "MariaDB", port: 3306, host: LOOPBACK, role: "Müşteri veritabanları", log: "mariadb" },
+  { name: "redis", label: "Redis", port: 6379, host: LOOPBACK, role: "Sitelerin önbelleği" },
+  {
+    name: "php-fpm",
+    label: "PHP-FPM",
+    port: 9000,
+    host: BRIDGE,
+    role: "PHP çalıştıran siteler",
+    log: "php",
+    restart: "PHP ayarları yeniden okunur. Süren PHP istekleri kesilebilir.",
+  },
+  {
+    name: "adminer",
+    label: "Adminer",
+    port: 8098,
+    host: LOOPBACK,
+    role: "Veritabanı yönetim arayüzü",
+    log: "adminer",
+    restart: "Adminer birkaç saniye açılmaz.",
+  },
+  {
+    name: "postfix",
+    label: "Postfix (SMTP)",
+    port: 25,
+    host: LOOPBACK,
+    role: "Gelen posta",
+    log: "mail",
+    restart: "Posta alımı ve gönderimi birkaç saniye durur. Kuyruktaki iletiler kaybolmaz.",
+  },
+  { name: "submission", label: "Postfix (gönderim)", port: 587, host: LOOPBACK, role: "Giden posta — kimlik doğrulamalı", log: "mail" },
+  {
+    name: "dovecot",
+    label: "Dovecot (IMAPS)",
+    port: 993,
+    host: LOOPBACK,
+    role: "Posta kutularına erişim",
+    log: "mail",
+    restart: "Açık posta programları ve webmail birkaç saniye bağlantısını yitirir.",
+  },
+  {
+    name: "opendkim",
+    label: "OpenDKIM",
+    port: 8891,
+    host: LOOPBACK,
+    role: "Giden postayı imzalar",
+    log: "mail",
+    restart: "Giden posta birkaç saniye bekler.",
+  },
+  {
+    name: "pure-ftpd",
+    label: "FTP",
+    port: 21,
+    host: LOOPBACK,
+    role: "Dosya aktarımı",
+    log: "ftp",
+    restart: "Süren FTP aktarımları kesilir.",
+  },
+  {
+    name: "named",
+    label: "BIND9 (DNS)",
+    port: 53,
+    host: LOOPBACK,
+    role: "Sunucunun kendi DNS'i",
+    log: "dns",
+    restart: "Bu sunucudaki alan adları birkaç saniye DNS yanıtı alamaz.",
+  },
+  { name: "docker", label: "Docker", port: null, host: "", role: "Nginx'i çalıştıran iç Docker", log: "docker" },
+  { name: "crond", label: "Zamanlayıcı", port: null, host: "", role: "Yedekleme, SSL yenileme ve gözetmenler", log: "cron" },
+  { name: "syslogd", label: "Günlük toplayıcı", port: null, host: "", role: "Posta, DNS ve FTP günlükleri" },
 ];
 
 /**
@@ -139,6 +231,8 @@ function describeJob(command: string): { label: string; logPath: string | null }
   if (command.includes("mail-ctl.sh")) return { label: "Posta gözetmeni", logPath };
   if (command.includes("ftp-ctl.sh")) return { label: "FTP gözetmeni", logPath };
   if (command.includes("dns-ctl.sh")) return { label: "DNS gözetmeni", logPath };
+  if (command.includes("service-ctl.sh")) return { label: "DNS, posta ve FTP gözetmeni", logPath };
+  if (command.includes("rotate-logs.sh")) return { label: "Günlük sınırlama", logPath };
   if (command.includes("service.sh")) return { label: "Servis gözetmeni", logPath };
   return { label: command.split("/").pop() ?? command, logPath };
 }
@@ -153,11 +247,16 @@ async function lastRunOf(logPath: string | null): Promise<string | null> {
   }
 }
 
+export async function isServiceUp(name: string): Promise<boolean> {
+  const service = SERVICES.find((item) => item.name === name);
+  return Boolean(service?.port && (await portAccepting(service.host, service.port)));
+}
+
 export async function readServerHealth(): Promise<ServerHealth> {
   const services: ServiceStatus[] = await Promise.all(
     SERVICES.map(async (service) => ({
       ...service,
-      running: await portAccepting(service.host, service.port),
+      running: service.port === null ? null : await portAccepting(service.host, service.port),
     })),
   );
 
@@ -184,6 +283,9 @@ export async function readServerHealth(): Promise<ServerHealth> {
           expiresAt: expiresAt.toISOString(),
           daysLeft: Math.floor((expiresAt.getTime() - now) / 86_400_000),
         });
+      } else if (parts[0] === "PROC" && parts.length >= 3) {
+        const service = services.find((item) => item.name === parts[1]);
+        if (service) service.running = parts[2] === "1";
       } else if (parts[0] === "CRON" && parts.length >= 3) {
         const { label, logPath } = describeJob(parts[2]);
         jobs.push({
@@ -192,7 +294,7 @@ export async function readServerHealth(): Promise<ServerHealth> {
           command: parts[2],
           logPath,
           lastOutputAt: await lastRunOf(logPath),
-          quiet: parts[2].includes("ensure"),
+          quiet: /ensure|rotate-logs/.test(parts[2]),
           enabled: parts[2].includes("backup-scheduled.sh") ? backupSchedule.enabled : true,
         });
       }

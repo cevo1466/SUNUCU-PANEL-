@@ -158,6 +158,13 @@ case "${1:-}" in
     stop_dovecot
     stop_opendkim
     ;;
+  restart)
+    case "${2:-}" in
+      postfix|dovecot|opendkim) "stop_$2"; "start_$2" ;;
+      *) fail "Bilinmeyen servis: ${2:-(boş)}" ;;
+    esac
+    echo "✓ $2 yeniden başlatıldı."
+    ;;
   ensure)
     opendkim_running || { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] opendkim çalışmıyor, başlatılıyor"; start_opendkim; }
     dovecot_running  || { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] dovecot çalışmıyor, başlatılıyor"; start_dovecot; }
@@ -169,7 +176,7 @@ case "${1:-}" in
     postfix_running && echo "postfix çalışıyor." || echo "postfix çalışmıyor."
     ;;
   *)
-    echo "Kullanım: $0 {start|stop|reload|ensure|status}" >&2
+    echo "Kullanım: $0 {start|stop|reload|restart <servis>|ensure|status}" >&2
     exit 2
     ;;
 esac

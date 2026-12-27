@@ -1218,6 +1218,7 @@ a { color: inherit; text-decoration: none; }
   inset: 0;
   z-index: 60;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 20px;
   background: rgba(37, 55, 66, 0.42);

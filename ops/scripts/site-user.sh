@@ -184,7 +184,7 @@ reload_fpm() { # [beklenecek soket]
   "$FPM" -t --fpm-config "$FPM_CONF" >&2 || return 1
   master="$(fpm_master)"
   if [ -n "$master" ]; then kill -USR2 "$master"
-  else "$FPM" --fpm-config "$FPM_CONF" >/dev/null 2>&1 || return 1; fi
+  else "$FPM" --fpm-config "$FPM_CONF" >/dev/null 2>&1 9>&- || return 1; fi
   for i in $(seq 1 100); do
     if [ -n "$(fpm_master)" ] && { [ -z "${1:-}" ] || [ -S "$1" ]; }; then return 0; fi
     sleep 0.2
@@ -274,6 +274,10 @@ case "$CMD" in
     write_shared_pool
     if [ "$before" != "$(cat "$POOLS/studio-panel.conf")" ]; then reload_fpm || fail "PHP-FPM yeniden yüklenemedi."; fi
     ;;
+  reload)
+    lock
+    reload_fpm || fail "PHP-FPM yeniden yüklenemedi."
+    ;;
   adopt)
     need_domain; need_root_dir; lock; need_isolated
     close_gate
@@ -362,7 +366,7 @@ case "$CMD" in
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;
   *)
-    echo "Kullanım: $0 {isolate|release|refresh|adopt|remove|gate|check|repair|usage|exec|export|sync} [domain]" >&2
+    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|exec|export|sync} [domain]" >&2
     exit 2
     ;;
 esac

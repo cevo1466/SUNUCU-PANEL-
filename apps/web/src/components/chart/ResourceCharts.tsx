@@ -96,16 +96,18 @@ export function MetricValue({
 }
 
 export function RangePicker<T extends string>({
+  label = "Zaman aralığı",
   options,
   range,
   onChange,
 }: {
+  label?: string;
   options: Array<{ id: T; label: string }>;
   range: T;
   onChange: (range: T) => void;
 }) {
   return (
-    <div className="sp-range" role="group" aria-label="Zaman aralığı">
+    <div className="sp-range" role="group" aria-label={label}>
       {options.map((option) => (
         <button
           key={option.id}

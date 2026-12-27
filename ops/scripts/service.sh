@@ -551,8 +551,13 @@ case "$CMD" in
       | grep -v 'backup-run.sh' \
       | grep -v 'backup-verify.sh' \
       | grep -v 'backup-scheduled.sh' \
+      | grep -v 'service-ctl.sh' \
+      | grep -v 'rotate-logs.sh' \
       > "$TMP" || true
     echo "* * * * * $PROJECT_ROOT/ops/scripts/service.sh ensure >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
+    # DNS, posta ve FTP'nin gözetmeni; yalnız müdahale ettiğinde yazar.
+    echo "* * * * * sudo -n $ROOT_CTL service-ctl.sh ensure >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
+    echo "*/10 * * * * sudo -n $ROOT_CTL rotate-logs.sh >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
     # Gunluk 03:17 UTC — yogun saat disi ve yuvarlak olmayan bir dakika
     # (Let's Encrypt tarafinda ayni dakikada toplanmayi onler).
     # ssl-renew.sh root ister; certbot ve `docker cp` icin.

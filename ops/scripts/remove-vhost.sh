@@ -31,4 +31,6 @@ if grep -qsF "zone \"${DOMAIN}\" {" "$NAMED_CONF_LOCAL"; then
 fi
 
 "$SCRIPT_DIR/nginx-reload.sh"
+# Aynı adı sonradan ekleyen başka bir müşteri eski ziyaretçi kaydını görmesin.
+docker exec proxy-server sh -c 'rm -f "/var/log/nginx/$1.access.log"* "/var/log/nginx/$1.error.log"*' sh "$DOMAIN"
 echo "✓ /etc/nginx/conf.d/${DOMAIN}.conf, webmail ayarı ve DNS bölgesi kaldırıldı (varsa), proxy-server reload edildi."

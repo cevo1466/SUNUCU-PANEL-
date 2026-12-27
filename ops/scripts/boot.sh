@@ -139,14 +139,12 @@ fi
 # acik tutabildigi icin `tail`'e degil dogrudan loga yazilir (bir tur
 # `... | tail` boru ucu kapanmadigi icin asilmisti).
 step "DNS / mail / FTP"
-for ctl in dns mail ftp; do
-  if sudo -n "$ROOT_CTL" "$ctl-ctl.sh" ensure </dev/null >>"$PROJECT_ROOT/ops/watchdog.log" 2>&1; then
-    echo "• $ctl-ctl ensure tamam"
-  else
-    echo "  ! $ctl-ctl ensure hata verdi — ops/watchdog.log'a bak" >&2
-    fail=1
-  fi
-done
+if sudo -n "$ROOT_CTL" service-ctl.sh ensure </dev/null >>"$PROJECT_ROOT/ops/watchdog.log" 2>&1; then
+  echo "• günlük toplayıcı, DNS, posta ve FTP hazır"
+else
+  echo "  ! DNS, posta veya FTP başlatılamadı — ops/watchdog.log'a bak" >&2
+  fail=1
+fi
 
 # 4) Dis kapidan dogrulama.
 #

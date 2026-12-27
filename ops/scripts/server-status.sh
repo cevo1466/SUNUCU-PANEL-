@@ -16,6 +16,7 @@
 # CIKTI:
 #   CERT<TAB>ad<TAB>alan_adlari_virgullu<TAB>bitis_ISO
 #   CRON<TAB>zamanlama<TAB>komut
+#   PROC<TAB>ad<TAB>1|0   (portu olmayan servisler)
 set -euo pipefail
 
 [ "$(id -u)" = "0" ] || { echo "HATA: root gerekir." >&2; exit 1; }
@@ -46,3 +47,9 @@ if [ -f /etc/crontabs/devuser ]; then
     print "CRON\t" sched "\t" cmd
   }' /etc/crontabs/devuser
 fi
+
+# --- Portu olmayan servisler ---
+for name in crond syslogd; do
+  if pidof "$name" >/dev/null; then printf 'PROC\t%s\t1\n' "$name"; else printf 'PROC\t%s\t0\n' "$name"; fi
+done
+if timeout 5 docker info >/dev/null 2>&1; then printf 'PROC\tdocker\t1\n'; else printf 'PROC\tdocker\t0\n'; fi

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { parseCpu, parseDiskstats, parseMeminfo, parseNetDev, ratesBetween, type HostCounters } from "./host-metrics.js";
 import { averageSamples } from "./metrics-history.js";
+import { maskSecrets } from "./server-logs.js";
 import type { MonitoringSample } from "@studio-panel/shared";
 
 /** Çekirdek dosyalarının ayrıştırılmasını bilinen içerikle sınar. */
@@ -50,5 +51,17 @@ export function runMonitoringSelfTest(): void {
   assert.equal(average.cpu, 20, "ölçülemeyen örnek ortalamayı düşürmez");
   assert.equal(average.mem, null);
   assert.equal(average.t, 60_000);
-  console.log("✓ izleme self-test geçti (CPU, bellek, disk, ağ ayrıştırma; eksik ölçümler)");
+
+  for (const [line, hidden] of [
+    ["GET /geri?token=abc123&x=1 HTTP/1.1", "abc123"],
+    ['{"password":"gizli-1","user":"ali"}', "gizli-1"],
+    ["Authorization: Bearer eyJhbGci.x.y", "eyJhbGci"],
+    ["postgres://studio:parola9@127.0.0.1:5433/db", "parola9"],
+    ["CLOUDFLARE_API_TOKEN=cf-998877", "cf-998877"],
+  ]) {
+    assert.ok(!maskSecrets(line).includes(hidden), `günlükte gizlenmeli: ${line}`);
+  }
+  assert.equal(maskSecrets("GET /geri?token=abc&x=1"), "GET /geri?token=***&x=1");
+  assert.equal(maskSecrets("postfix/smtpd[12]: connect from a.test"), "postfix/smtpd[12]: connect from a.test");
+  console.log("✓ izleme self-test geçti (CPU, bellek, disk, ağ ayrıştırma; eksik ölçümler; günlükte sır gizleme)");
 }

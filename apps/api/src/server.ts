@@ -11,6 +11,7 @@ import authRoutes from "./routes/auth.js";
 import accountRoutes from "./routes/account.js";
 import auditRoutes from "./routes/audit.js";
 import metricsRoutes from "./routes/metrics.js";
+import serverLogsRoutes from "./routes/server-logs.js";
 import domainsRoutes from "./routes/domains.js";
 import filesRoutes from "./routes/files.js";
 import backupsRoutes from "./routes/backups.js";
@@ -147,6 +148,7 @@ export async function buildServer() {
   await fastify.register(accountRoutes);
   await fastify.register(auditRoutes);
   await fastify.register(metricsRoutes);
+  await fastify.register(serverLogsRoutes);
   await fastify.register(domainsRoutes);
   await fastify.register(filesRoutes);
   await fastify.register(backupsRoutes);

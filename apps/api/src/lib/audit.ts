@@ -86,6 +86,7 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/server/update": "Panel güncellemesi başlatıldı",
   "POST /api/server/update/check": null,
   "PUT /api/server/alerts": "Alarm eşikleri değiştirildi",
+  "POST /api/server/services/:name/restart": "Servis yeniden başlatıldı",
   "POST /api/adminer/php-version": "Adminer PHP sürümü değiştirildi",
 };
 

@@ -241,7 +241,7 @@ async function main() {
     // Sunucu sağlığı ve izleme listesi diğer müşterilerin alan adlarını da
     // içerir: yalnız yöneticiye açık.
     await server.pg.query("UPDATE users SET role = 'customer' WHERE email = $1", [email]);
-    for (const url of ["/api/server/health", "/api/metrics/uptime", "/api/server/monitoring", "/api/server/alerts"]) {
+    for (const url of ["/api/server/health", "/api/metrics/uptime", "/api/server/monitoring", "/api/server/alerts", "/api/server/logs/api"]) {
       const response: { statusCode: number } = await server.inject({ method: "GET", url, cookies: sessionCookies });
       assert.equal(response.statusCode, 403, `${url} müşteriye kapalı olmalı`);
     }

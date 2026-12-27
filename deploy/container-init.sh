@@ -257,7 +257,7 @@ if ! redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
 fi
 if ! mysqladmin ping >/dev/null 2>&1; then
   mysqld_safe --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \
-    --skip-networking=0 --port=3306 > "$STATE/mariadb-start.log" 2>&1 &
+    --skip-networking=0 --port=3306 >> "$STATE/mariadb-start.log" 2>&1 &
   for i in {1..60}; do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done
 fi
 mysqladmin ping >/dev/null 2>&1 || die "MariaDB açılamadı"
@@ -309,7 +309,7 @@ if ! grep -q proxy_read_timeout /etc/nginx/conf.d/studio-panel.conf; then
 fi
 
 log "İç Docker başlıyor"
-dockerd --host=unix:///var/run/docker.sock > "$STATE/dockerd.log" 2>&1 &
+dockerd --host=unix:///var/run/docker.sock >> "$STATE/dockerd.log" 2>&1 &
 docker_pid=$!
 trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || true' EXIT TERM INT
 for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid" || die "İç Docker açılmadı"; sleep 1; done
@@ -317,7 +317,7 @@ docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
 docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
 proxy_image=$(sed -n 's/^FROM //p' /usr/local/share/panel/proxy.Dockerfile)
 create_proxy() {
-  docker create --name proxy-server --restart unless-stopped --network routing-net --ip 172.19.0.2 \
+  docker create --name proxy-server --log-opt max-size=10m --log-opt max-file=3 --restart unless-stopped --network routing-net --ip 172.19.0.2 \
     -p 80:80 -p 443:443 \
     -v /etc/nginx/conf.d:/etc/nginx/conf.d \
     -v /var/www/vhosts:/var/www/vhosts \
