@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { clientIp } from "../lib/client-ip.js";
+import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
 import { registerInputSchema, loginInputSchema, secondFactorCodeSchema } from "@studio-panel/shared";
 import { hashPassword, verifyPassword } from "../lib/password.js";
@@ -115,9 +115,9 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const { email, password } = parsed.data;
 
     const ip = clientIp(request);
-    if (hitRateLimit(`login:ip:${ip}`, 20, 60_000) || hitRateLimit(`login:email:${email}`, 8, 60_000)) {
+    if (hitRateLimit(`login:ip:${rateLimitAddress(ip)}`, 20, 60_000) || hitRateLimit(`login:email:${email}`, 8, 60_000)) {
       // Sınır aşıldıktan sonra dakikada bir satır yeter; kayıt saldırıyla şişmesin.
-      if (!hitRateLimit(`login:log:${ip}`, 1, 60_000)) {
+      if (!hitRateLimit(`login:log:${rateLimitAddress(ip)}`, 1, 60_000)) {
         await recordAuth(fastify, request, "login.blocked", { actor: email, outcome: "denied" });
       }
       reply.code(429);

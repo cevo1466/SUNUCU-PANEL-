@@ -85,3 +85,27 @@ last="$(attacker "for i in \$(seq 1 25); do curl -s -o /dev/null -w '%{http_code
 is 'aynı adresten parola denemesi durduruluyor (sahte başlıkla da)' 429 "$last"
 login "$WORK/ikimusteri.jar" ikimusteri@example.com "$TEST_PASSWORD"
 is 'başka adresteki kullanıcı bundan etkilenmiyor' 200 "$CODE"
+
+echo '» Cloudflare arkasında gerçek adres'
+edge() { px /opt/panel-template/ops/scripts/cloudflare-edge.sh "$@"; }
+# burst <gizli> <adres kalıbı> <ad>: 25 giriş dener, son yanıtın kodunu yazar
+burst() {
+  attacker "for i in \$(seq 1 25); do curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -H 'X-Studio-Edge: $1' -H \"CF-Connecting-IP: $2\" -d \"{\\\"email\\\":\\\"$3\$i@example.com\\\",\\\"password\\\":\\\"x\\\"}\" http://$IP/api/auth/login; done" | tail -1
+}
+panel_conf() { px cat /etc/nginx/conf.d/studio-panel.conf; }
+before="$(panel_conf)"
+is 'başlangıçta kapalı' kapalı "$(edge status)"
+px sh -c 'echo bozuk > /etc/nginx/conf.d/zz-bozuk.conf'
+if edge on >/dev/null 2>&1; then fail 'Nginx reddederse açılmıyor'; else pass 'Nginx reddederse açılmıyor'; fi
+px rm -f /etc/nginx/conf.d/zz-bozuk.conf
+is 'reddedilen ayar geri alındı' "$before" "$(panel_conf)"
+is 'reddedilince kapalı kaldı' kapalı "$(edge status)"
+secret="$(edge on | sed -n 's/^ *X-Studio-Edge: //p')"
+[[ "$secret" =~ ^[0-9a-f]{32}$ ]] && pass 'gizli başlık üretildi' || fail "gizli başlık üretildi — $secret"
+is 'açık görünüyor' açık "$(edge status)"
+is 'gizli değer olmadan bildirilen adrese güvenilmiyor' 429 "$(burst yanlis '203.0.113.$i' yanlis)"
+is 'Cloudflare üzerinden gelen ziyaretçiler ayrı sayılıyor' 401 "$(burst "$secret" '203.0.113.$i' ayri)"
+is 'aynı ziyaretçi durduruluyor' 429 "$(burst "$secret" 198.51.100.7 ayni)"
+is 'aynı IPv6 bloğu tek ziyaretçi sayılıyor' 429 "$(burst "$secret" '2001:db8:1:2::$i' blok)"
+ok 'kapatılabiliyor' edge off
+is 'kapatınca ayar eski hâline döndü' "$before" "$(panel_conf)"

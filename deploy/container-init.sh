@@ -253,7 +253,19 @@ chmod 0751 /etc/bind /etc/bind/zones
 
 if [[ ! -d "$STATE/mysql/mysql" ]]; then mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null; fi
 if ! redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
-  redis-server --daemonize yes --bind 127.0.0.1 --maxmemory 128mb --maxmemory-policy allkeys-lru
+  # Redis'e bütün siteler parolasız bağlanır: kendi kullanıcısıyla çalışır ve
+  # sunucuyu yöneten komutlar (CONFIG, REPLICAOF, MODULE, DEBUG...) kapalıdır.
+  cat > /etc/redis-panel.conf <<'EOF'
+daemonize yes
+bind 127.0.0.1
+maxmemory 128mb
+maxmemory-policy allkeys-lru
+dir /var/lib/redis
+user default on nopass ~* &* +@all -@admin -migrate -restore -restore-asking -swapdb
+EOF
+  chmod 0644 /etc/redis-panel.conf
+  install -d -o redis -g redis -m 0700 /var/lib/redis
+  setpriv --reuid=redis --regid=redis --clear-groups redis-server /etc/redis-panel.conf || die "Redis açılamadı"
 fi
 if ! mysqladmin ping >/dev/null 2>&1; then
   mysqld_safe --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \

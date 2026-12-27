@@ -46,6 +46,14 @@ is 'open_basedir domain dışını kapatıyor' kapali "$(site a.test /ac.php)"
 put_file "$A" public/fcgi.php '<?php $f=@fsockopen($_GET["h"],9000,$e,$s,3); if(!$f){echo "kapali";exit;} fwrite($f,"\x01\x09\x00\x00\x00\x00\x00\x00"); echo strlen((string)fread($f,8)) ? "acik" : "kapali";'
 is 'ortak PHP havuzuna 127.0.0.1 üzerinden bağlanılamıyor' kapali "$(site a.test '/fcgi.php?h=172.19.0.1')"
 
+echo '» Ortak Redis'
+redis() { run_in a.test "redis-cli -h 127.0.0.1 $1"; }
+redis 'set deneme deger' >/dev/null; is 'site Redis önbelleğini kullanabiliyor' deger "$(redis 'get deneme')"
+for command in 'config get dir' 'replicaof 127.0.0.1 1' 'module list' 'debug sleep 0' 'acl list' save shutdown; do
+  has "Redis yönetim komutu kapalı: ${command%% *}" NOPERM "$(redis "$command")"
+done
+is 'Redis kendi kullanıcısıyla çalışıyor' redis "$(px sh -c 'stat -c %U /proc/$(pidof redis-server)')"
+
 echo '» Bağ saldırıları'
 run_in a.test 'ln -s /var/www/vhosts/b.test/public/gizli.txt /var/www/vhosts/a.test/public/bag.txt' >/dev/null
 hasnt 'Nginx başka siteyi gösteren bağı izlemiyor' b-gizli "$(site a.test /bag.txt)"

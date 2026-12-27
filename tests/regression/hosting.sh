@@ -82,6 +82,10 @@ must POST "/api/domains/$PHP/databases" "{\"engine\":\"postgres\",\"dbName\":\"p
 PGPW="$(json .password)" PGPORT="$(json .connection.port)"
 is 'PostgreSQL hesabı çalışıyor' 7 "$(px env PGPASSWORD="$PGPW" psql -h 127.0.0.1 -p "$PGPORT" -U pgdeneme -d pgdeneme -tAc 'select 3+4' 2>&1)"
 api GET /adminer; [[ "$CODE" == 200 ]] && pass 'Adminer açılıyor' || fail "Adminer açılıyor — $CODE"
+for path in /adminer /adminer/ /Adminer /%61dminer /ADMINER/x /webmail/../adminer; do
+  code="$(curl -s --path-as-is -o /dev/null -w '%{http_code}' -H 'Cookie: studio_session=uydurma' "http://$IP$path")"
+  [[ "$code" == 30[78] || "$code" == 40[04] ]] && pass "Adminer geçersiz oturumla kapalı ($path)" || fail "Adminer geçersiz oturumla kapalı ($path) — $code"
+done
 is 'Adminer oturumsuz kapalı' 307 "$(curl -s -o /dev/null -w '%{http_code}' "http://$IP/adminer")"
 
 echo '» WordPress'

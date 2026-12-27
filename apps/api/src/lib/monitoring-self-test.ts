@@ -2,10 +2,20 @@ import assert from "node:assert/strict";
 import { parseCpu, parseDiskstats, parseMeminfo, parseNetDev, ratesBetween, type HostCounters } from "./host-metrics.js";
 import { averageSamples } from "./metrics-history.js";
 import { maskSecrets } from "./server-logs.js";
+import { rateLimitAddress } from "./client-ip.js";
 import type { MonitoringSample } from "@studio-panel/shared";
 
 /** Çekirdek dosyalarının ayrıştırılmasını bilinen içerikle sınar. */
 export function runMonitoringSelfTest(): void {
+  // Giriş sınırı: IPv4 tek tek, IPv6 /64 bloğuyla sayılır; yazım farkı sayacı değiştirmez.
+  assert.equal(rateLimitAddress("203.0.113.7"), "203.0.113.7");
+  assert.equal(rateLimitAddress("::ffff:203.0.113.7"), "203.0.113.7");
+  assert.equal(rateLimitAddress("2001:db8:1:2::5"), "2001:db8:1:2::/64");
+  assert.equal(rateLimitAddress("2001:0DB8:0001:0002:ffff:1:2:3"), "2001:db8:1:2::/64");
+  assert.equal(rateLimitAddress("2001:db8::1"), "2001:db8:0:0::/64");
+  assert.equal(rateLimitAddress("::1"), "0:0:0:0::/64");
+  assert.equal(rateLimitAddress("64:ff9b::192.0.2.1"), "64:ff9b:0:0::/64");
+
   // guest (9. alan) user içinde zaten sayılır, toplama girmemeli.
   assert.deepEqual(parseCpu("cpu  100 0 50 800 50 0 0 0 30 0\ncpu0 1 1 1 1 1\n"), { total: 1000, idle: 850 });
   assert.equal(parseCpu(""), null);

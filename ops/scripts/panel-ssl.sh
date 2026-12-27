@@ -215,5 +215,7 @@ fi
 [ -n "$TMP_OLD" ] && rm -f "$TMP_OLD"
 
 docker exec proxy-server nginx -s reload
+# Ayar yeniden yazildi; Cloudflare gercek adres ayari aciksa geri konur.
+"$(cd "$(dirname "$0")" && pwd)/cloudflare-edge.sh" apply
 echo "✓ Panel artik https://$HOST uzerinden yayinda."
 "$(cd "$(dirname "$0")" && pwd)/panel-ip-redirect.sh"

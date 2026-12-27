@@ -53,6 +53,31 @@ function cspHeader(nonce: string): string {
   ].join("; ");
 }
 
+/** next.config.ts'teki yönlendirme büyük/küçük harf ayırt etmez; %XX yazımı da çözülür. */
+function isAdminerPath(pathname: string): boolean {
+  try {
+    return /^\/+adminer/i.test(decodeURIComponent(pathname));
+  } catch {
+    return true;
+  }
+}
+
+/** API'ye ulaşılamazsa kapı kapalı kalır. */
+async function sessionIsValid(request: NextRequest): Promise<boolean> {
+  const token = request.cookies.get(SESSION_COOKIE)?.value;
+  if (!token) return false;
+  try {
+    const response = await fetch(`${process.env.INTERNAL_API_URL ?? "http://127.0.0.1:3001"}/api/auth/me`, {
+      headers: { cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}` },
+      cache: "no-store",
+      signal: AbortSignal.timeout(5000),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Sunucu tarafı yönlendirme kapısı.
  *
@@ -77,7 +102,7 @@ function cspHeader(nonce: string): string {
  *     script/style'larini nonce'suz basiyor; strict CSP onu bozardı. Zaten
  *     panel oturumunun arkasinda (bkz. next.config.ts rewrites yorumu).
  */
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
   /*
@@ -98,7 +123,11 @@ export function middleware(request: NextRequest) {
     return NextResponse.rewrite(url);
   }
 
-  const hasSession = request.cookies.has(SESSION_COOKIE);
+  // Adminer'ın kendi oturum denetimi yoktur; çerezin varlığı yetmez, API'ye
+  // sorulur. Aksi hâlde uydurma bir çerez veritabanı giriş ekranını açardı.
+  const hasSession = isAdminerPath(pathname)
+    ? await sessionIsValid(request)
+    : request.cookies.has(SESSION_COOKIE);
   const isLoginPage = pathname === "/login";
 
   let response: NextResponse;
@@ -128,7 +157,7 @@ export function middleware(request: NextRequest) {
     const nonce = crypto.randomUUID();
     requestHeaders.set("x-nonce", nonce);
     response = NextResponse.next({ request: { headers: requestHeaders } });
-    if (!pathname.startsWith("/adminer")) {
+    if (!isAdminerPath(pathname)) {
       response.headers.set("Content-Security-Policy", cspHeader(nonce));
     }
   }
