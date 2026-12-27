@@ -13,10 +13,11 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 
 [ "$#" -eq 1 ] || fail "Kullanım: $0 <domain>"
 DOMAIN="$1"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]] \
   || fail "Geçersiz domain adı: $DOMAIN"
 
 rm -f "/etc/nginx/conf.d/${DOMAIN}.conf" "/etc/nginx/conf.d/${DOMAIN}.conf".bak.* "/etc/nginx/conf.d/${DOMAIN}.conf.paused"
-docker exec proxy-server nginx -s reload
+"$SCRIPT_DIR/nginx-reload.sh"
 echo "✓ /etc/nginx/conf.d/${DOMAIN}.conf kaldırıldı (varsa) ve proxy-server reload edildi."

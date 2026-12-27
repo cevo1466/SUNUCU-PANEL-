@@ -93,7 +93,7 @@ reload_or_rollback() { # <aciklama>
     restore_owner "${DEST_OWNER:-}" "$DEST_CONF"
     fail "nginx -t basarisiz; eski yapilandirmaya donuldu. ($1)"
   fi
-  docker exec proxy-server nginx -s reload
+  "$SCRIPT_DIR/nginx-reload.sh"
 }
 
 snapshot_confs() {

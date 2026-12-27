@@ -36,7 +36,7 @@ trap 'rm -rf "$WORK"' EXIT
 
 reload_nginx() {
   docker exec proxy-server nginx -t >/dev/null 2>"$WORK/nginx-t.log" || { cat "$WORK/nginx-t.log" >&2; return 1; }
-  docker exec proxy-server nginx -s reload
+  "$SCRIPT_DIR/nginx-reload.sh"
 }
 
 write_stub() {

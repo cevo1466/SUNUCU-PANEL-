@@ -135,7 +135,7 @@ new_domain() {
   must POST /api/domains "$(jq -nc --arg d "$1" '{domain_name:$d,dns_provider:"local"}')"
   DOMAIN_ID="$(json .domain.id)"
 }
-publish() { must POST "/api/domains/$1/nginx-config"; [[ "$(json .applied)" == true ]] || die "Nginx ayarı uygulanmadı: $BODY"; sleep 2; } # reload eşzamansızdır
+publish() { must POST "/api/domains/$1/nginx-config"; [[ "$(json .applied)" == true ]] || die "Nginx ayarı uygulanmadı: $BODY"; }
 use_php() { must PUT "/api/domains/$1/runtime" '{"runtime_type":"php","php_version":"8.4"}'; publish "$1"; }
 put_file() { # put_file <id> <yol> <içerik>
   must POST "/api/domains/$1/files" "$(jq -nc --arg p "$2" --arg c "$3" '{path:$p,content:$c}')"

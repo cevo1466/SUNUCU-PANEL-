@@ -20,6 +20,7 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 
 [ "$#" -eq 1 ] || fail "Kullanim: $0 <domain>   (ornek: $0 musteri.test)"
 DOMAIN="$1"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 [[ "$DOMAIN" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$ ]] \
   || fail "Gecersiz alan adi: $DOMAIN"
@@ -114,7 +115,7 @@ server {
     ssl_certificate_key $LIVE/privkey.pem;
 
     # Guvenlik basliklari — YALNIZCA bu blokta (443). HTTP uzerinde HSTS
-    # tarayici tarafindan zaten yok sayilir. `always` sart: onsuz nginx
+    # tarayici tarafindan zaten yok sayilir. "always" sart: onsuz nginx
     # basligi 404/500 yanitlarina eklemez.
     # Webmail bir posta arayuzu: cerceve icine alinmasi (clickjacking) ozellikle
     # tehlikeli, o yuzden burada SAMEORIGIN degil DENY.
@@ -149,5 +150,5 @@ if ! docker exec proxy-server nginx -t >/dev/null 2>&1; then
 fi
 [ -n "$TMP_OLD" ] && rm -f "$TMP_OLD"
 
-docker exec proxy-server nginx -s reload
+"$SCRIPT_DIR/nginx-reload.sh"
 echo "✓ $HOST artik HTTPS uzerinden yayinda."

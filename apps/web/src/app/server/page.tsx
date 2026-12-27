@@ -386,7 +386,7 @@ export default function ServerPage() {
             {expiring.length} sertifikanın süresi 30 günden az kaldı:{" "}
             {expiring.map((cert) => `${cert.name} (${cert.daysLeft} gün)`).join(", ")}. Yenileme
             gecelik çalışır; beklemeden yenilemek için{" "}
-            <span className="sp-mono">sudo ops/scripts/ssl-renew.sh</span>.
+            <span className="sp-mono">sudo /opt/panel-template/ops/scripts/root.sh ssl-renew.sh</span>.
           </Note>
         )}
         <PanelUpdate />

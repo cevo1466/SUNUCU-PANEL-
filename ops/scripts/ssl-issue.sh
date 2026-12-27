@@ -282,7 +282,7 @@ fi
 
 echo "» proxy-server konteynerinde nginx -t (son kontrol)..."
 docker exec proxy-server nginx -t >/dev/null 2>&1 || fail "nginx -t basarisiz."
-docker exec proxy-server nginx -s reload
+"$SCRIPT_DIR/nginx-reload.sh"
 
 # --- Sonucu makine okunur bicimde bildir ---
 # Panel bitis tarihini ARTIK KULLANICIYA SORMUYOR; sertifikanin kendisinden

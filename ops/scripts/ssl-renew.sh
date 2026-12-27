@@ -10,7 +10,8 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 # ikililerini iceriyor. Sorgular ops/scripts/db-query.mjs (node + pg) ile
 # yapiliyor; o yardimci DATABASE_URL'i .env.loopkit'ten kendisi okur, bu
 # yuzden cron ortaminda da calisir.
-DB_QUERY="$(cd "$(dirname "$0")" && pwd)/db-query.mjs"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+DB_QUERY="$SCRIPT_DIR/db-query.mjs"
 [ -x "$DB_QUERY" ] || fail "db-query.mjs bulunamadı: $DB_QUERY"
 command -v node >/dev/null 2>&1 || fail "node bulunamadı"
 command -v certbot >/dev/null 2>&1 || fail "certbot bulunamadı"
@@ -59,7 +60,7 @@ while IFS= read -r DOMAIN; do
   # \$RENEWED_LINEAGE burada BİLEREK kaçırılıyor — certbot'un çalıştırdığı
   # hook alt kabuğunda genişlemeli, bu script'in kendi kabuğunda DEĞİL.
   if certbot renew --cert-name "$DOMAIN" --non-interactive --deploy-hook \
-    "docker exec proxy-server mkdir -p \"\$RENEWED_LINEAGE\" && docker cp -L \"\$RENEWED_LINEAGE/fullchain.pem\" \"proxy-server:\$RENEWED_LINEAGE/fullchain.pem\" && docker cp -L \"\$RENEWED_LINEAGE/privkey.pem\" \"proxy-server:\$RENEWED_LINEAGE/privkey.pem\" && docker exec proxy-server nginx -t && docker exec proxy-server nginx -s reload"; then
+    "docker exec proxy-server mkdir -p \"\$RENEWED_LINEAGE\" && docker cp -L \"\$RENEWED_LINEAGE/fullchain.pem\" \"proxy-server:\$RENEWED_LINEAGE/fullchain.pem\" && docker cp -L \"\$RENEWED_LINEAGE/privkey.pem\" \"proxy-server:\$RENEWED_LINEAGE/privkey.pem\" && docker exec proxy-server nginx -t && $SCRIPT_DIR/nginx-reload.sh"; then
     EXPIRY="$(openssl x509 -enddate -noout -in "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" | cut -d= -f2)"
     # DB guncellemesi yalnizca panel domainleri icin anlamli: webmail.* ve
     # panel.* sertifikalarinin `domains` tablosunda karsiligi yok ve UPDATE

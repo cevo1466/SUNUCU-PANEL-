@@ -85,7 +85,8 @@ gate() {
   chmod o-rwx,+t "$ROOT"
   if [ -n "$uid" ] || [ -n "$was_open" ]; then open_gate "$uid"; fi
 }
-nginx_enters() { setpriv --reuid="$NGINX_UID" --regid="$NGINX_UID" --clear-groups test -x "$1"; }
+# busybox `test -x` ACL'i görmez, yalnız klasik bitlere bakar; dizine gerçekten girilir.
+nginx_enters() { setpriv --reuid="$NGINX_UID" --regid="$NGINX_UID" --clear-groups stat "$1/." >/dev/null 2>&1; }
 
 # Komşu siteler ve panelin kendi verisi izole kullanıcılara kapatılır.
 gate_all() {
@@ -207,6 +208,7 @@ do_release() {
   hand_over "$SITE_UID" "$PANEL_UID" "$ROOT"
   forget_site "$SITE_UID"
   open_gate
+  open_reading
 }
 
 # Komutu sitenin (izole değilse panelin) kullanıcısıyla çalıştırır: root, sitenin
@@ -225,6 +227,11 @@ unreadable() { # <find eylemi...>
     ! -name '*.php' ! -name '*.inc' ! -name '*.key' ! -name '*.pem' ! -name '*.sql*' ! -name '*.bak' ! -name '*.log' \
     ! -name '*.ini' ! -name '*.conf' ! -name '*.y*ml' ! -name '*.zip' ! -name '*.gz' "$@" 2>/dev/null || true
 }
+
+# v1.0.0 `public` dizinini 0700 bırakıyordu. Nginx köke girip oraya giremezse
+# ana sayfa 403 verir; bu yüzden kapı açıldıktan SONRA çağrılmalı (sahibi de
+# kapalı kapıdan geçemez). Diğer siteler zaten domain kökünde durdurulur.
+open_reading() { unreadable -exec chmod go+rX {} +; }
 
 case "$CMD" in
   isolate)
@@ -246,11 +253,9 @@ case "$CMD" in
     close_gate
     keep_mail_private
     hand_over "$PANEL_UID" "$SITE_UID" "$ROOT"
-    # Dosyalar artık Nginx'in kullanıcısından ayrı; okuyamadığını sunamaz.
-    # Diğer siteler zaten domain kökünde durdurulur.
-    unreadable -exec chmod go+rX {} +
     write_pool "$DOMAIN" "$SITE_UID"
     open_gate "$SITE_UID"
+    open_reading
     reload_fpm "$SOCKETS/$SITE_UID.sock"
     trap - EXIT
     echo "✓ $DOMAIN izole edildi (uid $SITE_UID)."
@@ -318,8 +323,7 @@ case "$CMD" in
     ;;
   repair)
     need_domain; need_root_dir; lock
-    # Dizinler önce: kapalı bir dizinin içi sahibi için de sonradan görünür olabilir.
-    unreadable -exec chmod go+rX {} +
+    open_reading
     # Domain kökü eski kurulumlarda 0700 kalmış olabilir.
     [ -n "$(site_uid "$DOMAIN")" ] || nginx_enters "$ROOT" || chmod go+rx "$ROOT"
     if [ -n "$(ls -A "$REGISTRY")" ]; then gate; fi

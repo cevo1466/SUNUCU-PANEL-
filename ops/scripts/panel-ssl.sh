@@ -171,8 +171,8 @@ server {
     # olarak goruyordu — OYSA Fastify istegi arka planda TAMAMLIYORDU
     # (backup_runs'ta 'ok' olarak kayitli, sadece yanit istemciye ulasamiyordu).
     # nginx zaten 3600s zaman asimiyla uzun istekleri sorunsuz tasiyor; API'yi
-    # ondan gecirmek bu sinifin tamamini ortadan kaldirir. `location /api/`
-    # `location /` icinde degil, ONCE geldigi icin oncelikli eslesir.
+    # ondan gecirmek bu sinifin tamamini ortadan kaldirir. "location /api/"
+    # "location /" icinde degil, ONCE geldigi icin oncelikli eslesir.
     location /api/ {
         proxy_pass http://$API_UPSTREAM;
         proxy_http_version 1.1;

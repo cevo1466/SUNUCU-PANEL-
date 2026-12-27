@@ -63,6 +63,6 @@ if ! docker exec proxy-server nginx -t 2>&1; then
 fi
 
 echo "» proxy-server container'ında nginx -s reload..."
-docker exec proxy-server nginx -s reload
+"$SCRIPT_DIR/nginx-reload.sh"
 
 echo "✓ $DOMAIN için vhost proxy-server'da devreye alındı."
