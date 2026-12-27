@@ -23,6 +23,7 @@ export interface AppFormState {
   remove_token: boolean;
   build_command: string;
   start_command: string;
+  compose_service: string;
   port: string;
   health_path: string;
   data_path: string;
@@ -35,7 +36,7 @@ let nextKey = 1;
 
 export function emptyForm(): AppFormState {
   return {
-    repo: "", branch: "", root_dir: "", token: "", remove_token: false, build_command: "", start_command: "",
+    repo: "", branch: "", root_dir: "", token: "", remove_token: false, build_command: "", start_command: "", compose_service: "",
     port: "", health_path: "/", data_path: "", memory_mb: "512", cpus: "1", env: [],
   };
 }
@@ -49,6 +50,7 @@ export function formOf(app: AppDetail): AppFormState {
     remove_token: false,
     build_command: app.build_command ?? "",
     start_command: app.start_command ?? "",
+    compose_service: app.compose_service ?? "",
     port: app.port ? String(app.port) : "",
     health_path: app.health_path,
     data_path: app.data_path ?? "",
@@ -75,6 +77,7 @@ export function toInput(form: AppFormState): AppInput {
     token: form.token || null,
     build_command: form.build_command || null,
     start_command: form.start_command || null,
+    compose_service: form.compose_service.trim() || null,
     port: form.port ? Number(form.port) : null,
     health_path: form.health_path || "/",
     data_path: form.data_path || null,
@@ -195,6 +198,7 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
         {plan && !error && (
           <Note tone="ok">
             {KIND_LABELS[plan.kind] ?? plan.kind} bulundu.
+            {plan.compose_service && ` Alan adına bağlanacak servis: ${plan.compose_service}.`}
             {plan.build_command && ` Derleme: ${plan.build_command}.`}
             {plan.start_command && ` Başlatma: ${plan.start_command}.`} Port: {plan.port}.
           </Note>
@@ -213,6 +217,18 @@ export function RuntimeFields({ form, onChange }: Props) {
       <Field label="Başlatma komutu" hint="Boş bırakırsanız projeden algılanır.">
         <input className="sp-input sp-mono" value={form.start_command} {...code} onChange={(event) => onChange({ start_command: event.target.value })} />
       </Field>
+      <Field
+        label="Compose servisi (isteğe bağlı)"
+        hint="Depodaki compose.yaml dosyasıyla yayınlamak için alan adına bağlanacak servisin adını yazın, ör. web. Yalnız Compose dosyası olan projelerde boş bırakabilirsiniz."
+      >
+        <input
+          className="sp-input sp-mono"
+          value={form.compose_service}
+          maxLength={31}
+          {...code}
+          onChange={(event) => onChange({ compose_service: event.target.value })}
+        />
+      </Field>
       <Field label="Port" hint="Uygulamanın dinlediği port. Boşsa algılanır; uygulamaya PORT değişkeniyle bildirilir.">
         <input
           className="sp-input sp-mono"
@@ -228,11 +244,11 @@ export function RuntimeFields({ form, onChange }: Props) {
       </Field>
       <Field
         label="Kalıcı klasör (isteğe bağlı)"
-        hint="Yüklenen dosyalar gibi sürümler arasında korunacak klasör, ör. /app/uploads. Bunun dışında yazılan dosyalar yeni sürümde silinir."
+        hint="Yüklenen dosyalar gibi sürümler arasında korunacak klasör, ör. /app/uploads. Bunun dışında yazılan dosyalar yeni sürümde silinir. Compose projesinde boş bırakın; veri alanları dosyanın volumes bölümünden okunur."
       >
         <input className="sp-input sp-mono" value={form.data_path} {...code} onChange={(event) => onChange({ data_path: event.target.value })} />
       </Field>
-      <Field label="Bellek sınırı (MB)">
+      <Field label="Bellek sınırı (MB)" hint="Compose projesinde her servise ayrı uygulanır.">
         <input className="sp-input" type="number" min={64} value={form.memory_mb} onChange={(event) => onChange({ memory_mb: event.target.value })} />
       </Field>
       <Field label="İşlemci sınırı (çekirdek)">

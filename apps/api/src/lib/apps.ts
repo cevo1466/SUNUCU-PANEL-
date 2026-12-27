@@ -44,6 +44,7 @@ export const appFields = sourceFields.extend({
   name: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı küçük harf, rakam ve - içerebilir (2-31 karakter)."),
   build_command: optionalText(500),
   start_command: optionalText(500),
+  compose_service: optionalText(31).pipe(z.string().regex(/^[a-z][a-z0-9_-]*$/, "Compose servisini dosyadaki adıyla yazın.").nullable()),
   port: z.number().int().min(1).max(65_535).nullable().default(null),
   health_path: z.string().trim().max(200).regex(/^\/\S*$/, "Kontrol adresi / ile başlamalı.").default("/"),
   data_path: optionalText(255).pipe(
@@ -72,6 +73,7 @@ export interface AppRow {
   domain_id: number | null;
   build_command: string | null;
   start_command: string | null;
+  compose_service: string | null;
   port: number | null;
   health_path: string;
   data_path: string | null;
@@ -175,6 +177,7 @@ export async function startRelease(
         token: app.token_encrypted ? open(app.token_encrypted) : null,
         build_command: app.build_command,
         start_command: app.start_command,
+        compose: app.compose_service,
         port: app.port,
         health_path: app.health_path,
         host,

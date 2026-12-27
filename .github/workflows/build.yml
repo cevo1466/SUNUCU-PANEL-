@@ -208,6 +208,7 @@ jobs:
           - { os: ubuntu-24.04, test: update }
           - { os: ubuntu-24.04, test: stacks }
           - { os: ubuntu-24.04, test: catalog }
+          - { os: ubuntu-24.04, test: compose }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

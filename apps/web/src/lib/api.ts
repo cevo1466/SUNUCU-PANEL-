@@ -337,6 +337,7 @@ export interface AppSettings {
   root_dir: string;
   build_command: string | null;
   start_command: string | null;
+  compose_service: string | null;
   port: number | null;
   health_path: string;
   data_path: string | null;
@@ -355,6 +356,9 @@ export interface AppDetail extends AppSettings {
   /** 0: hiç yayınlanmadı. null: uygulama servisi yanıt vermedi. */
   active_release: number | null;
   kept_releases: number[];
+  /** Compose projesinde web dışındaki servisler. */
+  services: string[];
+  has_data: boolean;
   /** Yalnız mağazadan kurulan uygulamada. */
   store: {
     id: string;
@@ -396,7 +400,8 @@ export interface AppBackup {
 /** env değeri null: kayıtlı değer korunur. */
 export type AppInput = AppSettings & { token?: string | null; env: Record<string, string | null> };
 export interface AppPlan {
-  kind: "dockerfile" | "next" | "node" | "spa" | "static";
+  kind: string;
+  compose_service: string | null;
   build_command: string | null;
   start_command: string | null;
   port: number;
@@ -1471,7 +1476,8 @@ export const api = {
   rollbackApp: (id: number, releaseId: number) =>
     request<{ release_id: number }>(`/api/apps/${id}/rollback`, { method: "POST", body: JSON.stringify({ release_id: releaseId }) }),
   appReleaseLogs: (id: number, releaseId: number) => request<{ lines: string[] }>(`/api/apps/${id}/releases/${releaseId}/logs`),
-  appLogs: (id: number) => request<{ lines: string[] }>(`/api/apps/${id}/logs`),
+  appLogs: (id: number, service?: string) =>
+    request<{ lines: string[] }>(`/api/apps/${id}/logs${service ? `?service=${encodeURIComponent(service)}` : ""}`),
   setAppDomain: (id: number, domainId: number | null) =>
     request<{ ok: boolean }>(`/api/apps/${id}/domain`, { method: "PUT", body: JSON.stringify({ domain_id: domainId }) }),
   enableAppWebhook: (id: number) => request<{ path: string; secret: string }>(`/api/apps/${id}/webhook`, { method: "POST" }),

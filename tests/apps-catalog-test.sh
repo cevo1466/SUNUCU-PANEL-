@@ -49,9 +49,11 @@ has 'davet güncellemeden sonra duruyor' kasa@example.com "$(web vaultwarden.tes
 
 echo '» Gitea'
 install gitea
-has 'kurulum ekranı açılıyor' admin_name "$(web gitea.test /)"
-web gitea.test / -o /dev/null --data-urlencode "admin_passwd=$PW" --data-urlencode "admin_confirm_passwd=$PW" \
-  -d 'db_type=sqlite3&db_path=/var/lib/gitea/data/gitea.db&app_name=Deneme&repo_root_path=/var/lib/gitea/git/repositories&lfs_root_path=/var/lib/gitea/git/lfs&run_user=git&domain=gitea.test&ssh_port=0&http_port=3000&app_url=https://gitea.test/&log_root_path=/var/lib/gitea/data/log&disable_registration=on&password_algorithm=pbkdf2&admin_name=yonetici&admin_email=yonetici@example.com'
+page="$(web gitea.test /)"; has 'kurulum ekranı açılıyor' admin_name "$page"
+has 'kurulum ekranında adres hazır' 'value="https://gitea.test/"' "$page"
+python3 -I "$(dirname "${BASH_SOURCE[0]}")/form-values.py" admin_name=yonetici admin_email=yonetici@example.com "admin_passwd=$PW" "admin_confirm_passwd=$PW" <<< "$page" > "$WORK/form"
+page="$(web gitea.test / --data-binary "@$WORK/form")"; error="$(grep -A3 'flash-error' <<< "$page" | sed 's/<[^>]*>//g' | tr -s ' \n\t' ' ' | cut -c1-300)"
+is 'kurulum formu kabul edildi' '' "$error"
 git_api() { status gitea.test "/api/v1$1" -u "yonetici:$PW" "${@:2}"; }
 signed_in() { [[ "$(git_api /user)" == 200 ]]; }
 until_ok 60 signed_in && pass 'yönetici hesabıyla giriliyor' || fail "yönetici girişi: $(git_api /user)"

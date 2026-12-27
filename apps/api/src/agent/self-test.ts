@@ -4,12 +4,14 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { interpolate, readCompose } from "./compose.js";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
 import { masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
+import { serviceBody } from "./stack.js";
 
 const valid = { name: "ornek", image: "nginx:1.31-alpine", memory_mb: 256, cpus: 0.5 };
 
@@ -229,6 +231,83 @@ async function testState(): Promise<void> {
   }
 }
 
+/** Compose dosyası güvenilmez: tanınan ayarlar sınırlı tanıma çevrilir, gerisi hata olur. */
+async function testCompose(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-compose-"));
+  const read = async (yaml: string, env: Record<string, string> = {}, wanted: string | null = null) => {
+    await fs.writeFile(path.join(dir, "compose.yaml"), yaml);
+    return readCompose(dir, wanted, env, null);
+  };
+  try {
+    const plan = await read(
+      `
+x-ortak: &ortak
+  restart: always
+services:
+  web:
+    <<: *ortak
+    build: { context: ./web, args: { SURUM: "\${SURUM:-1}" } }
+    ports: ["8080:3000"]
+    environment: { DB: "postgres://a:\${DB_PAROLA}@db/a", BOS: null }
+    depends_on: { db: { condition: service_healthy }, hazirlik: { condition: service_completed_successfully } }
+  hazirlik: { image: "ornek/is:1", command: sh -c 'echo "iki kelime"', depends_on: [db] }
+  db:
+    image: postgres:17
+    volumes: ["veri:/var/lib/postgresql/data"]
+    healthcheck: { test: "pg_isready -U $$POSTGRES_USER", interval: 1m30s }
+    mem_limit: 128m
+    env_file: .env
+  arac: { image: adminer, profiles: [debug], privileged: true }
+volumes: { veri: }
+`,
+      { DB_PAROLA: "gizli-parola" },
+    );
+    assert.deepEqual([plan.web.name, plan.port, plan.others.map((item) => item.name)], ["web", 3000, ["db", "hazirlik"]]);
+    assert.deepEqual([plan.web.env, plan.web.build?.args], [{ DB: "postgres://a:gizli-parola@db/a" }, { SURUM: "1" }]);
+    const [db, job] = plan.others;
+    assert.deepEqual([job.job, job.command], [true, ["sh", "-c", 'echo "iki kelime"']]);
+    assert.deepEqual([db.healthcheck?.test[1], db.healthcheck?.interval, db.memory_mb, db.env], ["pg_isready -U $POSTGRES_USER", 90e9, 128, { DB_PAROLA: "gizli-parola" }]);
+    const body = serviceBody({ app: "ornek", service: db, name: "ornek_db-1", image: "postgres:17", volumes: { veri: "sp-ornek_veri" }, memory_mb: 512, cpus: 1 });
+    assert.deepEqual(body.HostConfig.Mounts.map((item) => [item.Type, item.Source]), [["volume", "sp-ornek_veri"]]);
+    assert.equal(body.HostConfig.Memory, 128 * 1024 * 1024);
+    assert.deepEqual(body.HostConfig.SecurityOpt, ["no-new-privileges"]);
+    assert.ok(!("PortBindings" in body.HostConfig), "yan servis sunucuda port açmamalı");
+
+    const service = (extra: string, rest = "") => `services: { web: { image: "nginx:1", ports: ["80"], ${extra} } }\n${rest}`;
+    for (const [name, yaml] of Object.entries({
+      ayrıcalık: service("privileged: true"),
+      "sunucu ağı": service("network_mode: host"),
+      "ek yetki": service("cap_add: [SYS_ADMIN]"),
+      aygıt: service("devices: [/dev/sda]"),
+      "docker soketi": service('volumes: ["/var/run/docker.sock:/var/run/docker.sock"]'),
+      "göreli klasör": service('volumes: ["./veri:/veri"]'),
+      "uzun yazılmış klasör": service("volumes: [{ type: bind, source: /etc, target: /etc2 }]"),
+      "değişkenden gelen klasör": service('volumes: ["${KLASOR}:/veri"]'),
+      "driver_opts ile klasör": service('volumes: ["v:/veri"]', "volumes: { v: { driver_opts: { type: none, o: bind, device: /etc } } }"),
+      "başkasının verisi": service('volumes: ["v:/veri"]', "volumes: { v: { external: true } }"),
+      "sistem klasörü": service('volumes: ["v:/proc/x"]', "volumes: { v: }"),
+      "bilinmeyen ayar": service("oom_score_adj: -1000"),
+      "başka dosya": service('extends: { file: "../../etc/passwd", service: x }'),
+      "depo dışı derleme": 'services: { web: { build: "../..", ports: ["80"] } }',
+      "uzak derleme": 'services: { web: { build: "https://ornek.test/x.git", ports: ["80"] } }',
+      "eksik değişken": service('environment: { A: "${YOK}" }'),
+      döngü: 'services: { web: { image: "a:1", ports: ["80"], depends_on: [b] }, b: { image: "b:1", depends_on: [web] } }',
+      "belirsiz servis": 'services: { a: { image: "a:1", ports: ["80"] }, b: { image: "b:1", ports: ["81"] } }',
+      "servis yok": "services: {}",
+    })) {
+      await assert.rejects(read(yaml, { KLASOR: "/etc" }), DetectError, name);
+    }
+    const bomb = ["a: &a [x,x,x,x,x,x,x,x,x]", ..."bcdefghi".split("").map((key, i) => `${key}: &${key} [${Array(9).fill(`*${"abcdefgh"[i]}`).join(",")}]`)].join("\n");
+    await assert.rejects(read(`${bomb}\nservices: { web: { image: "a:1" } }`), DetectError, "şişen dosya");
+    await fs.rm(path.join(dir, "compose.yaml"));
+    await fs.symlink("/etc/hostname", path.join(dir, "compose.yaml"));
+    await assert.rejects(readCompose(dir, null, {}, null), DetectError, "depo dışını gösteren bağ");
+    assert.equal(interpolate("$$A ${A:+var} ${B:-yok} ${B-}", { A: "1" }), "$A var yok ");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Panelin arşivinden gelen veri: özeti tutmayan hiçbir şey saklanmaz, saklanan aynen geri okunur. */
 async function testBackupTransfer(): Promise<void> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-backup-"));
@@ -302,6 +381,7 @@ export async function runAgentSelfTest(): Promise<void> {
   testParsing();
   testReleaseInput();
   await testDetect();
+  await testCompose();
   await testRelay();
   await testState();
   await testBackupTransfer();

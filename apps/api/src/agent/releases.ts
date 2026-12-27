@@ -8,10 +8,12 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import { z } from "zod";
+import { type ComposeService, readCompose } from "./compose.js";
 import { detect, DetectError, dockerfileFor, readInside, type Plan } from "./detect.js";
 import { demuxLogs, DockerError, type DockerClient } from "./docker.js";
 import type { Relay } from "./relay.js";
 import { containerConfig, containerInput, imageRef, MANAGED, NAME_PREFIX } from "./spec.js";
+import { appVolumes, copyVolume, createService, DATA_ROOT, readData, type Side, volumePrefix, withVolumes, writeData } from "./stack.js";
 
 export const appName = z.string().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı geçersiz.");
 const command = z.string().trim().min(1).max(500).regex(/^[^\r\n\0]*$/, "Komut tek satır olmalı.").nullable().default(null);
@@ -33,6 +35,8 @@ export const releaseInput = sourceInput
     app: appName,
     build_command: command,
     start_command: command,
+    /** Compose projesinde alan adına bağlanacak servis. null: tür depodan algılanır. */
+    compose: z.string().max(31).regex(/^[a-z][a-z0-9_-]*$/, "Compose servis adı geçersiz.").nullable().default(null),
     port: z.number().int().min(1).max(65_535).nullable().default(null),
     health_path: z.string().max(200).regex(/^\/[^\s\0]*$/, "Kontrol adresi / ile başlamalı.").default("/"),
     host: z.string().max(253).regex(/^[a-z0-9.-]+$/).default("localhost"),
@@ -112,10 +116,14 @@ interface Kept {
   host: string;
   /** Yalnız mağaza uygulamasında: her sürümün kendi veri kopyası vardır. */
   data?: { volume: string; path: string; version: string };
+  /** Yan servisleri olmadan açılamaz. */
+  compose?: boolean;
 }
 interface AppState {
   active: number;
   releases: Kept[];
+  /** Yalnız Compose projesinde: web dışındaki servisler, başlatma sırasıyla. */
+  services?: Record<string, Side>;
 }
 
 /** Kullanıcıya gösterilecek, beklenen hata. */
@@ -154,6 +162,8 @@ export class Releases {
   private writing: Promise<void> = Promise.resolve();
   private waiting = 0;
   private readonly backingUp = new Set<string>();
+  /** Compose projelerinde veri alanının dosyadaki adı -> sunucudaki adı. Uygulama silinince de durur. */
+  private volumes: Record<string, Record<string, string>> = {};
 
   constructor(
     private readonly docker: DockerClient,
@@ -170,6 +180,7 @@ export class Releases {
     for (const dir of ["releases", "logs", "src", "buildx", "backups"]) await fs.mkdir(this.file(dir), { recursive: true, mode: 0o700 });
     // Yarıda kalan işin kaynak kopyası.
     for (const name of await fs.readdir(this.file("src"))) await fs.rm(this.file("src", name), { recursive: true, force: true });
+    const interrupted: Release[] = [];
     for (const name of await fs.readdir(this.file("releases"))) {
       // Yazılırken yarıda kalmış geçici dosya.
       if (!/^\d+\.json$/.test(name)) {
@@ -180,17 +191,55 @@ export class Releases {
       this.jobs.set(release.id, release);
       if (release.status !== "live" && release.status !== "failed") {
         await this.update(release, { status: "failed", error: "Uygulama servisi yeniden başladığı için yarıda kaldı." });
+        interrupted.push(release);
       }
     }
-    try {
-      this.state = JSON.parse(await fs.readFile(this.file("apps.json"), "utf8")) as Record<string, AppState>;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    const read = async <T>(name: string, empty: T): Promise<T> => {
+      try {
+        return JSON.parse(await fs.readFile(this.file(name), "utf8")) as T;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        return empty;
+      }
+    };
+    this.state = await read("apps.json", {});
+    this.volumes = await read("volumes.json", {});
+    for (const release of interrupted) await this.recover(release.app, release.id).catch(() => {});
+    // Yedek alınırken kapanan agent uygulamayı durmuş bırakmasın.
+    for (const app of await fs.readdir(this.file("backups"))) {
+      const mark = this.file("backups", app, ".stopped");
+      if (await fs.stat(mark).then(() => true, () => false)) {
+        await this.startAll(app).then(() => fs.rm(mark, { force: true })).catch(() => {});
+      }
     }
     for (const [app, { active, releases }] of Object.entries(this.state)) {
       const current = releases.find((release) => release.id === active);
       if (current) await this.relay.set(app, current.port);
     }
+  }
+
+  /** Yarıda kalan yayının konteynerlerini kaldırır, onun durdurduğu sürümü yeniden açar. */
+  private async recover(app: string, id: number) {
+    const state = this.state[app];
+    const known = new Set([...(state?.releases ?? []).map((item) => item.container), ...Object.values(state?.services ?? {}).map((item) => item.container)]);
+    const filters = encodeURIComponent(JSON.stringify({ label: [`studio-panel.app=${app}`] }));
+    for (const item of await this.docker.json<Array<{ Id: string; Names: string[] }>>("GET", `/containers/json?all=true&filters=${filters}`)) {
+      if (!known.has(item.Id) && item.Names.some((name) => name.endsWith(`-${id}`))) await this.docker.raw("DELETE", `/containers/${item.Id}?force=1&v=0`);
+    }
+    await this.startAll(app);
+  }
+
+  /** Yayındaki sürümün konteynerleri, başlatma sırasıyla: önce yan servisler, sonra web. */
+  private running(app: string): string[] {
+    const state = this.state[app];
+    const active = state?.releases.find((release) => release.id === state.active);
+    return active ? [...Object.values(state.services ?? {}).map((item) => item.container), active.container] : [];
+  }
+  private async startAll(app: string) {
+    for (const container of this.running(app)) await this.docker.raw("POST", `/containers/${container}/start`);
+  }
+  private async stopAll(app: string) {
+    for (const container of this.running(app).reverse()) await this.docker.raw("POST", `/containers/${container}/stop?t=30`, { timeoutMs: 60_000 });
   }
 
   /** Sırayla yazar: bir uygulama silinirken diğeri yayınlanabilir, ikisi de aynı dosyayı değiştirir. */
@@ -225,6 +274,8 @@ export class Releases {
       container: releases.find((release) => release.id === active)?.container ?? null,
       releases: releases.map((release) => release.id),
       version: releases.find((release) => release.id === active)?.data?.version ?? null,
+      services: Object.entries(this.state[name].services ?? {}).map(([service, { container }]) => ({ name: service, container })),
+      has_volumes: Boolean(releases.find((release) => release.id === active)?.compose) && Object.keys(this.volumes[name] ?? {}).length > 0,
     }));
   }
 
@@ -273,6 +324,7 @@ export class Releases {
 
       const plan = await planFor(input, root);
       await this.update(release, { status: "building", kind: plan.kind });
+      if (plan.kind === "compose") return await this.runCompose(input, release, root, log);
       log.add(`Proje türü: ${plan.kind}, port: ${plan.port}`);
       await this.build(input, plan, root, image, log);
 
@@ -282,7 +334,9 @@ export class Releases {
       await this.update(release, { status: "checking" });
       const kept: Kept = { id: input.id, container, image, port, health_path: input.health_path, host: input.host };
       await this.waitHealthy(kept, log);
-      await this.activate(input.app, kept, log);
+      const left = Object.values(this.state[input.app]?.services ?? {});
+      await this.activate(input.app, kept, log, null);
+      await this.dropSides(left);
       await this.update(release, { status: "live" });
       log.add("Yeni sürüm yayında.");
     } catch (err) {
@@ -295,10 +349,185 @@ export class Releases {
     }
   }
 
+  /**
+   * Web servisi öteki uygulamalar gibi yenilenir: yenisi sağlıklı olana kadar
+   * eskisi yayındadır. Yan servis yalnız tanımı değiştiyse yenilenir; verisi
+   * kopyalanır, eskisi durdurulup saklanır ve yayın bozulursa geri açılır.
+   */
+  private async runCompose(input: ReleaseInput, release: Release, root: string, log: Log) {
+    const { app, id } = input;
+    if (input.volumes.length) throw new ReleaseError("Compose projesinde kalıcı klasör ayarı kullanılmaz; veri alanlarını dosyanın volumes bölümünde tanımlayın.");
+    const plan = await readCompose(root, input.compose, input.env, input.port);
+    const all = [...plan.others, plan.web];
+    log.add(`Servisler: ${all.map((service) => service.name).join(", ")}. Alan adına bağlanan: ${plan.web.name}, port: ${plan.port}`);
+    await this.requireRoom(Math.max(1100, all.length * 200));
+
+    const current = this.state[app]?.services ?? {};
+    const services: Record<string, Side> = {};
+    const map: Record<string, string> = { ...this.volumes[app] };
+    for (const { name } of all.flatMap((service) => service.volumes)) map[name] ??= volumePrefix(app) + name;
+    const usedOnce = (name: string) => all.filter((service) => service.volumes.some((volume) => volume.name === name)).length === 1;
+    const undo: Array<() => Promise<unknown>> = [];
+    const old: Side[] = [];
+    try {
+      const images = await this.composeImages(input, all, root, log, undo);
+      await this.update(release, { status: "starting" });
+      await this.ensureNetwork(app);
+      if (input.backup) await this.restoreVolumes(app, input.backup, images.get(plan.web)!.image, map, undo, log);
+
+      for (const service of plan.others) {
+        const { image, key } = images.get(service)!;
+        const { depends_on: _order, ports: _ports, ...definition } = service;
+        const hash = createHash("sha256").update(JSON.stringify([definition, key, input.memory_mb, input.cpus])).digest("hex");
+        const before = Object.hasOwn(current, service.name) ? current[service.name] : undefined;
+        if (before?.hash === hash) {
+          await this.docker.raw("POST", `/containers/${before.container}/start`);
+          await this.waitReady(before.container, service, log);
+          services[service.name] = before;
+          log.add(`${service.name}: değişmedi, çalışmaya devam ediyor`);
+          continue;
+        }
+        if (before) {
+          log.add(`${service.name}: ayarı değişti, yenileniyor`);
+          undo.push(() => this.docker.raw("POST", `/containers/${before.container}/start`));
+          await this.docker.raw("POST", `/containers/${before.container}/stop?t=30`, { timeoutMs: 60_000 });
+          for (const { name } of service.volumes.filter((volume) => usedOnce(volume.name))) {
+            const copy = `${volumePrefix(app)}${name}.${id}`;
+            undo.push(() => this.docker.raw("DELETE", `/volumes/${copy}`));
+            await copyVolume(this.docker, app, image, name, map[name], copy);
+            map[name] = copy;
+          }
+          old.push(before);
+        }
+        const container = await createService(this.docker, {
+          app, service, name: `${app}_${service.name}-${id}`, image, volumes: map, memory_mb: input.memory_mb, cpus: input.cpus,
+        });
+        undo.push(() => this.docker.raw("DELETE", `/containers/${container}?force=1&v=1`));
+        await this.docker.raw("POST", `/containers/${container}/start`);
+        if (service.job) {
+          await this.waitJob(container, service.name, log);
+          await this.docker.raw("DELETE", `/containers/${container}?force=1&v=1`);
+          continue;
+        }
+        await this.waitReady(container, service, log);
+        services[service.name] = { container, image, hash };
+        log.add(`${service.name}: çalışıyor`);
+      }
+
+      const { image } = images.get(plan.web)!;
+      const port = await this.freePort();
+      const container = await createService(this.docker, {
+        app, service: { ...plan.web, env: { PORT: String(plan.port), ...plan.web.env } }, name: `${app}-${id}`, image, volumes: map,
+        memory_mb: input.memory_mb, cpus: input.cpus, web: { port: plan.port, hostPort: port },
+      });
+      undo.push(() => this.docker.raw("DELETE", `/containers/${container}?force=1&v=1`));
+      await this.docker.raw("POST", `/containers/${container}/start`);
+      await this.update(release, { status: "checking" });
+      const kept: Kept = { id, container, image, port, health_path: input.health_path, host: input.host, compose: true };
+      // Veritabanı hazır olmadan açılan web servisi birkaç kez kapanıp yeniden deneyebilir.
+      await this.waitHealthy(kept, log, PACKAGE_HEALTH_TIMEOUT, 5);
+      this.volumes[app] = map;
+      await this.write("volumes.json", this.volumes);
+      // Bundan sonra yeni servisler kayıtlıdır; geri alma onları silmemeli.
+      undo.length = 0;
+      await this.activate(app, kept, log, services);
+    } catch (err) {
+      for (const step of undo.reverse()) await step().catch(() => {});
+      if (old.length) log.add("Yenilenen servisler önceki hâllerine döndürüldü.");
+      throw err;
+    }
+    old.push(...Object.entries(current).filter(([name]) => !Object.hasOwn(services, name)).map(([, side]) => side));
+    await this.dropSides(old);
+    await this.pruneCopies(app, map).catch(() => {});
+    await this.update(release, { status: "live" });
+    log.add("Yeni sürüm yayında.");
+  }
+
+  private async dropSides(sides: Side[]) {
+    for (const side of sides) {
+      await this.docker.raw("DELETE", `/containers/${side.container}?force=1&v=0`).catch(() => {});
+      // Başka bir konteynerin kullandığı imajı Docker silmez.
+      await this.docker.raw("DELETE", `/images/${encodeURIComponent(side.image)}`).catch(() => {});
+    }
+  }
+
+  /** Aynı kaynağı kullanan servisler bir kez derlenir. `key`: imaj değişti mi sorusunun yanıtı. */
+  private async composeImages(input: ReleaseInput, all: ComposeService[], root: string, log: Log, undo: Array<() => Promise<unknown>>) {
+    const result = new Map<ComposeService, { image: string; key: string }>();
+    const built = new Map<string, { image: string; key: string }>();
+    for (const service of all) {
+      if (service.build) {
+        const same = JSON.stringify(service.build);
+        let found = built.get(same);
+        if (!found) {
+          const image = `sp-app/${input.app}:${input.id}-${service.name}`;
+          log.add(`${service.name}: derleniyor`);
+          undo.push(() => this.docker.raw("DELETE", `/images/${encodeURIComponent(image)}`));
+          await this.build(input, "dockerfile", root, image, log, service.build);
+          found = { image, key: (await this.docker.json<{ Id: string }>("GET", `/images/${encodeURIComponent(image)}/json`)).Id };
+          built.set(same, found);
+        }
+        result.set(service, found);
+        continue;
+      }
+      const image = /[:@][^/]+$/.test(service.image!) ? service.image! : `${service.image}:latest`;
+      if (!(await this.docker.raw("GET", `/images/${encodeURIComponent(image)}/json`).then(() => true, () => false))) {
+        log.add(`İndiriliyor: ${image}`);
+        await this.pull(image);
+      }
+      result.set(service, { image, key: image });
+    }
+    return result;
+  }
+
+  private async restoreVolumes(app: string, backup: string, image: string, map: Record<string, string>, undo: Array<() => Promise<unknown>>, log: Log) {
+    const { file, meta } = await this.checkedBackup(app, backup);
+    if (meta.data_path !== DATA_ROOT) throw new ReleaseError("Yedek bu uygulamaya uymuyor.");
+    if (this.state[app] || (await appVolumes(this.docker, app)).length) throw new ReleaseError("Uygulamanın eski verisi sunucuda duruyor; yedek üzerine yazılmadı.");
+    log.add(`Veri yedekten yükleniyor: ${new Date(Number(meta.id)).toISOString()}`);
+    for (const volume of Object.values(map)) undo.push(() => this.docker.raw("DELETE", `/volumes/${volume}`));
+    await withVolumes(this.docker, app, image, map, (container) => writeData(this.docker, container, createReadStream(file).pipe(createGunzip())));
+  }
+
+  /** Bir önceki veri kopyası elle geri dönüş için durur, daha eskileri silinir. */
+  private async pruneCopies(app: string, map: Record<string, string>) {
+    const names = await appVolumes(this.docker, app);
+    const age = (name: string) => Number(/\.(\d+)$/.exec(name)?.[1] ?? 0);
+    for (const [key, current] of Object.entries(map)) {
+      const base = volumePrefix(app) + key;
+      const older = names.filter((name) => name !== current && (name === base || name.startsWith(`${base}.`))).sort((a, b) => age(b) - age(a));
+      for (const name of older.slice(1)) await this.docker.raw("DELETE", `/volumes/${name}`).catch(() => {});
+    }
+  }
+
+  private async waitReady(container: string, service: ComposeService, log: Log) {
+    const end = Date.now() + PACKAGE_HEALTH_TIMEOUT;
+    let steady = 0;
+    while (Date.now() < end) {
+      const { State } = await this.docker.json<{ State: { Running: boolean; Restarting: boolean; ExitCode: number; Health?: { Status: string } } }>("GET", `/containers/${container}/json`);
+      if (!State.Running || State.Restarting) {
+        await this.appLog(container, log);
+        throw new ReleaseError(`${service.name} servisi açıldıktan sonra kapandı (kod ${State.ExitCode}). Nedeni günlüğün sonunda yazar.`);
+      }
+      if (State.Health ? State.Health.Status === "healthy" : ++steady >= 3) return;
+      await sleep(1000);
+    }
+    await this.appLog(container, log);
+    throw new ReleaseError(`${service.name} servisi hazır olmadı. Nedeni günlüğün sonunda yazar.`);
+  }
+
+  private async waitJob(container: string, name: string, log: Log) {
+    const { StatusCode } = await this.docker.json<{ StatusCode: number }>("POST", `/containers/${container}/wait`, { timeoutMs: BUILD_TIMEOUT });
+    await this.appLog(container, log, name);
+    if (StatusCode !== 0) throw new ReleaseError(`${name} işi başarısız oldu (kod ${StatusCode}). Nedeni günlüğün sonunda yazar.`);
+    log.add(`${name}: tamamlandı`);
+  }
+
   rollback({ id, app, target }: z.infer<typeof rollbackInput>): Promise<Release> {
     const kept = this.state[app]?.releases.find((release) => release.id === target);
     if (!kept) throw new DockerError(404, "Bu sürüm artık sunucuda yok.");
     if (this.state[app].active === target) throw new DockerError(409, "Bu sürüm zaten yayında.");
+    if (kept.compose && !this.state[app].services) throw new DockerError(409, "Bu Compose sürümünün yan servisleri kaldırılmış. Eski commit'i yeniden yayınlayın.");
     return this.enqueue(id, app, async (release, log) => {
       const previous = this.jobs.get(target);
       await this.update(release, { status: "starting", commit: previous?.commit, message: previous?.message, kind: previous?.kind });
@@ -400,12 +629,15 @@ export class Releases {
   }
 
   /** Uygulamanın kalıcı klasörü. Depodan yayınlananda bağlı veri alanından okunur. */
-  private async dataOf(app: string, active: Kept | undefined): Promise<{ path: string; version: string } | null> {
+  private async dataOf(app: string, active: Kept | undefined): Promise<{ path: string; version: string; volumes?: Record<string, string> } | null> {
     if (!active) return null;
     if (active.data) return active.data;
+    const version = this.jobs.get(active.id)?.commit?.slice(0, 7) ?? String(active.id);
+    const volumes = this.volumes[app] ?? {};
+    if (active.compose) return Object.keys(volumes).length ? { path: DATA_ROOT, version, volumes } : null;
     const { Mounts } = await this.docker.json<{ Mounts: Array<{ Name?: string; Destination: string }> | null }>("GET", `/containers/${active.container}/json`);
     const mount = (Mounts ?? []).find((item) => item.Name === dataVolume(app));
-    return mount ? { path: mount.Destination, version: this.jobs.get(active.id)?.commit?.slice(0, 7) ?? String(active.id) } : null;
+    return mount ? { path: mount.Destination, version } : null;
   }
 
   /**
@@ -423,18 +655,21 @@ export class Releases {
     this.backingUp.add(app);
     const id = String(Date.now());
     const file = this.file("backups", app, `${id}.tar.gz`);
+    const mark = this.file("backups", app, ".stopped");
     try {
       await this.requireRoom(0, 3).catch((err: Error) => {
         throw new DockerError(507, err.message);
       });
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await this.docker.raw("POST", `/containers/${active.container}/stop?t=30`, { timeoutMs: 60_000 });
+      await fs.writeFile(mark, "", { mode: 0o600 });
+      const save = (source: NodeJS.ReadableStream) => pipeline(source, createGzip({ level: 5 }), createWriteStream(`${file}.new`, { mode: 0o600 }));
       try {
-        const source = await this.docker.archive("GET", archivePath(active.container, data.path));
-        await pipeline(source, createGzip({ level: 5 }), createWriteStream(`${file}.new`, { mode: 0o600 }));
+        await this.stopAll(app);
+        if (data.volumes) await withVolumes(this.docker, app, active.image, data.volumes, async (all) => save(await readData(this.docker, all)));
+        else await save(await this.docker.archive("GET", archivePath(active.container, data.path)));
       } finally {
         // Kaldırma sırasında da başarısız yedekten sonra uygulama açık kalmalı.
-        if (restart) await this.docker.raw("POST", `/containers/${active.container}/start`);
+        if (restart) await this.startAll(app);
       }
       const meta: AppBackup = {
         id, image: active.image, version: data.version, data_path: data.path,
@@ -446,9 +681,10 @@ export class Releases {
       return meta;
     } catch (err) {
       await fs.rm(`${file}.new`, { force: true });
-      if (!restart) await this.docker.raw("POST", `/containers/${active.container}/start`).catch(() => {});
+      if (!restart) await this.startAll(app).catch(() => {});
       throw err;
     } finally {
+      await fs.rm(mark, { force: true });
       this.backingUp.delete(app);
     }
   }
@@ -475,6 +711,9 @@ export class Releases {
     if (this.state[app]) throw new DockerError(409, "Bu adla çalışan bir uygulama var.");
     if (await this.docker.raw("GET", `/volumes/${dataVolume(app)}`).then(() => true, (err: DockerError) => { if (err.status === 404) return false; throw err; })) {
       throw new DockerError(409, `Bu uygulamanın eski verisi sunucuda duruyor (${dataVolume(app)}). Yedeği açmak için önce o veri alanını Docker sayfasından silin.`);
+    }
+    if (meta.data_path === DATA_ROOT && (await appVolumes(this.docker, app)).length) {
+      throw new DockerError(409, `Bu uygulamanın eski verisi sunucuda duruyor (${volumePrefix(app)}…). Yedeği açmak için önce o veri alanlarını Docker sayfasından silin.`);
     }
     await this.requireRoom(0, 3 + Math.ceil((meta.size_bytes * 3) / 1024 ** 3)).catch((err: Error) => {
       throw new DockerError(507, err.message);
@@ -513,12 +752,12 @@ export class Releases {
   }
 
   /** Trafiği çevirir, eskisini açık istekleri bitirmesi için bekletip durdurur. */
-  private async activate(app: string, next: Kept, log: Log) {
+  private async activate(app: string, next: Kept, log: Log, services: Record<string, Side> | null = this.state[app]?.services ?? null) {
     const before = this.state[app];
     const old = before?.releases.find((release) => release.id === before.active);
     const releases = [next, ...(before?.releases ?? []).filter((release) => release.id !== next.id)];
     const keep = next.data ? 2 : KEEP;
-    this.state[app] = { active: next.id, releases: releases.slice(0, keep) };
+    this.state[app] = { active: next.id, releases: releases.slice(0, keep), ...(services && { services }) };
     await this.write("apps.json", this.state);
     await this.relay.set(app, next.port);
     log.add("Trafik yeni konteynere çevrildi.");
@@ -548,6 +787,12 @@ export class Releases {
     if (active?.data && !deleteData) await this.backup(app, { restart: false });
     await this.relay.remove(app);
     for (const kept of this.state[app]?.releases ?? []) await this.discard(kept);
+    await this.dropSides(Object.values(this.state[app]?.services ?? {}));
+    if (deleteData) {
+      for (const volume of await appVolumes(this.docker, app)) await this.docker.raw("DELETE", `/volumes/${volume}`);
+      delete this.volumes[app];
+      await this.write("volumes.json", this.volumes);
+    }
     if (deleteData) await fs.rm(this.file("backups", app), { recursive: true, force: true });
     await this.docker.raw("DELETE", `/networks/${NAME_PREFIX}${app}`).catch(() => {});
     delete this.state[app];
@@ -620,15 +865,25 @@ export class Releases {
     return { commit, message: message.slice(0, 200), root };
   }
 
-  private async build(input: ReleaseInput, plan: Plan, root: string, image: string, log: Log) {
+  private async build(input: ReleaseInput, plan: Plan | "dockerfile", root: string, image: string, log: Log, spec?: NonNullable<ComposeService["build"]>) {
     const names = Object.keys(input.env);
+    const own = plan === "dockerfile" || plan.kind === "dockerfile";
+    let context = root;
+    if (spec) {
+      const real = await fs.realpath(path.join(root, spec.context)).catch(() => null);
+      if (!real || (real !== root && !real.startsWith(root + path.sep))) throw new ReleaseError(`Depoda "${spec.context}" klasörü yok.`);
+      context = real;
+    }
     const args = ["buildx", "build", "--builder", BUILDER, "--load", "--progress=plain", "--provenance=false", "-t", image];
-    let dockerfile = path.join(root, "Dockerfile");
-    if (plan.kind === "dockerfile") {
+    const file = spec?.dockerfile ?? "Dockerfile";
+    let dockerfile = path.join(context, file);
+    if (own) {
       // Bağ olan Dockerfile, agent'ın kendi dosyalarını derlemeye taşıyabilirdi.
-      if ((await readInside(root, "Dockerfile")) === null) throw new ReleaseError("Dockerfile okunamadı.");
+      if ((await readInside(context, file)) === null) throw new ReleaseError(`${file} okunamadı.`);
+      if (spec?.target) args.push("--target", spec.target);
+      for (const name of Object.keys(spec?.args ?? {})) args.push("--build-arg", name);
       // Tarayıcıya zaten açık olan değişkenler; gizli değerler imaj geçmişine yazılmaz.
-      for (const name of names.filter((item) => PUBLIC_ENV.test(item))) args.push("--build-arg", name);
+      for (const name of names.filter((item) => PUBLIC_ENV.test(item) && !Object.hasOwn(spec?.args ?? {}, item))) args.push("--build-arg", name);
     } else {
       dockerfile = `${this.file("src", String(input.id))}.Dockerfile`;
       await fs.writeFile(dockerfile, dockerfileFor(plan, names, input.volumes.map((volume) => volume.path)));
@@ -637,15 +892,15 @@ export class Releases {
       for (const name of names) args.push("--secret", `id=${name},env=SP_SECRET_${name}`);
     }
     const env: NodeJS.ProcessEnv = {
-      ...(plan.kind === "dockerfile"
-        ? Object.fromEntries(names.filter((name) => PUBLIC_ENV.test(name)).map((name) => [name, input.env[name]]))
+      ...(own
+        ? { ...Object.fromEntries(names.filter((name) => PUBLIC_ENV.test(name)).map((name) => [name, input.env[name]])), ...spec?.args }
         : Object.fromEntries(names.map((name) => [`SP_SECRET_${name}`, input.env[name]]))),
       ...this.cliEnv(),
     };
     await this.ensureBuilder(log);
     log.add("Derleme başladı");
     try {
-      const { code, timedOut } = await execute("docker", [...args, "-f", dockerfile, root], {
+      const { code, timedOut } = await execute("docker", [...args, "-f", dockerfile, context], {
         env,
         timeoutMs: BUILD_TIMEOUT,
         onLine: (line) => log.add(line),
@@ -704,6 +959,11 @@ export class Releases {
     throw new ReleaseError("Uygulama için boş port kalmadı.");
   }
 
+  private async ensureNetwork(app: string) {
+    const network = await this.docker.raw("GET", `/networks/${NAME_PREFIX}${app}`).catch(() => null);
+    if (!network) await this.docker.raw("POST", "/networks/create", { body: { Name: NAME_PREFIX + app, Labels: { [MANAGED]: "1" } } });
+  }
+
   /** Konteyneri açmadan hazırlar. */
   private async create(
     input: Pick<ReleaseInput, "id" | "app" | "env" | "memory_mb" | "cpus">,
@@ -712,8 +972,7 @@ export class Releases {
     hostPort: number,
     volumes: ReleaseInput["volumes"],
   ): Promise<string> {
-    const network = await this.docker.raw("GET", `/networks/${NAME_PREFIX}${input.app}`).catch(() => null);
-    if (!network) await this.docker.raw("POST", "/networks/create", { body: { Name: NAME_PREFIX + input.app, Labels: { [MANAGED]: "1" } } });
+    await this.ensureNetwork(input.app);
     const name = `${input.app}-${input.id}`;
     const config = containerConfig({
       name,
@@ -754,18 +1013,18 @@ export class Releases {
     return Id;
   }
 
-  private async waitHealthy(kept: Kept, log: Log, timeoutMs = HEALTH_TIMEOUT) {
+  private async waitHealthy(kept: Kept, log: Log, timeoutMs = HEALTH_TIMEOUT, restarts = 0) {
     log.add(`Sağlık kontrolü: ${kept.health_path}`);
     const end = Date.now() + timeoutMs;
     let last = "yanıt yok";
     let good = 0;
     while (Date.now() < end) {
-      const { State } = await this.docker.json<{ State: { Running: boolean; ExitCode: number; OOMKilled: boolean; Restarting: boolean } }>(
+      const { State, RestartCount } = await this.docker.json<{ RestartCount: number; State: { Running: boolean; ExitCode: number; OOMKilled: boolean; Restarting: boolean } }>(
         "GET",
         `/containers/${kept.container}/json`,
       );
-      if (!State.Running || State.Restarting) {
-        await this.appLog(kept, log);
+      if ((!State.Running || State.Restarting) && RestartCount >= restarts) {
+        await this.appLog(kept.container, log);
         throw new ReleaseError(
           State.OOMKilled
             ? "Uygulama bellek sınırına takılıp kapandı. Bellek sınırını artırın."
@@ -782,16 +1041,16 @@ export class Releases {
       }
       await sleep(1000);
     }
-    await this.appLog(kept, log);
+    await this.appLog(kept.container, log);
     throw new ReleaseError(
       `Sağlık kontrolü geçmedi (${kept.health_path}: ${last}). Uygulama 0.0.0.0 adresini ve PORT değişkenindeki portu dinlemeli.`,
     );
   }
 
-  private async appLog(kept: Kept, log: Log) {
-    const data = await this.docker.raw("GET", `/containers/${kept.container}/logs?stdout=1&stderr=1&tail=60`).catch(() => null);
+  private async appLog(container: string, log: Log, name = "Uygulama") {
+    const data = await this.docker.raw("GET", `/containers/${container}/logs?stdout=1&stderr=1&tail=60`).catch(() => null);
     if (!data) return;
-    log.add("Uygulamanın son satırları:");
+    log.add(`${name} günlüğünün son satırları:`);
     for (const line of demuxLogs(data).split("\n")) log.add(line);
   }
 }
@@ -839,16 +1098,18 @@ function sourceError(output: string): string {
   return `Kaynak alınamadı: ${output.trim().split("\n").pop()?.slice(0, 200)}`;
 }
 
+const EMPTY_PLAN: Plan = {
+  kind: "node", install_command: "npm install", build_command: null, start_command: null, output_dir: null, node_version: "24",
+  runtime_version: null, system_packages: [], assets: false, compose_service: null, port: 3000,
+};
 async function planFor(input: ReleaseInput, root: string): Promise<Plan> {
+  if (input.compose !== null) return { ...EMPTY_PLAN, kind: "compose", compose_service: input.compose };
   const plan = await detect(root).catch((err: Error) => {
     // Başlatma komutu elle yazıldıysa package.json içinde "start" olması gerekmez.
     if (err instanceof DetectError && input.start_command) return err.plan;
     throw err;
   });
-  const base: Plan = plan ?? {
-    kind: "node", install_command: "npm install", build_command: null, start_command: null, output_dir: null, node_version: "24",
-    runtime_version: null, system_packages: [], assets: false, port: 3000,
-  };
+  const base = plan ?? EMPTY_PLAN;
   return {
     ...base,
     kind: base.kind === "spa" && input.start_command ? "node" : base.kind,

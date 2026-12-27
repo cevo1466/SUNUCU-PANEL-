@@ -208,7 +208,7 @@ function Releases({ app, act }: { app: AppDetail; act: Act }) {
         description={
           app.store
             ? "Eski sürüm, güncellemeden önceki kendi verisiyle açılır. O günden sonra eklenen kayıtlar bu sürümde görünmez."
-            : "Eski sürüm açılır ve sağlık kontrolünden geçerse trafik ona çevrilir. Veritabanı ve kalıcı klasör geri alınmaz: yeni sürüm bunların yapısını değiştirdiyse eski sürüm hata verebilir."
+            : "Eski sürüm açılır ve sağlık kontrolünden geçerse trafik ona çevrilir. Veritabanı, Compose yan servisleri ve kalıcı klasör geri alınmaz: yeni sürüm bunların yapısını değiştirdiyse eski sürüm hata verebilir."
         }
         onConfirm={() =>
           act(() => api.rollbackApp(app.id, rollback!.id), "Geri dönüş başladı", "Geri dönüş başlatılamadı", `#${rollback!.id}`)
@@ -368,16 +368,29 @@ function StoreSettings({ app, reload }: { app: AppDetail; reload: () => Promise<
 }
 
 function AppLogs({ app }: { app: AppDetail }) {
-  const load = useCallback(() => api.appLogs(app.id), [app.id]);
+  const [service, setService] = useState("");
+  const load = useCallback(() => api.appLogs(app.id, service || undefined), [app.id, service]);
   return (
     <Panel>
       <PanelHead title="Uygulama günlüğü" note="Yayındaki sürümün son 500 satırı" />
       <PanelBody>
+        <div className="sp-stack">
+        {app.active_release !== 0 && app.services.length > 0 && (
+          <Field label="Servis">
+            <select className="sp-input" value={service} onChange={(event) => setService(event.target.value)}>
+              <option value="">{app.compose_service ?? "Alan adına bağlı servis"}</option>
+              {app.services.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </Field>
+        )}
         {app.active_release ? (
-          <LogView key={app.active_release} label="Uygulama günlüğü" load={load} />
+          <LogView key={`${app.active_release}-${service}`} label="Uygulama günlüğü" load={load} />
         ) : (
           <EmptyState title="Uygulama yayında değil" text="Günlük, ilk başarılı yayından sonra burada görünür." />
         )}
+        </div>
       </PanelBody>
     </Panel>
   );
@@ -604,7 +617,7 @@ function RemoveApp({ app }: { app: AppDetail }) {
           ? app.name
           : app.store
             ? "Son yedeği saklandı. Aynı adla yeniden kurup geri yükleyebilirsiniz."
-            : "Kalıcı klasörü Docker sayfasındaki veri alanlarında duruyor.",
+            : "Kalıcı verisi Docker sayfasındaki veri alanlarında duruyor.",
       );
       router.push("/apps");
     } catch (err) {
@@ -641,10 +654,10 @@ function RemoveApp({ app }: { app: AppDetail }) {
         description={
           <div className="sp-stack">
             <p>Uygulama hemen kapanır ve geri alınamaz.</p>
-            {app.data_path && (
+            {app.has_data && (
               <label className="sp-row">
                 <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} />
-                {app.store ? "Verileri ve sunucudaki bütün yedekleri de sil" : `Kalıcı klasördeki dosyaları da sil (${app.data_path})`}
+                {app.store ? "Verileri ve sunucudaki bütün yedekleri de sil" : (app.data_path ? `Kalıcı klasördeki dosyaları da sil (${app.data_path})` : "Servislerin veri alanlarını da sil (veritabanı dahil)")}
               </label>
             )}
           </div>

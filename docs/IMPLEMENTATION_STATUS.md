@@ -31,6 +31,7 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 **Aşama 3–5 (ilk bölüm)**
 - Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları.
 - GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
+- Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı, gerçek testi sürüyor.
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
@@ -42,13 +43,12 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 ## Sıradaki iş
 
-1. Mağaza ve uygulama yedeği testlerinin sonucunu TEST_REPORT.md'ye işle.
-2. `apps-update-test.sh` (modül açıkken panel güncellemesi) ve `apps-stacks-test.sh` (Python, PHP, Laravel, Nuxt)
-   sonuçlarını işle.
-3. Aşama 3'ün kalanı: Compose projeleri, Debian/AlmaLinux denemesi.
+1. `apps-compose-test.sh` ve `apps-catalog-test.sh` (Gitea, Grafana, Vaultwarden) sonuçlarını TEST_REPORT.md'ye işle.
+2. Nextcloud ve Ghost: yanlarında veritabanı ister; mağaza paketine Compose'un yan servis desteği bağlanacak.
+   Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
+3. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
 4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
-5. Nextcloud ve Ghost (yanlarında veritabanı ister, Compose desteğine bağlı), Prometheus (kendi girişi yok,
-   önüne kimlik doğrulama gerekir); sonra Aşama 7 ve 8.
+5. Aşama 7 ve 8.
 
 ## Bilinen eksikler
 

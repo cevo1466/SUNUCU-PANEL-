@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export type AppKind = "dockerfile" | "next" | "nuxt" | "node" | "spa" | "static" | "django" | "fastapi" | "python" | "laravel" | "php";
+export type AppKind = "dockerfile" | "next" | "nuxt" | "node" | "spa" | "static" | "django" | "fastapi" | "python" | "laravel" | "php" | "compose";
 
 export interface Plan {
   kind: AppKind;
@@ -17,6 +17,8 @@ export interface Plan {
   system_packages: string[];
   /** PHP projesinin ön yüzü ayrı bir Node aşamasında derlenir. */
   assets: boolean;
+  /** Compose projesinde alan adına bağlanan servis. */
+  compose_service: string | null;
   port: number;
 }
 

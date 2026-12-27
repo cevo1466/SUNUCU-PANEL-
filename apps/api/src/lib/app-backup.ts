@@ -21,9 +21,9 @@ const STATE_FILE = "_studio-panel/app.json";
 const DATA_FILE = "_studio-panel/app-data.tar.gz";
 type Db = Pick<Pool, "query">;
 
-const { name, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus } = appFields.shape;
+const { name, root_dir, build_command, start_command, compose_service, port, health_path, data_path, memory_mb, cpus } = appFields.shape;
 const stateSchema = z.object({
-  name, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
+  name, root_dir, build_command, start_command, compose_service, port, health_path, data_path, memory_mb, cpus,
   repo: z.union([z.literal(""), repoField]),
   branch: z.string().max(200),
   store_id: z.string().max(40).nullable(),
@@ -63,8 +63,8 @@ async function snapshot(pg: Db, appName: string): Promise<FinishedBackup> {
   try {
     await fs.mkdir(path.join(stage, "_studio-panel"));
     let data: AppState["data"] = null;
-    const live = (await callAgent<Array<{ name: string }>>("GET", "/apps")).some((item) => item.name === appName);
-    if (app.data_path && live) {
+    const live = (await callAgent<Array<{ name: string; has_volumes?: boolean }>>("GET", "/apps")).find((item) => item.name === appName);
+    if (live && (app.data_path || live.has_volumes)) {
       data = await callAgent<NonNullable<AppState["data"]>>("POST", `/apps/${appName}/backups?temporary=1`, undefined, 1_800_000);
       const copy = `/apps/${appName}/backups/${data.id}`;
       try {
@@ -134,11 +134,13 @@ export async function readAppState(extracted: string): Promise<AppState> {
 /** Paneldeki uygulamalar ve son yedekleri. */
 export async function listAppBackups(pg: Db) {
   const { rows } = await pg.query<{ id: number; name: string; data_path: string | null }>("SELECT id, name, data_path FROM apps ORDER BY name");
+  // Compose projesinin veri alanları depodaki dosyada yazar; yalnız uygulama servisi bilir.
+  const running = appsModuleEnabled() ? await callAgent<Array<{ name: string; has_volumes?: boolean }>>("GET", "/apps", undefined, 10_000).catch(() => []) : [];
   return Promise.all(
     rows.map(async (app) => ({
       id: app.id,
       name: app.name,
-      has_data: app.data_path !== null,
+      has_data: app.data_path !== null || running.some((item) => item.name === app.name && item.has_volumes),
       latest: (await listRecorded(pg, APP_SCOPE + app.name))[0] ?? null,
     })),
   );
@@ -182,12 +184,12 @@ export async function recoverApp(pg: Pool, appName: string, archiveName: string)
     }
     const { rows } = await pg.query<AppRow>(
       `INSERT INTO apps (name, repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
-                         env_encrypted, token_encrypted, store_id, domain_id, restore_backup)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING *`,
+                         env_encrypted, token_encrypted, store_id, domain_id, restore_backup, compose_service)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
       [
         state.name, state.repo, state.branch, state.root_dir, state.build_command, state.start_command, state.port, state.health_path,
         state.data_path, state.memory_mb, state.cpus, seal(JSON.stringify(state.env)), state.token && seal(state.token), state.store_id,
-        domainId, state.data?.id ?? null,
+        domainId, state.data?.id ?? null, state.compose_service,
       ],
     );
     const notes = state.auto_deploy ? ["Otomatik yayınlama açıktı. Bildirim adresi değişti; uygulamanın ayarlarından yeniden açıp GitHub'a ekleyin."] : [];

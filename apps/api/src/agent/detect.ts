@@ -1,3 +1,4 @@
+import { detectCompose } from "./compose.js";
 import { detectPhp, phpDockerfile } from "./php.js";
 import { detectPython, pythonDockerfile } from "./python.js";
 import { dataFolders, DetectError, readInside, runner, startShell, type Plan } from "./source.js";
@@ -17,6 +18,7 @@ export async function detect(root: string): Promise<Plan> {
     runtime_version: null,
     system_packages: [],
     assets: false,
+    compose_service: null,
     port: 80,
   };
   const dockerfile = await readInside(root, "Dockerfile");
@@ -70,9 +72,11 @@ export async function detect(root: string): Promise<Plan> {
   }
   const other = (await detectPython(root, base)) ?? (await detectPhp(root, base, null));
   if (other) return other;
+  const compose = await detectCompose(root);
+  if (compose) return { ...base, kind: "compose", compose_service: compose.service, port: compose.port };
   if ((await readInside(root, "index.html")) !== null) return base;
   throw new DetectError(
-    "Proje türü anlaşılamadı: Dockerfile, package.json, requirements.txt, pyproject.toml, composer.json, index.php veya index.html bulunamadı. Klasörü kontrol edin.",
+    "Proje türü anlaşılamadı: Dockerfile, compose.yaml, package.json, requirements.txt, pyproject.toml, composer.json, index.php veya index.html bulunamadı. Klasörü kontrol edin.",
   );
 }
 

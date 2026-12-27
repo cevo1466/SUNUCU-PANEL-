@@ -39,6 +39,7 @@ export const KIND_LABELS: Record<string, string> = {
   python: "Python",
   laravel: "Laravel",
   php: "PHP",
+  compose: "Docker Compose",
   package: "Mağaza uygulaması",
 };
 

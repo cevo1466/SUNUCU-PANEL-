@@ -157,7 +157,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
   }
   const columns = (fields: AppFields) => [
     fields.repo, fields.branch, fields.root_dir, fields.build_command, fields.start_command, fields.port,
-    fields.health_path, fields.data_path, fields.memory_mb, fields.cpus,
+    fields.health_path, fields.data_path, fields.memory_mb, fields.cpus, fields.compose_service,
   ];
 
   fastify.post("/api/apps", async (request, reply) => {
@@ -167,8 +167,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     await checkDomain(fields.domain_id);
     const { rows } = await fastify.pg.query<AppRow>(
       `INSERT INTO apps (repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
-                         name, domain_id, env_encrypted, token_encrypted)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING *`,
+                         compose_service, name, domain_id, env_encrypted, token_encrypted)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING *`,
       [...columns(fields), fields.name, fields.domain_id, seal(JSON.stringify(mergeEnv(fields.env, {}))), fields.token && seal(fields.token)],
     );
     // Kayıt kalır: yayınlama başlamasa da kullanıcı ayarları düzeltip yeniden dener.
@@ -189,7 +189,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
            FROM app_releases WHERE app_id = $1 ORDER BY id DESC LIMIT 30`,
         [app.id],
       ),
-      callAgent<Array<{ name: string; active: number; releases: number[]; version: string | null }>>("GET", "/apps", undefined, 10_000).catch(() => null),
+      callAgent<Array<{ name: string; active: number; releases: number[]; version: string | null; services?: Array<{ name: string }>; has_volumes?: boolean }>>("GET", "/apps", undefined, 10_000).catch(() => null),
     ]);
     const state = running?.find((item) => item.name === app.name);
     const store = storeApp(app.store_id);
@@ -204,6 +204,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       /** Uygulama servisi yanıt vermediyse null: sürüm bilgisi bilinmiyor. */
       active_release: running ? (state?.active ?? 0) : null,
       kept_releases: state?.releases ?? [],
+      /** Compose projesinde web dışındaki servisler. */
+      services: (state?.services ?? []).map((service) => service.name),
+      has_data: Boolean(app.data_path) || Boolean(state?.has_volumes),
       store: store && {
         id: store.id, name: store.name, latest_version: store.version, installed_version: state?.version ?? null,
         first_run: store.first_run, licence: store.licence, licence_note: store.licence_note, website: store.website,
@@ -223,7 +226,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const token = fields.token ? seal(fields.token) : remove_token ? null : app.token_encrypted;
     await fastify.pg.query(
       `UPDATE apps SET repo = $1, branch = $2, root_dir = $3, build_command = $4, start_command = $5, port = $6, health_path = $7,
-              data_path = $8, memory_mb = $9, cpus = $10, env_encrypted = $11, token_encrypted = $12 WHERE id = $13`,
+              data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13 WHERE id = $14`,
       [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, app.id],
     );
     return { ok: true };
@@ -253,8 +256,11 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
   });
   fastify.get("/api/apps/:id/logs", async (request) => {
     const app = await appOf(request);
-    const running = await callAgent<Array<{ name: string; container: string | null }>>("GET", "/apps");
-    const container = running.find((item) => item.name === app.name)?.container;
+    const { service } = z.object({ service: z.string().max(31).optional() }).parse(request.query);
+    const running = await callAgent<Array<{ name: string; container: string | null; services?: Array<{ name: string; container: string }> }>>("GET", "/apps");
+    const state = running.find((item) => item.name === app.name);
+    if (service && !state?.services?.some((item) => item.name === service)) throw new AppError(404, "Servis bulunamadı.");
+    const container = service ? state?.services?.find((item) => item.name === service)?.container : state?.container;
     if (!container) throw new AppError(409, "Uygulama henüz yayında değil.");
     return callAgent("GET", `/containers/${container}/logs?tail=500`);
   });
@@ -299,7 +305,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const { rowCount: busy } = await fastify.pg.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy) throw new AppError(409, "Yayınlama sürerken uygulama silinemez.");
     // Uygulama servisi yanıt vermiyorsa siteye hiç dokunulmaz.
-    const live = await appIsLive(app.name);
+    const state = (await callAgent<Array<{ name: string; has_volumes?: boolean }>>("GET", "/apps")).find((item) => item.name === app.name);
+    const live = state !== undefined;
     // Önce alan adı ayrılır: silinen uygulamaya giden bir site kalmasın.
     if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
     try {
@@ -317,7 +324,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       for (const backup of await localTarget.list(APP_SCOPE + app.name)) await localTarget.remove(APP_SCOPE + app.name, backup.name);
     }
     await fastify.pg.query("DELETE FROM apps WHERE id = $1", [app.id]);
-    return { ok: true, data_kept: Boolean(app.data_path) && !delete_data };
+    return { ok: true, data_kept: (Boolean(app.data_path) || Boolean(state?.has_volumes)) && !delete_data };
   });
 };
 

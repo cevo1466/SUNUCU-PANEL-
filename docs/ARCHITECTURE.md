@@ -48,6 +48,11 @@ dakikalık ortalamayı `metrics_minutes` tablosuna yazar (30 gün).
 Varsayılan olarak kapalıdır; sunucuda `sudo bash apps-module.sh enable|disable|status` ile yönetilir. Kapalıyken
 hiçbir servisi çalışmaz ve klasik hosting ondan bağımsızdır. Ortak PHP havuzunda site varken açılmaz.
 
+- **Compose:** Dosya Docker'a verilmez; agent yalnız tanıdığı ayarları kendi sınırlı konteyner tanımına çevirir,
+  tanımadığı ayarı reddeder. Ayrıcalık, sunucu ağı, sunucu klasörü ve Docker soketi istenemez. Web servisi
+  sağlık kontrolünden sonra devralır. Yan servis yalnız tanımı değişince yenilenir: verisi kopyalanır, yayın
+  bozulursa eskisi kendi verisiyle geri açılır. Bu yenileme sırasında o servis kısa süre kapalıdır. Geri dönüş
+  yalnız web servisini değiştirir, veritabanına dokunmaz.
 - **Yalıtım:** Uygulamalar panel konteynerinde değil, sunucudaki yetkisiz `sp-apps` kullanıcısının rootless
   Docker'ında çalışır. Panel sistem konteynerleri başka bir Docker'dadır; bu modülden görülmez ve silinemez.
 - **Agent** (`apps/api/src/agent/`): ayrı, ayrıcalıksız konteyner. Panel onunla Unix soketinden, yalnız tanımlı

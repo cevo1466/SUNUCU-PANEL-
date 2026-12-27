@@ -57,6 +57,21 @@ sürekli yoklama yapıldı (Ubuntu 24.04; 22.04'te de hata yok):
 Bazı koşularda panel "443 dolu" diye açılamıyordu. Neden panel değil: GitHub makinelerinin bir kısmında GitHub'ın
 kendi vekili 127.0.0.2:443 adresini tutuyor. Uygulama ve yükseltme testleri artık 443'ü yalnız 127.0.0.1'de açar.
 
+### Sonraki koşular (`34e5d05`)
+
+| Paket | Sonuç | İçerik |
+| --- | --- | --- |
+| Klasik hosting (12 paket) | 501 / 0 | Modül kapalıyken bütün regresyon testleri |
+| `apps-store-test.sh` | 66 / 0 | WordPress, n8n, Uptime Kuma; güncelleme, yedek, şifreli dış kopyadan yeniden açma |
+| `apps-stacks-test.sh` | 19 / 0 | Django, FastAPI, PHP, Laravel ve Nuxt'ın gerçek derlemesi |
+| `apps-update-test.sh` | 17 / 0 | Uygulama çalışırken panel güncellemesi ve bozuk sürümden dönüş |
+
+Panel güncellemesinde uygulama yeniden başlamadı, ama Nginx panelin içinde olduğu için siteler ve uygulama
+**başarılı güncellemede 19 sn, açılmayan sürümden geri dönüşte 53 sn erişilemedi** (Ubuntu 24.04, GitHub makinesi).
+
+İlk yayın süreleri: Django 25, FastAPI 15, PHP 126 (eklenti derlemesi), Laravel 29 (PHP katmanları hazırken),
+Nuxt 46 sn. Boşta bellek: n8n 395 MiB, Uptime Kuma 115 MiB, Django 85, Laravel 47, FastAPI 38, Nuxt 25, PHP 22 MiB.
+
 ## Zorunlu regresyon soruları
 
 | # | Soru | Nerede sınanıyor |

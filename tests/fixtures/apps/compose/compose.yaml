@@ -1,0 +1,38 @@
+# Compose testi: web, veritabanı, arka plan işçisi ve her yayında bir kez çalışan hazırlık işi.
+x-kod: &kod
+  build: ./web
+  environment: &ortam
+    DATABASE_URL: postgres://ornek:${DB_PAROLA:?parola gerekli}@db/ornek
+    SURUM: ${SURUM:-bir}
+
+services:
+  web:
+    <<: *kod
+    restart: always
+    ports: ["8080:3000"]
+    depends_on:
+      hazirlik: { condition: service_completed_successfully }
+  hazirlik:
+    <<: *kod
+    command: node hazirlik.js
+    depends_on:
+      db: { condition: service_healthy }
+  isci:
+    <<: *kod
+    environment: { DATABASE_URL: "postgres://ornek:${DB_PAROLA}@db/ornek" }
+    command: ["node", "isci.js"]
+    depends_on: [hazirlik]
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ornek
+      POSTGRES_PASSWORD: ${DB_PAROLA}
+      NOT_ALANI: ${DB_NOTU:-}
+    volumes: ["veri:/var/lib/postgresql/data"]
+    healthcheck:
+      test: pg_isready -U $$POSTGRES_USER
+      interval: 2s
+    ports: ["5432:5432"]
+
+volumes:
+  veri:
