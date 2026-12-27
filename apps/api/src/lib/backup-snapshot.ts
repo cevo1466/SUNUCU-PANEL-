@@ -18,7 +18,7 @@ import { pgDumpBinary } from "./backup-pg.js";
 import { readAccountHash, type DbEngine } from "./databases.js";
 import { exportCertificates } from "./ssl-backup.js";
 import { exportSiteFiles, isIsolated, siteUserCtl } from "./site-user.js";
-import { BACKUP_ROOT, backupNameForNow, freeBytes, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
+import { BACKUP_ROOT, freeBytes, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -397,7 +397,7 @@ export async function createDomainSnapshot(
     await fs.writeFile(path.join(metaDir, "manifest.json"), JSON.stringify(manifest, null, 2));
 
     // --- Arsivleme ---
-    // Once .tmp'ye yaz; localTarget.put onu rename ile yerine koyar (atomik).
+    // Once .tmp'ye yaz; localTarget.put onu yerine koyar (atomik).
     // ARSIVLEME — busybox tar'in sinirlarina gore.
     //
     // Ilk denenen `tar -czf X -C /var/www/vhosts <domain> -C stage _meta`
@@ -414,8 +414,7 @@ export async function createDomainSnapshot(
       maxBuffer: 1024 * 1024,
     });
 
-    const finalName = backupNameForNow();
-    const stored = await localTarget.put(domainName, tmpArchive, manifest, finalName);
+    const stored = await localTarget.put(domainName, tmpArchive, manifest);
     return { stored, manifest };
   } finally {
     // Hazirlik dizini her durumda temizlenir — icinde DKIM ozel anahtari ve

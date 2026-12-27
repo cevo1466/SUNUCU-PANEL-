@@ -56,7 +56,7 @@ ok 'yeni yedek kendiliğinden gönderiliyor' until_ok 60 state_is ok
 REMOTE="$BUCKET/sunucu-1/dis.test/$NEWEST.enc"
 is 'dosya depoda ve şifreli' SPBACKUP1 "$(sudo head -c 9 "$REMOTE")"
 if sudo sh -c "zcat -f '$REMOTE' | grep -aq 'GIZLI-ICERIK\|CREATE TABLE\|_studio-panel'"; then fail 'depoda açık içerik yok'; else pass 'depoda açık içerik yok'; fi
-out="$(cli backup-verify.sh 2>&1)"; is 'haftalık doğrulama başarılı' 0 $?
+out="$(cli backup-verify.sh 2>&1)"; code=$?; is 'haftalık doğrulama başarılı' 0 $code; (( code == 0 )) || note "${out//$'\n'/ · }"
 has 'dış kopya çözülüp yerelle karşılaştırıldı' 'yerel yedekle ayni' "$out"
 
 echo '» Bozulma ve kesinti'

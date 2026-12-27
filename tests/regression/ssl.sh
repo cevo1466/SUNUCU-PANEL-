@@ -12,7 +12,7 @@ cat > "$WORK/pebble.json" <<'JSON'
 "profiles":{"default":{"description":"ci","validityPeriod":7776000}}}}
 JSON
 chmod 755 "$WORK"; chmod 644 "$WORK/pebble.json"
-docker run -d --name sp-pebble --network "$NET" --ip 172.30.0.20 -e PEBBLE_VA_NOSLEEP=1 \
+docker run -d --name sp-pebble --network "$NET" --ip 172.30.0.20 -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_WFE_NONCEREJECT=0 \
   -v "$WORK/pebble.json:/ci/pebble.json:ro" ghcr.io/letsencrypt/pebble:2.10.3 \
   -config /ci/pebble.json -dnsserver "$IP:53" >/dev/null || die 'Pebble açılmadı'
 until_ok 30 curl -sk https://172.30.0.20:14000/dir || die 'Pebble yanıt vermiyor'
@@ -87,6 +87,7 @@ is 'aynı özel sertifika sunuluyor' "$CUSTOM_SERIAL" "$(served ozel.test -seria
 is 'geri gelen site HTTPS üzerinden açılıyor' php-https "$(https guvenli.test /t.php)"
 px sh -c 'for f in /etc/letsencrypt/renewal/*.conf; do sed -i "1i renew_before_expiry = 3650 days" "$f"; done'
 ok 'geri gelen sertifikalar yenileniyor' px su - "$PANEL_USER" -c 'sudo -n /opt/panel-template/ops/scripts/root.sh ssl-renew.sh'
+(( FAIL == 0 )) || note "certbot: $(px sh -c "grep -hiE 'error|detail|problem' /var/log/letsencrypt/letsencrypt.log | tail -n 8" | tr '\n' ' ')"
 renewed="$(served guvenli.test -serial)"
 [[ -n "$renewed" && "$renewed" != "$SERIAL" ]] && pass 'yenilenen sertifika sunuluyor' || fail "yenilenen sertifika sunuluyor — eski $SERIAL, yeni $renewed"
 

@@ -40,6 +40,25 @@ export async function runBackupSelfTest(): Promise<void> {
     // list() EN YENIYI ONCE dondurur; arayuz ve rotasyon buna guveniyor.
     assert.equal(listed[0].name, names[4], "en yeni yedek ilk sirada olmali");
 
+    // --- Ayni anda alinan yedekler birbirinin uzerine yazmaz ---
+    const sameMoment = `ayni-an-${domain}`;
+    const sources = ["bir", "iki", "uc"].map((text) => ({ text, file: path.join(dir, `${text}.tmp`) }));
+    for (const { text, file } of sources) await fs.writeFile(file, text);
+    try {
+      const stored = await Promise.all(sources.map(({ file }) => localTarget.put(sameMoment, file, {})));
+      assert.equal(new Set(stored.map((backup) => backup.name)).size, 3, "her yedek ayri ad almali");
+      for (const [i, { text, file }] of sources.entries()) {
+        assert.equal(await fs.readFile(stored[i].absolutePath, "utf8"), text, "yedek icerigi korunmali");
+        await assert.rejects(fs.stat(file), "gecici dosya kalmamali");
+      }
+      await fs.writeFile(sources[0].file, "baska");
+      await assert.rejects(localTarget.put(sameMoment, sources[0].file, {}, stored[0].name), "dolu ada yazilmamali");
+      assert.equal(await fs.readFile(stored[0].absolutePath, "utf8"), "bir");
+    } finally {
+      await fs.rm(path.join(BACKUP_ROOT, sameMoment), { recursive: true, force: true });
+      for (const { file } of sources) await fs.rm(file, { force: true });
+    }
+
     // --- Rotasyon: sinir icindekiler korunur ---
     const removedNone = await rotateBackups(domain, 5, new Set());
     assert.equal(removedNone.length, 0, "sinir asilmadiysa hicbir sey silinmemeli");

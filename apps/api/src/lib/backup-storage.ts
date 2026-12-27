@@ -40,7 +40,8 @@ export interface StoredBackup {
  * izler: yerelden gonderilir ve geri yuklemek icin yine yerele iner (offsite.ts).
  */
 export interface BackupTarget {
-  put(domainName: string, archiveTmpPath: string, manifest: unknown, finalName: string): Promise<StoredBackup>;
+  /** Ad verilmezse su anki zaman; o ad doluysa sonraki bos saniye kullanilir. */
+  put(domainName: string, archiveTmpPath: string, manifest: unknown, finalName?: string): Promise<StoredBackup>;
   list(domainName: string): Promise<StoredBackup[]>;
   resolve(domainName: string, name: string): Promise<StoredBackup | null>;
   remove(domainName: string, name: string): Promise<void>;
@@ -68,8 +69,9 @@ export const localTarget: BackupTarget = {
    * Gecici dosyayi kalici ada TASIR.
    *
    * ATOMIKLIK BURADA: arsiv once `.tmp` olarak yazilir, bu fonksiyon onu
-   * `rename` ile yerine koyar. rename ayni dosya sisteminde atomiktir; yani
-   * yarim yazilmis bir arsiv ASLA gecerli bir yedek adi tasimaz.
+   * yerine baglar (`link`). Baglama ayni dosya sisteminde atomiktir; yani
+   * yarim yazilmis bir arsiv ASLA gecerli bir yedek adi tasimaz. `rename`
+   * kullanilmaz: ayni saniyede alinan ikinci yedek birincinin uzerine yazardi.
    *
    * Eski kod dogrudan hedefe yaziyordu ve `tar` basarisiz olursa yarim dosya
    * orada kaliyordu — dahasi ad SABIT oldugu icin o yarim dosya CALISAN
@@ -79,13 +81,23 @@ export const localTarget: BackupTarget = {
   async put(domainName, archiveTmpPath, manifest, finalName) {
     const dir = domainDir(domainName);
     await fs.mkdir(dir, { recursive: true, mode: 0o750 });
-    const finalPath = path.join(dir, finalName);
-    await fs.rename(archiveTmpPath, finalPath);
+    let name = "";
+    for (let at = Date.now(); ; at += 1000) {
+      name = finalName ?? backupNameForNow(new Date(at));
+      try {
+        await fs.link(archiveTmpPath, path.join(dir, name));
+        break;
+      } catch (err) {
+        if (finalName || (err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      }
+    }
+    await fs.rm(archiveTmpPath, { force: true });
+    const finalPath = path.join(dir, name);
     const manifestPath = manifestPathFor(finalPath);
     await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), { mode: 0o640 });
     const stat = await fs.stat(finalPath);
     return {
-      name: finalName,
+      name,
       absolutePath: finalPath,
       manifestPath,
       sizeBytes: stat.size,

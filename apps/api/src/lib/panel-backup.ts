@@ -11,7 +11,6 @@ import type { SettingsResult } from "./backup-settings.js";
 import { BackupError, MANIFEST_VERSION, type BackupManifest } from "./backup-snapshot.js";
 import {
   BACKUP_ROOT,
-  backupNameForNow,
   extractArchive,
   localTarget,
   PANEL_SCOPE,
@@ -138,7 +137,7 @@ async function snapshot(pg: Pool): Promise<{ stored: StoredBackup; manifest: Bac
     const archive = path.join(stage, "archive.tar.gz.tmp");
     await execFileAsync("tar", ["-czf", archive, "-C", stage, "_studio-panel"]);
     await fs.chmod(archive, 0o600);
-    return { stored: await localTarget.put(PANEL_SCOPE, archive, manifest, backupNameForNow()), manifest };
+    return { stored: await localTarget.put(PANEL_SCOPE, archive, manifest), manifest };
   } finally {
     await removeTree(stage);
   }
