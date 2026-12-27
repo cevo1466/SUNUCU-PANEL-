@@ -12,6 +12,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Badge, LoadingRow, Note } from "@/components/ui/Bits";
 import { useToast } from "@/components/ui/Toast";
+import { OffsiteBackups } from "@/components/features/OffsiteBackups";
 import { RecoverDomains } from "@/components/features/RecoverDomains";
 
 /**
@@ -79,6 +80,7 @@ function BackupRow({
 {info ? formatDateTime(info.created_at) : "—"}
       </td>
       <td className="sp-cell-actions">
+        <div className="sp-row" style={{ justifyContent: "flex-end", flexWrap: "nowrap" }}>
         <Button size="sm" variant="primary" onClick={create} loading={busy}>
 {busy
             ? elapsed < 10
@@ -99,6 +101,7 @@ function BackupRow({
             İndir
           </ButtonLink>
         )}
+        </div>
       </td>
     </tr>
   );
@@ -109,6 +112,8 @@ function BackupsView() {
   const toast = useToast();
   const [infos, setInfos] = useState<Record<number, BackupVersion | null>>({});
   const [loading, setLoading] = useState(true);
+  /** Dış depodan yedek alındıkça artar; alttaki liste yeniden okunur. */
+  const [fetched, setFetched] = useState(0);
   const [schedule, setSchedule] = useState<BackupSchedule | null>(null);
   const [scheduleBusy, setScheduleBusy] = useState(false);
   const [scheduleError, setScheduleError] = useState<string | null>(null);
@@ -158,6 +163,7 @@ function BackupsView() {
   return (
     <>
       <PageHeader title="Yedekler" breadcrumb="Hosting servisleri" />
+      <div className="sp-stack">
       {user?.role === "admin" && (
         <Panel>
           <PanelHead
@@ -176,7 +182,12 @@ function BackupsView() {
           </PanelBody>
         </Panel>
       )}
-      {user?.role === "admin" && <RecoverDomains />}
+      {user?.role === "admin" && (
+        <>
+          <OffsiteBackups onFetched={() => setFetched((count) => count + 1)} />
+          <RecoverDomains key={fetched} />
+        </>
+      )}
       <DomainGate domains={domains}>
         {(list) => (
           <div className="sp-stack">
@@ -233,11 +244,12 @@ function BackupsView() {
 
             <Note>
               Her domain için son sürümler saklanır; doğrulanmış sürümler otomatik silinmez. Yedekler
-              sunucunun kendi diskinde durur — kalıcı saklama için indirip dışarı alın.
+              sunucunun kendi diskinde durur; dış depo bağlayın veya indirip başka yerde saklayın.
             </Note>
           </div>
         )}
       </DomainGate>
+      </div>
     </>
   );
 }

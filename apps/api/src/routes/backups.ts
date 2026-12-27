@@ -5,6 +5,7 @@ import { getOwnedDomain, InvalidDomainError, parseIdParam } from "../lib/domain.
 import { env } from "../env.js";
 import { BackupError, createDomainSnapshot } from "../lib/backup-snapshot.js";
 import { localTarget, rotateBackups } from "../lib/backup-storage.js";
+import { queueOffsiteSync } from "../lib/offsite.js";
 import { planRestore, recoverableDomains, recoverDomain, restoreBackup } from "../lib/backup-restore.js";
 import { verifyBackup } from "../lib/backup-verify.js";
 import { getBackupSchedule, setBackupSchedule } from "../lib/backup-schedule.js";
@@ -58,8 +59,9 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
       verified_at: Date | null;
       verify_error: string | null;
       manifest: unknown;
+      offsite_status: string | null;
     }>(
-      `SELECT archive_name, verify_status, verified_at, verify_error, manifest
+      `SELECT archive_name, verify_status, verified_at, verify_error, manifest, offsite_status
          FROM backup_runs WHERE domain_name = $1 AND kind = 'domain'`,
       [domainName],
     );
@@ -99,6 +101,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
           verify_status: run?.verify_status ?? null,
           verified_at: run?.verified_at ?? null,
           verify_error: run?.verify_error ?? null,
+          offsite_status: run?.offsite_status ?? null,
         };
       }),
     };
@@ -130,6 +133,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
         [...verified.entries()].filter(([, r]) => r.verify_status === "ok").map(([k]) => k),
       );
       const removed = await rotateBackups(name, env.BACKUP_KEEP, verifiedNames);
+      queueOffsiteSync(fastify.pg, [name], fastify.log);
 
       reply.code(201);
       return {

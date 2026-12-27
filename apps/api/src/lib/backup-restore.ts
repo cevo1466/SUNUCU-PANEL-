@@ -9,7 +9,7 @@ import { assertValidDomainName, domainDirectoryPath, domainRootPath, VHOSTS_ROOT
 import { createDatabase, quoteIdent, quoteLiteral, withMysql, type DbEngine } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "./site-user.js";
-import { BACKUP_ROOT, extractArchive, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
+import { BACKUP_ROOT, extractArchive, localTarget, PANEL_SCOPE, removeTree, type StoredBackup } from "./backup-storage.js";
 import { readBackupRecords, restoreSettings, type SettingsResult } from "./backup-settings.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 import { BackupError, dumpDatabase } from "./backup-snapshot.js";
@@ -349,7 +349,7 @@ export async function recoverableDomains(pg: Pool): Promise<RecoverableDomain[]>
   const names = await fs.readdir(BACKUP_ROOT).catch(() => [] as string[]);
   const found: RecoverableDomain[] = [];
   for (const name of names.sort()) {
-    if (known.has(name)) continue;
+    if (known.has(name) || name === PANEL_SCOPE) continue;
     let backups: StoredBackup[];
     try {
       backups = await localTarget.list(name);

@@ -57,6 +57,12 @@ for DOMAIN in $DOMAINS; do
     node ops/scripts/notify.mjs "Yedekleme başarısız: $DOMAIN" \
       "Zamanlanmış yedekleme bu domain için tamamlanamadı. Log: ops/backup.log" critical || true
   fi
+  # Yerel yedek alınamamış olsa bile denenir: önceki sürüm yarım kalmış olabilir.
+  if ! node ops/scripts/backup-cli.mjs offsite "$DOMAIN"; then
+    FAILED=1
+    node ops/scripts/notify.mjs "Dış yedek gönderilemedi: $DOMAIN" \
+      "Yedek sunucuda duruyor ama dış depoya kopyalanamadı. Ayrıntı: Yedekler sayfası." critical || true
+  fi
 done
 
 exit "$FAILED"

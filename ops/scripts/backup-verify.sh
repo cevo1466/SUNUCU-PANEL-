@@ -47,6 +47,11 @@ for DOMAIN in $DOMAINS; do
     node ops/scripts/notify.mjs "Yedek doğrulaması BAŞARISIZ: $DOMAIN" \
       "Bu domainin en son yedeği geri yükleme testinden geçemedi. Yedek bozuk olabilir; panelden kontrol edin." critical || true
   fi
+  if ! node ops/scripts/backup-cli.mjs offsite-verify "$DOMAIN"; then
+    FAILED=1
+    node ops/scripts/notify.mjs "Dış yedek doğrulanamadı: $DOMAIN" \
+      "Dış depodaki en son kopya açılamadı veya yerel yedekten farklı. Yedekler sayfasını kontrol edin." critical || true
+  fi
 done
 
 exit "$FAILED"

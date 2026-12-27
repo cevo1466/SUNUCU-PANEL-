@@ -49,6 +49,8 @@ export interface BackupVersion {
   verify_status: "ok" | "failed" | null;
   verified_at: string | null;
   verify_error: string | null;
+  /** null = dış depoya gönderilmedi. */
+  offsite_status: "running" | "ok" | "failed" | null;
 }
 
 export interface BackupListResponse {
@@ -245,6 +247,40 @@ export interface RestoreResult extends RestorePlan {
   databases_restored: string[];
   databases_failed: Array<{ name: string; error: string }>;
   settings: { restored: string[]; notes: string[]; failed: Array<{ name: string; error: string }> } | null;
+}
+
+export type OffsiteStatus =
+  | { connected: false }
+  | {
+      connected: true;
+      endpoint: string;
+      region: string;
+      bucket: string;
+      prefix: string;
+      access_key: string;
+      keep: number;
+      sending: boolean;
+      last: { domain_name: string; ok: boolean; at: string; error: string | null } | null;
+    };
+
+export interface OffsiteInput {
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  access_key: string;
+  secret_key?: string;
+  keep: number;
+  recovery_key?: string;
+}
+
+export interface OffsiteArchive {
+  domain_name: string;
+  name: string;
+  size_bytes: number;
+  created_at: string;
+  /** Aynı sürüm sunucuda da duruyor. */
+  local: boolean;
 }
 
 export interface RecoverableDomain {
@@ -806,6 +842,22 @@ export const api = {
     request<RestorePlan>(`/api/domains/${id}/backups/restore-plan`, {
       method: "POST",
       body: JSON.stringify({ name }),
+    }),
+  offsiteStatus: () => request<OffsiteStatus>("/api/backups/offsite"),
+  connectOffsite: (input: OffsiteInput) =>
+    request<{ recovery_key: string | null }>("/api/backups/offsite", { method: "PUT", body: JSON.stringify(input) }),
+  disconnectOffsite: () => request<{ ok: boolean }>("/api/backups/offsite", { method: "DELETE" }),
+  offsiteRecoveryKey: (password: string) =>
+    request<{ recovery_key: string }>("/api/backups/offsite/recovery-key", {
+      method: "POST",
+      body: JSON.stringify({ password }),
+    }),
+  syncOffsite: () => request<{ ok: boolean }>("/api/backups/offsite/sync", { method: "POST" }),
+  offsiteArchives: () => request<{ archives: OffsiteArchive[] }>("/api/backups/offsite/archives"),
+  fetchOffsite: (domainName: string, name: string) =>
+    request<{ name: string; size_bytes: number }>("/api/backups/offsite/fetch", {
+      method: "POST",
+      body: JSON.stringify({ domain_name: domainName, name }),
     }),
   recoverableDomains: () => request<{ domains: RecoverableDomain[] }>("/api/backups/recoverable"),
   recoverDomain: (domainName: string, name: string) =>

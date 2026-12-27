@@ -36,11 +36,8 @@ export interface StoredBackup {
 /**
  * Yedek hedefi arayuzu.
  *
- * BUGUN YALNIZCA LocalTarget UYGULANIYOR. Dis kopya (scp / S3-uyumlu) sonradan
- * bu arayuzu uygulayacak; bugun ek tasiyici YAZILMIYOR (kullanici karari:
- * once yerel surumlu kopya). Arayuzun simdiden var olmasinin sebebi, yedek
- * alma kodunun "dosya yoluna yaz" varsayimini her yere dagitmasini onlemek —
- * dagilirsa dis kopya eklemek her dosyaya dokunmak demek olurdu.
+ * Yedekler once buraya yazilir. Sifreli dis kopya bunun yerine gecmez, onu
+ * izler: yerelden gonderilir ve geri yuklemek icin yine yerele iner (offsite.ts).
  */
 export interface BackupTarget {
   put(domainName: string, archiveTmpPath: string, manifest: unknown, finalName: string): Promise<StoredBackup>;
@@ -49,8 +46,11 @@ export interface BackupTarget {
   remove(domainName: string, name: string): Promise<void>;
 }
 
+/** Panelin kendi yedegi: domain adi olamayacak bir klasor adi. */
+export const PANEL_SCOPE = "_panel";
+
 function domainDir(domainName: string): string {
-  assertValidDomainName(domainName);
+  if (domainName !== PANEL_SCOPE) assertValidDomainName(domainName);
   return path.join(BACKUP_ROOT, domainName);
 }
 

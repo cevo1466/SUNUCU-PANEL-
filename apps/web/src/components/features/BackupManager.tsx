@@ -241,7 +241,21 @@ export function BackupManager({
                         ))}
                       </td>
                       <td>
+                        <div className="sp-row" style={{ gap: 4 }}>
                         <VerifyBadge backup={b} />
+                        {b.offsite_status && (
+                          <span
+                            className="sp-verify"
+                            data-state={b.offsite_status === "ok" ? "ok" : b.offsite_status === "failed" ? "err" : "unknown"}
+                          >
+                            {b.offsite_status === "ok"
+                              ? "Dış kopyası var"
+                              : b.offsite_status === "failed"
+                                ? "Dış kopya gönderilemedi"
+                                : "Dış kopya gönderiliyor"}
+                          </span>
+                        )}
+                        </div>
                       </td>
                       <td className="sp-row-actions">
                         <Button
@@ -284,6 +298,7 @@ export function BackupManager({
       <Modal
         open={Boolean(restorePlan)}
         onClose={() => setRestorePlan(null)}
+        locked={restoring}
         title="Geri yükle"
         footer={
           <>

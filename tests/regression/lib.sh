@@ -31,7 +31,7 @@ finish() {
     docker logs --tail 60 "$NAME" 2>&1 || true
     docker exec "$NAME" sh -c "tail -n 40 $PANEL/ops/api.log" 2>&1 || true
   fi
-  docker rm -f "$NAME" sp-pebble >/dev/null 2>&1 || true
+  docker rm -f "$NAME" sp-pebble sp-s3 >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   sudo rm -rf "$WORK"
   printf '\n%s: %d geçti, %d kaldı\n' "$SUITE" "$PASS" "$FAIL"
@@ -106,15 +106,20 @@ first_boot() {
   [[ "$CODE" == 200 ]] || die "yönetici girişi: $CODE $BODY"
 }
 
+# Sunucu bütün verisiyle kaybolur, yerine boş bir panel kurulur.
+replace_server() {
+  docker stop -t 60 "$NAME" >/dev/null
+  docker rm "$NAME" >/dev/null
+  sudo rm -rf "$DATA"
+  first_boot
+}
+
 # Başka bir sunucuya taşınma: eski panelden yalnız yedek klasörü gelir.
 move_to_new_server() {
   local backups="$DATA/vhosts/studio-panel/ops/backups"
-  docker stop -t 60 "$NAME" >/dev/null
-  docker rm "$NAME" >/dev/null
   sudo rm -rf "$WORK/tasinan"
   sudo cp -a "$backups" "$WORK/tasinan"
-  sudo rm -rf "$DATA"
-  first_boot
+  replace_server
   sudo cp -a "$WORK/tasinan/." "$backups/"
 }
 

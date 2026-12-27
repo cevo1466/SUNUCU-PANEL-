@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * ops/scripts/backup-cli.mjs <snapshot|verify> <domain>
+ * ops/scripts/backup-cli.mjs <snapshot|verify|offsite|offsite-verify> <domain>
+ *
+ * offsite*: dis depo bagli degilse sessizce hicbir sey yapmaz.
  *
  * Zamanlanmis islerin (backup-run.sh, backup-verify.sh) TypeScript yedekleme
  * kodunu cagirmasi icin ince bir kabuk.
@@ -21,7 +23,7 @@ require_("dotenv").config({ path: path.join(projectRoot, ".env.loopkit") });
 
 const [action, domain] = process.argv.slice(2);
 if (!action || !domain) {
-  console.error("Kullanim: backup-cli.mjs <snapshot|verify> <domain>");
+  console.error("Kullanim: backup-cli.mjs <snapshot|verify|offsite|offsite-verify> <domain>");
   process.exit(2);
 }
 
@@ -78,6 +80,14 @@ try {
       );
       throw err;
     }
+  } else if (action === "offsite") {
+    const { syncOffsite } = await import(path.join(distDir, "lib", "offsite.js"));
+    const sent = await syncOffsite(client, domain);
+    if (sent?.length) console.log(`  dis depoya gonderildi: ${sent.join(", ")}`);
+  } else if (action === "offsite-verify") {
+    const { verifyOffsite } = await import(path.join(distDir, "lib", "offsite.js"));
+    const outcome = await verifyOffsite(client, domain);
+    if (outcome) console.log(`  dis kopya ${outcome.name} cozuldu${outcome.compared ? ", yerel yedekle ayni" : ""}`);
   } else if (action === "verify") {
     const { verifyLatestBackup } = await import(path.join(distDir, "lib", "backup-verify.js"));
     const outcome = await verifyLatestBackup(client, domain);

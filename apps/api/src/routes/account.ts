@@ -2,8 +2,8 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { passwordField, secondFactorCodeSchema } from "@studio-panel/shared";
 import { auditLabel, recordAuth } from "../lib/audit.js";
-import { hashPassword, verifyPassword } from "../lib/password.js";
-import { hitRateLimit } from "../lib/rate-limit.js";
+import { hashPassword } from "../lib/password.js";
+import { confirmPassword } from "../lib/reauth.js";
 import { destroyUserSessions } from "../lib/session.js";
 import {
   beginSetup,
@@ -24,20 +24,8 @@ const newPasswordSchema = passwordSchema.extend({ new_password: passwordField })
 const accountRoutes: FastifyPluginAsync = async (fastify) => {
   const guard = { preHandler: fastify.requireAuth };
 
-  /** Açık bir oturum yetmez: hassas değişiklikte parola yeniden sorulur. */
-  async function passwordOk(request: FastifyRequest, reply: FastifyReply, password: string): Promise<boolean> {
-    const userId = request.currentUser!.id;
-    if (hitRateLimit(`reauth:${userId}`, 8, 60_000)) {
-      reply.code(429).send({ error: "Çok fazla deneme. Bir dakika sonra tekrar deneyin." });
-      return false;
-    }
-    const { rows } = await fastify.pg.query("SELECT password_hash FROM users WHERE id = $1", [userId]);
-    if (rows[0] && (await verifyPassword(password, rows[0].password_hash))) return true;
-    await recordAuth(fastify, request, "login.failed", { outcome: "denied" });
-    // 401 değil: oturum geçerli, istemci girişe yönlendirmemeli.
-    reply.code(403).send({ error: "Parola hatalı." });
-    return false;
-  }
+  const passwordOk = (request: FastifyRequest, reply: FastifyReply, password: string) =>
+    confirmPassword(fastify, request, reply, password);
 
   async function secondFactorOk(request: FastifyRequest, reply: FastifyReply, code: string): Promise<boolean> {
     const userId = request.currentUser!.id;

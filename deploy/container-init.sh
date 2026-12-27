@@ -284,6 +284,7 @@ server {
   location ^~ /.well-known/acme-challenge/ { root /var/www/vhosts/_acme; }
   location /api/ {
     proxy_pass http://172.19.0.1:3001;
+    proxy_read_timeout 3600s;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Real-IP $remote_addr;
@@ -301,6 +302,10 @@ server {
 EOF
   cp "$PANEL/ops/nginx/catch-all.conf.example" /etc/nginx/conf.d/catch-all.conf
   cp "$PANEL/ops/nginx/webmail.conf.example" /etc/nginx/conf.d/webmail.conf
+fi
+# Eski kurulumlarda 60 saniyeyi aşan yedekleme ve geri yükleme isteği kesiliyordu.
+if ! grep -q proxy_read_timeout /etc/nginx/conf.d/studio-panel.conf; then
+  sed -i 's|^\( *\)proxy_pass http://172\.19\.0\.1:3001;$|&\n\1proxy_read_timeout 3600s;|' /etc/nginx/conf.d/studio-panel.conf
 fi
 
 log "İç Docker başlıyor"
