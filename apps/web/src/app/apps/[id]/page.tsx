@@ -644,7 +644,7 @@ function RemoveApp({ app }: { app: AppDetail }) {
             {app.data_path && (
               <label className="sp-row">
                 <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} />
-                {app.store ? "Verileri ve bütün yedekleri de sil" : `Kalıcı klasördeki dosyaları da sil (${app.data_path})`}
+                {app.store ? "Verileri ve sunucudaki bütün yedekleri de sil" : `Kalıcı klasördeki dosyaları da sil (${app.data_path})`}
               </label>
             )}
           </div>

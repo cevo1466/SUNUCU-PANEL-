@@ -28,8 +28,9 @@ const EMPTY = {
   recovery_key: "",
 };
 
-/** Panelin kendi yedeği de domainlerle aynı listede gelir. */
-const scopeName = (scope: string) => (scope === "_panel" ? "Panel hesapları ve ayarları" : scope);
+/** Panelin ve uygulamaların yedekleri de domainlerle aynı listede gelir. */
+const scopeName = (scope: string) =>
+  scope === "_panel" ? "Panel hesapları ve ayarları" : scope.startsWith("_app-") ? `${scope.slice(5)} uygulaması` : scope;
 
 const errorText = (err: unknown) => (err instanceof ApiError ? err.message : "Panele ulaşılamadı.");
 

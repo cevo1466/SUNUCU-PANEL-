@@ -50,8 +50,21 @@ export interface BackupTarget {
 /** Panelin kendi yedegi: domain adi olamayacak bir klasor adi. */
 export const PANEL_SCOPE = "_panel";
 
+/** Uygulama yedekleri `_app-<ad>` klasorlerinde durur. */
+export const APP_SCOPE = "_app-";
+
+/** Yedegi alinabilen her sey: domainler, uygulamalar, panelin kendisi. */
+export const BACKUP_SCOPES_SQL = `SELECT scope FROM (
+  SELECT domain_name AS scope, 0 AS part FROM domains UNION ALL SELECT '${APP_SCOPE}' || name, 1 FROM apps
+) s ORDER BY part, scope`;
+
+export function assertScope(scope: string): void {
+  if (scope === PANEL_SCOPE || /^_app-[a-z0-9][a-z0-9-]{1,30}$/.test(scope)) return;
+  assertValidDomainName(scope);
+}
+
 function domainDir(domainName: string): string {
-  if (domainName !== PANEL_SCOPE) assertValidDomainName(domainName);
+  assertScope(domainName);
   return path.join(BACKUP_ROOT, domainName);
 }
 

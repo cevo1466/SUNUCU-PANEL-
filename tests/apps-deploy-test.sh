@@ -87,8 +87,9 @@ total="$(wc -l < "$PROBE")"; bad="$(grep -vc '^200$' "$PROBE" || true)"
 is 'yayınlar ve geri dönüş sırasında hiç hatalı yanıt yok' 0 "$bad"; note "yoklama: $total istek, $bad hatalı"
 
 echo '» Diğer türler ve yalıtım'
-release 6 vitrin statik '{}'; release 7 soket docker '{"SURUM":"d1"}' '{"volumes":[{"name":"soket","path":"/veri"}]}'
+release 6 vitrin statik '{}'; release 9 paket pnpm '{}'; release 7 soket docker '{"SURUM":"d1"}' '{"volumes":[{"name":"soket","path":"/veri"}]}'
 expect 'statik uygulama yayında' live 6; has 'statik içerik' statik-ornek "$(body vitrin)"
+expect 'pnpm projesi yayında' live 9; has 'pnpm içeriği' pnpm-ornek "$(body paket)"
 expect 'Dockerfile uygulaması yayında' live 7; has 'Dockerfile içeriği' docker-d1 "$(body soket)"
 is 'WebSocket geçiyor' 101 "$(curl -s -o /dev/null -m 5 -w '%{http_code}' --http1.1 --unix-socket "$SOCKETS/soket.sock" -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' http://ornek.test/)"
 other="$(apps_docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' sp-soket-7)"

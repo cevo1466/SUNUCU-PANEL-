@@ -22,6 +22,7 @@ import {
   validSignature,
 } from "../lib/apps.js";
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
+import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
 import { invalidInput } from "../lib/validation.js";
@@ -309,6 +310,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       throw err;
     }
     if (delete_data && app.data_path && !app.store_id) await callAgent("DELETE", `/volumes/sp-${dataVolume(app.name)}`);
+    if (delete_data && app.store_id) {
+      for (const backup of await localTarget.list(APP_SCOPE + app.name)) await localTarget.remove(APP_SCOPE + app.name, backup.name);
+    }
     await fastify.pg.query("DELETE FROM apps WHERE id = $1", [app.id]);
     return { ok: true, data_kept: Boolean(app.data_path) && !delete_data };
   });

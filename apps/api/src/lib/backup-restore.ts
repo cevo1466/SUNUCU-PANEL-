@@ -349,7 +349,7 @@ export async function recoverableDomains(pg: Pool): Promise<RecoverableDomain[]>
   const names = await fs.readdir(BACKUP_ROOT).catch(() => [] as string[]);
   const found: RecoverableDomain[] = [];
   for (const name of names.sort()) {
-    if (known.has(name) || name === PANEL_SCOPE) continue;
+    if (known.has(name) || name.startsWith("_")) continue; // panel ve uygulama yedekleri
     let backups: StoredBackup[];
     try {
       backups = await localTarget.list(name);

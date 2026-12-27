@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { env } from "../env.js";
+import { type FinishedBackup, listRecorded, recordBackup } from "./backup-runs.js";
 import { getBackupSchedule, setBackupSchedule } from "./backup-schedule.js";
 import type { SettingsResult } from "./backup-settings.js";
 import { BackupError, MANIFEST_VERSION, type BackupManifest } from "./backup-snapshot.js";
@@ -15,8 +16,6 @@ import {
   localTarget,
   PANEL_SCOPE,
   removeTree,
-  rotateBackups,
-  type StoredBackup,
 } from "./backup-storage.js";
 import { secretBox } from "./secret-box.js";
 
@@ -106,7 +105,7 @@ async function readState(pg: Pool): Promise<PanelState> {
   });
 }
 
-async function snapshot(pg: Pool): Promise<{ stored: StoredBackup; manifest: BackupManifest }> {
+async function snapshot(pg: Pool): Promise<FinishedBackup> {
   const state = await readState(pg);
   await fs.mkdir(path.join(BACKUP_ROOT, ".staging"), { recursive: true, mode: 0o750 });
   const stage = await fs.mkdtemp(path.join(BACKUP_ROOT, ".staging", "panel-"));
@@ -143,34 +142,10 @@ async function snapshot(pg: Pool): Promise<{ stored: StoredBackup; manifest: Bac
   }
 }
 
-/** Yedeği alır, kaydeder ve eski sürümleri temizler. Panel ve zamanlanmış iş aynı yolu kullanır. */
-export async function createPanelBackup(pg: Pool): Promise<{ stored: StoredBackup; manifest: BackupManifest }> {
-  const { rows } = await pg.query<{ id: number }>(
-    `INSERT INTO backup_runs (domain_name, kind, archive_name, status)
-     VALUES ($1, 'panel-state', '(devam ediyor)', 'running') RETURNING id`,
-    [PANEL_SCOPE],
-  );
-  try {
-    const result = await snapshot(pg);
-    await pg.query(
-      `UPDATE backup_runs SET archive_name = $1, size_bytes = $2, manifest = $3, status = 'ok', finished_at = NOW()
-        WHERE id = $4`,
-      [result.stored.name, result.stored.sizeBytes, JSON.stringify(result.manifest), rows[0].id],
-    );
-    const verified = await pg.query<{ archive_name: string }>(
-      "SELECT archive_name FROM backup_runs WHERE domain_name = $1 AND verify_status = 'ok'",
-      [PANEL_SCOPE],
-    );
-    await rotateBackups(PANEL_SCOPE, env.BACKUP_KEEP, new Set(verified.rows.map((row) => row.archive_name)));
-    return result;
-  } catch (err) {
-    await pg.query("UPDATE backup_runs SET status = 'failed', error = $1, finished_at = NOW() WHERE id = $2", [
-      (err as Error).message,
-      rows[0].id,
-    ]);
-    throw err;
-  }
-}
+/** Panel ve zamanlanmış iş aynı yolu kullanır. */
+export const createPanelBackup = (pg: Pool): Promise<FinishedBackup> => recordBackup(pg, PANEL_SCOPE, "panel-state", () => snapshot(pg));
+
+export const listPanelBackups = (pg: Pool) => listRecorded(pg, PANEL_SCOPE);
 
 /** Açılmış arşivdeki kayıtları okur ve geri yüklenebilir olduklarını denetler. */
 export async function readPanelState(extracted: string): Promise<PanelState> {
@@ -180,27 +155,6 @@ export async function readPanelState(extracted: string): Promise<PanelState> {
     throw new BackupError(`Panel yedeği okunamadı (${issue.path.join(".")}: ${issue.message}).`, 422);
   }
   return parsed.data;
-}
-
-export async function listPanelBackups(pg: Pool) {
-  const { rows } = await pg.query<{
-    archive_name: string;
-    verify_status: "ok" | "failed" | null;
-    offsite_status: "running" | "ok" | "failed" | null;
-    manifest: BackupManifest | null;
-  }>("SELECT archive_name, verify_status, offsite_status, manifest FROM backup_runs WHERE domain_name = $1", [PANEL_SCOPE]);
-  const runs = new Map(rows.map((row) => [row.archive_name, row]));
-  return (await localTarget.list(PANEL_SCOPE)).map((backup) => {
-    const run = runs.get(backup.name);
-    return {
-      name: backup.name,
-      size_bytes: backup.sizeBytes,
-      created_at: new Date(backup.createdAtMs).toISOString(),
-      content: run?.manifest?.parts?.[0]?.note ?? null,
-      verify_status: run?.verify_status ?? null,
-      offsite_status: run?.offsite_status ?? null,
-    };
-  });
 }
 
 /**

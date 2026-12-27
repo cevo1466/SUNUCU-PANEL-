@@ -112,3 +112,12 @@ login "$WORK/yonetici.jar" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"; is 'yeni sunucunun 
 must GET /api/backups/schedule; is 'otomatik yedekleme ayarı döndü' true "$(json .enabled)"
 must GET '/api/audit?kind=change'; is 'eski işlem geçmişi döndü' true "$(json '.events|any(.id<0)')"
 api POST /api/backups/panel/restore "{\"name\":\"$STATE\"}"; is 'ikinci kez yüklemek bir şey eklemiyor' '200 0' "$CODE $(json '.restored|length')"
+
+echo '» Birden çok domaini olan müşteri'
+new_domain ikinci.test; SECOND=$DOMAIN_ID
+px sh -c "set -a; . $PANEL/.env.loopkit; psql \"\$DATABASE_URL\" -qc \"UPDATE domains SET user_id = (SELECT user_id FROM domains WHERE id=$D) WHERE id=$SECOND\"" >/dev/null || die 'ikinci domain müşteriye bağlanamadı'
+api DELETE "/api/domains/$SECOND/customer-account"; is 'bir domainden erişim kaldırılınca hesap kalıyor' '200 true' "$CODE $(json .account_kept)"
+must GET /api/domains; is 'müşterinin diğer domaini silinmedi' 'ikinci.test yedek.test' "$(json '[.domains[].domain_name]|sort|join(" ")')"
+login "$CJ" yedek@example.com "$TEST_PASSWORD"; api_as "$CJ" GET /api/domains; is 'müşteri yalnız kalan domainini görüyor' yedek.test "$(json '[.domains[].domain_name]|join(",")')"
+api DELETE "/api/domains/$D/customer-account"; is 'son domainden kaldırılınca hesap siliniyor' '200 false' "$CODE $(json .account_kept)"
+login "$CJ" yedek@example.com "$TEST_PASSWORD"; is 'silinen hesap giremiyor' 401 "$CODE"

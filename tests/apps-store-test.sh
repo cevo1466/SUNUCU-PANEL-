@@ -36,7 +36,8 @@ before="$(my 'SHOW DATABASES' | wc -l)"
 files="$(px ls /var/www/vhosts/geri.test | sort | xargs)"
 px sh -c 'echo "bozuk ayar" > /etc/nginx/conf.d/bozuk.conf'; api POST "/api/domains/$UNDO/wordpress" "$FORM"; px rm /etc/nginx/conf.d/bozuk.conf
 [[ "$CODE" == 5* ]] && pass 'yarıda kalan kurulum hata veriyor' || fail "yarıda kalan kurulum: $CODE $BODY"; note "$(json .error)"
-is 'yarıda kalan kurulum geri alındı' "$files" "$(px ls /var/www/vhosts/geri.test | sort | xargs)"
+# Site izole kalır; izolasyonun açtığı boş posta klasörü geri alınmaz.
+is 'yarıda kalan kurulum geri alındı' "mail $files" "$(px ls /var/www/vhosts/geri.test | sort | xargs)"
 is 'site klasörü boş' '' "$(px ls -A /var/www/vhosts/geri.test/public)"
 is 'boş veritabanı bırakmadı' "$before" "$(my 'SHOW DATABASES' | wc -l)"
 api POST "/api/domains/$UNDO/wordpress" "$FORM"; is 'geri alınan alan adına yeniden kurulabiliyor' 201 "$CODE"
@@ -92,6 +93,30 @@ is 'kaldırılan uygulama kaynak kullanmıyor' '' "$(running n8n)"
 must POST /api/store/n8n/install "{\"name\":\"n8n\",\"domain_id\":$FLOW}"; N8N="$(json .id)"; expect 'n8n yeniden kuruldu' live "$N8N"
 must GET "/api/apps/$N8N/backups"; LAST="$(json '.backups[0].id')"
 must POST "/api/apps/$N8N/backups/$LAST/restore"; expect 'silinen n8n son yedeğinden döndü' live "$N8N"; is 'şifreleme anahtarı da geri geldi' "$KEY" "$(key)"
+
+echo '» Panel arşivi, şifreli dış kopya ve sunucu kaybı'
+cli() { px su - panelops -c "cd /var/www/vhosts/studio-panel && ops/scripts/$*" 2>&1; }
+mark arsiv; must GET "/api/apps/$KUMA/backups"; before="$(json '[.backups[].id]|join(",")')"
+request "$WORK/m.jar" POST "/api/backups/apps/$KUMA"; is 'müşteri uygulama yedeği alamıyor' 403 "$CODE"
+begin=$SECONDS; api POST "/api/backups/apps/$KUMA"; is 'uygulama panel arşivine yedeklendi' 201 "$CODE"; ARCHIVE="$(json .name)"; [[ "$CODE" == 201 ]] && note "arşiv: $(json .size_bytes) bayt, $((SECONDS - begin)) sn" || note "$BODY"
+until_ok 60 kuma_ready && pass 'arşivden sonra uygulama yeniden açık' || fail 'arşivden sonra uygulama yeniden açık'
+must GET "/api/apps/$KUMA/backups"; is 'elle alınan yedekler yerinde' "$before" "$(json '[.backups[].id]|join(",")')"
+out="$(cli backup-run.sh _app-izleme)" && pass 'zamanlanmış yedekleme uygulamayı alıyor' || fail "zamanlanmış yedekleme: ${out:0:400}"
+out="$(cli backup-verify.sh _app-izleme)" && pass 'uygulama yedeği doğrulandı' || fail "uygulama yedeği doğrulaması: ${out:0:400}"
+must GET /api/backups/apps; is 'doğrulama panelde görünüyor' ok "$(json '.apps[]|select(.name=="izleme").latest.verify_status')"
+mkdir -p "$WORK/s3/yedekler"
+docker run -d --name sp-s3 --network "$(docker inspect "$NAME" | jq -r '.[0].NetworkSettings.Networks|keys[0]')" -v "$WORK/s3:/data" \
+  ghcr.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 \
+  --port :7070 --access ci-only-access --secret ci-only-s3-secret --region eu-central-1 posix /data >/dev/null; sleep 2
+S3="$(docker inspect sp-s3 | jq -r '.[0].NetworkSettings.Networks[].IPAddress')"
+must PUT /api/backups/offsite "{\"endpoint\":\"http://$S3:7070\",\"region\":\"eu-central-1\",\"bucket\":\"yedekler\",\"prefix\":\"\",\"access_key\":\"ci-only-access\",\"secret_key\":\"ci-only-s3-secret\",\"keep\":5}"
+until_ok 90 test -f "$WORK/s3/yedekler/_app-izleme/$ARCHIVE.enc" && pass 'şifreli kopya dış depoya gitti' || fail 'şifreli kopya dış depoya gitti'
+api DELETE "/api/apps/$KUMA" '{"confirm":"izleme","delete_data":true}'; is 'uygulama her şeyiyle silindi' 200 "$CODE"
+must GET /api/backups/recoverable; is 'sunucuda yedeği kalmadı' '' "$(json '.apps[]|select(.name=="izleme").name')"
+api POST /api/backups/offsite/fetch "{\"domain_name\":\"_app-izleme\",\"name\":\"$ARCHIVE\"}"; is 'yedek dış depodan alındı' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
+api POST /api/backups/apps/recover "{\"app\":\"izleme\",\"name\":\"$ARCHIVE\"}"; is 'uygulama dış kopyadan yeniden açılıyor' 201 "$CODE"; [[ "$CODE" == 201 ]] && KUMA="$(json .id)" || note "$BODY"
+expect 'yeniden açılan uygulama yayında' live "$KUMA"; is 'verisi geri geldi' arsiv "$(marked)"; has 'kendi alan adında' 'Uptime Kuma' "$(until_ok 60 kuma_ready; kuma)"
+api POST /api/backups/apps/recover "{\"app\":\"izleme\",\"name\":\"$ARCHIVE\"}"; is 'var olan uygulamanın üzerine yazılmıyor' 409 "$CODE"
 
 echo '» Verisiyle birlikte kaldırma'
 api DELETE "/api/apps/$KUMA" '{"confirm":"izleme","delete_data":true}'; is 'Uptime Kuma verisiyle silindi' 200 "$CODE"

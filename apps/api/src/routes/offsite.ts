@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { BackupError } from "../lib/backup-snapshot.js";
-import { PANEL_SCOPE } from "../lib/backup-storage.js";
+import { BACKUP_SCOPES_SQL, PANEL_SCOPE } from "../lib/backup-storage.js";
 import { InvalidDomainError } from "../lib/domain.js";
 import {
   connectOffsite,
@@ -54,8 +54,8 @@ const offsiteRoutes: FastifyPluginAsync = async (fastify) => {
   }
 
   async function syncAll(): Promise<void> {
-    const { rows } = await fastify.pg.query<{ domain_name: string }>("SELECT domain_name FROM domains ORDER BY 1");
-    queueOffsiteSync(fastify.pg, [...rows.map((row) => row.domain_name), PANEL_SCOPE], fastify.log);
+    const { rows } = await fastify.pg.query<{ scope: string }>(BACKUP_SCOPES_SQL);
+    queueOffsiteSync(fastify.pg, [...rows.map((row) => row.scope), PANEL_SCOPE], fastify.log);
   }
 
   fastify.get("/api/backups/offsite", guard, () => offsiteStatus(fastify.pg));

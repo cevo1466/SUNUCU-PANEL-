@@ -102,9 +102,12 @@ export function CustomerAccessManager({
   async function remove() {
     setRemoving(true);
     try {
-      await api.removeCustomerAccount(domain.id);
+      const { account_kept } = await api.removeCustomerAccount(domain.id);
       onChange?.();
-      toast.ok("Müşteri girişi kaldırıldı", domain.domain_name);
+      toast.ok(
+        "Müşteri girişi kaldırıldı",
+        account_kept ? `${domain.domain_name} · hesap, diğer domainleri için duruyor` : domain.domain_name,
+      );
     } catch (err) {
       toast.error(
         "Kaldırılamadı",
@@ -252,8 +255,9 @@ export function CustomerAccessManager({
         title="Müşteri girişini kaldır"
         description={
           <>
-            <span className="sp-mono">{domain.customer_email}</span> hesabı silinecek ve domain
-            yeniden ana yönetici hesabına bağlanacak. Bu işlem geri alınamaz.
+            <span className="sp-mono">{domain.customer_email}</span> bu domaine erişemeyecek;
+            domain yeniden ana yönetici hesabına bağlanacak. Başka domaini yoksa hesap da silinir. Bu işlem geri
+            alınamaz.
           </>
         }
       />

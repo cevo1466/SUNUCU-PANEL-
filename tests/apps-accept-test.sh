@@ -110,6 +110,22 @@ for name in statik php dns smtp imap uygulama; do
   is "$name yayınlar boyunca kesilmedi" 0 "$bad"; grep -v '^ok$' "$P/$name" | head -5 | sed 's/^/    /'
 done
 
+echo "» GitHub'dan yayınlanan uygulamanın yedeği"
+must POST /api/apps "$(jq -nc --arg repo "$REPO" --arg branch "$BRANCH" '{name:"belge",repo:$repo,branch:$branch,root_dir:"tests/fixtures/apps/docker",data_path:"/veri",memory_mb:128,env:{SURUM:"y1",PAROLA:"ci-only-yedek-gizli"}}')"; DOC="$(json .id)"
+expect 'verisi olan uygulama yayında' live "$DOC"; DOCNAME="sp-belge-$RELEASE"
+apps_docker exec -u 0 "$DOCNAME" sh -c 'echo onemli > /veri/kayit'
+must POST "/api/backups/apps/$DOC"; ARCHIVE="$(json .name)"
+is 'arşiv yalnız panele açık' 600 "$(px stat -c %a "/var/www/vhosts/studio-panel/ops/backups/_app-belge/$ARCHIVE")"
+has 'yedekten sonra uygulama açık' true "$(apps_docker inspect -f '{{.State.Running}}' "$DOCNAME")"
+api DELETE "/api/apps/$DOC" '{"confirm":"belge"}'; is 'verisi saklanarak silindi' '200 true' "$CODE $(json .data_kept)"
+api POST /api/backups/apps/recover "{\"app\":\"belge\",\"name\":\"$ARCHIVE\"}"; is 'sunucuda duran verinin üzerine yazılmıyor' 409 "$CODE"; has 'ne yapılacağı yazıyor' sp-belge-veri "$(json .error)"
+apps_docker volume rm sp-belge-veri >/dev/null
+must POST /api/backups/apps/recover "{\"app\":\"belge\",\"name\":\"$ARCHIVE\"}"; DOC="$(json .id)"
+expect 'yedekten açılan uygulama yayında' live "$DOC"; DOCNAME="sp-belge-$RELEASE"
+is 'verisi ve gizli değişkenleri geri geldi' 'onemli ci-only-yedek-gizli' "$(apps_docker exec "$DOCNAME" sh -c 'echo "$(cat /veri/kayit) $PAROLA"')"
+must POST "/api/apps/$DOC/deploy"; expect 'sonraki yayın' live "$DOC"; is 'sonraki yayın eski yedeği yeniden yüklemiyor' 'onemli 0' "$(apps_docker exec "sp-belge-$RELEASE" cat /veri/kayit) $(find /var/lib/sp-apps/agent/backups/belge -name '*.tar.gz' | wc -l)"
+must DELETE "/api/apps/$DOC" '{"confirm":"belge","delete_data":true}'
+
 echo '» Yeniden başlatma ve silme'
 docker restart -t 60 "$NAME" >/dev/null; until_ok 300 curl -fsS "http://$IP/api/health" || fail 'panel yeniden açılmadı'
 until_ok 60 https statik.test

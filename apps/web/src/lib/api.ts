@@ -458,6 +458,19 @@ export interface OffsiteArchive {
   local: boolean;
 }
 
+export interface AppBackupRow {
+  id: number;
+  name: string;
+  has_data: boolean;
+  latest: PanelBackupVersion | null;
+}
+
+/** Yedeği duran ama panelde olmayan uygulama. */
+export interface RecoverableApp {
+  name: string;
+  backups: PanelBackupVersion[];
+}
+
 export interface RecoverableDomain {
   domain_name: string;
   backups: Array<{ name: string; size_bytes: number; created_at: string }>;
@@ -1081,7 +1094,14 @@ export const api = {
   createPanelBackup: () => request<{ name: string; size_bytes: number }>("/api/backups/panel", { method: "POST" }),
   restorePanelBackup: (name: string) =>
     request<SettingsResult>("/api/backups/panel/restore", { method: "POST", body: JSON.stringify({ name }) }),
-  recoverableDomains: () => request<{ domains: RecoverableDomain[] }>("/api/backups/recoverable"),
+  recoverableDomains: () => request<{ domains: RecoverableDomain[]; apps: RecoverableApp[] }>("/api/backups/recoverable"),
+  panelAppBackups: () => request<{ apps: AppBackupRow[] }>("/api/backups/apps"),
+  createPanelAppBackup: (id: number) => request<{ name: string; size_bytes: number }>(`/api/backups/apps/${id}`, { method: "POST" }),
+  recoverApp: (app: string, name: string) =>
+    request<{ id: number; release_id: number | null; notes: string[] }>("/api/backups/apps/recover", {
+      method: "POST",
+      body: JSON.stringify({ app, name }),
+    }),
   recoverDomain: (domainName: string, name: string) =>
     request<RestoreResult & { domain_id: number }>("/api/backups/recover", {
       method: "POST",
@@ -1408,7 +1428,7 @@ export const api = {
       { method: "POST", body: JSON.stringify(input) },
     ),
   removeCustomerAccount: (id: number) =>
-    request<{ ok: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
+    request<{ ok: boolean; account_kept: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
   listApps: () => request<{ apps: AppSummary[] }>("/api/apps"),
   getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
   appBranches: (repo: string, token: string | null) =>

@@ -1,0 +1,5 @@
+{
+  "name": "ornek-pnpm",
+  "private": true,
+  "scripts": { "start": "node sunucu.js" }
+}

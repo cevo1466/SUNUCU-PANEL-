@@ -726,15 +726,26 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(404);
         return { error: "Bu domain için tanımlı bir müşteri hesabı yok." };
       }
-      // Domain'i çağıran admin'e geri devret, sonra müşteri hesabını sil —
-      // sıra önemli: FK NOT NULL değilse bile öksüz user_id bırakmıyoruz.
-      await fastify.pg.query("UPDATE domains SET user_id = $1 WHERE id = $2", [
-        request.currentUser!.id,
-        id,
-      ]);
-      await fastify.pg.query("DELETE FROM sessions WHERE user_id = $1", [currentOwner.id]);
-      await fastify.pg.query("DELETE FROM users WHERE id = $1", [currentOwner.id]);
-      return { ok: true };
+      // Önce domain yöneticiye devredilir. Hesap ancak başka domaini kalmadıysa
+      // silinir: domains.user_id CASCADE olduğu için diğer domainler de giderdi.
+      const client = await fastify.pg.connect();
+      try {
+        await client.query("BEGIN");
+        // Kilit: bu sırada hesaba yeni bir domain bağlanamaz.
+        await client.query("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [currentOwner.id]);
+        await client.query("UPDATE domains SET user_id = $1 WHERE id = $2", [request.currentUser!.id, id]);
+        const { rowCount } = await client.query(
+          "DELETE FROM users WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM domains WHERE user_id = $1)",
+          [currentOwner.id],
+        );
+        await client.query("COMMIT");
+        return { ok: true, account_kept: !rowCount };
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      } finally {
+        client.release();
+      }
     },
   );
 };

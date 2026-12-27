@@ -4,10 +4,13 @@ import { z } from "zod";
 import { getOwnedDomain, InvalidDomainError, parseIdParam } from "../lib/domain.js";
 import { env } from "../env.js";
 import { BackupError, createDomainSnapshot } from "../lib/backup-snapshot.js";
-import { localTarget, PANEL_SCOPE, rotateBackups } from "../lib/backup-storage.js";
+import { APP_SCOPE, localTarget, PANEL_SCOPE, rotateBackups } from "../lib/backup-storage.js";
 import { queueOffsiteSync } from "../lib/offsite.js";
 import { planRestore, recoverableDomains, recoverDomain, restoreBackup } from "../lib/backup-restore.js";
+import { appFields } from "../lib/apps.js";
 import { verifyBackup } from "../lib/backup-verify.js";
+import { createAppBackup, listAppBackups, recoverableApps, recoverApp } from "../lib/app-backup.js";
+import { AppsAgentError } from "../lib/apps-agent.js";
 import { createPanelBackup, listPanelBackups, restorePanelBackup } from "../lib/panel-backup.js";
 import { getBackupSchedule, setBackupSchedule } from "../lib/backup-schedule.js";
 
@@ -45,7 +48,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
   }
 
   function fail(reply: import("fastify").FastifyReply, err: unknown) {
-    if (err instanceof BackupError) {
+    if (err instanceof BackupError || err instanceof AppsAgentError) {
       reply.code(err.status);
       return { error: err.message };
     }
@@ -313,7 +316,45 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
   // --- Panelde olmayan domaini yedeginden acma ---
   fastify.get("/api/backups/recoverable", { preHandler: fastify.requireAdmin }, async () => ({
     domains: await recoverableDomains(fastify.pg),
+    apps: await recoverableApps(fastify.pg),
   }));
+
+  // --- Uygulamalar ---
+  fastify.get("/api/backups/apps", { preHandler: fastify.requireAdmin }, async () => ({ apps: await listAppBackups(fastify.pg) }));
+
+  fastify.post("/api/backups/apps/:id", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const id = parseIdParam((request.params as { id: string }).id);
+    const { rows } = await fastify.pg.query<{ name: string }>("SELECT name FROM apps WHERE id = $1", [id]);
+    if (!rows[0]) {
+      reply.code(404);
+      return { error: "Uygulama bulunamadı." };
+    }
+    request.auditTarget = rows[0].name;
+    try {
+      const { stored } = await createAppBackup(fastify.pg, rows[0].name);
+      queueOffsiteSync(fastify.pg, [APP_SCOPE + rows[0].name], fastify.log);
+      reply.code(201);
+      return { name: stored.name, size_bytes: stored.sizeBytes };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  fastify.post("/api/backups/apps/recover", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const body = z.object({ app: appFields.shape.name, name: z.string().min(1).max(128) }).safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: "Uygulama adı ve yedek adı gerekli." };
+    }
+    request.auditTarget = body.data.app;
+    try {
+      const result = await recoverApp(fastify.pg, body.data.app, body.data.name);
+      reply.code(201);
+      return result;
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   fastify.post("/api/backups/recover", { preHandler: fastify.requireAdmin }, async (request, reply) => {
     const body = z

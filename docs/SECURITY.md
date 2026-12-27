@@ -15,7 +15,8 @@
 
 ## Sırlar
 - Uygulamaların ortam değişkenleri, depo anahtarı ve webhook sırrı veritabanında şifrelidir; tarayıcıya gönderilmez.
-- Uygulama yedekleri sunucuda şifresiz durur (yalnız `sp-apps` okur) ve dış depoya gönderilmez.
+- Uygulama yedekleri sunucuda şifresiz durur (yalnız `sp-apps` ve panel okur); panel arşivindeki kopya ortam
+  değişkenlerini de içerir. Dış depoya şifreli gider.
 - Yedek arşivleri özel anahtar ve parola özeti içerir. Domain arşivini domainin sahibi indirebilir; panel
   arşivinin indirme ucu yoktur.
 - Dış depodaki dosyalar şifrelidir. Kurtarma anahtarını sunucunun dışında saklayın; yenisi üretilemez.

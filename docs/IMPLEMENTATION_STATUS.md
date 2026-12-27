@@ -36,11 +36,13 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 **Aşama 6 (ilk bölüm)**
 - Mağaza: WordPress (klasik site), n8n ve Uptime Kuma. Hiçbiri kendiliğinden kurulmaz.
 - Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
+- Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
+  yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
 
 ## Sıradaki iş
 
-1. `tests/apps-store-test.sh` sonucunu TEST_REPORT.md'ye işle (ilk koşu `f9fe2eb`).
-2. Uygulama tanımlarını panel yedeğine, uygulama verisini dış yedeğe ekle.
+1. Mağaza ve uygulama yedeği testlerinin sonucunu TEST_REPORT.md'ye işle.
+2. Modül açıkken panel güncellemesini sına.
 3. Aşama 3'ün kalanı: Compose projeleri, Debian/AlmaLinux denemesi.
 4. Aşama 4'ün kalanı: Python, PHP/Laravel, Nuxt; GitHub App (proje sahibi oluşturacak).
 5. Diğer mağaza uygulamaları, sonra Aşama 7 ve 8.
@@ -54,5 +56,6 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Görev komutundaki parametreler, çalıştığı sürece sunucudaki diğer sitelerin süreç listesinde görünebilir.
 - Cloudflare gerçek adres ayarı yalnız panel adresini kapsar; webmail ve siteler kapsam dışı. Gerçek bir
   Cloudflare hesabıyla denenmedi, yalnız başlıklar taklit edilerek sınandı.
-- Uygulama tanımları ve verileri sunucudaki domain/panel yedeklerine ve dış depoya girmez.
+- Verisi olan uygulama, gece yedeği alınırken kısa süre durur. Modül kapalıysa uygulama yedeği atlanır.
+- Var olan bir uygulama, panel arşivindeki eski bir sürümüne doğrudan döndürülemez; önce uygulama silinir.
 - Modül açıkken panel güncellemesi (agent'ın yeni sürüme geçmesi) kodda var, testi henüz yok.

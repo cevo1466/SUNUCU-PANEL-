@@ -35,4 +35,4 @@ vardır: eski sürüme dönünce sonradan eklenen kayıtlar görünmez.
 4. Domainleri yedekten açın.
 5. En son panel hesaplarını geri yükleyin; domain sahipliği ancak domainler varken bağlanır.
 6. `.env` içindeki Cloudflare, Telegram ve HetrixTools anahtarlarını yeniden girin.
-7. Uygulamaları yeniden oluşturun: tanımları ve verileri henüz dış yedeğe girmiyor.
+7. Uygulama varsa modülü açın (`apps-module.sh enable`), sonra Yedekler → Uygulama yedekleri → Yeniden aç.

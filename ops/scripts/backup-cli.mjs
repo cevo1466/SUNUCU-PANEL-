@@ -3,6 +3,7 @@
  * ops/scripts/backup-cli.mjs <snapshot|verify|offsite|offsite-verify> <domain>
  *
  * <domain> yerine _panel: panel hesaplari ve ayarlari (panel-backup.ts).
+ * _app-<ad>: bir uygulama (app-backup.ts).
  * offsite*: dis depo bagli degilse sessizce hicbir sey yapmaz.
  *
  * Zamanlanmis islerin (backup-run.sh, backup-verify.sh) TypeScript yedekleme
@@ -42,6 +43,15 @@ try {
     const { createPanelBackup } = await import(path.join(distDir, "lib", "panel-backup.js"));
     const { stored, manifest } = await createPanelBackup(client);
     console.log(`  ${stored.name} · ${manifest.parts[0].note}`);
+  } else if (action === "snapshot" && domain.startsWith("_app-")) {
+    const { appsModuleEnabled } = await import(path.join(distDir, "lib", "apps-agent.js"));
+    if (!appsModuleEnabled()) {
+      console.log("  uygulamalar modulu kapali, atlandi");
+    } else {
+      const { createAppBackup } = await import(path.join(distDir, "lib", "app-backup.js"));
+      const { stored, manifest } = await createAppBackup(client, domain.slice("_app-".length));
+      console.log(`  ${stored.name} · ${(stored.sizeBytes / 1024 / 1024).toFixed(1)} MB · ${manifest.parts[0].note}`);
+    }
   } else if (action === "snapshot") {
     const { createDomainSnapshot } = await import(path.join(distDir, "lib", "backup-snapshot.js"));
     const { rotateBackups } = await import(path.join(distDir, "lib", "backup-storage.js"));

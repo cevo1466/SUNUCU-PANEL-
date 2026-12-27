@@ -77,9 +77,10 @@ export async function detect(root: string): Promise<Plan> {
       build_command: pkg.scripts?.build ? `${manager} run build` : null,
       node_version: wanted && NODE_VERSIONS.includes(wanted) ? wanted : base.node_version,
     };
-    if (has("next")) return { ...plan, kind: "next", start_command: `${manager} run start`, port: 3000 };
+    // npm her Node imajında vardır; pnpm yalnız derleme aşamasına kurulur.
+    if (has("next")) return { ...plan, kind: "next", start_command: "npm run start", port: 3000 };
     if (pkg.scripts?.start && !has("react-scripts")) {
-      return { ...plan, kind: "node", start_command: `${manager} run start`, port: 3000 };
+      return { ...plan, kind: "node", start_command: "npm run start", port: 3000 };
     }
     if (plan.build_command && (has("vite") || has("react-scripts") || has("@vue/cli-service"))) {
       return { ...plan, kind: "spa", output_dir: has("react-scripts") ? "build" : "dist" };

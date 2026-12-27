@@ -35,7 +35,7 @@ trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT INT TERM HUP PIPE
 if [ "$#" -gt 0 ]; then
   DOMAINS="$*"
 else
-  if ! DOMAINS="$(node ops/scripts/db-query.mjs "SELECT domain_name FROM domains ORDER BY domain_name")"; then
+  if ! DOMAINS="$(node ops/scripts/db-query.mjs "SELECT scope FROM (SELECT domain_name AS scope, 0 AS part FROM domains UNION ALL SELECT '_app-' || name, 1 FROM apps) s ORDER BY part, scope")"; then
     echo "Domain listesi veritabanından alınamadı; yedekleme başarısız." >&2
     node ops/scripts/notify.mjs "Zamanlanmış yedekleme başarısız" \
       "Domain listesi okunamadı; veritabanı ve ops/backup.log dosyasını kontrol edin." critical || true
@@ -48,8 +48,11 @@ fi
 FAILED=0
 for DOMAIN in $DOMAINS; do
   [ -n "$DOMAIN" ] || continue
-  NAME="$DOMAIN"
-  [ "$DOMAIN" != _panel ] || NAME="panel ayarları"
+  case "$DOMAIN" in
+    _panel) NAME="panel ayarları" ;;
+    _app-*) NAME="${DOMAIN#_app-} uygulaması" ;;
+    *) NAME="$DOMAIN" ;;
+  esac
   echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] yedekleniyor: $NAME"
   if node ops/scripts/backup-cli.mjs snapshot "$DOMAIN"; then
     echo "  ✓ $NAME"
@@ -57,7 +60,7 @@ for DOMAIN in $DOMAINS; do
     echo "  ✗ $NAME yedeklenemedi" >&2
     FAILED=1
     node ops/scripts/notify.mjs "Yedekleme başarısız: $NAME" \
-      "Zamanlanmış yedekleme bu domain için tamamlanamadı. Log: ops/backup.log" critical || true
+      "Zamanlanmış yedekleme tamamlanamadı. Log: ops/backup.log" critical || true
   fi
   # Yerel yedek alınamamış olsa bile denenir: önceki sürüm yarım kalmış olabilir.
   if ! node ops/scripts/backup-cli.mjs offsite "$DOMAIN"; then

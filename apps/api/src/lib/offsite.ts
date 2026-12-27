@@ -16,8 +16,7 @@ import {
   recoveryKeyId,
 } from "./backup-crypt.js";
 import { BackupError } from "./backup-snapshot.js";
-import { BACKUP_ROOT, freeBytes, localTarget, PANEL_SCOPE, type StoredBackup } from "./backup-storage.js";
-import { assertValidDomainName } from "./domain.js";
+import { assertScope, BACKUP_ROOT, freeBytes, localTarget, type StoredBackup } from "./backup-storage.js";
 import { S3Error, s3Client, type S3Config } from "./s3.js";
 import { secretBox } from "./secret-box.js";
 
@@ -101,10 +100,6 @@ function readable(err: unknown): unknown {
 
 const archiveDate = (name: string) =>
   new Date(name.replace(/^(.{10})T(\d{2})-(\d{2})-(\d{2})Z.*$/, "$1T$2:$3:$4Z"));
-
-function assertScope(scope: string): void {
-  if (scope !== PANEL_SCOPE) assertValidDomainName(scope);
-}
 
 export async function offsiteStatus(pg: Db) {
   const row = await readRow(pg);

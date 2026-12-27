@@ -10,6 +10,7 @@ import { withMysql } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 import { BACKUP_ROOT, extractArchive, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
+import { readAppState } from "./app-backup.js";
 import { readPanelState } from "./panel-backup.js";
 
 const execFileAsync = promisify(execFile);
@@ -171,6 +172,9 @@ export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> 
     const problems: string[] = [];
     if (manifest.kind === "panel-state") {
       await readPanelState(work).catch((err: Error) => problems.push(err.message));
+    }
+    if (manifest.kind === "app") {
+      await readAppState(work).catch((err: Error) => problems.push(err.message));
     }
     if (detail.parts_failed.length) problems.push(`${detail.parts_failed.length} parça bozuk`);
     if (detail.databases_failed.length) problems.push(`${detail.databases_failed.length} veritabanı yüklenemedi`);

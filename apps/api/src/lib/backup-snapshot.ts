@@ -36,7 +36,7 @@ export const MANIFEST_VERSION = 1;
 
 export interface BackupManifest {
   version: number;
-  kind: "domain" | "panel-state";
+  kind: "domain" | "panel-state" | "app";
   domain_name: string;
   created_at: string;
   /** Arsivin icindeki her parca: yol, boyut, sha256. */

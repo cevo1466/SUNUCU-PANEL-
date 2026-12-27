@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { demuxLogs, dockerClient, summarizeStats } from "./docker.js";
+import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
 import { masker, releaseInput, Releases } from "./releases.js";
@@ -196,6 +197,35 @@ async function testState(): Promise<void> {
   }
 }
 
+/** Panelin arşivinden gelen veri: özeti tutmayan hiçbir şey saklanmaz, saklanan aynen geri okunur. */
+async function testBackupTransfer(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-backup-"));
+  let volumeExists = false;
+  const docker = { raw: async () => { if (!volumeExists) throw new DockerError(404, "yok"); return Buffer.alloc(0); } };
+  const agent = buildAgent(docker as never, new Releases(docker as never, "", {} as never, dir));
+  try {
+    const data = crypto.randomBytes(300_000);
+    const meta = { image: "ornek@sha256:1", version: "1.0", data_path: "/veri", size_bytes: String(data.length), sha256: crypto.createHash("sha256").update(data).digest("hex") };
+    const put = (id: string, query: Record<string, string>, payload = data) =>
+      agent.inject({ method: "PUT", url: `/v1/apps/ornek/backups/${id}/data?${new URLSearchParams(query)}`, headers: { "content-type": "application/gzip" }, payload });
+    assert.equal((await put("100", { ...meta, sha256: "0".repeat(64) })).statusCode, 422, "özeti tutmayan yedek");
+    assert.equal((await put("100", meta, data.subarray(0, 1000))).statusCode, 422, "yarım gelen yedek");
+    assert.equal((await put("100", { ...meta, size_bytes: "1000" })).statusCode, 422, "beklenenden büyük yedek");
+    assert.equal((await put("100", { ...meta, data_path: "/veri/../etc" })).statusCode, 400);
+    assert.equal((await put("..%2Fx", meta)).statusCode, 400);
+    assert.deepEqual(await fs.readdir(path.join(dir, "backups", "ornek")), [], "reddedilen yedek iz bırakmamalı");
+    const saved = await put("100", meta);
+    assert.equal(saved.statusCode, 201, saved.body);
+    const back = await agent.inject({ method: "GET", url: "/v1/apps/ornek/backups/100/data" });
+    assert.ok(back.rawPayload.equals(data), "aynı veri geri okunmalı");
+    volumeExists = true;
+    assert.equal((await put("101", meta)).statusCode, 409, "duran verinin üzerine yazılmamalı");
+  } finally {
+    await agent.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Trafik değişirken açık bağlantı eski sürümde kalır, yeni bağlantı yenisine gider. */
 async function testRelay(): Promise<void> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-relay-"));
@@ -242,6 +272,7 @@ export async function runAgentSelfTest(): Promise<void> {
   await testDetect();
   await testRelay();
   await testState();
+  await testBackupTransfer();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");
 }

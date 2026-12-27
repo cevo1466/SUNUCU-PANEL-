@@ -13,6 +13,7 @@ import { Button, ButtonLink } from "@/components/ui/button";
 import { Badge, LoadingRow, Note } from "@/components/ui/Bits";
 import { useToast } from "@/components/ui/Toast";
 import { OffsiteBackups } from "@/components/features/OffsiteBackups";
+import { AppBackups } from "@/components/features/AppBackups";
 import { PanelBackup } from "@/components/features/PanelBackup";
 import { RecoverDomains } from "@/components/features/RecoverDomains";
 
@@ -178,7 +179,7 @@ function BackupsView() {
             )}
           />
           <PanelBody>
-            <p>Etkin olduğunda tüm domainler ve panel hesapları her gün 02:40 UTC’de yedeklenir; son yedekler pazar 04:20 UTC’de doğrulanır. Elle yedek alma her zaman kullanılabilir.</p>
+            <p>Etkin olduğunda tüm domainler, uygulamalar ve panel hesapları her gün 02:40 UTC’de yedeklenir; son yedekler pazar 04:20 UTC’de doğrulanır. Verisi olan uygulama, kopyalanırken kısa süre durur. Elle yedek alma her zaman kullanılabilir.</p>
             {scheduleError && <Note>{scheduleError}</Note>}
           </PanelBody>
         </Panel>
@@ -187,6 +188,7 @@ function BackupsView() {
         <>
           <OffsiteBackups onFetched={() => setFetched((count) => count + 1)} />
           <RecoverDomains key={`domains-${fetched}`} />
+          <AppBackups key={`apps-${fetched}`} />
           <PanelBackup key={`panel-${fetched}`} />
         </>
       )}

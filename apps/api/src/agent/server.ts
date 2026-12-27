@@ -1,7 +1,9 @@
+import { createReadStream } from "node:fs";
+import type { Readable } from "node:stream";
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
-import { appName, backupId, branchesInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
+import { appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
@@ -249,8 +251,22 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
   const backupParams = z.object({ name: appName, id: backupId });
   app.get("/v1/apps/:name/backups", async (request) => releases.backups(appName.parse((request.params as { name: string }).name)));
   app.post("/v1/apps/:name/backups", async (request, reply) => {
+    const { temporary } = z.object({ temporary: z.enum(["0", "1"]).default("0") }).strict().parse(request.query);
     reply.code(201);
-    return releases.backup(appName.parse((request.params as { name: string }).name));
+    return releases.backup(appName.parse((request.params as { name: string }).name), { temporary: temporary === "1" });
+  });
+  app.get("/v1/apps/:name/backups/:id/data", async (request, reply) => {
+    const { name, id } = backupParams.parse(request.params);
+    const { file, meta } = await releases.checkedBackup(name, id);
+    return reply.header("content-length", meta.size_bytes).type("application/gzip").send(createReadStream(file));
+  });
+  // Gövde belleğe alınmaz, olduğu gibi diske akar.
+  app.addContentTypeParser("application/gzip", (_request, payload, done) => done(null, payload));
+  app.put("/v1/apps/:name/backups/:id/data", { bodyLimit: Number.MAX_SAFE_INTEGER }, async (request, reply) => {
+    const { name, id } = backupParams.parse(request.params);
+    const meta = importInput.parse({ ...(request.query as object), id });
+    reply.code(201);
+    return releases.importBackup(name, meta, request.body as Readable);
   });
   app.delete("/v1/apps/:name/backups/:id", async (request) => {
     const { name, id } = backupParams.parse(request.params);

@@ -39,6 +39,7 @@ dakikalık ortalamayı `metrics_minutes` tablosuna yazar (30 gün).
 
 - Domain arşivi: dosyalar, veritabanları, posta/FTP hesapları, DNS, DKIM, yayın ayarı, sertifikalar.
 - Panel arşivi (`_panel`): kullanıcılar, domain sahipliği, işlem geçmişi, yedekleme ayarı.
+- Uygulama arşivi (`_app-<ad>`): ayarlar, ortam değişkenleri ve kalıcı veri. Veri kopyalanırken uygulama durur.
 - Dış kopya: S3 uyumlu depo; dosyalar gönderilmeden AES-256-GCM ile şifrelenir. Kurtarma anahtarı
   olmadan açılamaz. Depo bağlanmadıkça kapalıdır.
 

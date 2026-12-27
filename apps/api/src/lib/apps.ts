@@ -82,6 +82,8 @@ export interface AppRow {
   webhook_encrypted: string | null;
   redeploy: boolean;
   store_id: string | null;
+  /** Yedekten açılan uygulamanın henüz yüklenmemiş verisi. */
+  restore_backup: string | null;
 }
 
 export const seal = (value: string): string => box.encrypt(value);
@@ -159,7 +161,7 @@ export async function startRelease(
           data_path: item.data_path,
           memory_mb: app.memory_mb,
           cpus: Number(app.cpus),
-          backup: backup ?? null,
+          backup: backup ?? app.restore_backup,
         });
         return id;
       }
@@ -180,6 +182,7 @@ export async function startRelease(
         volumes: app.data_path ? [{ name: dataVolume(app.name), path: app.data_path }] : [],
         memory_mb: app.memory_mb,
         cpus: Number(app.cpus),
+        backup: app.restore_backup,
       });
     }
   } catch (err) {
@@ -296,6 +299,12 @@ async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, rel
     const fields: Array<[string, string]> = [["Yayınlama", `#${row.id}`], ["Neden", error.slice(0, 300)]];
     if (release.status === "failed") fields.push(["Etkisi", "Önceki sürüm değişmedi"]);
     void sendTelegramMessage(formatAlertCard("critical", `Uygulama yayınlanamadı: ${app.name}`, fields)).catch(() => undefined);
+  }
+  if (release.status === "live" && app.restore_backup) {
+    await pg.query("UPDATE apps SET restore_backup = NULL WHERE id = $1", [app.id]);
+    // Mağaza uygulamasında kopya, Yedekler sekmesinde geri dönülebilir olarak kalır.
+    if (!app.store_id) await callAgent("DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
+    app.restore_backup = null;
   }
   if (app.redeploy) await startRelease(pg, app, "webhook");
 }

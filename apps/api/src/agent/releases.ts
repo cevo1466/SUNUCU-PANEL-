@@ -40,6 +40,8 @@ export const releaseInput = sourceInput
     volumes: containerInput.shape.volumes,
     memory_mb: containerInput.shape.memory_mb,
     cpus: containerInput.shape.cpus,
+    /** Verilirse kalıcı klasör, uygulama açılmadan önce bu yedekle doldurulur. */
+    backup: z.string().regex(/^\d{1,15}$/).nullable().default(null),
   })
   .strict();
 export type ReleaseInput = z.infer<typeof releaseInput>;
@@ -79,6 +81,17 @@ export interface AppBackup {
   sha256: string;
 }
 export const backupId = packageInput.shape.backup.unwrap().unwrap();
+/** Panelin yedek arşivinden geri gelen veri; kimliği ve özeti arşivde yazar. */
+export const importInput = z
+  .object({
+    id: backupId,
+    image: z.string().max(300),
+    version: z.string().max(80),
+    data_path: packageInput.shape.data_path,
+    size_bytes: z.coerce.number().int().nonnegative(),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
 
 export type ReleaseStatus = "queued" | "cloning" | "pulling" | "copying" | "building" | "starting" | "checking" | "live" | "failed";
 export interface Release {
@@ -265,7 +278,7 @@ export class Releases {
 
       await this.update(release, { status: "starting" });
       const port = await this.freePort();
-      container = await this.run(input, plan, image, port);
+      container = await this.run(input, plan, image, port, log);
       await this.update(release, { status: "checking" });
       const kept: Kept = { id: input.id, container, image, port, health_path: input.health_path, host: input.host };
       await this.waitHealthy(kept, log);
@@ -386,10 +399,23 @@ export class Releases {
     response.resume();
   }
 
-  /** Yedeğin adı alındığı andır. Uygulama kopyalama süresince durur. */
-  async backup(app: string, restart = true): Promise<AppBackup> {
+  /** Uygulamanın kalıcı klasörü. Depodan yayınlananda bağlı veri alanından okunur. */
+  private async dataOf(app: string, active: Kept | undefined): Promise<{ path: string; version: string } | null> {
+    if (!active) return null;
+    if (active.data) return active.data;
+    const { Mounts } = await this.docker.json<{ Mounts: Array<{ Name?: string; Destination: string }> | null }>("GET", `/containers/${active.container}/json`);
+    const mount = (Mounts ?? []).find((item) => item.Name === dataVolume(app));
+    return mount ? { path: mount.Destination, version: this.jobs.get(active.id)?.commit?.slice(0, 7) ?? String(active.id) } : null;
+  }
+
+  /**
+   * Yedeğin adı alındığı andır. Uygulama kopyalama süresince durur.
+   * `temporary`: panel kopyayı kendi arşivine alıp siler; saklanan yedekler eskimez.
+   */
+  async backup(app: string, { restart = true, temporary = false } = {}): Promise<AppBackup> {
     const active = this.state[app]?.releases.find((release) => release.id === this.state[app].active);
-    if (!active?.data) throw new DockerError(404, "Bu uygulamanın yedeklenecek verisi yok.");
+    const data = await this.dataOf(app, active);
+    if (!active || !data) throw new DockerError(404, "Bu uygulamanın yedeklenecek verisi yok.");
     if ([...this.jobs.values()].some((job) => job.app === app && job.status !== "live" && job.status !== "failed")) {
       throw new DockerError(409, "Yayınlama sürerken yedek alınamaz.");
     }
@@ -404,19 +430,19 @@ export class Releases {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await this.docker.raw("POST", `/containers/${active.container}/stop?t=30`, { timeoutMs: 60_000 });
       try {
-        const source = await this.docker.archive("GET", archivePath(active.container, active.data.path));
+        const source = await this.docker.archive("GET", archivePath(active.container, data.path));
         await pipeline(source, createGzip({ level: 5 }), createWriteStream(`${file}.new`, { mode: 0o600 }));
       } finally {
         // Kaldırma sırasında da başarısız yedekten sonra uygulama açık kalmalı.
         if (restart) await this.docker.raw("POST", `/containers/${active.container}/start`);
       }
       const meta: AppBackup = {
-        id, image: active.image, version: active.data.version, data_path: active.data.path,
+        id, image: active.image, version: data.version, data_path: data.path,
         size_bytes: (await fs.stat(`${file}.new`)).size, sha256: await digest(`${file}.new`),
       };
       await fs.rename(`${file}.new`, file);
       await this.write(`backups/${app}/${id}.json`, meta);
-      for (const old of (await this.backups(app)).slice(KEEP_BACKUPS)) await this.deleteBackup(app, old.id);
+      if (!temporary) for (const old of (await this.backups(app)).slice(KEEP_BACKUPS)) await this.deleteBackup(app, old.id);
       return meta;
     } catch (err) {
       await fs.rm(`${file}.new`, { force: true });
@@ -442,6 +468,43 @@ export class Releases {
     const file = this.file("backups", app, `${id}.tar.gz`);
     if ((await digest(file).catch(() => "")) !== meta.sha256) throw new DockerError(409, "Yedek dosyası bozulmuş; geri yüklenmedi.");
     return { file, meta };
+  }
+
+  /** Yedeği dışarıdan alır. Boyutu veya özeti tutmayan dosya kaydedilmez. */
+  async importBackup(app: string, meta: AppBackup, source: NodeJS.ReadableStream): Promise<AppBackup> {
+    if (this.state[app]) throw new DockerError(409, "Bu adla çalışan bir uygulama var.");
+    if (await this.docker.raw("GET", `/volumes/${dataVolume(app)}`).then(() => true, (err: DockerError) => { if (err.status === 404) return false; throw err; })) {
+      throw new DockerError(409, `Bu uygulamanın eski verisi sunucuda duruyor (${dataVolume(app)}). Yedeği açmak için önce o veri alanını Docker sayfasından silin.`);
+    }
+    await this.requireRoom(0, 3 + Math.ceil((meta.size_bytes * 3) / 1024 ** 3)).catch((err: Error) => {
+      throw new DockerError(507, err.message);
+    });
+    const file = this.file("backups", app, `${meta.id}.tar.gz`);
+    await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    try {
+      let size = 0;
+      const hash = createHash("sha256");
+      await pipeline(
+        source,
+        async function* (parts: AsyncIterable<string | Buffer>) {
+          for await (const item of parts) {
+            const part = Buffer.from(item as Buffer);
+            size += part.length;
+            if (size > meta.size_bytes) throw new DockerError(422, "Yedek dosyası beklenenden büyük.");
+            hash.update(part);
+            yield part;
+          }
+        },
+        createWriteStream(`${file}.new`, { mode: 0o600 }),
+      );
+      if (size !== meta.size_bytes || hash.digest("hex") !== meta.sha256) throw new DockerError(422, "Yedek dosyası eksik veya bozuk geldi.");
+      await fs.rename(`${file}.new`, file);
+      await this.write(`backups/${app}/${meta.id}.json`, meta);
+      return meta;
+    } catch (err) {
+      await fs.rm(`${file}.new`, { force: true });
+      throw err;
+    }
   }
 
   async deleteBackup(app: string, id: string): Promise<void> {
@@ -482,7 +545,7 @@ export class Releases {
       throw new DockerError(409, "Yayınlama sürerken uygulama silinemez.");
     }
     const active = this.state[app]?.releases.find((release) => release.id === this.state[app].active);
-    if (active?.data && !deleteData) await this.backup(app, false);
+    if (active?.data && !deleteData) await this.backup(app, { restart: false });
     await this.relay.remove(app);
     for (const kept of this.state[app]?.releases ?? []) await this.discard(kept);
     if (deleteData) await fs.rm(this.file("backups", app), { recursive: true, force: true });
@@ -673,9 +736,16 @@ export class Releases {
     return Id;
   }
 
-  private async run(input: ReleaseInput, plan: Plan, image: string, hostPort: number): Promise<string> {
+  private async run(input: ReleaseInput, plan: Plan, image: string, hostPort: number, log: Log): Promise<string> {
+    // Bozuk yedek, veri alanı daha oluşmadan reddedilir.
+    const restored = input.backup ? await this.checkedBackup(input.app, input.backup) : null;
+    if (restored && !input.volumes.some((volume) => volume.path === restored.meta.data_path)) throw new ReleaseError("Yedek bu uygulamaya uymuyor.");
     const Id = await this.create(input, plan.port, image, hostPort, input.volumes);
     try {
+      if (restored) {
+        log.add(`Veri yedekten yükleniyor: ${new Date(Number(restored.meta.id)).toISOString()}`);
+        await this.putData(Id, restored.meta.data_path, createReadStream(restored.file).pipe(createGunzip()));
+      }
       await this.docker.raw("POST", `/containers/${Id}/start`);
     } catch (err) {
       await this.docker.raw("DELETE", `/containers/${Id}?force=1`).catch(() => {});
@@ -725,6 +795,9 @@ export class Releases {
     for (const line of demuxLogs(data).split("\n")) log.add(line);
   }
 }
+
+/** Depodan yayınlanan uygulamanın kalıcı alanı (panelde lib/apps.ts dataVolume). */
+const dataVolume = (app: string) => `${NAME_PREFIX}${app}-veri`;
 
 const archivePath = (container: string, dataPath: string) => `/containers/${container}/archive?path=${encodeURIComponent(dataPath)}`;
 
