@@ -25,6 +25,7 @@ import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.
 import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
+import { hashPassword } from "../lib/password.js";
 import { invalidInput } from "../lib/validation.js";
 import { installWordPress, WORDPRESS } from "../lib/wordpress.js";
 
@@ -95,17 +96,19 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     request.auditTarget = `${item.name} (${body.name})`;
     if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
     await requireSecureDomain(body.domain_id);
+    const secret = item.secret && crypto.randomBytes(18).toString("base64url");
+    const env = item.secret && secret ? { [item.secret.env]: item.secret.hashed ? await hashPassword(secret) : secret } : {};
     const { rows } = await fastify.pg.query<AppRow>(
       `INSERT INTO apps (name, repo, branch, domain_id, port, health_path, data_path, memory_mb, cpus, env_encrypted, store_id)
        VALUES ($1, '', '', $2, $3, $4, $5, $6, 1, $7, $8) RETURNING *`,
-      [body.name, body.domain_id, item.port, item.health_path, item.data_path, body.memory_mb, seal("{}"), item.id],
+      [body.name, body.domain_id, item.port, item.health_path, item.data_path, body.memory_mb, seal(JSON.stringify(env)), item.id],
     );
     const release = await startRelease(fastify.pg, rows[0], "manual").catch(async (err: Error) => {
       await fastify.pg.query("DELETE FROM apps WHERE id = $1", [rows[0].id]);
       throw err;
     });
     reply.code(201);
-    return { id: rows[0].id, release_id: release };
+    return { id: rows[0].id, release_id: release, secret: item.secret && secret ? { label: item.secret.label, user: item.secret.user, value: secret } : null };
   });
 
   const storeAppOf = async (request: FastifyRequest): Promise<AppRow> => {

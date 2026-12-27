@@ -34,7 +34,8 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
-- Mağaza: WordPress (klasik site), n8n ve Uptime Kuma. Hiçbiri kendiliğinden kurulmaz.
+- Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana ve Vaultwarden. Hiçbiri kendiliğinden
+  kurulmaz. Grafana ve Vaultwarden'ın giriş bilgisini panel üretir ve bir kez gösterir.
 - Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
 - Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
   yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
@@ -46,7 +47,8 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
    sonuçlarını işle.
 3. Aşama 3'ün kalanı: Compose projeleri, Debian/AlmaLinux denemesi.
 4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
-5. Diğer mağaza uygulamaları, sonra Aşama 7 ve 8.
+5. Nextcloud ve Ghost (yanlarında veritabanı ister, Compose desteğine bağlı), Prometheus (kendi girişi yok,
+   önüne kimlik doğrulama gerekir); sonra Aşama 7 ve 8.
 
 ## Bilinen eksikler
 

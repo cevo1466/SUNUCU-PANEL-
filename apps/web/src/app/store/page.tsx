@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { api, type Domain, type StoreItem } from "@/lib/api";
+import { api, type Domain, type StoreItem, type StoreSecret } from "@/lib/api";
 import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
 import { Badge, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { FormModal, ListError, usePolled } from "@/components/features/docker/shared";
 
 type Installed = { url: string; admin_user: string; admin_password: string };
+type InstalledApp = { id: number; name: string; first_run: string; secret: StoreSecret };
 
 export default function StorePage() {
   return (
@@ -27,6 +28,8 @@ function Store() {
   const [wordpress, setWordpress] = useState(false);
   const [done, setDone] = useState<Installed | null>(null);
   const [chosen, setChosen] = useState<StoreItem | null>(null);
+  const router = useRouter();
+  const [app, setApp] = useState<InstalledApp | null>(null);
 
   return (
     <>
@@ -59,7 +62,33 @@ function Store() {
         {isAdmin && <Packages onInstall={setChosen} />}
       </div>
       {wordpress && <WordPressForm onClose={() => setWordpress(false)} onDone={setDone} />}
-      {chosen && <PackageForm item={chosen} onClose={() => setChosen(null)} />}
+      {chosen && <PackageForm item={chosen} onClose={() => setChosen(null)} onSecret={setApp} />}
+      <Modal
+        open={app !== null}
+        onClose={() => undefined}
+        locked
+        title={`${app?.name ?? ""} kuruluyor`}
+        footer={
+          <Button variant="primary" onClick={() => app && router.push(`/apps/${app.id}`)}>
+            Bilgileri kaydettim
+          </Button>
+        }
+      >
+        {app && (
+          <div className="sp-stack">
+            <p>{app.first_run}</p>
+            {app.secret.user && (
+              <Field label="Kullanıcı adı">
+                <input className="sp-input sp-mono" readOnly value={app.secret.user} />
+              </Field>
+            )}
+            <Field label={app.secret.label}>
+              <input className="sp-input sp-mono" readOnly value={app.secret.value} />
+            </Field>
+            <Note tone="warn">{app.secret.label} bir daha gösterilmez.</Note>
+          </div>
+        )}
+      </Modal>
       <Modal
         open={done !== null}
         onClose={() => setDone(null)}
@@ -202,15 +231,16 @@ function DomainField({ value, onChange, needsSsl }: { value: string; onChange: (
   );
 }
 
-function PackageForm({ item, onClose }: { item: StoreItem; onClose: () => void }) {
+function PackageForm({ item, onClose, onSecret }: { item: StoreItem; onClose: () => void; onSecret: (app: InstalledApp) => void }) {
   const router = useRouter();
   const [name, setName] = useState(item.id);
   const [domain, setDomain] = useState("");
   const [memory, setMemory] = useState(String(item.memory_mb));
   async function install() {
     if (!domain) throw new Error("Alan adı seçin.");
-    const { id } = await api.installStoreApp(item.id, { name: name.trim(), domain_id: Number(domain), memory_mb: Number(memory) });
-    router.push(`/apps/${id}`);
+    const { id, secret } = await api.installStoreApp(item.id, { name: name.trim(), domain_id: Number(domain), memory_mb: Number(memory) });
+    if (secret) onSecret({ id, name: item.name, first_run: item.first_run, secret });
+    else router.push(`/apps/${id}`);
   }
   return (
     <FormModal title={`${item.name} kur`} submitLabel="Kur" onClose={onClose} onSubmit={install}>

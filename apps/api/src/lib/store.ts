@@ -17,6 +17,8 @@ export interface StoreApp {
   licence_note: string | null;
   website: string;
   first_run: string;
+  /** Kurulumda panelin ürettiği giriş bilgisi. Kullanıcıya bir kez gösterilir. */
+  secret?: { label: string; user: string | null; env: string; hashed: boolean };
   env: (host: string) => Record<string, string>;
 }
 
@@ -62,6 +64,71 @@ export const STORE_APPS: StoreApp[] = [
     website: "https://uptime.kuma.pet",
     first_run: "Adresi açıp yönetici hesabını hemen oluşturun: ilk açan kişi yönetici olur.",
     env: () => ({ UPTIME_KUMA_DB_TYPE: "sqlite", TZ: "Europe/Istanbul" }),
+  },
+  {
+    id: "gitea",
+    name: "Gitea",
+    summary: "Kendi sunucunuzda Git depoları, sorun takibi ve kod incelemesi.",
+    version: "28.5.0",
+    image: "gitea/gitea:28.5.0-rootless@sha256:90653821ae0010ec43d8cc186521dc4a967f24c48b28cece3200468e5409da06",
+    port: 3000,
+    health_path: "/api/healthz",
+    data_path: "/var/lib/gitea",
+    memory_mb: 384,
+    licence: "MIT",
+    licence_note: "Depolara HTTPS ile erişilir; SSH ile erişim bu kurulumda kapalıdır.",
+    website: "https://about.gitea.com",
+    first_run: "Adresi hemen açın, kurulum ekranında Yönetici Hesabı Ayarları bölümünü doldurup kurulumu bitirin.",
+    env: (host) => ({
+      // Ayar dosyası da veri klasöründe durur ki yedeğe girsin.
+      GITEA_APP_INI: "/var/lib/gitea/app.ini",
+      GITEA__server__ROOT_URL: `https://${host}/`,
+      GITEA__server__DOMAIN: host,
+      GITEA__server__DISABLE_SSH: "true",
+      GITEA__server__START_SSH_SERVER: "false",
+      GITEA__service__DISABLE_REGISTRATION: "true",
+      TZ: "Europe/Istanbul",
+    }),
+  },
+  {
+    id: "grafana",
+    name: "Grafana",
+    summary: "Ölçümleri grafik ve panolarla gösterir. Veri kaynağını siz bağlarsınız.",
+    version: "13.4.1",
+    image: "grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7",
+    port: 3000,
+    health_path: "/api/health",
+    data_path: "/var/lib/grafana",
+    memory_mb: 512,
+    licence: "AGPL-3.0",
+    licence_note: null,
+    website: "https://grafana.com/oss/grafana/",
+    first_run: "Kurulumda gösterilen kullanıcı adı ve parolayla girin.",
+    secret: { label: "Yönetici parolası", user: "admin", env: "GF_SECURITY_ADMIN_PASSWORD", hashed: false },
+    env: (host) => ({
+      GF_SERVER_ROOT_URL: `https://${host}/`,
+      GF_SECURITY_COOKIE_SECURE: "true",
+      GF_USERS_ALLOW_SIGN_UP: "false",
+      GF_ANALYTICS_REPORTING_ENABLED: "false",
+      TZ: "Europe/Istanbul",
+    }),
+  },
+  {
+    id: "vaultwarden",
+    name: "Vaultwarden",
+    summary: "Bitwarden uygulamalarıyla çalışan parola kasası.",
+    version: "1.38.0",
+    image: "vaultwarden/server:1.38.0-alpine@sha256:2a74f1a9c84a5c51a516e506628b0ceadc4b86d59612857a724f4a0f91aa9707",
+    port: 8080,
+    health_path: "/alive",
+    data_path: "/data",
+    memory_mb: 128,
+    licence: "AGPL-3.0",
+    licence_note: "Yeni üyelik kapalıdır. Bitwarden şirketinin ürünü değildir.",
+    website: "https://github.com/dani-garcia/vaultwarden",
+    first_run: "/admin adresine kurulumda gösterilen anahtarla girin, Users bölümünden kendi e-postanızı davet edin, sonra ana sayfadan hesabınızı oluşturun.",
+    secret: { label: "Yönetim anahtarı", user: null, env: "ADMIN_TOKEN", hashed: true },
+    env: (host) => ({ DOMAIN: `https://${host}`, ROCKET_PORT: "8080", SIGNUPS_ALLOWED: "false", TZ: "Europe/Istanbul" }),
   },
 ];
 

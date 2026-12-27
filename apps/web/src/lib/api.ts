@@ -368,6 +368,13 @@ export interface AppDetail extends AppSettings {
     website: string;
   } | null;
 }
+/** Kurulumda üretilen giriş bilgisi; yalnız bu yanıtta gelir. */
+export interface StoreSecret {
+  label: string;
+  user: string | null;
+  value: string;
+}
+
 export interface StoreItem {
   id: string;
   name: string;
@@ -377,8 +384,10 @@ export interface StoreItem {
   licence: string;
   licence_note: string | null;
   website: string;
+  first_run: string;
   installed: Array<{ id: number; name: string }>;
 }
+
 export interface AppBackup {
   id: string;
   version: string;
@@ -1444,7 +1453,7 @@ export const api = {
     request<{ ok: boolean }>(`/api/apps/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   store: () => request<{ module_enabled: boolean; wordpress_version: string; apps: StoreItem[] }>("/api/store"),
   installStoreApp: (store: string, input: { name: string; domain_id: number; memory_mb: number }) =>
-    request<{ id: number; release_id: number }>(`/api/store/${store}/install`, { method: "POST", body: JSON.stringify(input) }),
+    request<{ id: number; release_id: number; secret: StoreSecret | null }>(`/api/store/${store}/install`, { method: "POST", body: JSON.stringify(input) }),
   installWordPress: (domainId: number, input: { title: string; admin_user: string; admin_email: string }) =>
     request<{ url: string; admin_user: string; admin_password: string }>(`/api/domains/${domainId}/wordpress`, {
       method: "POST",

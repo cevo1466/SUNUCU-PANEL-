@@ -46,6 +46,7 @@ export function runAppsSelfTest(): void {
     };
     assert.equal(packageInput.safeParse(input).success, true, `${item.id} agent tarafından kabul edilmeli`);
     assert.ok(item.image.includes(`:${item.version}`), `${item.id} sürümü imajla aynı olmalı`);
+    assert.ok(!item.secret || !(item.secret.env in item.env("ornek.test")), `${item.id} için sabit parola yazılmamalı`);
     assert.equal(packageInput.safeParse({ ...input, image: item.image.split("@")[0] }).success, false, "özetsiz imaj reddedilmeli");
     assert.equal(packageInput.safeParse({ ...input, backup: "../1" }).success, false);
   }
