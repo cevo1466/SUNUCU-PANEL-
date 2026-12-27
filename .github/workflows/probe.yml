@@ -7,20 +7,21 @@ on:
 permissions:
   contents: read
 jobs:
-  apps-path:
+  probe:
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
+        test: [apps-path, db-stop]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - env:
           RESULTS: ${{ github.workspace }}/probe.tsv
-        run: tests/probes/apps-path.sh
+        run: tests/probes/${{ matrix.test }}.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: probe-${{ matrix.os }}
+          name: probe-${{ matrix.test }}-${{ matrix.os }}
           path: probe.tsv
