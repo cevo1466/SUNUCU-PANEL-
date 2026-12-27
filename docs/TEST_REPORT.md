@@ -83,6 +83,9 @@ Nuxt 46 sn. Boşta bellek: n8n 395 MiB, Uptime Kuma 115 MiB, Django 85, Laravel 
 | `mail` (`3827246`, `5e4a183`) | 22 / 0 | Dovecot yeniden yüklenmeden hesap değişikliği, aynı saniyede art arda parola değişimi |
 | `apps-compose-test.sh` (`8f28531`) | 44 / 0 | Çok servisli Compose, geri dönüş sonrası aktif sürüm commit+ortam yedeği ve geri yükleme |
 | `apps-database-test.sh` (`5e4a183`) | 33 / 0 | Nextcloud (MariaDB) + Ghost (MySQL 8, AppArmor altında içten temiz kapatma, güncelleme, arşivden taşıma) |
+| `apps-module-test.sh` (`b6c7765`) | 63 / 0 | Rootless Docker, konteyner güncelleme/geri dönüş, salt okunur `proxy-server` sistem konteyneri + agent izolasyonu (Ubuntu 22.04 ve 24.04) |
+| `apps-catalog-test.sh` (`b6c7765`) | 42 / 0 | Gitea, Grafana, Vaultwarden ve Nginx HTTP Basic Auth korumalı Prometheus |
+| `host-packages` (`b6c7765`) | 4 / 0 | Debian 12/13 ve AlmaLinux 9/10 konteynerlerinde `apps-module.sh` rootless paket kurulumu ve `docker-ce` sürüm kilidi |
 
 `tests/probes/db-stop.sh` (`52164124417`, Ubuntu 22.04 ve 24.04) Ubuntu 24.04'te sunucunun `/etc/apparmor.d/usr.sbin.mysqld`
 profilinin `peer="rootlesskit"` kaynağından gelen `SIGTERM`/`SIGKILL` sinyallerini engellediğini kanıtladı; MySQL 8

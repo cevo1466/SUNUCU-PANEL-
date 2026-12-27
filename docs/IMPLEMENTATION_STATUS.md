@@ -28,33 +28,35 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 - Zamanlanmış görevler: site kullanıcısıyla, süre/bellek/süreç sınırıyla. Yalnız izole PHP sitelerinde.
 - Yeni ekranlar tasarım ve etkileşim incelemesinden geçti; bulgular uygulandı.
 
-**Aşama 3–5 (ilk bölüm)**
-- Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları.
+**Aşama 3–5**
+- Uygulamalar modülü: ayrı rootless Docker, dar yetkili agent, konteyner/imaj/veri alanı/ağ ekranları, konteyner
+  güncelleme ve önceki sürüme dönme, panel sistem konteynerlerini salt okunur ve korumalı gösterme (`apps: 63/0`).
+- Debian 12/13 ve AlmaLinux 9/10 üzerinde `apps-module.sh` rootless paket kurulumu ve sürüm kilidi doğrulandı (4/4).
 - GitHub deposundan yayınlama, canlı günlük, sağlık kontrolü, geri dönüş, imzalı bildirimle otomatik yayın.
 - Python, PHP, Laravel ve Nuxt tanınır. Compose projesi yazıldı; 44/44 denetim geçti (`8f28531`).
 - Alan adı ve SSL mevcut sistemle bağlanır. Özel kabul senaryosu geçti (docs/TEST_REPORT.md).
 
 **Aşama 6 (ilk bölüm)**
-- Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud ve Ghost. Hiçbiri
-  kendiliğinden kurulmaz. Grafana ve Vaultwarden'ın giriş bilgisini panel üretir ve bir kez gösterir. MySQL 8
+- Mağaza: WordPress (klasik site), n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud, Ghost ve Prometheus.
+  Hiçbiri kendiliğinden kurulmaz. Grafana, Vaultwarden ve Prometheus'un giriş bilgisini panel üretir ve bir kez
+  gösterir; Prometheus önünde Nginx HTTP temel kimlik doğrulama ile açılır (`katalog: 42/0`, `b6c7765`). MySQL 8
   veritabanı konteyneri Ubuntu 24.04 AppArmor altında `mysqladmin shutdown` ile içten temiz kapatılır;
   `apps-database-test.sh` (Nextcloud + Ghost) 33/0 geçti (`5e4a183`).
 - Uygulama yedeği, geri yükleme, güncelleme, verisi saklanarak kaldırma.
 - Uygulamalar panel arşivine ve şifreli dış depoya da yedeklenir; başka sunucuda yedekten açılır. Verisi geri
   yüklenen uygulama ilk başarılı yayına kadar yedeğini unutmaz.
 
-**Aşama 8 (ilk bölüm)**
-- Hosting paketleri, müşteri yönetimi, API anahtarları (docs/API.md), panel adı ve logosu yazıldı. Yerel
-  denetimler, örnek verili tarayıcı denemesi ve gerçek kurulum testleri geçti (7079457).
+**Aşama 8**
+- Hosting paketleri, müşteri ve bayi yönetimi (kapsamlı bayi izolasyonu), disk + aylık Nginx trafik ölçümü,
+  uygulama/bellek/işlemci/müşteri kotaları, API anahtarları (docs/API.md), panel adı ve logosu yazıldı.
 - Posta: hesap değişikliği artık Dovecot'u yeniden yüklemez; aynı saniyede art arda parola değişikliği dahil `mail` paketi 22/0 geçti (`3827246`).
 
 ## Sıradaki iş
 
-1. Docker sayfasında konteyner güncelleme ve önceki sürüme dönme (başlanmadı).
-2. Prometheus'un kendi girişi yok, önüne kimlik doğrulama gerekir.
-3. Aşama 3'ün kalanı: Debian/AlmaLinux denemesi, panel konteynerlerini salt okunur gösterme.
-4. Aşama 4'ün kalanı: GitHub App (proje sahibi oluşturacak).
-5. Aşama 8'in kalanı: bayi, trafik/işlemci/bellek kotası, uygulama sınırı. Aşama 7: çoklu sunucu.
+1. Aşama 8 yeni bayi ve kota testlerinin (`regression (plans)`) CI doğrulamasını TEST_REPORT.md'ye işle.
+2. Aşama 6 kalanı: MinIO açık kaynak deposu arşivlendiği için nesne deposu alternatifi seçimi (Garage / RustFS / VersityGW).
+3. Aşama 4 kalanı: GitHub App bağlantısı (proje sahibi GitHub hesabında App oluşturacak).
+4. Aşama 7: Çoklu sunucu yönetimi (uzak agent, mTLS, sunucu bazlı izleme/servis/Docker/dağıtım).
 
 ## Bilinen eksikler
 

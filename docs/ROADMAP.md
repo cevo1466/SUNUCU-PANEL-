@@ -5,11 +5,11 @@
 | 0 | Taban ölçümü, regresyon paketleri | Bitti |
 | 1 | Güvenlik, kimlik, yedek | Bitti |
 | 2 | Kaynak izleme, alarmlar, servis günlükleri ve işlemleri, müşteri cron'u | Bitti |
-| 3 | Docker yönetimi (yalıtılmış ortam ve agent) | Çalışıyor; Compose projeleri ve Debian/AlmaLinux denemesi eksik |
-| 4–5 | Uygulama yayınlama; Nginx, domain ve SSL bağlantısı | Next.js, Node.js, Nuxt, statik, Python, PHP/Laravel ve Dockerfile çalışıyor; Compose yazıldı, testi sürüyor; GitHub App eksik |
-| 6 | Uygulama mağazası | WordPress, n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden ve uygulama yedekleri yazıldı, son testi sürüyor; Nextcloud, Ghost, Prometheus ve nesne deposu eksik |
+| 3 | Docker yönetimi (yalıtılmış ortam ve agent) | Bitti (konteyner güncelleme/geri dönüş, sistem konteynerleri salt okunur, Debian/AlmaLinux paket doğrulaması) |
+| 4–5 | Uygulama yayınlama; Nginx, domain ve SSL bağlantısı | Next.js, Node.js, Nuxt, statik, Python, PHP/Laravel, Dockerfile ve Compose bitti; yalnız GitHub App eksik |
+| 6 | Uygulama mağazası | 9/10 bitti (WordPress, n8n, Uptime Kuma, Gitea, Grafana, Vaultwarden, Nextcloud, Ghost, Prometheus); yalnız nesne deposu alternatifi eksik |
 | 7 | Çoklu sunucu | Bekliyor |
-| 8 | Paketler, kotalar, bayi, API anahtarları, özel marka | Bekliyor |
+| 8 | Paketler, kotalar, bayi, API anahtarları, özel marka | Yazıldı (son bayi/kota CI doğrulaması sürüyor) |
 
 Ödeme ve lisanslama bu planda yok; ayrı bir karar gerektirir.
 
