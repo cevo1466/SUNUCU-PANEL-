@@ -104,12 +104,13 @@ docker exec panel docker exec proxy-server nginx -s reload; sleep 1
 via() { curl -s -m 5 -w ' [%{http_code}]' "http://$PANEL_IP/$1/" | tr -d '\n' | tail -c 60 || true; }
 speed() { # speed <yol>: 300 sıralı istek, milisaniye
   local start end; start=$(date +%s%N)
-  curl -s -o /dev/null "http://$PANEL_IP/$1/?[1-300]" || true
+  curl -s -m 5 -o /dev/null "http://$PANEL_IP/$1/?[1-300]" || true
   end=$(date +%s%N); echo "$(( (end - start) / 300000 )) µs/istek"
 }
 paths() { row "$1: A geçit portu" "$(via tcp)"; row "$1: B Unix soketi" "$(via soket)"; }
 paths 'güvenlik duvarı yok'
-row 'hız A' "$(speed tcp)"; row 'hız B' "$(speed soket)"
+# A yolu ağ sınırından sonra bilerek kapalı; hızı sınırsız koşuda B ile aynı ölçüldü.
+row 'hız B' "$(speed soket)"
 row 'aktarıcı belleği (KiB)' "$(ps -u "$APP_USER" -o rss=,args= | awk '/socket-proxyd/{print $1}' | xargs)"
 
 echo '» Uygulamanın dışarıya erişimi'
