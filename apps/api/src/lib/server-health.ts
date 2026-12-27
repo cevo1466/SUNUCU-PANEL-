@@ -1,9 +1,8 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import net from "node:net";
-import path from "node:path";
 import { promisify } from "node:util";
-import { PROJECT_ROOT } from "../env.js";
+import { rootArgs } from "./root.js";
 import { getBackupSchedule } from "./backup-schedule.js";
 
 const execFileAsync = promisify(execFile);
@@ -169,8 +168,7 @@ export async function readServerHealth(): Promise<ServerHealth> {
   const backupSchedule = await getBackupSchedule();
 
   try {
-    const script = path.join(PROJECT_ROOT, "ops", "scripts", "server-status.sh");
-    const { stdout } = await execFileAsync("sudo", ["-n", script], {
+    const { stdout } = await execFileAsync("sudo", rootArgs("server-status.sh"), {
       timeout: 20_000,
       maxBuffer: 1024 * 256,
     });

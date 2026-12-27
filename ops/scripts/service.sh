@@ -37,6 +37,8 @@ if [ -f "$PROJECT_ROOT/.env.loopkit" ]; then
   . "$PROJECT_ROOT/.env.loopkit"
   set +a
 fi
+# Root gereken her iş bu kapıdan geçer (sudoers başka komuta izin vermez).
+ROOT_CTL=/opt/panel-template/ops/scripts/root.sh
 RUN_DIR="$PROJECT_ROOT/ops/run"
 SUPERVISOR="$PROJECT_ROOT/ops/scripts/supervise.sh"
 ALL_SERVICES="api web adminer"
@@ -211,10 +213,8 @@ listeners_on_port() {
   pids="$(netstat -tlnp 2>/dev/null \
     | awk -v p=":$port\$" '$4 ~ p {split($7,a,"/"); if (a[1] != "" && a[1] != "-") print a[1]}' \
     | sort -u)"
-  if [ -z "$pids" ] && port_listening "$port" && sudo -n true 2>/dev/null; then
-    pids="$(sudo -n netstat -tlnp 2>/dev/null \
-      | awk -v p=":$port\$" '$4 ~ p {split($7,a,"/"); if (a[1] != "" && a[1] != "-") print a[1]}' \
-      | sort -u)"
+  if [ -z "$pids" ] && port_listening "$port" ; then
+    pids="$(sudo -n "$ROOT_CTL" port-pids "$port" 2>/dev/null)"
   fi
   echo "$pids"
 }
@@ -229,11 +229,11 @@ reap_orphans() {
   for pid in $(listeners_on_port "$port"); do
     [ "$pid" = "$$" ] && continue
     # Surec grubunu da al: `npm run start` sarmalayicisi child'ini birakmasin.
-    pgid="$(awk '{print $5}' "/proc/$pid/stat" 2>/dev/null || sudo -n awk '{print $5}' "/proc/$pid/stat" 2>/dev/null)"
+    pgid="$(awk '{print $5}' "/proc/$pid/stat" 2>/dev/null)"
     if [ -n "${pgid:-}" ] && [ "$pgid" != "$$" ]; then
-      kill -KILL "-$pgid" 2>/dev/null || sudo -n kill -KILL "-$pgid" 2>/dev/null
+      kill -KILL "-$pgid" 2>/dev/null
     fi
-    kill -KILL "$pid" 2>/dev/null || sudo -n kill -KILL "$pid" 2>/dev/null
+    kill -KILL "$pid" 2>/dev/null || sudo -n "$ROOT_CTL" port-kill "$port" 2>/dev/null
   done
 
   # Port hala baskasinin elindeyse SESSIZ GECME: yeni surec dusecek ve
@@ -305,8 +305,7 @@ db_start_one() {
       # /var/lib/mysql "mysql" kullanicisina ait; devuser dogrudan
       # baslatamaz (bkz. supervise.sh mariadb dali, PROD-DEPLOYMENT.md §1).
       # setsid: cagiran kabuk kapaninca SIGHUP ile olmesin.
-      setsid sudo -n /usr/bin/mysqld_safe --user=mysql --datadir=/var/lib/mysql \
-        --bind-address=127.0.0.1 --skip-networking=0 --port=3306 \
+      setsid sudo -n "$ROOT_CTL" mariadb-start \
         </dev/null >>"$PROJECT_ROOT/ops/mariadb.log" 2>&1 &
       ;;
   esac
@@ -343,7 +342,7 @@ php_fpm_start() {
   echo "» $PHP_FPM_SERVICE baslatiliyor"
   # php-fpm kendini daemonize eder; root gerekir cunku havuz devuser olarak
   # calisiyor ve kopru adresine baglaniyor.
-  sudo -n "$PHP_FPM_BIN" --fpm-config /etc/php84/php-fpm.conf 2>&1 | tail -3
+  sudo -n "$ROOT_CTL" php-fpm-start 2>&1 | tail -3
   i=0
   while [ "$i" -lt 20 ]; do
     php_fpm_running && return 0
@@ -361,7 +360,7 @@ php_fpm_stop() {
   fi
   # QUIT = zarif kapanis: calisan istekler bitirilir. FastCGI istegini
   # ortasinda kesmek ziyaretciye yarim sayfa dondururdu.
-  sudo -n pkill -QUIT -f "php-fpm: master" 2>/dev/null || true
+  sudo -n "$ROOT_CTL" php-fpm-stop 2>/dev/null || true
   i=0
   while [ "$i" -lt 20 ]; do
     php_fpm_running || { echo "✓ $PHP_FPM_SERVICE durduruldu"; return 0; }
@@ -545,7 +544,7 @@ case "$CMD" in
     # tehlikeli: var sanip guveniyorsun.
     TMP="$(mktemp)"
     chmod 600 "$TMP"
-    sudo cat /etc/crontabs/devuser 2>/dev/null \
+    sudo -n "$ROOT_CTL" crontab-show \
       | grep -v 'service.sh ensure' \
       | grep -v 'ssl-renew.sh' \
       | grep -v 'ssl-bootstrap.sh' \
@@ -557,10 +556,10 @@ case "$CMD" in
     # Gunluk 03:17 UTC — yogun saat disi ve yuvarlak olmayan bir dakika
     # (Let's Encrypt tarafinda ayni dakikada toplanmayi onler).
     # ssl-renew.sh root ister; certbot ve `docker cp` icin.
-    echo "17 3 * * * sudo $PROJECT_ROOT/ops/scripts/ssl-renew.sh >> $PROJECT_ROOT/ops/ssl-renew.log 2>&1" >> "$TMP"
+    echo "17 3 * * * sudo -n $ROOT_CTL ssl-renew.sh >> $PROJECT_ROOT/ops/ssl-renew.log 2>&1" >> "$TMP"
     # İlk kurulumda DNS hazır değilse 15 dakikada bir tekrar dene. A kaydı
     # doğru IP'ye dönmeden Certbot çağrılmadığı için gereksiz istek gönderilmez.
-    echo "*/15 * * * * sudo $PROJECT_ROOT/ops/scripts/ssl-bootstrap.sh >> $PROJECT_ROOT/ops/ssl-bootstrap.log 2>&1" >> "$TMP"
+    echo "*/15 * * * * sudo -n $ROOT_CTL ssl-bootstrap.sh >> $PROJECT_ROOT/ops/ssl-bootstrap.log 2>&1" >> "$TMP"
     # Gunluk yedek, gece 02:40 (SSL yenilemesinden once, cakismasin diye).
     echo "40 2 * * * $PROJECT_ROOT/ops/scripts/backup-scheduled.sh run >> $PROJECT_ROOT/ops/backup.log 2>&1" >> "$TMP"
     # HAFTALIK GERI YUKLEME TESTI (pazar 04:20). Bu satir olmadan yedekler
@@ -570,10 +569,10 @@ case "$CMD" in
     # `install` sahiplik ve izni ATOMIK olarak yerine koyar. Onceki surum
     # cp + chown + chmod sirasi kullaniyordu; cp ile chmod arasinda dosya
     # kisa bir sure genis izinle duruyordu.
-    sudo install -m 600 -o root -g root "$TMP" /etc/crontabs/devuser
+    sudo -n "$ROOT_CTL" crontab-install < "$TMP" || { rm -f "$TMP"; echo "  ! crontab yazılamadı" >&2; exit 1; }
     rm -f "$TMP"
     echo "✓ Watchdog kuruldu: /etc/crontabs/devuser"
-    sudo cat /etc/crontabs/devuser
+    sudo -n "$ROOT_CTL" crontab-show
     ;;
   *)
     echo "Kullanim: $0 {start|stop|restart|status|ensure|maintenance-on|maintenance-off|install-watchdog} [api|web|adminer|postgres|mariadb|php-fpm|all]" >&2

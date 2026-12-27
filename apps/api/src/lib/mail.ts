@@ -3,13 +3,12 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
+import { rootArgs } from "./root.js";
 import { GENERATED_DIR, domainRootPath } from "./domain.js";
 import { sha512Crypt } from "./crypt.js";
 import { isPortOpen } from "./net.js";
-import { PROJECT_ROOT } from "../env.js";
 
 const execFileAsync = promisify(execFile);
-const MAIL_CTL_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "mail-ctl.sh");
 
 /**
  * E-posta hesapları — Dovecot SANAL kullanıcıları.
@@ -190,7 +189,7 @@ export async function writeDovecotUsers(
  */
 export async function applyMailReload(): Promise<{ applied: boolean; error?: string }> {
   try {
-    await execFileAsync("sudo", [MAIL_CTL_SCRIPT, "reload"], { timeout: 20_000 });
+    await execFileAsync("sudo", rootArgs("mail-ctl.sh", "reload"), { timeout: 20_000 });
     return { applied: true };
   } catch (err) {
     const message =

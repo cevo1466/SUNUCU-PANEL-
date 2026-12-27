@@ -3,13 +3,12 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
+import { rootArgs } from "./root.js";
 import { GENERATED_DIR, domainRootPath } from "./domain.js";
 import { siteUid } from "./site-user.js";
 import { sha512Crypt } from "./crypt.js";
-import { PROJECT_ROOT } from "../env.js";
 
 const execFileAsync = promisify(execFile);
-const FTP_CTL_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "ftp-ctl.sh");
 
 /**
  * FTP hesapları — pure-ftpd SANAL kullanıcıları.
@@ -161,7 +160,7 @@ export function ftpHomeDir(domainName: string): string {
  */
 export async function applyPureFtpdReload(): Promise<{ applied: boolean; error?: string }> {
   try {
-    await execFileAsync("sudo", [FTP_CTL_SCRIPT, "reload"], { timeout: 15_000 });
+    await execFileAsync("sudo", rootArgs("ftp-ctl.sh", "reload"), { timeout: 15_000 });
     return { applied: true };
   } catch (err) {
     const message =

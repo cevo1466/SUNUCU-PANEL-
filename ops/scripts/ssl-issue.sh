@@ -29,7 +29,7 @@ DOMAIN="$1"
 [ "$(id -u)" = "0" ] || fail "Bu script root gerektirir. 'sudo $0 $DOMAIN' ile calistirin."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/root-lib.sh"
 WEBROOT="/var/www/vhosts/${DOMAIN}/public"
 # ACME dogrulama dosyalari MUSTERININ klasorune yazilmaz.
 #
@@ -66,7 +66,7 @@ PROBE_FILE=""
 restore_owner() { # <sahip> <yol...>
   local owner="$1"; shift
   [ -n "$owner" ] || return 0
-  chown -R "$owner" "$@" 2>/dev/null || true
+  chown -hR "$owner" "$@" 2>/dev/null || true
 }
 own_of() { stat -c '%u:%g' "$1" 2>/dev/null || true; }
 
@@ -102,7 +102,7 @@ trap cleanup EXIT
 # --- On kosullar. Her biri KENDI sebebini soyler; panel bu satiri kullaniciya
 #     oldugu gibi gosterir, bu yuzden mesajlar eyleme donuk olmali. ---
 [ -d "$WEBROOT" ] || fail "Webroot yok: $WEBROOT — once panelde domaini olusturun (HTTP-01 dogrulamasi bu dizinden yapilir)."
-[ -f "$GENERATED_CONF" ] || fail "Uretilmis nginx config yok: $GENERATED_CONF — once domain detayinda 'Nginx config uret' calistirin."
+panel_has "$GENERATED_CONF" || fail "Uretilmis nginx config yok: $GENERATED_CONF — once domain detayinda 'Nginx config uret' calistirin."
 [ -f "$DEST_CONF" ] || fail "Domain henuz nginx'e alinmamis ($DEST_CONF yok) — once 'Nginx config uret' ile canliya alin; HTTP-01 dogrulamasi calisan bir HTTP sunucusu gerektirir."
 command -v certbot >/dev/null 2>&1 || fail "certbot kurulu degil (apk add certbot)."
 command -v docker >/dev/null 2>&1 || fail "docker bulunamadi (nginx proxy-server konteynerinde calisiyor)."
@@ -126,7 +126,7 @@ echo "» $DOMAIN -> $RESOLVED"
 # basarisiz olcum ISLEMI DURDURMAZ — sadece not edilir ve certbot yine de
 # denenir. Aksi halde en yaygin, en dogru kurulum (dogrudan A kaydi) hicbir
 # zaman sertifika alamazdi.
-SERVER_IP="$(grep -E '^SERVER_PUBLIC_IP=' "$PROJECT_ROOT/.env.loopkit" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+SERVER_IP="$(panel_env SERVER_PUBLIC_IP)"
 PROBE_TOKEN="studio-panel-probe-$(date +%s)-$$"
 PROBE_DIR="$ACME_WEBROOT/.well-known/acme-challenge"
 PROBE_NOTE=""
@@ -137,8 +137,7 @@ ACME_OWNER="$(own_of "$ACME_WEBROOT")"
 mkdir -p "$PROBE_DIR"
 restore_owner "$ACME_OWNER" "$ACME_WEBROOT"
 PROBE_FILE="$PROBE_DIR/$PROBE_TOKEN"
-printf '%s\n' "$PROBE_TOKEN" > "$PROBE_FILE"
-chmod 644 "$PROBE_FILE"
+printf '%s\n' "$PROBE_TOKEN" | panel_write "$PROBE_FILE" || true
 PROBE_BODY="$(curl -fsS -m 15 -L "http://$DOMAIN/.well-known/acme-challenge/$PROBE_TOKEN" 2>/dev/null || true)"
 if [ "$(printf '%s' "$PROBE_BODY" | tr -d '[:space:]')" = "$PROBE_TOKEN" ]; then
   echo "✓ HTTP-01 yolu disaridan erisilebilir."
@@ -156,7 +155,7 @@ PROBE_FILE=""
 # ISTEMEZ, gecerli olan korunur. Let's Encrypt'in saatlik limitleri var; bunu
 # koymamak, arka arkaya birkac tiklamada domaini limite takardi.
 CERTBOT_EMAIL_ARGS=(--register-unsafely-without-email)
-OWNER_EMAIL="$(grep -E '^PANEL_OWNER_EMAIL=' "$PROJECT_ROOT/.env.loopkit" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+OWNER_EMAIL="$(panel_env PANEL_OWNER_EMAIL)"
 [ -n "$OWNER_EMAIL" ] && CERTBOT_EMAIL_ARGS=(-m "$OWNER_EMAIL" --no-eff-email)
 
 # --- Sertifikaya www de girsin ---
@@ -259,27 +258,24 @@ else
   # AYNI KURAL TypeScript tarafinda da var (nginxTemplate.ts activateHttps) —
   # biri degisirse digeri de degismeli; self-test ikisinin ayni sonucu
   # urettigini dogrular.
-  ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$GENERATED_CONF" | tail -n +2 | sed -E 's/^# ?//')"
+  panel_read "$GENERATED_CONF" > "$WORK/generated.old"
+  ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E 's/^# ?//')"
   [ -n "$ACTIVATED" ] || fail "Sablonda HTTPS blogu bulunamadi — ops/nginx/templates/vhost.conf.tmpl degismis olabilir."
 
   printf '%s\n' "$ACTIVATED" > "$WORK/new.conf"
   cp "$DEST_CONF" "$WORK/dest.old"
-  cp "$GENERATED_CONF" "$WORK/generated.old"
   # Sahipleri, uzerine yazmadan ONCE not al (bkz. restore_owner aciklamasi).
   DEST_OWNER="$(own_of "$DEST_CONF")"
-  GEN_OWNER="$(own_of "$GENERATED_CONF")"
   cp "$WORK/new.conf" "$DEST_CONF"
-  cp "$WORK/new.conf" "$GENERATED_CONF"
+  panel_write "$GENERATED_CONF" < "$WORK/new.conf"
   restore_owner "$DEST_OWNER" "$DEST_CONF"
-  restore_owner "$GEN_OWNER" "$GENERATED_CONF"
 
   echo "» proxy-server konteynerinde nginx -t..."
   if ! docker exec proxy-server nginx -t 2>&1; then
     echo "✗ nginx -t BASARISIZ — config geri alindi, reload YAPILMADI." >&2
     cp "$WORK/dest.old" "$DEST_CONF"
-    cp "$WORK/generated.old" "$GENERATED_CONF"
+    panel_write "$GENERATED_CONF" < "$WORK/generated.old"
     restore_owner "$DEST_OWNER" "$DEST_CONF"
-    restore_owner "$GEN_OWNER" "$GENERATED_CONF"
     fail "Uretilen HTTPS config'i nginx kabul etmedi; eski yapilandirmaya donuldu."
   fi
 fi

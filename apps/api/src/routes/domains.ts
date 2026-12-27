@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createDomainInputSchema, passwordField } from "@studio-panel/shared";
+import { rootArgs } from "../lib/root.js";
 import {
   InvalidDomainError,
   createDomainDirectory,
@@ -24,7 +25,7 @@ import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
-import { env, PROJECT_ROOT } from "../env.js";
+import { env } from "../env.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "../lib/ftp.js";
 import { applyMailReload, writeDovecotUsers } from "../lib/mail.js";
 import { dropDatabasesForDomain, generateDbPassword } from "../lib/databases.js";
@@ -38,8 +39,6 @@ import { z } from "zod";
 import { invalidInput } from "../lib/validation.js";
 
 const execFileAsync = promisify(execFile);
-const PAUSE_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "pause-vhost.sh");
-const REMOVE_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "remove-vhost.sh");
 
 const PENDING_DELETIONS_LOG = path.join(GENERATED_DIR, "pending-directory-deletions.jsonl");
 
@@ -435,7 +434,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       // gibi dar kapsamlı sudo kuralıyla (remove-vhost.sh) kaldırılır — reload
       // deploy-vhost.sh'te olduğu gibi burada da YAPILMAZ, operatör elle tetikler.
       try {
-        await execFileAsync("sudo", [REMOVE_VHOST_SCRIPT, rows[0].domain_name], { timeout: 15_000 });
+        await execFileAsync("sudo", rootArgs("remove-vhost.sh", rows[0].domain_name), { timeout: 15_000 });
       } catch (err) {
         const message =
           err && typeof err === "object" && "stderr" in err && (err as { stderr?: string }).stderr
@@ -571,7 +570,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         return { error: "Domain şu an Nginx'te yayında değil, durdurulacak bir şey yok." };
       }
       try {
-        await execFileAsync("sudo", [PAUSE_VHOST_SCRIPT, owned.domain_name, action], { timeout: 20_000 });
+        await execFileAsync("sudo", rootArgs("pause-vhost.sh", owned.domain_name, action), { timeout: 20_000 });
       } catch (err) {
         const message =
           err && typeof err === "object" && "stderr" in err && (err as { stderr?: string }).stderr

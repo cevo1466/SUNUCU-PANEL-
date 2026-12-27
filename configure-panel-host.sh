@@ -78,7 +78,7 @@ if [[ "$old_host" != "$panel_host" ]]; then
   (( ready )) || err "Panel sağlık kontrolü başarısız."
 fi
 changed=0
-docker exec "$container_name" /var/www/vhosts/studio-panel/ops/scripts/ssl-bootstrap.sh \
+docker exec "$container_name" /opt/panel-template/ops/scripts/root.sh ssl-bootstrap.sh \
   || printf 'SSL henüz tamamlanmadı; DNS/80 portu hazır olunca zamanlayıcı yeniden deneyecek.\n' >&2
 if docker exec "$container_name" sh -c \
   'test -s "/etc/letsencrypt/live/$PANEL_HOSTNAME/fullchain.pem" && test -f /etc/nginx/conf.d/studio-panel-ip-redirect.conf' >/dev/null 2>&1; then

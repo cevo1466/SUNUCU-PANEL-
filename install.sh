@@ -183,7 +183,7 @@ if (( domain_pending )); then
   say "Alan adı daha sonra eklenebilir: sudo bash $ROOT/configure-domain.sh"
 else
   say "Panel ve posta TLS sertifikaları deneniyor"
-  docker exec "$container_name" "$PANEL_SCRIPT_ROOT/ops/scripts/ssl-bootstrap.sh" \
+  docker exec "$container_name" /opt/panel-template/ops/scripts/root.sh ssl-bootstrap.sh \
     || say "SSL henüz tamamlanmadı; DNS/80 portu hazır olunca zamanlayıcı yeniden deneyecek."
 fi
 

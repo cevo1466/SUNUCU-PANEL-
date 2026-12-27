@@ -25,17 +25,18 @@ echo '» Sertifika alma'
 new_domain guvenli.test; D=$DOMAIN_ID
 put_file "$D" public/index.html guvenli-site
 publish "$D"
-api POST "/api/domains/$D/ssl/request"
+api POST "/api/domains/$D/ssl/request"; ISSUE="$BODY"
 is 'panelden sertifika alma' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "${BODY:0:600}"
 is 'HTTPS yayında' guvenli-site "$(https guvenli.test)"
 has 'sertifika www adını kapsıyor' www.guvenli.test "$(served guvenli.test -ext subjectAltName)"
 is 'HTTP kalıcı olarak HTTPS adresine gidiyor' '301 https://guvenli.test/' "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: guvenli.test' "http://$IP/")"
 has 'webmail sertifikası' webmail.guvenli.test "$(served webmail.guvenli.test -ext subjectAltName)"
+[[ -n "$(served webmail.guvenli.test -serial)" ]] || { note "$(jq -c '{webmail,www}' <<<"$ISSUE" 2>/dev/null)"; note "$(px /opt/panel-template/ops/scripts/webmail-ssl.sh guvenli.test 2>&1 | tail -n 8 | tr '\n' ' ')"; }
 
 echo '» Yenileme'
 serial="$(served guvenli.test -serial)"
 px sh -c 'for f in /etc/letsencrypt/renewal/*.conf; do sed -i "1i renew_before_expiry = 3650 days" "$f"; done'
-ok 'yenileme betiği' px "$PANEL/ops/scripts/ssl-renew.sh"
+ok 'yenileme betiği' px su - "$PANEL_USER" -c 'sudo -n /opt/panel-template/ops/scripts/root.sh ssl-renew.sh'
 renewed="$(served guvenli.test -serial)"
 [[ -n "$renewed" && "$renewed" != "$serial" ]] && pass 'Nginx yenilenen sertifikayı sunuyor' || fail "Nginx yenilenen sertifikayı sunuyor — eski $serial, yeni $renewed"
 is 'yenilemeden sonra site açık' guvenli-site "$(https guvenli.test)"
@@ -50,15 +51,23 @@ new_domain ozel.test; C=$DOMAIN_ID
 put_file "$C" public/index.html ozel-site; publish "$C"
 must POST "/api/domains/$C/ssl/csr" '{"commonName":"ozel.test","sans":["www.ozel.test"],"organization":"CI","country":"TR"}'
 json .csr > "$WORK/ozel.csr"
+# Gerçek bir CA gibi: sistemin güvendiği kök, onun imzaladığı ara sertifika.
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=CI Kok' -keyout "$WORK/ca.key" -out "$WORK/ca.crt" 2>/dev/null
-openssl x509 -req -in "$WORK/ozel.csr" -CA "$WORK/ca.crt" -CAkey "$WORK/ca.key" -CAcreateserial -days 20 -copy_extensions copy -out "$WORK/ozel.crt" 2>/dev/null
-api POST "/api/domains/$C/ssl/custom" "$(jq -nc --rawfile c "$WORK/ozel.crt" --rawfile a "$WORK/ca.crt" '{certificate:$c,chain:$a}')"
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=CI Ara' -keyout "$WORK/ara.key" -out "$WORK/ara.csr" 2>/dev/null
+printf 'basicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\n' > "$WORK/ara.ext"
+openssl x509 -req -in "$WORK/ara.csr" -CA "$WORK/ca.crt" -CAkey "$WORK/ca.key" -CAcreateserial -days 25 -extfile "$WORK/ara.ext" -out "$WORK/ara.crt" 2>/dev/null
+openssl x509 -req -in "$WORK/ozel.csr" -CA "$WORK/ara.crt" -CAkey "$WORK/ara.key" -CAcreateserial -days 20 -copy_extensions copy -out "$WORK/ozel.crt" 2>/dev/null
+docker cp "$WORK/ca.crt" "$NAME:/usr/local/share/ca-certificates/ci-kok.crt" >/dev/null; px update-ca-certificates >/dev/null 2>&1
+api POST "/api/domains/$C/ssl/custom" "$(jq -nc --rawfile c "$WORK/ozel.crt" '{certificate:$c}')"
+is 'ara sertifikası eksik zincir reddediliyor' 409 "$CODE"
+is 'reddedilen sertifika siteyi bozmadı' ozel-site "$(site ozel.test)"
+api POST "/api/domains/$C/ssl/custom" "$(jq -nc --rawfile c "$WORK/ozel.crt" --rawfile a "$WORK/ara.crt" '{certificate:$c,chain:$a}')"
 is 'özel sertifika yükleme' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "${BODY:0:600}"
-has 'özel sertifika sunuluyor' 'CI Kok' "$(served ozel.test -issuer)"
+has 'özel sertifika sunuluyor' 'CI Ara' "$(served ozel.test -issuer)"
 is 'özel sertifika zinciri doğrulanıyor' ozel-site "$(curl -sS -m 20 --cacert "$WORK/ca.crt" --resolve "ozel.test:443:$IP" https://ozel.test/ 2>&1)"
 
 echo '» Kalıcılık'
 recreate_panel
 is 'konteyner yenilenince sertifika korunuyor' "$renewed" "$(served guvenli.test -serial)"
-has 'konteyner yenilenince özel sertifika korunuyor' 'CI Kok' "$(served ozel.test -issuer)"
+has 'konteyner yenilenince özel sertifika korunuyor' 'CI Ara' "$(served ozel.test -issuer)"
 is 'konteyner yenilenince HTTPS açık' php-https "$(https guvenli.test /t.php)"

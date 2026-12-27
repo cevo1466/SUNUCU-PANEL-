@@ -20,8 +20,7 @@ ARG PANEL_SHELL_USER=devuser
 ENV PANEL_SHELL_USER="${PANEL_SHELL_USER}"
 RUN addgroup -g 1001 "$PANEL_SHELL_USER" \
     && adduser -D -u 1001 -G "$PANEL_SHELL_USER" -h "/home/$PANEL_SHELL_USER" -s /bin/sh "$PANEL_SHELL_USER" \
-    && addgroup "$PANEL_SHELL_USER" docker \
-    && printf '%s ALL=(ALL) NOPASSWD:ALL\n' "$PANEL_SHELL_USER" > "/etc/sudoers.d/$PANEL_SHELL_USER" \
+    && printf '%s ALL=(root) NOPASSWD: /opt/panel-template/ops/scripts/root.sh\n' "$PANEL_SHELL_USER" > "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && chmod 0440 "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && printf '%s\n' 'if [ -r /var/www/vhosts/studio-panel/.env.loopkit ]; then set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a; fi' >> "/home/$PANEL_SHELL_USER/.profile" \
     && mkdir -p /opt/panel-template /etc/opendkim

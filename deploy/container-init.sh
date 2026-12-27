@@ -21,11 +21,15 @@ if [[ ! -f "$PANEL/package.json" ]]; then
   log "Temiz panel kodu kuruldu"
 fi
 mkdir -p "$PANEL/ops/generated" "$PANEL/ops/backups" "$PANEL/ops/run" /var/www/vhosts/_acme/.well-known/acme-challenge
+# Eski sürümde root olarak yazılmış ayar dosyaları panele geri verilir.
+chown -hR "$PANEL_SHELL_USER:$PANEL_SHELL_USER" "$PANEL/ops/generated"
 chown "$PANEL_SHELL_USER:$PANEL_SHELL_USER" "$PANEL/ops" "$PANEL/ops/generated" "$PANEL/ops/backups" "$PANEL/ops/run" /var/www/vhosts/_acme
 
 # Cron and helper scripts read this file. It is generated from Docker's
 # environment and never copied into the image or Git repository.
 umask 077
+# Panel bu dosyanın yerine bağ koyduysa root onun hedefine yazmasın.
+rm -f "$PANEL/.env.loopkit"
 cat > "$PANEL/.env.loopkit" <<EOF
 PANEL_DISPLAY_NAME="$PANEL_DISPLAY_NAME"
 PANEL_OWNER_EMAIL=$PANEL_OWNER_EMAIL
@@ -141,6 +145,12 @@ EOF
   touch "$STATE/postfix/.panel-configured"
 fi
 postconf -e "myhostname = $MAIL_HOSTNAME"
+# Bu veritabanı yokken her smtpd süreci hata yazar, yerel adresler reddedilir.
+if [[ ! -f /etc/postfix/aliases.lmdb ]]; then
+  [[ -f /etc/postfix/aliases ]] || printf 'postmaster: root\n' > /etc/postfix/aliases
+  chmod 0644 /etc/postfix/aliases
+  postalias lmdb:/etc/postfix/aliases || log "UYARI: posta takma adları derlenemedi"
+fi
 
 if [[ ! -f "$STATE/dovecot/.panel-configured" ]]; then
   cat > /etc/dovecot/dovecot.conf <<'EOF'
@@ -321,7 +331,7 @@ create_proxy() {
   sleep 2
   docker exec proxy-server nginx -t || return 1
   # Sürüm başlığını gizleyen ayar konteynerin içinde durur, yenilenince kaybolur.
-  "$PANEL/ops/scripts/nginx-harden.sh" || log "UYARI: Nginx sıkılaştırması uygulanamadı"
+  /opt/panel-template/ops/scripts/nginx-harden.sh || log "UYARI: Nginx sıkılaştırması uygulanamadı"
 }
 # Nginx sürümü panel sürümüyle birlikte yenilenir. Yeni sürüm mevcut site
 # ayarlarıyla açılamazsa eskisi geri konur; siteler Nginx'siz kalmaz.

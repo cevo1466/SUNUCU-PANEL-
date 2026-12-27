@@ -25,21 +25,26 @@ command -v named-checkzone >/dev/null 2>&1 || fail "named-checkzone bulunamadı 
 command -v rndc >/dev/null 2>&1 || fail "rndc bulunamadı (BIND kurulu değil)."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/root-lib.sh"
 SRC_ZONE="$PROJECT_ROOT/ops/generated/zones/${DOMAIN}.zone"
 ZONES_DIR="/etc/bind/zones"
 DEST_ZONE="$ZONES_DIR/${DOMAIN}.zone"
 
-[ -f "$SRC_ZONE" ] || fail "Üretilmiş zone bulunamadı: $SRC_ZONE (önce POST /api/domains/:id/dns/local-apply çağrılmalı)"
+panel_has "$SRC_ZONE" || fail "Üretilmiş zone bulunamadı: $SRC_ZONE (önce POST /api/domains/:id/dns/local-apply çağrılmalı)"
 
 echo "» $SRC_ZONE doğrulanıyor..."
-named-checkzone "$DOMAIN" "$SRC_ZONE" || fail "named-checkzone başarısız — zone uygulanmadı."
+NEW_ZONE="$(mktemp)"
+trap 'rm -f "$NEW_ZONE"' EXIT
+panel_read "$SRC_ZONE" > "$NEW_ZONE"
+# $INCLUDE root'a başka bir dosyayı okuturdu; panel bu yönergeyi hiç üretmez.
+if grep -qiE '^[[:space:]]*\$(INCLUDE|GENERATE)' "$NEW_ZONE"; then fail "Zone dosyasında izin verilmeyen yönerge var."; fi
+named-checkzone "$DOMAIN" "$NEW_ZONE" || fail "named-checkzone başarısız — zone uygulanmadı."
 
 mkdir -p "$ZONES_DIR"
 if [ -f "$DEST_ZONE" ]; then
   cp "$DEST_ZONE" "${DEST_ZONE}.bak.$(date +%s)"
 fi
-cp "$SRC_ZONE" "$DEST_ZONE"
+cp "$NEW_ZONE" "$DEST_ZONE"
 chown root:named "$DEST_ZONE"
 chmod 0640 "$DEST_ZONE"
 

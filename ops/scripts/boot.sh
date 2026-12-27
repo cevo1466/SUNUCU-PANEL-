@@ -49,6 +49,7 @@ panel_edge_code() {
 }
 
 PROJECT_ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT_CTL=/opt/panel-template/ops/scripts/root.sh
 SERVICE="$PROJECT_ROOT/ops/scripts/service.sh"
 cd "$PROJECT_ROOT"
 
@@ -102,7 +103,7 @@ step "crond"
 if proc_comm_running crond; then
   echo "• crond zaten calisiyor"
 else
-  if sudo -n /usr/sbin/crond -s 2>&1; then
+  if sudo -n "$ROOT_CTL" crond-start 2>&1; then
     echo "✓ crond baslatildi — dakikalik watchdog'lar yeniden isliyor"
   else
     echo "✗ crond baslatilamadi — watchdog'lar calismayacak, servisler dusunce kalkmaz" >&2
@@ -139,9 +140,7 @@ fi
 # `... | tail` boru ucu kapanmadigi icin asilmisti).
 step "DNS / mail / FTP"
 for ctl in dns mail ftp; do
-  script="$PROJECT_ROOT/ops/scripts/$ctl-ctl.sh"
-  [ -x "$script" ] || continue
-  if sudo -n "$script" ensure </dev/null >>"$PROJECT_ROOT/ops/watchdog.log" 2>&1; then
+  if sudo -n "$ROOT_CTL" "$ctl-ctl.sh" ensure </dev/null >>"$PROJECT_ROOT/ops/watchdog.log" 2>&1; then
     echo "• $ctl-ctl ensure tamam"
   else
     echo "  ! $ctl-ctl ensure hata verdi — ops/watchdog.log'a bak" >&2

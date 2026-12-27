@@ -1,16 +1,14 @@
 import { execFile } from "node:child_process";
-import path from "node:path";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
+import { rootArgs } from "./root.js";
 import type { CloudflareClient, DnsRecordInput } from "./cloudflare.js";
 import { CloudflareError } from "./cloudflare.js";
 import { findDnsConflicts } from "./dns-conflicts.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 import { isZoneDeployed, writeZoneFile, type ZoneRecord } from "./localDns.js";
-import { PROJECT_ROOT } from "../env.js";
 
 const execFileAsync = promisify(execFile);
-const DEPLOY_ZONE_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "deploy-zone.sh");
 
 export interface PlannedDnsRecord {
   record_type: "A" | "CNAME" | "TXT" | "MX" | "SRV";
@@ -328,7 +326,7 @@ export async function pushDomainDnsToCloudflare(
 /** deploy-vhost.sh ile AYNI desen: dar kapsamlı sudo, script kendi içinde doğrulama+rollback yapar. */
 async function applyLocalZone(domainName: string): Promise<{ applied: boolean; error?: string }> {
   try {
-    await execFileAsync("sudo", [DEPLOY_ZONE_SCRIPT, domainName], { timeout: 15_000 });
+    await execFileAsync("sudo", rootArgs("deploy-zone.sh", domainName), { timeout: 15_000 });
     return { applied: true };
   } catch (err) {
     const message =

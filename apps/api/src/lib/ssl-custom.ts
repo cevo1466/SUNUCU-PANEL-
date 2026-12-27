@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import path from "node:path";
-import { PROJECT_ROOT } from "../env.js";
+import { rootArgs } from "./root.js";
 
 /**
  * ops/scripts/ssl-custom.sh köprüsü (ücretli CA sertifikaları).
@@ -9,7 +8,6 @@ import { PROJECT_ROOT } from "../env.js";
  * metnini, `info` yalnızca açık sertifika alanlarını döndürür. Anahtarı yazan
  * ve okuyan tek taraf root script'tir.
  */
-const SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "ssl-custom.sh");
 
 /** Certbot'tan kısa ama nginx reload + docker cp dahil. */
 const TIMEOUT_MS = 60_000;
@@ -27,7 +25,7 @@ export function runSslCustom(
   extra: string[] = [],
 ): Promise<ScriptResult> {
   return new Promise((resolve) => {
-    const child = spawn("sudo", ["-n", SCRIPT, command, domain, ...extra], {
+    const child = spawn("sudo", rootArgs("ssl-custom.sh", command, domain, ...extra), {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let stdout = "";

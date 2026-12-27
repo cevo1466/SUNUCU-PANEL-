@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { pipeline } from "node:stream/promises";
-import { PROJECT_ROOT } from "../env.js";
+import { rootArgs } from "./root.js";
 import { assertValidDomainName } from "./domain.js";
 
 const execFileAsync = promisify(execFile);
@@ -16,7 +16,6 @@ const execFileAsync = promisify(execFile);
  * ya da izole sanılıp izole olmaz.
  */
 const REGISTRY = process.env.SITE_REGISTRY_DIR ?? "/var/lib/panel-state/site-users";
-const SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "site-user.sh");
 export const SITE_UID_BASE = 20_000;
 
 export class SiteUserError extends Error {}
@@ -53,7 +52,7 @@ type Command = "isolate" | "release" | "refresh" | "adopt" | "remove" | "gate" |
 
 export async function siteUserCtl(command: Command, ...args: string[]): Promise<string> {
   try {
-    const { stdout } = await execFileAsync("sudo", ["-n", SCRIPT, command, ...args], { timeout: 300_000 });
+    const { stdout } = await execFileAsync("sudo", rootArgs("site-user.sh", command, ...args), { timeout: 300_000 });
     return stdout;
   } catch (err) {
     const stderr = (err as { stderr?: string }).stderr ?? "";
@@ -65,7 +64,7 @@ export async function siteUserCtl(command: Command, ...args: string[]): Promise<
 /** Site kullanıcısıyla çalışan işçiyi başlatır — protokol: site-worker.ts. */
 export function spawnSiteWorker(domainName: string) {
   assertValidDomainName(domainName);
-  return spawn("sudo", ["-n", SCRIPT, "exec", domainName], { stdio: ["pipe", "pipe", "pipe"] });
+  return spawn("sudo", rootArgs("site-user.sh", "exec", domainName), { stdio: ["pipe", "pipe", "pipe"] });
 }
 
 /**
@@ -77,7 +76,7 @@ export function spawnSiteWorker(domainName: string) {
 export async function exportSiteFiles(domainName: string, destination: string): Promise<void> {
   assertValidDomainName(domainName);
   // bsdtar: yazmaya kapalı klasörleri en sonda kapatır, dışarı çıkan yolları reddeder.
-  const source = spawn("sudo", ["-n", SCRIPT, "export", domainName], { stdio: ["ignore", "pipe", "pipe"] });
+  const source = spawn("sudo", rootArgs("site-user.sh", "export", domainName), { stdio: ["ignore", "pipe", "pipe"] });
   const sink = spawn("bsdtar", ["-xf", "-", "-C", destination], { stdio: ["pipe", "ignore", "pipe"] });
   const done = (child: typeof source | typeof sink, what: string) =>
     new Promise<void>((resolve, reject) => {

@@ -30,7 +30,7 @@ DOMAIN="$1"
   || fail "Geçersiz domain adı: $DOMAIN"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/root-lib.sh"
 SRC_CONF="$PROJECT_ROOT/ops/generated/${DOMAIN}.conf"
 DEST_CONF="/etc/nginx/conf.d/${DOMAIN}.conf"
 
@@ -38,13 +38,16 @@ DEST_CONF="/etc/nginx/conf.d/${DOMAIN}.conf"
 # uzerine yazip siteyi sessizce yeniden yayina almasin.
 [ ! -e "${DEST_CONF}.paused" ] || fail "$DOMAIN yayini durdurulmus; once panelden 'Yayini devam ettir' deyin."
 
-[ -f "$SRC_CONF" ] || fail "Üretilmiş config bulunamadı: $SRC_CONF (önce POST /api/domains/:id/nginx-config çağrılmalı)"
+panel_has "$SRC_CONF" || fail "Üretilmiş config bulunamadı: $SRC_CONF (önce POST /api/domains/:id/nginx-config çağrılmalı)"
 
 echo "» $SRC_CONF -> $DEST_CONF kopyalanıyor (önce .bak yedeği alınıyor)..."
 if [ -f "$DEST_CONF" ]; then
   cp "$DEST_CONF" "${DEST_CONF}.bak.$(date +%s)"
 fi
-cp "$SRC_CONF" "$DEST_CONF"
+NEW_CONF="$(mktemp)"
+trap 'rm -f "$NEW_CONF"' EXIT
+panel_read "$SRC_CONF" > "$NEW_CONF"
+cat "$NEW_CONF" > "$DEST_CONF"
 chmod 0644 "$DEST_CONF"
 
 echo "» proxy-server container'ında nginx -t doğrulanıyor..."

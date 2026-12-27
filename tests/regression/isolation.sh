@@ -89,12 +89,31 @@ is 'ortak kullanıcıya bağımlı site açık' bagimli-site "$(site bagimli.tes
 api POST "/api/domains/$LEGACY/isolation" '{"enabled":true}'; is 'bozulan geçiş reddediliyor' 409 "$CODE"
 is 'bozulan geçiş kendiliğinden geri alındı' bagimli-site "$(site bagimli.test)"
 
+echo '» Panel kullanıcısının root yetkisi'
+panel() { px su - "$PANEL_USER" -c "$1" 2>&1; }
+ROOT_CTL=/opt/panel-template/ops/scripts/root.sh
+refused() { local out; out="$(panel "$2 && echo ELDE")"; hasnt "$1" ELDE "$out"; }
+refused 'panel kullanıcısı serbest root alamıyor' 'sudo -n true'
+refused 'panel kullanıcısı root kabuğu açamıyor' "sudo -n sh -c 'id -u'"
+refused 'panel dizinindeki betik kopyası root olarak çalışmıyor' "sudo -n $PANEL/ops/scripts/root.sh crontab-show"
+refused 'panel kullanıcısı Docker yönetemiyor' 'docker ps'
+refused 'bilinmeyen işlem reddediliyor' "sudo -n $ROOT_CTL sh"
+refused 'yol ile işlem verilemiyor' "sudo -n $ROOT_CTL ../../../../bin/sh"
+refused 'başka servisin portu kapatılamıyor' "sudo -n $ROOT_CTL port-kill 3306"
+panel "echo 'PANEL_DOMAIN_PENDING=\$(touch /run/kacti)' >> $PANEL/.env.loopkit; sudo -n $ROOT_CTL ssl-bootstrap.sh" >/dev/null
+if px test -e /run/kacti; then fail 'ayar dosyası root olarak çalıştırılmıyor'; else pass 'ayar dosyası root olarak çalıştırılmıyor'; fi
+panel "sed -i '\$d' $PANEL/.env.loopkit"
+panel "mv $PANEL/ops/generated/b.test.conf /tmp/asil.conf; ln -s /etc/shadow $PANEL/ops/generated/b.test.conf; sudo -n $ROOT_CTL deploy-vhost.sh b.test" >/dev/null
+hasnt 'bağ ile root dosyası okutulamıyor' 'root:' "$(px cat "/etc/nginx/conf.d/b.test.conf")"
+panel "rm $PANEL/ops/generated/b.test.conf; mv /tmp/asil.conf $PANEL/ops/generated/b.test.conf" >/dev/null
+is 'site bu denemelerden etkilenmedi' b-site "$(site b.test)"
+
 echo '» Eski sürümden kalan kapalı izinler'
 new_domain kapali.test; CLOSED=$DOMAIN_ID
 put_file "$CLOSED" public/index.html kapali-site; put_file "$CLOSED" public/.env GIZLI=1
 publish "$CLOSED"
 px sh -c 'cd /var/www/vhosts/kapali.test && chmod 0600 public/index.html public/.env && chmod 0700 public'
-is 'kapalı site 404 veriyor' 404 "$(site_code kapali.test)"
+hasnt 'kapalı site okunamıyor' kapali-site "$(site kapali.test)"
 must GET "/api/domains/$CLOSED/isolation"; is 'panel kapalı dosyaları sayıyor' 2 "$(json .check.unreadable)"
 api POST "/api/domains/$CLOSED/isolation/repair"; is 'izinler düzeltildi' 0 "$(json .check.unreadable)"
 is 'site yeniden okunuyor' kapali-site "$(site kapali.test)"

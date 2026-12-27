@@ -2,10 +2,13 @@
 set -Eeuo pipefail
 
 [[ $(id -u) -eq 0 ]] || { echo 'HATA: root gerekli' >&2; exit 1; }
-PROJECT_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-[[ -f "$PROJECT_ROOT/.env.loopkit" ]] || { echo 'HATA: panel ayarları yok' >&2; exit 1; }
-# shellcheck disable=SC1091
-source "$PROJECT_ROOT/.env.loopkit"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/root-lib.sh"
+panel_has "$PROJECT_ROOT/.env.loopkit" || { echo 'HATA: panel ayarları yok' >&2; exit 1; }
+PANEL_DOMAIN_PENDING="$(panel_env PANEL_DOMAIN_PENDING)"
+PANEL_HOSTNAME="$(panel_env PANEL_HOSTNAME)"
+MAIL_HOSTNAME="$(panel_env MAIL_HOSTNAME)"
+SERVER_PUBLIC_IP="$(panel_env SERVER_PUBLIC_IP)"
 if [[ "${PANEL_DOMAIN_PENDING:-0}" == 1 ]]; then
   echo 'Alan adı henüz tanımlı değil; SSL beklemede.'
   exit 0
@@ -30,17 +33,17 @@ if [[ -s "/etc/letsencrypt/live/$PANEL_HOSTNAME/fullchain.pem" && -f "$panel_con
 fi
 if (( !panel_ready )); then
   if points_here "$PANEL_HOSTNAME"; then
-    "$PROJECT_ROOT/ops/scripts/panel-ssl.sh" "$PANEL_HOSTNAME" || failed=1
+    "$SCRIPT_DIR/panel-ssl.sh" "$PANEL_HOSTNAME" || failed=1
   else
     echo "Panel sertifikası DNS kaydı bekliyor: $PANEL_HOSTNAME"
   fi
 else
-  "$PROJECT_ROOT/ops/scripts/panel-ip-redirect.sh" || failed=1
+  "$SCRIPT_DIR/panel-ip-redirect.sh" || failed=1
 fi
 
 if [[ ! -f "/etc/letsencrypt/live/$MAIL_HOSTNAME/fullchain.pem" ]]; then
   if points_here "$MAIL_HOSTNAME"; then
-    "$PROJECT_ROOT/ops/scripts/mail-ssl.sh" "${MAIL_HOSTNAME#mail.}" || failed=1
+    "$SCRIPT_DIR/mail-ssl.sh" "${MAIL_HOSTNAME#mail.}" || failed=1
   else
     echo "Posta sertifikası DNS kaydı bekliyor: $MAIL_HOSTNAME"
   fi

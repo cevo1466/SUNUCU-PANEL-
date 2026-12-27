@@ -1,10 +1,8 @@
-import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { PROJECT_ROOT } from "../env.js";
+import { rootArgs } from "./root.js";
 
 const execFileAsync = promisify(execFile);
-const DEPLOY_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "deploy-vhost.sh");
 
 // sudoers'ta SADECE bu script'e, SADECE domain adı argümanıyla şifresiz
 // çalışma izni tanımlanmalıdır (bkz. PROD-DEPLOYMENT.md). Script kendi içinde
@@ -16,7 +14,7 @@ const DEPLOY_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "deploy-vh
 // "config üretildi ama uygulanamadı" olarak bildirilir.
 export async function applyNginxConfig(domainName: string): Promise<{ applied: boolean; error?: string }> {
   try {
-    await execFileAsync("sudo", [DEPLOY_VHOST_SCRIPT, domainName], { timeout: 15_000 });
+    await execFileAsync("sudo", rootArgs("deploy-vhost.sh", domainName), { timeout: 15_000 });
     return { applied: true };
   } catch (err) {
     const message =

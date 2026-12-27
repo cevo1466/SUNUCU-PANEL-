@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { PROJECT_ROOT } from "../env.js";
+import { rootArgs } from "../lib/root.js";
 import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
@@ -16,7 +16,6 @@ const markIssuedSchema = z.object({
   expiresAt: z.iso.datetime(),
 });
 
-const DEPLOY_VHOST_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "deploy-vhost.sh");
 
 /** DN alanlarında ssl-custom.sh'ın reddettiği karakterler — panel de baştan reddeder. */
 const DN_FORBIDDEN = /[$\\"/`;=\r\n]/;
@@ -48,7 +47,6 @@ const installSchema = z.object({
   privateKey: pemField.default(""),
 });
 
-const SSL_ISSUE_SCRIPT = path.join(PROJECT_ROOT, "ops", "scripts", "ssl-issue.sh");
 /** Islem gecmisi (istek + SONUC). Eskiden yalnizca "istek" yazilirdi. */
 const SSL_LOG = path.join(GENERATED_DIR, "pending-ssl-requests.jsonl");
 
@@ -183,7 +181,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
 
     let stdout = "";
     try {
-      const result = await execFileAsync("sudo", ["-n", SSL_ISSUE_SCRIPT, domain.domain_name], {
+      const result = await execFileAsync("sudo", rootArgs("ssl-issue.sh", domain.domain_name), {
         timeout: ISSUE_TIMEOUT_MS,
         maxBuffer: 1024 * 1024,
       });
@@ -414,7 +412,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       );
       await renderVhostConfig(name, owned.domain.directory_path, dr[0], { forceHttp: true });
       try {
-        await execFileAsync("sudo", ["-n", DEPLOY_VHOST_SCRIPT, name], { timeout: 30_000 });
+        await execFileAsync("sudo", rootArgs("deploy-vhost.sh", name), { timeout: 30_000 });
       } catch (err) {
         reply.code(409);
         return { error: "Vhost düz HTTP olarak yayınlanamadı: " + failureReason(err) };

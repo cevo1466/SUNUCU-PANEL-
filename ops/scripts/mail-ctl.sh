@@ -14,7 +14,15 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || fail "Bu script root gerektirir. 'sudo $0 $*' ile çalıştırın."
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/root-lib.sh"
+# Panelin ürettiği dosyayı panel yetkisiyle okuyup hedefe koyar.
+install_from_panel() { # <kaynak> <hedef> <install seçenekleri...>
+  local src="$1" dest="$2" tmp code=0; shift 2
+  tmp="$(mktemp)"
+  if panel_read "$src" > "$tmp"; then install "$@" "$tmp" "$dest" || code=1; else code=1; fi
+  rm -f "$tmp"
+  return "$code"
+}
 DOVECOT_USERS_SRC="$PROJECT_ROOT/ops/generated/dovecot-users"
 VMAILBOX_DOMAINS_SRC="$PROJECT_ROOT/ops/generated/postfix-vmailbox-domains"
 DKIM_DIR="$PROJECT_ROOT/ops/generated/dkim"
@@ -30,13 +38,13 @@ postfix_running() { [ -f "$POSTFIX_PIDFILE" ] && kill -0 "$(cat "$POSTFIX_PIDFIL
 # --- kaynak dosyaları senkronize et ---
 
 sync_dovecot_passwd() {
-  [ -f "$DOVECOT_USERS_SRC" ] || { echo "» dovecot-users henüz üretilmedi, atlanıyor." ; return 0; }
-  install -o root -g dovecot -m 640 "$DOVECOT_USERS_SRC" /etc/dovecot/passwd
+  panel_has "$DOVECOT_USERS_SRC" || { echo "» dovecot-users henüz üretilmedi, atlanıyor." ; return 0; }
+  install_from_panel "$DOVECOT_USERS_SRC" /etc/dovecot/passwd -o root -g dovecot -m 640
 }
 
 sync_vmailbox_domains() {
-  [ -f "$VMAILBOX_DOMAINS_SRC" ] || : > "$VMAILBOX_DOMAINS_SRC"
-  install -o root -g root -m 644 "$VMAILBOX_DOMAINS_SRC" /etc/postfix/vmailbox_domains
+  panel_has "$VMAILBOX_DOMAINS_SRC" || panel_write "$VMAILBOX_DOMAINS_SRC" </dev/null
+  install_from_panel "$VMAILBOX_DOMAINS_SRC" /etc/postfix/vmailbox_domains -o root -g root -m 644
   # Bu Alpine derlemesinde Berkeley DB (hash:) YOK — main.cf lmdb: kullanıyor.
   postmap lmdb:/etc/postfix/vmailbox_domains
 }
@@ -74,16 +82,16 @@ sync_opendkim_keys() {
   : > /etc/opendkim/KeyTable
   : > /etc/opendkim/SigningTable
   chmod 0644 /etc/opendkim/KeyTable /etc/opendkim/SigningTable
-  [ -f "$VMAILBOX_DOMAINS_SRC" ] || return 0
+  panel_has "$VMAILBOX_DOMAINS_SRC" || return 0
   while IFS=$'\t' read -r domain _rest; do
-    [ -n "$domain" ] || continue
+    [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && "$domain" != *..* ]] || continue
     local_key="$DKIM_DIR/$domain/default.private.pem"
-    [ -f "$local_key" ] || continue
+    panel_has "$local_key" || continue
     install -d -m 0755 "/etc/opendkim/keys/$domain"
-    install -o opendkim -g opendkim -m 400 "$local_key" "/etc/opendkim/keys/$domain/default.private"
+    install_from_panel "$local_key" "/etc/opendkim/keys/$domain/default.private" -o opendkim -g opendkim -m 400 </dev/null
     echo "default._domainkey.${domain} ${domain}:default:/etc/opendkim/keys/${domain}/default.private" >> /etc/opendkim/KeyTable
     echo "*@${domain} default._domainkey.${domain}" >> /etc/opendkim/SigningTable
-  done < "$VMAILBOX_DOMAINS_SRC"
+  done < <(panel_read "$VMAILBOX_DOMAINS_SRC")
   chown root:opendkim /etc/opendkim/KeyTable /etc/opendkim/SigningTable
   chmod 640 /etc/opendkim/KeyTable /etc/opendkim/SigningTable
 }

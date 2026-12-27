@@ -20,7 +20,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const projectRoot = path.resolve(here, "..", "..");
+// root.sh imajdaki kopyayı çalıştırır; ayar dosyası panelin dizinindedir.
+const projectRoot = process.env.PANEL_ROOT ?? path.resolve(here, "..", "..");
 
 function envValue(name) {
   if (process.env[name]) return process.env[name];

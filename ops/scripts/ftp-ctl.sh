@@ -19,14 +19,26 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || fail "Bu script root gerektirir. 'sudo $0 $*' ile çalıştırın."
 
-PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+source "$(dirname "${BASH_SOURCE[0]}")/root-lib.sh"
+# Kullanıcı listesini panel yetkisiyle okur ve PureDB'yi derler. Hesaplar yalnız
+# panelin veya izole bir sitenin (uid > 20000) kullanıcısına bağlanabilir.
+build_db() {
+  local tmp code=0; tmp="$(mktemp)"
+  panel_read "$PASSWD_SRC" > "$tmp" || code=1
+  if [ "$code" = 0 ] && ! awk -F: -v p="$(id -u "$PANEL_USER")" 'NF && !($3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ && ($3 == p || $3 > 20000) && ($4 == p || $4 > 20000)) {exit 1}' "$tmp"; then
+    echo "HATA: FTP kullanıcı listesinde izin verilmeyen sistem kullanıcısı var." >&2; code=1
+  fi
+  if [ "$code" = 0 ]; then pure-pw mkdb "$PDB" -f "$tmp" || code=1; fi
+  rm -f "$tmp"
+  return "$code"
+}
 PASSWD_SRC="$PROJECT_ROOT/ops/generated/pureftpd.passwd"
 PDB="/etc/pure-ftpd/pureftpd.pdb"
 PIDFILE="/var/run/pure-ftpd.pid"
 
 # Disaridan gelen baglantilarda PASV yaniti hangi IP'yi soyler — ssl-issue.sh
 # ile AYNI kaynak/desen (.env.loopkit'teki SERVER_PUBLIC_IP).
-SERVER_IP="$(grep -E '^SERVER_PUBLIC_IP=' "$PROJECT_ROOT/.env.loopkit" 2>/dev/null | cut -d= -f2- | tr -d '"' | tr -d "'" || true)"
+SERVER_IP="$(panel_env SERVER_PUBLIC_IP)"
 
 # Daemon ayakta mı?
 #
@@ -126,9 +138,9 @@ stop_daemon() {
 
 case "${1:-}" in
   reload)
-    [ -f "$PASSWD_SRC" ] || fail "Kaynak bulunamadı: $PASSWD_SRC"
+    panel_has "$PASSWD_SRC" || fail "Kaynak bulunamadı: $PASSWD_SRC"
     echo "» PureDB derleniyor..."
-    pure-pw mkdb "$PDB" -f "$PASSWD_SRC"
+    build_db || fail "FTP kullanıcı veritabanı derlenemedi."
     chmod 600 "$PDB"
     echo "» pure-ftpd yeniden başlatılıyor (PureDB canlı sorgu desteklemiyor)..."
     stop_daemon
@@ -139,7 +151,7 @@ case "${1:-}" in
     # Watchdog: crond'dan dakikada bir çağrılır, sessiz çalışır.
     if ! is_running; then
       echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] pure-ftpd çalışmıyor, başlatılıyor"
-      [ -f "$PDB" ] || { pure-pw mkdb "$PDB" -f "$PASSWD_SRC" 2>/dev/null || true; }
+      [ -f "$PDB" ] || { build_db || true; }
       start_daemon
     fi
     ;;

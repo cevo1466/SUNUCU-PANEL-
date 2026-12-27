@@ -60,7 +60,7 @@ for _ in {1..120}; do
   sleep 2
 done
 (( ready )) || err "Konteyner henüz hazır değil. docker logs --tail 100 $container_name ile incele; veriler korundu."
-docker exec "$container_name" /var/www/vhosts/studio-panel/ops/scripts/ssl-bootstrap.sh \
+docker exec "$container_name" /opt/panel-template/ops/scripts/root.sh ssl-bootstrap.sh \
   || printf 'SSL denemesi tamamlanmadı; A kayıtları ve 80 portu hazır olunca zamanlayıcı tekrar deneyecek.\n' >&2
 
 printf 'Alan adları kaydedildi. Panel A kaydı: %s -> %s\n' "$panel_host" "$public_ip"

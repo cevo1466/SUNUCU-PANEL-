@@ -26,7 +26,8 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const projectRoot = path.resolve(here, "..", "..");
+// root.sh imajdaki kopyayı çalıştırır; ayar dosyası panelin dizinindedir.
+const projectRoot = process.env.PANEL_ROOT ?? path.resolve(here, "..", "..");
 
 function databaseUrl() {
   if (process.env.DATABASE_URL) return process.env.DATABASE_URL;

@@ -36,7 +36,7 @@ OPT="${3:-}"
 command -v openssl >/dev/null 2>&1 || fail "openssl kurulu degil (apk add openssl)."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+source "$SCRIPT_DIR/root-lib.sh"
 LE_ROOT="/etc/letsencrypt"
 CUSTOM_DIR="$LE_ROOT/custom/$DOMAIN"
 LIVE_DIR="$LE_ROOT/live/$DOMAIN"
@@ -54,7 +54,7 @@ own_of() { stat -c '%u:%g' "$1" 2>/dev/null || true; }
 restore_owner() { # <sahip> <yol...>  (bkz. ssl-issue.sh: root'un yazdigi conf panele kapanmasin)
   local owner="$1"; shift
   [ -n "$owner" ] || return 0
-  chown -R "$owner" "$@" 2>/dev/null || true
+  chown -hR "$owner" "$@" 2>/dev/null || true
 }
 
 has_live_https() { grep -qE "^[[:space:]]*listen[[:space:]]+443[[:space:]]+ssl" "$DEST_CONF"; }
@@ -73,8 +73,8 @@ safe_dn() { # <alan> <deger> <azami-uzunluk>
 repoint_conf() { # <conf> <eski-dizin> <yeni-dizin>
   local conf="$1" from="$2" to="$3" tmp
   tmp="$(mktemp -p "$WORK")"
-  sed -E "/^[[:space:]]*ssl_certificate(_key)?[[:space:]]/ s#${from//./\\.}/#${to}/#g" "$conf" > "$tmp"
-  cat "$tmp" > "$conf"
+  sed -E "/^[[:space:]]*ssl_certificate(_key)?[[:space:]]/ s#${from//./\\.}/#${to}/#g" <<<"$(read_conf "$conf")" > "$tmp"
+  write_conf "$conf" < "$tmp"
 }
 
 # nginx -t basarisizsa vhost'u geri alir. Tek ortak nginx tum domainleri
@@ -83,7 +83,7 @@ reload_or_rollback() { # <aciklama>
   if ! docker exec proxy-server nginx -t >"$WORK/nginx-t.log" 2>&1; then
     cat "$WORK/nginx-t.log" >&2
     [ -f "$WORK/dest.old" ] && cat "$WORK/dest.old" > "$DEST_CONF"
-    [ -f "$WORK/generated.old" ] && cat "$WORK/generated.old" > "$GENERATED_CONF"
+    [ -f "$WORK/generated.old" ] && write_conf "$GENERATED_CONF" < "$WORK/generated.old"
     # Yeni yazilan sertifika dosyalari da geri alinir (ilk kurulumda silinir).
     if [ "$CMD" = "install" ]; then
       for f in cert.pem chain.pem fullchain.pem privkey.pem; do
@@ -91,7 +91,6 @@ reload_or_rollback() { # <aciklama>
       done
     fi
     restore_owner "${DEST_OWNER:-}" "$DEST_CONF"
-    restore_owner "${GEN_OWNER:-}" "$GENERATED_CONF"
     fail "nginx -t basarisiz; eski yapilandirmaya donuldu. ($1)"
   fi
   docker exec proxy-server nginx -s reload
@@ -99,9 +98,8 @@ reload_or_rollback() { # <aciklama>
 
 snapshot_confs() {
   cp "$DEST_CONF" "$WORK/dest.old"
-  [ -f "$GENERATED_CONF" ] && cp "$GENERATED_CONF" "$WORK/generated.old"
+  if panel_has "$GENERATED_CONF"; then read_conf "$GENERATED_CONF" > "$WORK/generated.old"; fi
   DEST_OWNER="$(own_of "$DEST_CONF")"
-  GEN_OWNER="$(own_of "$GENERATED_CONF")"
 }
 
 copy_to_proxy() { # <dizin> : fullchain.pem + privkey.pem
@@ -211,7 +209,7 @@ cmd_csr() {
 # ------------------------------------------------------------ install
 cmd_install() {
   [ -f "$DEST_CONF" ] || fail "Domain henuz nginx'e alinmamis ($DEST_CONF yok) — once 'Nginx config uret' ile canliya alin."
-  [ -f "$GENERATED_CONF" ] || fail "Uretilmis nginx config yok: $GENERATED_CONF — once domain detayinda 'Nginx config uret' calistirin."
+  panel_has "$GENERATED_CONF" || fail "Uretilmis nginx config yok: $GENERATED_CONF — once domain detayinda 'Nginx config uret' calistirin."
   command -v docker >/dev/null 2>&1 || fail "docker bulunamadi (nginx proxy-server konteynerinde calisiyor)."
 
   # stdin'i bolumlere ayir.
@@ -327,20 +325,19 @@ cmd_install() {
 
   if has_live_https; then
     repoint_conf "$DEST_CONF" "$LIVE_DIR" "$CUSTOM_DIR"
-    [ -f "$GENERATED_CONF" ] && repoint_conf "$GENERATED_CONF" "$LIVE_DIR" "$CUSTOM_DIR"
+    if panel_has "$GENERATED_CONF"; then repoint_conf "$GENERATED_CONF" "$LIVE_DIR" "$CUSTOM_DIR"; fi
   else
     # Henuz HTTPS yok: sablondaki yorumlu HTTPS blogunu ac (ssl-issue.sh ve
     # nginxTemplate.activateHttps ile AYNI kural — ucu birlikte degismeli).
-    ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$GENERATED_CONF" | tail -n +2 | sed -E 's/^# ?//')"
+    ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E 's/^# ?//')"
     [ -n "$ACTIVATED" ] || fail "Sablonda HTTPS blogu bulunamadi — ops/nginx/templates/vhost.conf.tmpl degismis olabilir."
     printf '%s\n' "$ACTIVATED" > "$WORK/new.conf"
     cat "$WORK/new.conf" > "$DEST_CONF"
-    cat "$WORK/new.conf" > "$GENERATED_CONF"
+    write_conf "$GENERATED_CONF" < "$WORK/new.conf"
     repoint_conf "$DEST_CONF" "$LIVE_DIR" "$CUSTOM_DIR"
     repoint_conf "$GENERATED_CONF" "$LIVE_DIR" "$CUSTOM_DIR"
   fi
   restore_owner "$DEST_OWNER" "$DEST_CONF"
-  restore_owner "$GEN_OWNER" "$GENERATED_CONF"
 
   reload_or_rollback "yeni sertifika"
 
@@ -412,9 +409,8 @@ cmd_remove() {
   snapshot_confs
   copy_to_proxy "$LIVE_DIR"
   repoint_conf "$DEST_CONF" "$CUSTOM_DIR" "$LIVE_DIR"
-  [ -f "$GENERATED_CONF" ] && repoint_conf "$GENERATED_CONF" "$CUSTOM_DIR" "$LIVE_DIR"
+  if panel_has "$GENERATED_CONF"; then repoint_conf "$GENERATED_CONF" "$CUSTOM_DIR" "$LIVE_DIR"; fi
   restore_owner "$DEST_OWNER" "$DEST_CONF"
-  restore_owner "$GEN_OWNER" "$GENERATED_CONF"
   reload_or_rollback "Let's Encrypt'e donus"
 
   rm -rf "$CUSTOM_DIR"

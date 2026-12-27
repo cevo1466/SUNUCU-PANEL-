@@ -28,8 +28,7 @@ check() {
 # BITTIGI icin hicbir zaman eslesmedi, fonksiyon hep bos dondu ve restart
 # testi HIC BASARISIZ OLAMADI — yani testin kendisi sessizce ise yaramazdi.
 pid_on_port() {
-  sudo -n netstat -tlnp 2>/dev/null \
-    | awk -v p=":$1\$" '$4 ~ p {split($7,a,"/"); if (a[1] != "" && a[1] != "-") {print a[1]; exit}}'
+  sudo -n /opt/panel-template/ops/scripts/root.sh port-pids "$1" 2>/dev/null | head -n 1
 }
 
 echo "— veritabani komutlari dogruyu soyluyor mu"
