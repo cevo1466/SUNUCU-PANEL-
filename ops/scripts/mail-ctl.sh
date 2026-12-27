@@ -38,6 +38,7 @@ postfix_running() { [ -f "$POSTFIX_PIDFILE" ] && kill -0 "$(cat "$POSTFIX_PIDFIL
 # --- kaynak dosyaları senkronize et ---
 
 CHANGED_ACCOUNTS=""
+PASSWD_WRITTEN_SEC=0
 kick_changed_accounts() {
   local account
   while IFS= read -r account; do
@@ -48,16 +49,37 @@ kick_changed_accounts() {
 }
 
 sync_dovecot_passwd() {
+  PASSWD_WRITTEN_SEC=0
+  CHANGED_ACCOUNTS=""
   panel_has "$DOVECOT_USERS_SRC" || { echo "» dovecot-users henüz üretilmedi, atlanıyor." ; return 0; }
   local target=/etc/dovecot/passwd previous
   previous="$(stat -c %Y "$target" 2>/dev/null || echo 0)"
   install_from_panel "$DOVECOT_USERS_SRC" "$target.new" -o root -g dovecot -m 640
-  # Dovecot dosyayı değişiklik saatine ve boyuna bakarak kendisi yeniden okur.
-  # Aynı saniyedeki ikinci değişiklik de fark edilsin diye saat hep ilerler.
-  if (( $(stat -c %Y "$target.new") <= previous )); then touch -d "@$((previous + 1))" "$target.new"; fi
+  if [ -f "$target" ] && cmp -s "$target.new" "$target"; then
+    rm -f "$target.new"
+    return 0
+  fi
+  # Dovecot passwd-file değişimi st_mtime/st_size ile algılar; aynı saniyede
+  # art arda yapılan değişikliklerde (SHA-512 hash uzunluğu sabit) st_mtime
+  # değişmezse dosya yeniden okunmaz. BusyBox touch -d "@..." desteklemediği
+  # için bir sonraki saniyeye geçip gerçek zamanı yazarız.
+  if (( $(stat -c %Y "$target.new") == previous )); then
+    while (( $(date +%s) == previous )); do sleep 0.1; done
+    touch "$target.new"
+  fi
   # Parolası değişen, kapatılan veya silinen hesaplar: açık oturumları kesilecek.
   CHANGED_ACCOUNTS="$(grep -vxFf "$target.new" "$target" 2>/dev/null | cut -d: -f1 || true)"
   mv -f "$target.new" "$target"
+  PASSWD_WRITTEN_SEC="$(stat -c %Y "$target")"
+}
+
+wait_dovecot_passwd_visible() {
+  # Dovecot db-passwd-file.c aynı saniyede (pw->last_sync_time == ioloop_time)
+  # stat() çağrısı yapmaz. Yazım saniyesi geçince ilk giriş yeni dosyayı okur;
+  # Dovecot yeniden yüklenmediği için aktif bağlantılar ve SASL soketi kesilmez.
+  if (( PASSWD_WRITTEN_SEC > 0 )) && dovecot_running; then
+    while (( $(date +%s) == PASSWD_WRITTEN_SEC )); do sleep 0.1; done
+  fi
 }
 
 sync_vmailbox_domains() {
@@ -162,6 +184,7 @@ case "${1:-}" in
     # gönderici düşer. Hesap dosyasındaki değişikliği zaten kendisi görür.
     kick_changed_accounts
     reload_opendkim
+    wait_dovecot_passwd_visible
     echo "✓ posta hesapları ve alan adları uygulandı."
     ;;
   start)
