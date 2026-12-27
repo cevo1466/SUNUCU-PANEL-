@@ -43,12 +43,14 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
 
 **Aşama 8 (ilk bölüm)**
 - Hosting paketleri, müşteri yönetimi, API anahtarları (docs/API.md), panel adı ve logosu yazıldı. Yerel
-  denetimler ve örnek verili tarayıcı denemesi geçti; gerçek kurulum testleri 7079457 koşusunda bekliyor.
-- Posta: hesap değişikliği artık Dovecot'u yeniden yüklemez; testi aynı koşuda.
+  denetimler, örnek verili tarayıcı denemesi ve gerçek kurulum testleri geçti (7079457).
+- Posta: hesap değişikliği artık Dovecot'u yeniden yüklemez; bir denetimi kaldı (aşağıda).
 
 ## Sıradaki iş
 
-1. 7079457 koşusunun sonuçları: plans, mail, identity, backup, catalog, compose. Kalanı düzelt, TEST_REPORT.md'ye işle.
+1. 7079457 koşusu: identity 68/0, plans 43/0, backup 60/0, catalog 30/0 (geçti/kaldı); TEST_REPORT.md'ye işle.
+   mail 21/1: art arda iki kez değişen parolanın sonuncusu hemen geçerli olmadı. `ops/scripts/mail-ctl.sh` artık
+   Dovecot'u yeniden yüklemiyor; dosya değişikliğinin neden geç görüldüğünü bul, düzelt.
 2. Ghost: MySQL konteyneri test makinesinde durdurulamadı ("permission denied"), yedek alınamadı. Olası neden
    sunucudaki MySQL'in AppArmor profili; `tests/probes/db-stop.sh` bunu sınayacaktı ama iki
    Ubuntu'da da rootless Docker'ı açamadı; önce betik düzeltilecek (kurulumu apps-module.sh'ten al).
