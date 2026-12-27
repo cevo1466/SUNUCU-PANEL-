@@ -1,7 +1,7 @@
 name: Docker image build
 on:
   push:
-    branches: [main]
+    branches: [main, 'gelistirme/**']
   pull_request:
   workflow_call:
 permissions:
@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Shell syntax
         run: |
-          for script in *.sh deploy/*.sh tests/*.sh; do bash -n "$script"; done
+          for script in *.sh deploy/*.sh tests/*.sh tests/regression/*.sh; do bash -n "$script"; done
           for script in ops/scripts/*.sh; do bash -n "$script"; done
           bash install.sh --check-os
       - name: Panel updater tests
@@ -156,6 +156,46 @@ jobs:
           printf '%s\n' "$headers" | grep -q 'HTTP/1.1 301'
           printf '%s\n' "$headers" | grep -qi '^Location: https://panel.invalid/login'
           docker exec panel-smoke curl -fsS -H 'Host: unrelated.invalid' http://127.0.0.1/login -o /dev/null
+  # Regresyon paketleri imajı paylaşır, birbirinden bağımsız makinelerde koşar.
+  regression-image:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --build-arg PANEL_DISPLAY_NAME='Deneme Paneli' --build-arg PANEL_SHELL_USER=panelops -t clean-panel:test .
+      - run: docker save clean-panel:test | zstd -T0 -3 -o image.tar.zst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: regression-image
+          path: image.tar.zst
+          compression-level: 0
+          retention-days: 1
+  regression:
+    needs: regression-image
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [hosting, mail, ssl, access, backup, persistence]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - name: ${{ matrix.suite }}
+        env:
+          RESULTS: ${{ github.workspace }}/${{ matrix.suite }}.tsv
+        run: tests/regression/${{ matrix.suite }}.sh
+      - name: Summary
+        if: always()
+        run: |
+          { echo '| Paket | Sonuç | Kontrol |'; echo '| --- | --- | --- |'
+            awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' '${{ matrix.suite }}.tsv'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.suite }}
+          path: ${{ matrix.suite }}.tsv
   # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş.
   upgrade:
     runs-on: ubuntu-24.04

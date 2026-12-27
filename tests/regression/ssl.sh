@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SSL: gerçek certbot, yerel ACME sunucusu (Pebble) ve panelin kendi BIND'i.
+# Gerçek Let's Encrypt'e ya da internete açık bir alan adına bağlanılmaz.
+source "$(dirname "$0")/lib.sh"
+for host in guvenli.test www.guvenli.test webmail.guvenli.test; do PANEL_RUN_ARGS+=(--add-host "$host:$IP"); done
+start_panel
+
+cat > "$WORK/pebble.json" <<'JSON'
+{"pebble":{"listenAddress":"0.0.0.0:14000","managementListenAddress":"0.0.0.0:15000",
+"certificate":"test/certs/localhost/cert.pem","privateKey":"test/certs/localhost/key.pem",
+"httpPort":80,"tlsPort":443,"ocspResponderURL":"","externalAccountBindingRequired":false,
+"profiles":{"default":{"description":"ci","validityPeriod":7776000}}}}
+JSON
+chmod 755 "$WORK"; chmod 644 "$WORK/pebble.json"
+docker run -d --name sp-pebble --network "$NET" --ip 172.30.0.20 -e PEBBLE_VA_NOSLEEP=1 \
+  -v "$WORK/pebble.json:/ci/pebble.json:ro" ghcr.io/letsencrypt/pebble:2.10.3 \
+  -config /ci/pebble.json -dnsserver "$IP:53" >/dev/null || die 'Pebble açılmadı'
+until_ok 30 curl -sk https://172.30.0.20:14000/dir || die 'Pebble yanıt vermiyor'
+px sh -c 'printf "server = https://172.30.0.20:14000/dir\nno-verify-ssl = true\n" > /etc/letsencrypt/cli.ini'
+
+served() { openssl s_client -connect "$IP:443" -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout "${@:2}" 2>/dev/null; }
+https() { curl -sSk -m 30 --resolve "$1:443:$IP" "https://$1${2:-/}" 2>&1; }
+
+echo '» Sertifika alma'
+new_domain guvenli.test; D=$DOMAIN_ID
+put_file "$D" public/index.html guvenli-site
+publish "$D"
+api POST "/api/domains/$D/ssl/request"
+is 'panelden sertifika alma' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "${BODY:0:600}"
+is 'HTTPS yayında' guvenli-site "$(https guvenli.test)"
+has 'sertifika www adını kapsıyor' www.guvenli.test "$(served guvenli.test -ext subjectAltName)"
+is 'HTTP kalıcı olarak HTTPS adresine gidiyor' '301 https://guvenli.test/' "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: guvenli.test' "http://$IP/")"
+has 'webmail sertifikası' webmail.guvenli.test "$(served webmail.guvenli.test -ext subjectAltName)"
+
+echo '» Yenileme'
+serial="$(served guvenli.test -serial)"
+px sh -c 'for f in /etc/letsencrypt/renewal/*.conf; do sed -i "1i renew_before_expiry = 3650 days" "$f"; done'
+ok 'yenileme betiği' px "$PANEL/ops/scripts/ssl-renew.sh"
+renewed="$(served guvenli.test -serial)"
+[[ -n "$renewed" && "$renewed" != "$serial" ]] && pass 'Nginx yenilenen sertifikayı sunuyor' || fail "Nginx yenilenen sertifikayı sunuyor — eski $serial, yeni $renewed"
+is 'yenilemeden sonra site açık' guvenli-site "$(https guvenli.test)"
+must PUT "/api/domains/$D/runtime" '{"runtime_type":"php","php_version":"8.4"}'; publish "$D"
+put_file "$D" public/t.php '<?php echo "php-https";'
+is 'yayın türü değişince HTTPS korunuyor' php-https "$(https guvenli.test /t.php)"
+
+echo '» Ücretli (özel) sertifika'
+new_domain ozel.test; C=$DOMAIN_ID
+put_file "$C" public/index.html ozel-site; publish "$C"
+must POST "/api/domains/$C/ssl/csr" '{"commonName":"ozel.test","sans":["www.ozel.test"],"organization":"CI","country":"TR"}'
+json .csr > "$WORK/ozel.csr"
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj '/CN=CI Kok' -keyout "$WORK/ca.key" -out "$WORK/ca.crt" 2>/dev/null
+openssl x509 -req -in "$WORK/ozel.csr" -CA "$WORK/ca.crt" -CAkey "$WORK/ca.key" -CAcreateserial -days 20 -copy_extensions copy -out "$WORK/ozel.crt" 2>/dev/null
+api POST "/api/domains/$C/ssl/custom" "$(jq -nc --rawfile c "$WORK/ozel.crt" --rawfile a "$WORK/ca.crt" '{certificate:$c,chain:$a}')"
+is 'özel sertifika yükleme' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "${BODY:0:600}"
+has 'özel sertifika sunuluyor' 'CI Kok' "$(served ozel.test -issuer)"
+is 'özel sertifika zinciri doğrulanıyor' ozel-site "$(curl -sS -m 20 --cacert "$WORK/ca.crt" --resolve "ozel.test:443:$IP" https://ozel.test/ 2>&1)"
+
+echo '» Kalıcılık'
+recreate_panel
+is 'konteyner yenilenince sertifika korunuyor' "$renewed" "$(served guvenli.test -serial)"
+has 'konteyner yenilenince özel sertifika korunuyor' 'CI Kok' "$(served ozel.test -issuer)"
+is 'konteyner yenilenince HTTPS açık' php-https "$(https guvenli.test /t.php)"

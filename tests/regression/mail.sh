@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# E-posta: iki yerel alan adı arasında gerçek SMTP/IMAP/POP3 trafiği ve webmail.
+source "$(dirname "$0")/lib.sh"
+start_panel
+
+new_domain ali.test; A=$DOMAIN_ID
+new_domain veli.test; B=$DOMAIN_ID
+must POST "/api/domains/$A/mail" "{\"localPart\":\"ali\",\"password\":\"$TEST_PASSWORD\"}"
+must POST "/api/domains/$B/mail" "{\"localPart\":\"veli\",\"password\":\"$TEST_PASSWORD\"}"
+
+send() { # send <gönderen> <alıcı> <konu> [curl argümanları]
+  local from="$1" to="$2" subject="$3"; shift 3
+  printf 'From: %s\r\nTo: %s\r\nSubject: %s\r\nMessage-ID: <%s@ci.test>\r\n\r\ngovde-%s\r\n' "$from" "$to" "$subject" "$RANDOM$RANDOM" "$subject" > "$WORK/mail.eml"
+  curl -sSk -m 40 --mail-from "$from" --mail-rcpt "$to" -T "$WORK/mail.eml" "$@" 2>&1
+}
+imap_find() { curl -sSk -m 20 "imaps://$IP/INBOX" --user "$1:$TEST_PASSWORD" -X "SEARCH SUBJECT $2" | grep -qE 'SEARCH [0-9]'; }
+newest() { curl -sSk -m 20 "imaps://$IP/INBOX;MAILINDEX=${2:-1}" --user "$1:$TEST_PASSWORD" 2>&1; }
+
+echo '» Gönderme ve alma'
+ok '587 (STARTTLS) ile gönderme' send ali@ali.test veli@veli.test konu587 --ssl-reqd "smtp://$IP:587" --user "ali@ali.test:$TEST_PASSWORD"
+ok 'karşı hesap IMAPS ile aldı' until_ok 40 imap_find veli@veli.test konu587
+message="$(newest veli@veli.test)"
+has 'ileti gövdesi bozulmadı' govde-konu587 "$message"
+has 'ileti DKIM ile imzalandı' 'd=ali.test' "$message"
+ok '465 (TLS) ile gönderme' send veli@veli.test ali@ali.test konu465 "smtps://$IP:465" --user "veli@veli.test:$TEST_PASSWORD"
+ok 'yanıt ters yönde ulaştı' until_ok 40 imap_find ali@ali.test konu465
+has 'POP3S ile okuma' govde-konu587 "$(curl -sSk -m 20 "pop3s://$IP/1" --user "veli@veli.test:$TEST_PASSWORD" 2>&1)"
+
+echo '» Kötüye kullanım'
+if send ali@ali.test veli@veli.test kotu --ssl-reqd "smtp://$IP:587" --user 'ali@ali.test:yanlis' >/dev/null; then fail 'yanlış parola ile gönderme engelli'; else pass 'yanlış parola ile gönderme engelli'; fi
+if send ali@ali.test biri@example.com roleci "smtp://$IP:25" >/dev/null; then fail 'dışarıya açık röle değil'; else pass 'dışarıya açık röle değil'; fi
+
+echo '» Webmail'
+has 'webmail sayfası açılıyor' '<html' "$(site webmail.veli.test / -L)"
+wm() { # wm <METOT> <yol> [json]
+  local args=(-H "Cookie: ${COOKIE:-}"); (( $# < 3 )) || args+=(-H 'Content-Type: application/json' --data-binary "$3")
+  request /dev/null "$1" "$2" "${args[@]}" -H 'Host: webmail.veli.test'
+}
+COOKIE="$(curl -sS -D - -o /dev/null -H 'Host: webmail.veli.test' -H 'Content-Type: application/json' \
+  -d "{\"address\":\"veli@veli.test\",\"password\":\"$TEST_PASSWORD\"}" "http://$IP/api/webmail/login" | tr -d '\r' | sed -nE 's/^[Ss]et-[Cc]ookie: ([^;]+).*/\1/p' | head -1)"
+[[ -n "$COOKIE" ]] && pass 'webmail girişi' || fail 'webmail girişi'
+wm GET '/api/webmail/messages?mailbox=INBOX'
+has 'webmail gelen kutusunu gösteriyor' konu587 "$BODY"
+wm POST /api/webmail/send '{"to":"ali@ali.test","subject":"webmailden","text":"govde"}'
+is 'webmailden gönderme' 200 "$CODE"
+ok 'webmail iletisi ulaştı' until_ok 40 imap_find ali@ali.test webmailden
+COOKIE='' wm GET '/api/webmail/messages?mailbox=INBOX'
+is 'webmail oturumsuz kapalı' 401 "$CODE"
+
+echo '» Hesap yönetimi'
+must GET "/api/domains/$B/mail"; ACCOUNT="$(json '.accounts[0].id')"
+must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":false}'
+if curl -sk -m 15 "imaps://$IP/INBOX" --user "veli@veli.test:$TEST_PASSWORD" >/dev/null; then fail 'kapatılan hesap giremiyor'; else pass 'kapatılan hesap giremiyor'; fi
+must PATCH "/api/domains/$B/mail/$ACCOUNT" '{"enabled":true}'
+ok 'açılan hesabın eski iletileri yerinde' until_ok 15 imap_find veli@veli.test konu587
