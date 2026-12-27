@@ -64,9 +64,12 @@ export default function AppsPage() {
                     {data.apps.map((app) => (
                       <tr key={app.id}>
                         <td style={{ minWidth: 160 }}>
-                          <Link href={`/apps/${app.id}`}>
-                            <strong>{app.name}</strong>
-                          </Link>
+                          <div className="sp-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                            <Link href={`/apps/${app.id}`}>
+                              <strong>{app.name}</strong>
+                            </Link>
+                            {app.server_name && <Badge tone="info">{app.server_name}</Badge>}
+                          </div>
                           <div className="sp-hint sp-mono" style={{ overflowWrap: "anywhere" }}>
                             {app.store_id ? "Mağazadan kuruldu" : `${app.repo} · ${app.branch}`}
                           </div>

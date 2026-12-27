@@ -4,7 +4,7 @@
 // isteklerini sunucu tarafında Fastify'a aktarır (next.config.ts). Böylece
 // public erişimde 3001 portunu açmak veya kullanıcının bilgisayarındaki
 // `localhost`a yanlışlıkla istek göndermek gerekmez.
-import type { AlertEvent, AlertThresholds, CronJobInput, Monitoring, MonitoringRange } from "@studio-panel/shared";
+import type { AlertEvent, AlertThresholds, CronJobInput, HostMetrics, Monitoring, MonitoringRange, Role } from "@studio-panel/shared";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "";
 
@@ -414,6 +414,8 @@ export interface AppSummary {
   ssl_status: boolean | null;
   auto_deploy: boolean;
   last_release: AppRelease | null;
+  server_id?: number | null;
+  server_name?: string | null;
 }
 export interface AppSettings {
   repo: string;
@@ -433,6 +435,8 @@ export interface AppDetail extends AppSettings {
   name: string;
   domain_id: number | null;
   domain: { domain_name: string; ssl_status: boolean; runtime_type: string } | null;
+  server_id?: number | null;
+  server_name?: string | null;
   env_names: string[];
   has_token: boolean;
   auto_deploy: boolean;
@@ -907,6 +911,76 @@ export type UptimeMetrics =
   | { status: "not_configured" }
   | { status: "error"; httpStatus: number; message: string }
   | { status: "ok"; monitors: UptimeMonitor[] };
+
+export type ServerStatus = "pending" | "online" | "offline" | "error";
+
+export type ServerAccessLevel = "viewer" | "operator" | "deployer";
+
+export interface ManagedServer {
+  id: number;
+  name: string;
+  slug: string;
+  host: string;
+  port: number;
+  enabled: boolean;
+  notes: string | null;
+  status: ServerStatus;
+  last_seen_at: string | null;
+  last_error: string | null;
+  latency_ms: number | null;
+  agent_version: string | null;
+  docker_version: string | null;
+  os_info: string | null;
+  cpu_cores: number | null;
+  memory_total_bytes: number | null;
+  last_metrics: HostMetrics | null;
+  access_level: ServerAccessLevel | "admin";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LocalServerSummary {
+  id: "local";
+  name: string;
+  host: string;
+  status: "online";
+  apps_module: boolean;
+  metrics: HostMetrics | null;
+}
+
+export interface ServerService {
+  name: string;
+  label: string;
+  running: boolean | null;
+  role: string;
+  restartable?: boolean;
+  restart_note?: string;
+  log?: string;
+}
+
+export interface ServerPermission {
+  user_id: number;
+  username: string;
+  email: string;
+  role: Role;
+  access_level: ServerAccessLevel;
+}
+
+export interface ServerTestResult {
+  ok: boolean;
+  status: ServerStatus;
+  latency_ms: number | null;
+  agent_version: string | null;
+  docker_version: string | null;
+  os_info: string | null;
+  cpu_cores: number | null;
+  memory_total_bytes: number | null;
+  error: string | null;
+}
+
+function serverQuery(serverId?: number | null): string {
+  return serverId ? `?server_id=${serverId}` : "";
+}
 
 export const api = {
   login: (input: { email: string; password: string }) =>
@@ -1562,12 +1636,12 @@ export const api = {
     }),
   detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null }) =>
     request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
-  createApp: (input: AppInput & { name: string; domain_id: number | null }) =>
+  createApp: (input: AppInput & { name: string; domain_id: number | null; server_id?: number | null }) =>
     request<{ id: number; release_id: number | null }>("/api/apps", { method: "POST", body: JSON.stringify(input) }),
   updateApp: (id: number, input: AppInput & { remove_token?: boolean }) =>
     request<{ ok: boolean }>(`/api/apps/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   store: () => request<{ module_enabled: boolean; wordpress_version: string; apps: StoreItem[] }>("/api/store"),
-  installStoreApp: (store: string, input: { name: string; domain_id: number; memory_mb: number }) =>
+  installStoreApp: (store: string, input: { name: string; domain_id: number; memory_mb: number; server_id?: number | null }) =>
     request<{ id: number; release_id: number; secret: StoreSecret | null }>(`/api/store/${store}/install`, { method: "POST", body: JSON.stringify(input) }),
   installWordPress: (domainId: number, input: { title: string; admin_user: string; admin_email: string }) =>
     request<{ url: string; admin_user: string; admin_password: string }>(`/api/domains/${domainId}/wordpress`, {
@@ -1597,38 +1671,84 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ confirm, delete_data: deleteData }),
     }),
-  dockerStatus: () => request<DockerStatus>("/api/docker/status"),
-  dockerSystemContainers: () => request<DockerSystemContainer[]>("/api/docker/system-containers"),
-  dockerContainers: () => request<DockerContainer[]>("/api/docker/containers"),
-  dockerContainer: (id: string) => request<DockerContainerDetail>(`/api/docker/containers/${id}`),
-  dockerLogs: (id: string) => request<{ lines: string[] }>(`/api/docker/containers/${id}/logs`),
-  dockerStats: () => request<DockerStats[]>("/api/docker/stats"),
-  dockerImages: () => request<DockerImage[]>("/api/docker/images"),
-  dockerPulls: () => request<DockerPull[]>("/api/docker/pulls"),
-  dockerVolumes: () => request<DockerVolume[]>("/api/docker/volumes"),
-  dockerNetworks: () => request<DockerNetwork[]>("/api/docker/networks"),
-  createDockerContainer: (input: DockerContainerInput) =>
-    request<{ id: string; name: string }>("/api/docker/containers", { method: "POST", body: JSON.stringify(input) }),
-  dockerAction: (id: string, action: "start" | "stop" | "restart") =>
-    request<{ ok: boolean }>(`/api/docker/containers/${id}/${action}`, { method: "POST" }),
-  updateDockerContainer: (id: string, input: { image: string; pull?: boolean }) =>
+  servers: () => request<{ local: LocalServerSummary | null; servers: ManagedServer[] }>("/api/servers"),
+  createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null }) =>
+    request<{ server: ManagedServer }>("/api/servers", { method: "POST", body: JSON.stringify(input) }),
+  updateServer: (id: number, input: { name: string; host: string; port: number; enabled: boolean; notes: string | null }) =>
+    request<{ server: ManagedServer }>(`/api/servers/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  deleteServer: (id: number) => request<{ ok: boolean }>(`/api/servers/${id}`, { method: "DELETE" }),
+  testServer: (id: number) => request<ServerTestResult>(`/api/servers/${id}/test`, { method: "POST" }),
+  rotateServerToken: (id: number) => request<{ ok: boolean }>(`/api/servers/${id}/rotate-token`, { method: "POST" }),
+  serverInstallScript: (id: number) =>
+    request<{ script: string; env_summary: { host: string; port: number; slug: string } }>(`/api/servers/${id}/install-script`),
+  serverMetrics: (id: "local" | number) =>
+    request<{ server_id: "local" | number; metrics: HostMetrics | null }>(`/api/servers/${id}/metrics`),
+  serverServices: (id: "local" | number) => request<{ services: ServerService[] }>(`/api/servers/${id}/services`),
+  restartServerService: (id: "local" | number, name: string) =>
+    request<{ ok: boolean; pending?: boolean }>(`/api/servers/${id}/services/${encodeURIComponent(name)}/restart`, {
+      method: "POST",
+    }),
+  serverLogs: (id: "local" | number, source: "agent" | "docker" | "nginx" | "system") =>
+    request<{ lines: string[] }>(`/api/servers/${id}/logs/${source}`),
+  serverPermissions: (id: number) =>
+    request<{ permissions: ServerPermission[]; users: Array<{ id: number; username: string; email: string; role: Role }> }>(
+      `/api/servers/${id}/permissions`,
+    ),
+  setServerPermission: (id: number, input: { user_id: number; access_level: ServerAccessLevel }) =>
+    request<{ ok: boolean }>(`/api/servers/${id}/permissions`, { method: "PUT", body: JSON.stringify(input) }),
+  deleteServerPermission: (id: number, userId: number) =>
+    request<{ ok: boolean }>(`/api/servers/${id}/permissions/${userId}`, { method: "DELETE" }),
+  dockerStatus: (serverId?: number | null) => request<DockerStatus>(`/api/docker/status${serverQuery(serverId)}`),
+  dockerSystemContainers: (serverId?: number | null) =>
+    request<DockerSystemContainer[]>(`/api/docker/system-containers${serverQuery(serverId)}`),
+  dockerContainers: (serverId?: number | null) =>
+    request<DockerContainer[]>(`/api/docker/containers${serverQuery(serverId)}`),
+  dockerContainer: (id: string, serverId?: number | null) =>
+    request<DockerContainerDetail>(`/api/docker/containers/${id}${serverQuery(serverId)}`),
+  dockerLogs: (id: string, serverId?: number | null) =>
+    request<{ lines: string[] }>(`/api/docker/containers/${id}/logs${serverQuery(serverId)}`),
+  dockerStats: (serverId?: number | null) => request<DockerStats[]>(`/api/docker/stats${serverQuery(serverId)}`),
+  dockerImages: (serverId?: number | null) => request<DockerImage[]>(`/api/docker/images${serverQuery(serverId)}`),
+  dockerPulls: (serverId?: number | null) => request<DockerPull[]>(`/api/docker/pulls${serverQuery(serverId)}`),
+  dockerVolumes: (serverId?: number | null) => request<DockerVolume[]>(`/api/docker/volumes${serverQuery(serverId)}`),
+  dockerNetworks: (serverId?: number | null) =>
+    request<DockerNetwork[]>(`/api/docker/networks${serverQuery(serverId)}`),
+  createDockerContainer: (input: DockerContainerInput, serverId?: number | null) =>
+    request<{ id: string; name: string }>(`/api/docker/containers${serverQuery(serverId)}`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
+  dockerAction: (id: string, action: "start" | "stop" | "restart", serverId?: number | null) =>
+    request<{ ok: boolean }>(`/api/docker/containers/${id}/${action}${serverQuery(serverId)}`, { method: "POST" }),
+  updateDockerContainer: (id: string, input: { image: string; pull?: boolean }, serverId?: number | null) =>
     request<{ id: string; name: string; image: string; previous_image: string }>(
-      `/api/docker/containers/${encodeURIComponent(id)}/update`,
+      `/api/docker/containers/${encodeURIComponent(id)}/update${serverQuery(serverId)}`,
       { method: "POST", body: JSON.stringify(input) },
     ),
-  rollbackDockerContainer: (id: string) =>
+  rollbackDockerContainer: (id: string, serverId?: number | null) =>
     request<{ id: string; name: string; image: string }>(
-      `/api/docker/containers/${encodeURIComponent(id)}/rollback`,
+      `/api/docker/containers/${encodeURIComponent(id)}/rollback${serverQuery(serverId)}`,
       { method: "POST" },
     ),
-  setDockerLimits: (id: string, input: { memory_mb: number; cpus: number }) =>
-    request<{ ok: boolean }>(`/api/docker/containers/${id}/limits`, { method: "PUT", body: JSON.stringify(input) }),
-  pullDockerImage: (image: string) =>
-    request<{ image: string }>("/api/docker/images/pull", { method: "POST", body: JSON.stringify({ image }) }),
-  createDockerResource: (kind: "volumes" | "networks", name: string) =>
-    request<{ name: string }>(`/api/docker/${kind}`, { method: "POST", body: JSON.stringify({ name }) }),
-  deleteDockerResource: (kind: DockerKind, id: string) =>
-    request<{ ok: boolean }>(`/api/docker/${kind}/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  setDockerLimits: (id: string, input: { memory_mb: number; cpus: number }, serverId?: number | null) =>
+    request<{ ok: boolean }>(`/api/docker/containers/${id}/limits${serverQuery(serverId)}`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  pullDockerImage: (image: string, serverId?: number | null) =>
+    request<{ image: string }>(`/api/docker/images/pull${serverQuery(serverId)}`, {
+      method: "POST",
+      body: JSON.stringify({ image }),
+    }),
+  createDockerResource: (kind: "volumes" | "networks", name: string, serverId?: number | null) =>
+    request<{ name: string }>(`/api/docker/${kind}${serverQuery(serverId)}`, {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    }),
+  deleteDockerResource: (kind: DockerKind, id: string, serverId?: number | null) =>
+    request<{ ok: boolean }>(`/api/docker/${kind}/${encodeURIComponent(id)}${serverQuery(serverId)}`, {
+      method: "DELETE",
+    }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
   getIsolation: (id: number) => request<IsolationStatus>(`/api/domains/${id}/isolation`),

@@ -1,8 +1,11 @@
+import crypto from "node:crypto";
 import { createReadStream } from "node:fs";
+import type { ServerOptions as HttpsOptions } from "node:https";
 import type { Readable } from "node:stream";
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
+import { NODE_LOG_SOURCES, readNodeInfo, readNodeLogs, readNodeMetrics, readNodeServices, restartNodeService } from "./node.js";
 import { type AppBackup, appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, containerUpdateInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
@@ -52,12 +55,40 @@ interface InspectedContainer {
 const idParam = z.object({ id: objectId });
 const nameBody = z.object({ name: resourceName }).strict();
 
+export interface AgentOptions {
+  /** Uzak mTLS kipinde zorunlu taşıyıcı belirteç; yerel Unix soketinde kullanılmaz. */
+  authToken?: string;
+  /** Tanımlıysa agent HTTPS + mTLS ile dinler. */
+  https?: HttpsOptions;
+}
+
+function tokenMatches(expected: string, header: unknown): boolean {
+  if (typeof header !== "string" || !header.startsWith("Bearer ")) return false;
+  const given = Buffer.from(header.slice(7));
+  const want = Buffer.from(expected);
+  return given.length === want.length && crypto.timingSafeEqual(given, want);
+}
+
 /**
  * Agent: ham Docker API'sini geçirmez, yalnız aşağıdaki işlemleri yapar.
  * Ulaşabildiği tek Docker, sp-apps kullanıcısının rootless Docker'ıdır.
  */
-export function buildAgent(docker: DockerClient, releases: Releases) {
-  const app = Fastify({ logger: { level: "warn" }, bodyLimit: 8 * 1024 * 1024 });
+export function buildAgent(docker: DockerClient, releases: Releases, options: AgentOptions = {}) {
+  const app = Fastify({
+    logger: { level: "warn" },
+    bodyLimit: 8 * 1024 * 1024,
+    ...(options.https ? { https: options.https } : {}),
+  });
+
+  if (options.authToken) {
+    const expected = options.authToken;
+    app.addHook("onRequest", async (request, reply) => {
+      if (!tokenMatches(expected, request.headers.authorization)) {
+        reply.code(401).send({ error: "Yetkisiz agent isteği." });
+        return reply;
+      }
+    });
+  }
 
   app.setErrorHandler((err, _request, reply) => {
     if (err instanceof ZodError) {
@@ -518,6 +549,30 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
     return release;
   });
   app.get("/v1/releases/:id/logs", async (request) => ({ lines: await releases.log(releaseId.parse(request.params).id) }));
+
+  // Çoklu sunucu düğüm uçları: gerçek host metrikleri, izinli servisler ve günlükler.
+  app.get("/v1/host/info", async () => readNodeInfo());
+  app.get("/v1/host/metrics", async () => readNodeMetrics(process.env.AGENT_DISK_PATH ?? "/"));
+  app.get("/v1/host/services", async () => ({ services: await readNodeServices() }));
+  app.post("/v1/host/services/:name/restart", async (request, reply) => {
+    const { name } = z.object({ name: z.string().regex(/^[a-z0-9-]+$/) }).parse(request.params);
+    const result = await restartNodeService(name);
+    if (!result.ok) {
+      reply.code(result.status ?? 409);
+      return { error: result.error ?? "Servis yeniden başlatılamadı." };
+    }
+    return { ok: true };
+  });
+  app.get("/v1/host/logs/:source", async (request, reply) => {
+    const { source } = request.params as { source: string };
+    const known = NODE_LOG_SOURCES.find((item) => item === source);
+    if (!known) {
+      reply.code(404);
+      return { error: "Bilinmeyen günlük kaynağı." };
+    }
+    const { lines } = z.object({ lines: z.coerce.number().int().min(10).max(300).default(200) }).parse(request.query);
+    return { lines: await readNodeLogs(known, lines) };
+  });
 
   return app;
 }

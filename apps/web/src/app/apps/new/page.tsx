@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type Domain } from "@/lib/api";
+import { api, type Domain, type ManagedServer } from "@/lib/api";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -17,12 +17,15 @@ export default function NewAppPage() {
   const [name, setName] = useState("");
   const [domainId, setDomainId] = useState("");
   const [domains, setDomains] = useState<Domain[]>([]);
+  const [servers, setServers] = useState<ManagedServer[]>([]);
+  const [serverId, setServerId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const change = (part: Partial<AppFormState>) => setForm((current) => ({ ...current, ...part }));
 
   useEffect(() => {
     api.listDomains().then((result) => setDomains(result.domains), () => undefined);
+    api.servers().then((result) => setServers(result.servers.filter((server) => server.enabled)), () => undefined);
   }, []);
   const chosen = domains.find((domain) => String(domain.id) === domainId);
 
@@ -31,7 +34,12 @@ export default function NewAppPage() {
     setBusy(true);
     setError(null);
     try {
-      const { id } = await api.createApp({ ...toInput(form), name: name.trim(), domain_id: domainId ? Number(domainId) : null });
+      const { id } = await api.createApp({
+        ...toInput(form),
+        name: name.trim(),
+        domain_id: domainId ? Number(domainId) : null,
+        server_id: serverId ? Number(serverId) : null,
+      });
       router.push(`/apps/${id}`);
     } catch (err) {
       setError(err instanceof Error && !(err instanceof TypeError) ? err.message : errorText(err));
@@ -74,6 +82,18 @@ export default function NewAppPage() {
                   ))}
                 </select>
               </Field>
+              {servers.length > 0 && (
+                <Field label="Hedef sunucu" hint="Uygulamanın derlenip çalıştırılacağı sunucu.">
+                  <select className="sp-input" value={serverId} onChange={(event) => setServerId(event.target.value)}>
+                    <option value="">Bu sunucu (yerel)</option>
+                    {servers.map((server) => (
+                      <option key={server.id} value={server.id}>
+                        {server.name} ({server.host})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
               {chosen?.nginx_deployed && (
                 <Note tone="warn">
                   {chosen.domain_name} şu an yayında. Uygulama sağlıklı açılınca bu adres sitenin yerine uygulamayı gösterir. Sitenin

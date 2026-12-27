@@ -7,6 +7,7 @@ import {
   ClipboardDocumentListIcon,
   Cog6ToothIcon,
   CloudIcon,
+  ComputerDesktopIcon,
   CubeIcon,
   EnvelopeIcon,
   FolderIcon,
@@ -156,6 +157,13 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: "Sunucu",
     items: [
+      {
+        href: "/servers",
+        label: "Sunucular",
+        icon: ComputerDesktopIcon,
+        adminOnly: true,
+        keywords: ["sunucu", "sunucular", "coklu", "çoklu", "vds", "vps", "agent", "uzak", "node"],
+      },
       {
         href: "/server",
         label: "Sunucu sağlığı",

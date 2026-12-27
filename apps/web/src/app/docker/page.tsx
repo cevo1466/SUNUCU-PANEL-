@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowPathIcon, CubeIcon, LockClosedIcon } from "@heroicons/react/24/outline";
-import { api, ApiError, type DockerStatus } from "@/lib/api";
+import { api, ApiError, type DockerStatus, type ManagedServer } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/Panel";
@@ -27,25 +27,58 @@ export default function DockerPage() {
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<View>("containers");
+  const [servers, setServers] = useState<ManagedServer[]>([]);
+  const [serverId, setServerId] = useState<number | null>(null);
+
+  useEffect(() => {
+    api.servers().then(
+      (res) => setServers(res.servers.filter((server) => server.enabled)),
+      () => undefined,
+    );
+  }, []);
 
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      setStatus(await api.dockerStatus());
+      setStatus(await api.dockerStatus(serverId));
       setError(null);
+      setDenied(false);
     } catch (err) {
       setDenied(err instanceof ApiError && err.status === 403);
       setError(errorText(err));
     } finally {
       setBusy(false);
     }
-  }, []);
-  useEffect(() => void load(), [load]);
+  }, [serverId]);
+
+  useEffect(() => {
+    setStatus(null);
+    setError(null);
+    void load();
+  }, [load]);
 
   const problem = error ?? status?.error ?? null;
+  const serverKey = serverId === null ? "local" : String(serverId);
+  const serverSelector =
+    servers.length > 0 ? (
+      <select
+        className="sp-input"
+        aria-label="Hedef sunucu"
+        value={serverId === null ? "" : String(serverId)}
+        onChange={(event) => setServerId(event.target.value ? Number(event.target.value) : null)}
+      >
+        <option value="">Bu sunucu (yerel)</option>
+        {servers.map((server) => (
+          <option key={server.id} value={server.id}>
+            {server.name} ({server.host})
+          </option>
+        ))}
+      </select>
+    ) : undefined;
+
   return (
     <AppShell>
-      <PageHeader title="Docker" breadcrumb="Uygulamalar" />
+      <PageHeader title="Docker" breadcrumb="Uygulamalar" actions={serverSelector} />
       {denied ? (
         <Panel>
           <EmptyState icon={LockClosedIcon} title="Bu sayfa yalnız yöneticiye açık" text="Uygulama işlemleri için yöneticinize başvurun." />
@@ -73,21 +106,30 @@ export default function DockerPage() {
               text="Açmak için sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın: sudo bash apps-module.sh enable"
             />
           </Panel>
-          <SystemContainers />
+          {serverId === null && <SystemContainers />}
         </div>
       ) : (
         <div className="sp-stack">
           {status.info && (
             <p className="sp-hint">
               Docker {status.info.version}, {status.info.cpus} çekirdek ve {formatBytes(status.info.memory_bytes)} bellekli sunucuda.
-              Uygulamalar panelden, sitelerden ve e-postadan ayrı çalışır; panelin kendi korumalı konteynerleri aşağıda salt okunur olarak gösterilir.
+              Uygulamalar panelden, sitelerden ve e-postadan ayrı çalışır
+              {serverId === null ? "; panelin kendi korumalı konteynerleri aşağıda salt okunur olarak gösterilir." : "."}
             </p>
           )}
           <Tabs tabs={VIEWS} active={view} onChange={setView} label="Docker bölümleri" />
           <TabPanel id={view} active>
-            {view === "containers" ? <Containers /> : view === "images" ? <Images /> : view === "volumes" ? <Volumes /> : <Networks />}
+            {view === "containers" ? (
+              <Containers key={serverKey} serverId={serverId} />
+            ) : view === "images" ? (
+              <Images key={serverKey} serverId={serverId} />
+            ) : view === "volumes" ? (
+              <Volumes key={serverKey} serverId={serverId} />
+            ) : (
+              <Networks key={serverKey} serverId={serverId} />
+            )}
           </TabPanel>
-          <SystemContainers />
+          {serverId === null && <SystemContainers />}
         </div>
       )}
     </AppShell>

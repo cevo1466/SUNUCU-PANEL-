@@ -29,6 +29,7 @@ import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
 import dockerRoutes from "./routes/docker.js";
+import serversRoutes from "./routes/servers.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
 import { startAlertMonitor } from "./lib/alerts.js";
@@ -36,6 +37,7 @@ import { startReleaseSync } from "./lib/apps.js";
 import { startCronScheduler } from "./lib/cron.js";
 import { startMetricsRecorder } from "./lib/metrics-history.js";
 import { startAuditRetention } from "./lib/audit.js";
+import { startServerHealthMonitor } from "./lib/servers.js";
 import { startTelegramBot } from "./lib/telegram-bot.js";
 
 /**
@@ -174,6 +176,7 @@ export async function buildServer() {
   await fastify.register(isolationRoutes);
   await fastify.register(adminerRoutes);
   await fastify.register(dockerRoutes);
+  await fastify.register(serversRoutes);
   await fastify.register(appsRoutes);
   await fastify.register(webhookRoutes);
   await fastify.register(wordpressRoutes);
@@ -215,6 +218,7 @@ async function main() {
   startAlertMonitor(fastify.pg);
   startAuditRetention(fastify);
   startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
+  startServerHealthMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu sağlık kontrolü hatası"));
   startTelegramBot();
 }
 

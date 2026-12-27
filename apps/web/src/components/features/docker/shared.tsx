@@ -72,7 +72,8 @@ export function useAction(reload: () => Promise<void>) {
   );
 }
 
-export const removeResource = (kind: DockerKind, id: string) => () => api.deleteDockerResource(kind, id);
+export const removeResource = (kind: DockerKind, id: string, serverId?: number | null) => () =>
+  api.deleteDockerResource(kind, id, serverId);
 
 export function FormModal({
   title,

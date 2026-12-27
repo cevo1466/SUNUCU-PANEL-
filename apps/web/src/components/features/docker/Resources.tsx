@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 import { ArrowDownTrayIcon, CircleStackIcon, PhotoIcon, PlusIcon, ShareIcon, TrashIcon } from "@heroicons/react/24/outline";
 import { api, type DockerKind } from "@/lib/api";
 import { formatBytes, formatDateTime } from "@/lib/format";
@@ -21,6 +21,7 @@ function DeleteDialog({
   title,
   description,
   typed = false,
+  serverId = null,
   act,
   onClose,
 }: {
@@ -29,6 +30,7 @@ function DeleteDialog({
   title: string;
   description: ReactNode;
   typed?: boolean;
+  serverId?: number | null;
   act: ReturnType<typeof useAction>;
   onClose: () => void;
 }) {
@@ -36,7 +38,7 @@ function DeleteDialog({
     <ConfirmDialog
       open={target !== null}
       onClose={onClose}
-      onConfirm={() => (target ? act(removeResource(kind, target.id), "Silindi", "Silinemedi", target.name) : undefined)}
+      onConfirm={() => (target ? act(removeResource(kind, target.id, serverId), "Silindi", "Silinemedi", target.name) : undefined)}
       title={title}
       description={description}
       confirmLabel={title}
@@ -45,9 +47,11 @@ function DeleteDialog({
   );
 }
 
-export function Images() {
-  const { data, error, reload } = usePolled(api.dockerImages, 10_000);
-  const pulls = usePolled(api.dockerPulls, 3000);
+export function Images({ serverId = null }: { serverId?: number | null }) {
+  const readImages = useCallback(() => api.dockerImages(serverId), [serverId]);
+  const readPulls = useCallback(() => api.dockerPulls(serverId), [serverId]);
+  const { data, error, reload } = usePolled(readImages, 10_000);
+  const pulls = usePolled(readPulls, 3000);
   const act = useAction(reload);
   const [pulling, setPulling] = useState(false);
   const [name, setName] = useState("");
@@ -124,7 +128,7 @@ export function Images() {
           submitLabel="İndir"
           onClose={() => setPulling(false)}
           onSubmit={async () => {
-            await api.pullDockerImage(name.trim());
+            await api.pullDockerImage(name.trim(), serverId);
             setName("");
             await pulls.reload();
           }}
@@ -139,6 +143,7 @@ export function Images() {
         target={deleting}
         title="İmajı sil"
         description={`${deleting?.name ?? ""} silinecek. Bir konteyner kullanıyorsa silinmez.`}
+        serverId={serverId}
         act={act}
         onClose={() => setDeleting(null)}
       />
@@ -146,8 +151,9 @@ export function Images() {
   );
 }
 
-export function Volumes() {
-  const { data, error, reload } = usePolled(api.dockerVolumes, 10_000);
+export function Volumes({ serverId = null }: { serverId?: number | null }) {
+  const readVolumes = useCallback(() => api.dockerVolumes(serverId), [serverId]);
+  const { data, error, reload } = usePolled(readVolumes, 10_000);
   const act = useAction(reload);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Target | null>(null);
@@ -213,7 +219,7 @@ export function Volumes() {
           hint="Küçük harf, rakam ve tire. Panel başına sp- ekler."
           onClose={() => setCreating(false)}
           onSave={async (name) => {
-            await api.createDockerResource("volumes", name);
+            await api.createDockerResource("volumes", name, serverId);
             await reload();
           }}
         />
@@ -224,6 +230,7 @@ export function Volumes() {
         title="Veri alanını sil"
         description="İçindeki bütün dosyalar kalıcı olarak silinecek. Bu işlem geri alınamaz."
         typed
+        serverId={serverId}
         act={act}
         onClose={() => setDeleting(null)}
       />
@@ -231,8 +238,9 @@ export function Volumes() {
   );
 }
 
-export function Networks() {
-  const { data, error, reload } = usePolled(api.dockerNetworks, 10_000);
+export function Networks({ serverId = null }: { serverId?: number | null }) {
+  const readNetworks = useCallback(() => api.dockerNetworks(serverId), [serverId]);
+  const { data, error, reload } = usePolled(readNetworks, 10_000);
   const act = useAction(reload);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<Target | null>(null);
@@ -294,7 +302,7 @@ export function Networks() {
           hint="Küçük harf, rakam ve tire. Panel başına sp- ekler."
           onClose={() => setCreating(false)}
           onSave={async (name) => {
-            await api.createDockerResource("networks", name);
+            await api.createDockerResource("networks", name, serverId);
             await reload();
           }}
         />
@@ -304,6 +312,7 @@ export function Networks() {
         target={deleting}
         title="Ağı sil"
         description={`${deleting?.name ?? ""} silinecek. Bir konteyner kullanıyorsa silinmez.`}
+        serverId={serverId}
         act={act}
         onClose={() => setDeleting(null)}
       />

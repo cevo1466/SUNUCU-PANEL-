@@ -1,12 +1,13 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { AppsAgentError, appsModuleEnabled, callAgent } from "./apps-agent.js";
+import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
 import { isPublishPaused } from "./domain.js";
 import { applyNginxConfig } from "./nginx-apply.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
 import { readRuntime } from "./runtime.js";
 import { secretBox } from "./secret-box.js";
+import { callTargetAgent } from "./servers.js";
 import { storeApp } from "./store.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 
@@ -84,6 +85,8 @@ export interface AppRow {
   webhook_encrypted: string | null;
   redeploy: boolean;
   store_id: string | null;
+  /** NULL = yerel sunucu; doluysa uzak managed_servers.id. */
+  server_id?: number | null;
   /** Yedekten açılan uygulamanın henüz yüklenmemiş verisi. */
   restore_backup: string | null;
 }
@@ -124,7 +127,7 @@ export async function startRelease(
   trigger: "manual" | "webhook" | "rollback",
   { target, commit, backup }: { target?: number; commit?: string; backup?: string } = {},
 ): Promise<number> {
-  if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
+  if (!app.server_id && !appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
   // Satır kilidi: iki istek aynı anda gelirse ikincisi ilk kaydı görür.
   const client = await pg.connect();
   let id: number;
@@ -159,14 +162,14 @@ export async function startRelease(
 
   try {
     if (target) {
-      await callAgent("POST", "/rollback", { id, app: app.name, target });
+      await callTargetAgent(pg, app.server_id, "POST", "/rollback", { id, app: app.name, target });
     } else {
       const { rows } = await pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE id = $1", [app.domain_id]);
       const host = rows[0]?.domain_name ?? "localhost";
       if (app.store_id) {
         const item = storeApp(app.store_id);
         if (!item) throw new AppError(409, "Bu uygulama artık mağazada yok; çalışan sürüm değişmedi.");
-        await callAgent("POST", "/packages", {
+        await callTargetAgent(pg, app.server_id, "POST", "/packages", {
           id,
           app: app.name,
           image: item.image,
@@ -183,7 +186,7 @@ export async function startRelease(
         });
         return id;
       }
-      await callAgent("POST", "/releases", {
+      await callTargetAgent(pg, app.server_id, "POST", "/releases", {
         id,
         app: app.name,
         repo: app.repo,
@@ -258,8 +261,8 @@ export async function releaseDomain(pg: Pool, domainId: number): Promise<void> {
   if (rowCount) await republish(pg, domainId);
 }
 
-export async function appIsLive(name: string): Promise<boolean> {
-  const running = await callAgent<Array<{ name: string }>>("GET", "/apps");
+export async function appIsLive(pg: Pool, name: string, serverId?: number | null): Promise<boolean> {
+  const running = await callTargetAgent<Array<{ name: string }>>(pg, serverId, "GET", "/apps");
   return running.some((app) => app.name === name);
 }
 
@@ -274,16 +277,20 @@ interface AgentRelease {
 let syncing = false;
 /** Süren yayınlamaların durumunu agent'tan alır, bitenlerin gereğini yapar. */
 export async function syncReleases(pg: Pool, onError: (err: unknown) => void): Promise<void> {
-  if (syncing || !appsModuleEnabled()) return;
+  if (syncing) return;
   syncing = true;
   try {
-    const { rows } = await pg.query<{ id: number; app_id: number; age: number }>(
-      `SELECT id, app_id, EXTRACT(EPOCH FROM NOW() - created_at)::int AS age FROM app_releases WHERE ${UNFINISHED} ORDER BY id`,
+    const { rows } = await pg.query<{ id: number; app_id: number; server_id: number | null; age: number }>(
+      `SELECT r.id, r.app_id, a.server_id, EXTRACT(EPOCH FROM NOW() - r.created_at)::int AS age
+         FROM app_releases r JOIN apps a ON a.id = r.app_id
+        WHERE r.${UNFINISHED}
+        ORDER BY r.id`,
     );
     for (const row of rows) {
+      if (!row.server_id && !appsModuleEnabled()) continue;
       let release: AgentRelease;
       try {
-        release = await callAgent<AgentRelease>("GET", `/releases/${row.id}`, undefined, 10_000);
+        release = await callTargetAgent<AgentRelease>(pg, row.server_id, "GET", `/releases/${row.id}`, undefined, 10_000);
       } catch (err) {
         // Agent kapalıysa beklenir. Kaydı hiç almadıysa yayınlama sürmüyordur.
         if (!(err instanceof AppsAgentError) || err.status !== 404 || row.age < 60) continue;
@@ -322,7 +329,7 @@ async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, rel
   if (release.status === "live" && app.restore_backup) {
     await pg.query("UPDATE apps SET restore_backup = NULL WHERE id = $1", [app.id]);
     // Mağaza uygulamasında kopya, Yedekler sekmesinde geri dönülebilir olarak kalır.
-    if (!app.store_id) await callAgent("DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
+    if (!app.store_id) await callTargetAgent(pg, app.server_id, "DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
     app.restore_backup = null;
   }
   if (app.redeploy) await startRelease(pg, app, "webhook");

@@ -21,9 +21,11 @@ const STATES: Record<string, { tone: BadgeTone; label: string }> = {
   dead: { tone: "err", label: "Açılamıyor" },
 };
 
-export function Containers() {
-  const { data, error, reload } = usePolled(api.dockerContainers, 5000);
-  const stats = usePolled(api.dockerStats, 10_000);
+export function Containers({ serverId = null }: { serverId?: number | null }) {
+  const readContainers = useCallback(() => api.dockerContainers(serverId), [serverId]);
+  const readStats = useCallback(() => api.dockerStats(serverId), [serverId]);
+  const { data, error, reload } = usePolled(readContainers, 5000);
+  const stats = usePolled(readStats, 10_000);
   const act = useAction(reload);
   const [creating, setCreating] = useState(false);
   const [updating, setUpdating] = useState<DockerContainer | null>(null);
@@ -31,12 +33,12 @@ export function Containers() {
   const [logs, setLogs] = useState<DockerContainer | null>(null);
   const [confirm, setConfirm] = useState<{ item: DockerContainer; action: "stop" | "delete" | "rollback" } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const loadLogs = useCallback(() => api.dockerLogs(logs?.id ?? ""), [logs?.id]);
+  const loadLogs = useCallback(() => api.dockerLogs(logs?.id ?? "", serverId), [logs?.id, serverId]);
 
   async function run(item: DockerContainer, action: "start" | "restart") {
     setBusy(item.id);
     await act(
-      () => api.dockerAction(item.id, action),
+      () => api.dockerAction(item.id, action, serverId),
       action === "start" ? "Konteyner başlatıldı" : "Konteyner yeniden başlatıldı",
       "İşlem yapılamadı",
       item.name,
@@ -165,9 +167,9 @@ export function Containers() {
         </PanelBody>
       </Panel>
 
-      {creating && <CreateForm onClose={() => setCreating(false)} onCreated={reload} />}
-      {updating && <UpdateForm item={updating} onClose={() => setUpdating(null)} onUpdated={reload} />}
-      {detail && <Detail item={detail} onClose={() => setDetail(null)} onChanged={reload} />}
+      {creating && <CreateForm serverId={serverId} onClose={() => setCreating(false)} onCreated={reload} />}
+      {updating && <UpdateForm item={updating} serverId={serverId} onClose={() => setUpdating(null)} onUpdated={reload} />}
+      {detail && <Detail item={detail} serverId={serverId} onClose={() => setDetail(null)} onChanged={reload} />}
       <Modal open={logs !== null} onClose={() => setLogs(null)} title={`${logs?.name ?? ""} günlüğü`}>
         {logs && <LogView label={`${logs.name} günlüğü`} load={loadLogs} />}
       </Modal>
@@ -178,17 +180,17 @@ export function Containers() {
           if (!confirm) return;
           const { item, action } = confirm;
           if (action === "stop") {
-            return act(() => api.dockerAction(item.id, "stop"), "Konteyner durduruldu", "Durdurulamadı", item.name);
+            return act(() => api.dockerAction(item.id, "stop", serverId), "Konteyner durduruldu", "Durdurulamadı", item.name);
           }
           if (action === "rollback") {
             return act(
-              () => api.rollbackDockerContainer(item.id),
+              () => api.rollbackDockerContainer(item.id, serverId),
               "Önceki sürüme dönüldü",
               "Önceki sürüme dönülemedi",
               item.name,
             );
           }
-          return act(removeResource("containers", item.id), "Konteyner silindi", "Silinemedi", item.name);
+          return act(removeResource("containers", item.id, serverId), "Konteyner silindi", "Silinemedi", item.name);
         }}
         title={
           confirm?.action === "stop"
@@ -273,10 +275,12 @@ export function SystemContainers() {
 
 function UpdateForm({
   item,
+  serverId = null,
   onClose,
   onUpdated,
 }: {
   item: DockerContainer;
+  serverId?: number | null;
   onClose: () => void;
   onUpdated: () => Promise<void>;
 }) {
@@ -287,7 +291,7 @@ function UpdateForm({
 
   useEffect(() => {
     let cancelled = false;
-    api.dockerImages().then(
+    api.dockerImages(serverId).then(
       (imageList) => {
         if (cancelled) return;
         setTags([...new Set(imageList.flatMap((entry) => entry.tags))]);
@@ -297,7 +301,7 @@ function UpdateForm({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [serverId]);
 
   return (
     <FormModal
@@ -305,7 +309,7 @@ function UpdateForm({
       submitLabel="Güncelle"
       onClose={onClose}
       onSubmit={async () => {
-        await api.updateDockerContainer(item.id, { image: image.trim(), pull });
+        await api.updateDockerContainer(item.id, { image: image.trim(), pull }, serverId);
         await onUpdated();
       }}
     >
@@ -336,7 +340,17 @@ function UpdateForm({
   );
 }
 
-function Detail({ item, onClose, onChanged }: { item: DockerContainer; onClose: () => void; onChanged: () => Promise<void> }) {
+function Detail({
+  item,
+  serverId = null,
+  onClose,
+  onChanged,
+}: {
+  item: DockerContainer;
+  serverId?: number | null;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}) {
   const [info, setInfo] = useState<DockerContainerDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [memory, setMemory] = useState("");
@@ -344,7 +358,7 @@ function Detail({ item, onClose, onChanged }: { item: DockerContainer; onClose: 
 
   useEffect(() => {
     let cancelled = false;
-    api.dockerContainer(item.id).then(
+    api.dockerContainer(item.id, serverId).then(
       (result) => {
         if (cancelled) return;
         setInfo(result);
@@ -356,7 +370,7 @@ function Detail({ item, onClose, onChanged }: { item: DockerContainer; onClose: 
     return () => {
       cancelled = true;
     };
-  }, [item.id]);
+  }, [item.id, serverId]);
 
   if (!info) {
     return (
@@ -378,7 +392,7 @@ function Detail({ item, onClose, onChanged }: { item: DockerContainer; onClose: 
       submitLabel="Sınırları kaydet"
       onClose={onClose}
       onSubmit={async () => {
-        await api.setDockerLimits(item.id, { memory_mb: Number(memory), cpus: Number(cpus.replace(",", ".")) });
+        await api.setDockerLimits(item.id, { memory_mb: Number(memory), cpus: Number(cpus.replace(",", ".")) }, serverId);
         await onChanged();
       }}
     >
@@ -435,7 +449,15 @@ function parseLines(text: string, separator: string, example: string): Array<[st
   });
 }
 
-function CreateForm({ onClose, onCreated }: { onClose: () => void; onCreated: () => Promise<void> }) {
+function CreateForm({
+  serverId = null,
+  onClose,
+  onCreated,
+}: {
+  serverId?: number | null;
+  onClose: () => void;
+  onCreated: () => Promise<void>;
+}) {
   const [images, setImages] = useState<DockerImage[] | null>(null);
   const [networks, setNetworks] = useState<DockerNetwork[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -446,7 +468,7 @@ function CreateForm({ onClose, onCreated }: { onClose: () => void; onCreated: ()
     setForm((current) => ({ ...current, [key]: event.target.value }));
 
   useEffect(() => {
-    Promise.all([api.dockerImages(), api.dockerNetworks()]).then(
+    Promise.all([api.dockerImages(serverId), api.dockerNetworks(serverId)]).then(
       ([imageList, networkList]) => {
         setImages(imageList);
         setNetworks(networkList.filter((network) => network.name.startsWith("sp-")));
@@ -454,7 +476,7 @@ function CreateForm({ onClose, onCreated }: { onClose: () => void; onCreated: ()
       },
       (err) => setLoadError(errorText(err)),
     );
-  }, []);
+  }, [serverId]);
 
   const tags = images?.flatMap((image) => image.tags) ?? [];
   if (loadError || !images || tags.length === 0) {
@@ -477,17 +499,20 @@ function CreateForm({ onClose, onCreated }: { onClose: () => void; onCreated: ()
       submitLabel="Oluştur ve başlat"
       onClose={onClose}
       onSubmit={async () => {
-        await api.createDockerContainer({
-          name: form.name.trim(),
-          image: form.image,
-          port: form.port.trim() ? Number(form.port) : null,
-          memory_mb: Number(memory),
-          cpus: Number(cpus.replace(",", ".")),
-          network: form.network || null,
-          env: Object.fromEntries(parseLines(form.env, "=", "AD=değer")),
-          volumes: parseLines(form.volumes, ":", "veri:/data").map(([name, path]) => ({ name, path })),
-          restart: true,
-        });
+        await api.createDockerContainer(
+          {
+            name: form.name.trim(),
+            image: form.image,
+            port: form.port.trim() ? Number(form.port) : null,
+            memory_mb: Number(memory),
+            cpus: Number(cpus.replace(",", ".")),
+            network: form.network || null,
+            env: Object.fromEntries(parseLines(form.env, "=", "AD=değer")),
+            volumes: parseLines(form.volumes, ":", "veri:/data").map(([name, path]) => ({ name, path })),
+            restart: true,
+          },
+          serverId,
+        );
         await onCreated();
       }}
     >

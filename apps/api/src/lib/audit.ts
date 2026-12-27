@@ -136,6 +136,14 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/apps/detect": null,
   // GitHub gönderir; her yayınlama uygulamanın geçmişinde zaten görünür.
   "POST /api/webhooks/github/:id": null,
+  "POST /api/servers": "Uzak sunucu eklendi",
+  "PUT /api/servers/:id": "Uzak sunucu ayarları değiştirildi",
+  "DELETE /api/servers/:id": "Uzak sunucu silindi",
+  "POST /api/servers/:id/test": null,
+  "POST /api/servers/:id/rotate-token": "Uzak sunucu erişim belirteci yenilendi",
+  "POST /api/servers/:id/services/:name/restart": "Uzak sunucu servisi yeniden başlatıldı",
+  "PUT /api/servers/:id/permissions": "Sunucu yetkisi tanımlandı",
+  "DELETE /api/servers/:id/permissions/:userId": "Sunucu yetkisi kaldırıldı",
 };
 
 export function auditLabel(kind: "auth" | "change", action: string): string {
