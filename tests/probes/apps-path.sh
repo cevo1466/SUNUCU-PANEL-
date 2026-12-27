@@ -29,7 +29,9 @@ if ! apt-cache policy docker-ce-rootless-extras | grep -q download.docker.com; t
     | sudo tee /etc/apt/sources.list.d/docker.list >/dev/null
 fi
 sudo apt-get update -qq
-sudo apt-get install -y -qq uidmap dbus-user-session slirp4netns docker-ce-rootless-extras >/dev/null
+engine="$(dpkg-query -W -f '${Version}' docker-ce)"
+sudo apt-get install -y -qq --no-install-recommends uidmap dbus-user-session slirp4netns "docker-ce-rootless-extras=$engine" >/dev/null
+row 'ana Docker sürümü değişmedi' "$([[ "$(dpkg-query -W -f '${Version}' docker-ce)" == "$engine" ]] && echo evet || echo HAYIR) ($engine)"
 row 'sürüm' "$(. /etc/os-release; echo "$PRETTY_NAME") · $(docker version -f '{{.Server.Version}}') · çekirdek $(uname -r)"
 
 # CI makinesi kendi kullanıcısının XDG_* yollarını bütün oturumlara dağıtıyor.
@@ -40,7 +42,9 @@ APP_UID="$(id -u "$APP_USER")"
 grep -q "^$APP_USER:" /etc/subuid || echo "$APP_USER:1000000:65536" | sudo tee -a /etc/subuid /etc/subgid >/dev/null
 # Yetki devri bütün kullanıcılara değil yalnız bu kullanıcıya verilir.
 sudo install -d "/etc/systemd/system/user@$APP_UID.service.d"
-printf '[Service]\nDelegate=cpu cpuset io memory pids\n' | sudo tee "/etc/systemd/system/user@$APP_UID.service.d/delegate.conf" >/dev/null
+# Özel ağlar ve üstveri adresi kapalı; uygulamaların kendi ağı ve DNS açık.
+resolvers="$(awk '$1=="nameserver"{print $2}' /etc/resolv.conf | xargs)"
+printf '[Service]\nDelegate=cpu cpuset io memory pids\nIPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 169.254.0.0/16 fc00::/7 fe80::/10\nIPAddressAllow=10.213.0.0/16 10.0.2.0/24 %s\n' "$resolvers" | sudo tee "/etc/systemd/system/user@$APP_UID.service.d/delegate.conf" >/dev/null
 sudo systemctl daemon-reload
 sudo loginctl enable-linger "$APP_USER"
 for _ in $(seq 30); do sudo test -S "/run/user/$APP_UID/bus" && break; sleep 1; done
@@ -56,10 +60,15 @@ diagnose() {
   echo '--- çekirdek'; sudo dmesg | grep -iE 'apparmor.*denied|userns' | tail -8 || true
   ls -ld "$APP_HOME" "/run/user/$APP_UID" /etc/docker /etc/docker/daemon.json 2>&1 || true
 }
+as_app mkdir -p "$APP_HOME/.config/docker"
+echo '{"bip":"10.213.0.1/24","default-address-pools":[{"base":"10.213.0.0/16","size":24}]}' \
+  | as_app tee "$APP_HOME/.config/docker/daemon.json" >/dev/null
 as_app dockerd-rootless-setuptool.sh install > /tmp/setup.log 2>&1 || { diagnose; false; }
 for _ in $(seq 30); do as_app docker info >/dev/null 2>&1 && break; sleep 1; done
 row 'rootless bilgisi' "$(as_app docker info -f 'depolama {{.Driver}}, cgroup {{.CgroupDriver}} v{{.CgroupVersion}}, {{.SecurityOptions}}')"
 row 'boşta bellek (rootless servisler, KiB)' "$(ps -u "$APP_USER" -o rss=,comm= | awk '{t+=$1; s=s" "$2"="$1} END{print t " ·" s}')"
+
+row 'boşta bellek (cgroup)' "$(( $(sudo cat "/sys/fs/cgroup/user.slice/user-$APP_UID.slice/memory.current") / 1048576 )) MiB"
 
 echo '» Panel benzeri ortam'
 sudo mkdir -p "$SHARED/_apps"; sudo chown "$APP_USER" "$SHARED/_apps"
@@ -73,7 +82,7 @@ docker exec panel docker run -d --name proxy-server --network routing-net --ip 1
 
 echo '» Uygulamalar'
 app() { # app <ad> <port>
-  as_app docker run -d --name "$1" --cpus 0.5 --memory 96m --pids-limit 100 --cap-drop ALL \
+  as_app docker run -d --restart unless-stopped --name "$1" --cpus 0.5 --memory 96m --pids-limit 100 --cap-drop ALL \
     --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add NET_BIND_SERVICE --security-opt no-new-privileges \
     --network "net-$1" -p "$2" "$IMAGE" >/dev/null
   as_app docker exec "$1" sh -c "echo cevap-$1 > /usr/share/nginx/html/index.html"
@@ -111,6 +120,8 @@ reach() { # reach <açıklama> <adres>
 }
 iki_ip="$(as_app docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' iki)"
 reach 'internet' example.com/
+as_app docker run -d --name ortak --network net-bir "$IMAGE" >/dev/null; sleep 1
+reach 'aynı uygulamanın diğer servisi' ortak/
 reach 'diğer uygulama (kendi ağı)' "$iki_ip/"
 reach 'diğer uygulama (sunucunun 127.0.0.1 portu, 10.0.2.2)' 10.0.2.2:20002/
 reach 'geçitte yayınlanan port' "$GW:20001/"
@@ -132,5 +143,5 @@ echo '» Dayanıklılık'
 sudo systemctl restart docker; sleep 5
 row 'ana Docker yeniden başlayınca uygulama' "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:20002/ || true)"
 as_app systemctl --user restart docker; sleep 5
-row 'rootless Docker yeniden başlayınca (restart ilkesi yok)' "$(as_app docker ps -a --format '{{.Names}}={{.State}}' | xargs)"
+row 'rootless Docker yeniden başlayınca (restart unless-stopped)' "$(as_app docker ps -a --format '{{.Names}}={{.State}}' | xargs)"
 trap - ERR
