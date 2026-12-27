@@ -90,6 +90,8 @@ has 'yeni sürüm yayında' next-iki "$(https uygulama.test)"
 
 echo '» Bilerek bozuk sürüm ve geri dönüş'
 must PUT "/api/apps/$APP" "$(settings '{"SURUM":"uc","BOZUK":"1"}')"; must POST "/api/apps/$APP/deploy"
+api DELETE "/api/apps/$APP" '{"confirm":"magaza"}'; is 'yayın sürerken silinemiyor' 409 "$CODE"
+has 'silinemeyen uygulama alan adında kalıyor' next-iki "$(https uygulama.test)"
 expect 'sağlıksız sürüm yayına alınmadı' failed "$APP"; has 'nedeni sağlık kontrolü' '/saglik: 500 yanıtı' "$ERROR"
 has 'önceki sürüm yayında' next-iki "$(https uygulama.test)"
 api GET "/api/apps/$APP"; FIRST="$(json '[.releases[]|select(.status=="live")][-1].id')"

@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { demuxLogs, dockerClient, summarizeStats } from "./docker.js";
-import { detect, dockerfileFor, readInside } from "./detect.js";
+import { detect, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
 import { masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
@@ -142,6 +142,13 @@ async function testDetect(): Promise<void> {
     const file = dockerfileFor({ ...next, start_command: 'node a.js "x"\nUSER root' }, ["GIZLI"]);
     assert.ok(!/^USER root/m.test(file), "komut Dockerfile'a satır ekleyememeli");
     assert.match(file, /--mount=type=secret,id=GIZLI,env=GIZLI/);
+    for (const [command, run] of [
+      ["npm start -- --port $PORT", "exec npm start -- --port $PORT"],
+      ["HOST=0.0.0.0 npm start", "HOST=0.0.0.0 npm start"],
+      ["npm run hazirla && npm start", "npm run hazirla && npm start"],
+    ]) {
+      assert.deepEqual(JSON.parse(startShell(command)), ["sh", "-c", run]);
+    }
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -167,6 +174,26 @@ function testReleaseInput(): void {
   }
   const mask = masker(["kisa", "cok-gizli-deger", "cok-gizli-deger-uzun", "satir-bir-x\nsatir-iki-x", null]);
   assert.equal(mask("a cok-gizli-deger-uzun b cok-gizli-deger c satir-iki-x kisa"), "a *** b *** c *** kisa");
+}
+
+/** Yazılırken kapanan agent yeniden açılabilmeli; aynı anda iki yazma birbirini bozmamalı. */
+async function testState(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-state-"));
+  try {
+    await fs.mkdir(path.join(dir, "releases"));
+    const live = { id: 1, app: "ornek", status: "live", error: null, commit: null, message: null, kind: null };
+    await fs.writeFile(path.join(dir, "releases", "1.json"), JSON.stringify({ ...live, status: "building" }));
+    await fs.writeFile(path.join(dir, "releases", "1.json.new"), '{"id":1,');
+    const releases = new Releases({} as never, "", {} as never, dir);
+    await releases.start();
+    assert.equal(releases.get(1)?.status, "failed");
+    assert.deepEqual(await fs.readdir(path.join(dir, "releases")), ["1.json"]);
+    const { write } = releases as unknown as { write(name: string, value: unknown): Promise<void> };
+    await Promise.all(Array.from({ length: 20 }, (_, index) => write.call(releases, "apps.json", { index })));
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, "apps.json"), "utf8")), { index: 19 });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** Trafik değişirken açık bağlantı eski sürümde kalır, yeni bağlantı yenisine gider. */
@@ -214,6 +241,7 @@ export async function runAgentSelfTest(): Promise<void> {
   testReleaseInput();
   await testDetect();
   await testRelay();
+  await testState();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");
 }

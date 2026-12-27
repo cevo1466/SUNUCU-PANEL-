@@ -64,6 +64,15 @@ bad 'hiç gelmeyecek tarih' '{"name":"x","schedule":"0 0 30 2 *","command":"ls"}
 bad 'çok satırlı komut' '{"name":"x","schedule":"* * * * *","command":"ls\nid"}'
 api POST "/api/domains/$STATIC/cron" '{"name":"x","schedule":"* * * * *","command":"ls"}'; is 'izole olmayan sitede açılamıyor' 409 "$CODE"
 
+echo '» Yeniden yayınlanmamış site'
+must PUT "/api/domains/$STATIC/runtime" '{"runtime_type":"php","php_version":"8.4"}'
+must GET "/api/domains/$STATIC/cron"; is 'yeni ayar yayına alınmadan görev kapalı' unpublished "$(json .blocked)"
+must POST "/api/domains/$STATIC/cron" "{\"name\":\"x\",\"schedule\":\"$YEARLY\",\"command\":\"echo x\"}"; WAITING="$(json .job.id)"
+api POST "/api/domains/$STATIC/cron/$WAITING/run"; is 'yayınlanmadan görev başlamıyor' 409 "$CODE"
+publish "$STATIC"
+must GET "/api/domains/$STATIC/cron"; is 'yayınlanınca görevler açılıyor' null "$(json .blocked)"
+api POST "/api/domains/$STATIC/cron/$WAITING/run"; is 'yayınlanınca görev başlıyor' 202 "$CODE"
+
 echo '» Yetki'
 must POST "/api/domains/$A/customer-account" "{\"username\":\"gorevci\",\"email\":\"gorevci@example.com\",\"password\":\"$TEST_PASSWORD\"}"
 login "$WORK/m.jar" gorevci@example.com "$TEST_PASSWORD"
@@ -93,3 +102,11 @@ sleep 3; must GET "/api/domains/$A/cron/$JOB/runs"; before="$(json '.runs|length
 must GET "/api/domains/$A/cron/$JOB/runs"; is 'durdurulan sitede görev kendiliğinden çalışmıyor' "$before" "$(json '.runs|length')"
 must POST "/api/domains/$A/publish/resume"
 is 'site yeniden açık' gorev-site "$(site gorev.test)"
+must PUT "/api/domains/$A/cron/$JOB" "{\"name\":\"php\",\"schedule\":\"$YEARLY\",\"command\":\"echo x\"}"
+must GET "/api/domains/$A/cron/$JOB/runs"; before="$(json '.runs|length')"
+for n in 1 2 3 4; do add "dolu$n" "$YEARLY" 'sleep 8'; must POST "/api/domains/$A/cron/$JOB/run"; done
+QUEUED="$(must GET "/api/domains/$A/cron"; json '.jobs[]|select(.name=="php")|.id')"
+must POST "/api/domains/$A/cron/$QUEUED/run"
+must POST "/api/domains/$A/publish/pause"; sleep 12
+must GET "/api/domains/$A/cron/$QUEUED/runs"; is 'sırada beklerken durdurulan sitede görev çalışmıyor' "$before" "$(json '.runs|length')"
+must POST "/api/domains/$A/publish/resume"

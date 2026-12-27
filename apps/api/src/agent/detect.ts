@@ -94,6 +94,12 @@ const NGINX_IMAGE = "nginx:1.31.11-alpine";
 /** Komut JSON biçiminde yazılır: içeriği Dockerfile'a yeni satır ekleyemez. */
 const shell = (command: string) => JSON.stringify(["sh", "-c", command]);
 
+/** Tek komut kabuğun yerine geçer ki durdurma sinyalini alsın; birleşik komut ve `AD=değer komut` olduğu gibi çalışır. */
+export function startShell(command: string): string {
+  const single = /^[\w./@-]+(\s|$)/.test(command) && !/[;&|<>()`\n]/.test(command);
+  return shell(single ? `exec ${command}` : command);
+}
+
 function webServer(fallback: string): string[] {
   return [
     "COPY <<'SP_CONF' /etc/nginx/conf.d/default.conf",
@@ -138,7 +144,7 @@ export function dockerfileFor(plan: Plan, secrets: string[], dataPaths: string[]
     ...dataPaths.flatMap((path) => [`RUN ${JSON.stringify(["mkdir", "-p", path])}`, `RUN ${JSON.stringify(["chown", "node:node", path])}`]),
     "USER node",
     `EXPOSE ${plan.port}`,
-    `CMD ${shell(`exec ${plan.start_command}`)}`,
+    `CMD ${startShell(plan.start_command ?? "")}`,
     "",
   ].join("\n");
 }

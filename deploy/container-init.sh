@@ -87,7 +87,8 @@ chmod 0755 "$STATE" "$STATE/postfix" "$STATE/dovecot" "$STATE/opendkim" \
 # Eski sürüm bunları yalnız root'a açık bırakabiliyordu: OpenDKIM anahtarları,
 # panel de yayındaki Nginx ayarını okuyamıyordu.
 if [[ -d "$STATE/opendkim/keys" ]]; then find "$STATE/opendkim/keys" -type d -exec chmod 0755 {} +; fi
-find "$STATE/nginx-conf" -maxdepth 1 -type f -name '*.conf*' -exec chmod 0644 {} +
+find "$STATE/nginx-conf" -maxdepth 1 -type f -name '*.conf*' ! -name '00-panel-edge.conf' -exec chmod 0644 {} +
+if [[ -f "$STATE/nginx-conf/00-panel-edge.conf" ]]; then chmod 0600 "$STATE/nginx-conf/00-panel-edge.conf"; fi
 mkdir -p "$STATE/ssl" /var/bind /run/opendkim /var/run/named
 chown mysql:mysql "$STATE/mysql"
 chown named:named /var/bind /var/run/named

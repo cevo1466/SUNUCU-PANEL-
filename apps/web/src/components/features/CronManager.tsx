@@ -139,6 +139,8 @@ export function CronManager({ domainId, isAdmin }: { domainId: number; isAdmin: 
                 ? `Görevler alınamadı: ${loadError}`
                 : blocked === "paused"
                   ? "Site durdurulduğu için görevler çalışmıyor. Site yeniden açılınca kaldığı yerden sürer."
+                  : blocked === "unpublished"
+                  ? "Sitenin yeni ayarı henüz yayında değil. Siteyi yeniden yayınlayınca görevler çalışmaya başlar."
                   : isAdmin
                     ? "Görevler yalnız kendi kullanıcısıyla çalışan PHP sitelerinde kullanılabilir. Runtime sekmesinden siteyi PHP'ye geçirin veya izolasyonu açın."
                     : "Bu sitede zamanlanmış görev şu anda kullanılamıyor. Siteniz PHP ile çalışıyorsa yöneticinizden site izolasyonunu açmasını isteyin."}

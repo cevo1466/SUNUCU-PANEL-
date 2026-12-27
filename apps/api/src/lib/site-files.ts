@@ -16,17 +16,24 @@ import { isIsolated, spawnSiteWorker } from "./site-user.js";
 
 // Her işçi ayrı bir Node süreci: küçük sunucuda belleği taşırmasın.
 const MAX_WORKERS = 4;
-let active = 0;
-const waiting: Array<() => void> = [];
-async function acquire(): Promise<void> {
-  if (active < MAX_WORKERS) active += 1;
-  else await new Promise<void>((resolve) => waiting.push(resolve));
+export function slots(limit: number) {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  return {
+    async acquire(): Promise<void> {
+      if (active < limit) active += 1;
+      else await new Promise<void>((resolve) => waiting.push(resolve));
+    },
+    release(): void {
+      const next = waiting.shift();
+      if (next) next();
+      else active -= 1;
+    },
+  };
 }
-function release(): void {
-  const next = waiting.shift();
-  if (next) next();
-  else active -= 1;
-}
+const operations = slots(MAX_WORKERS);
+// Ayrı sıra: uzun süren aktarımlar klasör listelemeyi bekletmesin.
+const transfers = slots(MAX_WORKERS);
 
 const MAX_HEADER_BYTES = 64 * 1024 * 1024;
 
@@ -80,30 +87,34 @@ async function call(
   const header = readHeader(child);
   header.catch(() => {});
   child.stdin.write(`${JSON.stringify(request)}\n`);
-  if (body) {
-    // Uzunluk önekli parçalar + kapanış işareti: bağlantı yarıda koparsa işçi
-    // bunu "dosya bitti" sanmaz, yarım dosyayı siler.
-    for await (const data of body) {
-      const chunk = typeof data === "string" ? Buffer.from(data) : data;
-      if (chunk.length === 0 || !child.stdin.writable) continue;
-      const length = Buffer.alloc(4);
-      length.writeUInt32BE(chunk.length);
-      child.stdin.write(length);
-      if (!child.stdin.write(chunk)) {
-        await new Promise<void>((resolve) => {
-          const go = () => {
-            child.stdin.off("drain", go);
-            child.stdin.off("close", go);
-            resolve();
-          };
-          child.stdin.on("drain", go);
-          child.stdin.on("close", go);
-        });
+  try {
+    if (body) {
+      // Uzunluk önekli parçalar + kapanış işareti: bağlantı yarıda koparsa işçi
+      // bunu "dosya bitti" sanmaz, yarım dosyayı siler.
+      for await (const data of body) {
+        const chunk = typeof data === "string" ? Buffer.from(data) : data;
+        if (chunk.length === 0 || !child.stdin.writable) continue;
+        const length = Buffer.alloc(4);
+        length.writeUInt32BE(chunk.length);
+        child.stdin.write(length);
+        if (!child.stdin.write(chunk)) {
+          await new Promise<void>((resolve) => {
+            const go = () => {
+              child.stdin.off("drain", go);
+              child.stdin.off("close", go);
+              resolve();
+            };
+            child.stdin.on("drain", go);
+            child.stdin.on("close", go);
+          });
+        }
       }
+      if (child.stdin.writable) child.stdin.write(Buffer.alloc(4));
     }
-    if (child.stdin.writable) child.stdin.write(Buffer.alloc(4));
+  } finally {
+    // Gövde yarıda koparsa da kapanır: işçi kapanış işareti görmeyince yarım dosyayı siler.
+    child.stdin.end();
   }
-  child.stdin.end();
   const response = await header;
   if (!response.ok) throw new files.FileOpError(response.error, response.status);
   return { result: response.result, rest: child.stdout };
@@ -114,13 +125,13 @@ function routed<K extends keyof typeof SITE_OPS>(op: K): (typeof SITE_OPS)[K] {
     if (!isIsolated(domainName)) {
       return (SITE_OPS[op] as (...all: unknown[]) => Promise<unknown>)(domainName, ...args);
     }
-    await acquire();
+    await operations.acquire();
     try {
       const { result, rest } = await call(domainName, { op, args });
       rest.resume();
       return result;
     } finally {
-      release();
+      operations.release();
     }
   };
   return run as unknown as (typeof SITE_OPS)[K];
@@ -142,9 +153,14 @@ export async function saveUploadedStream(
   stream: Readable,
 ): Promise<{ name: string; size: number }> {
   if (!isIsolated(domainName)) return files.saveUploadedStream(domainName, dirRelPath, relativeName, stream);
-  const { result, rest } = await call(domainName, { op: "upload", args: [dirRelPath, relativeName] }, stream);
-  rest.resume();
-  return result as { name: string; size: number };
+  await transfers.acquire();
+  try {
+    const { result, rest } = await call(domainName, { op: "upload", args: [dirRelPath, relativeName] }, stream);
+    rest.resume();
+    return result as { name: string; size: number };
+  } finally {
+    transfers.release();
+  }
 }
 
 export async function openDownload(
@@ -155,6 +171,11 @@ export async function openDownload(
     const { absolutePath, fileName, size } = await files.resolveDownloadTarget(domainName, relPath);
     return { fileName, size, stream: fsSync.createReadStream(absolutePath) };
   }
-  const { result, rest } = await call(domainName, { op: "download", args: [relPath] });
+  await transfers.acquire();
+  const { result, rest } = await call(domainName, { op: "download", args: [relPath] }).catch((err: unknown) => {
+    transfers.release();
+    throw err;
+  });
+  rest.once("close", () => transfers.release());
   return { ...(result as { fileName: string; size: number }), stream: rest };
 }

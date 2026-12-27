@@ -34,6 +34,7 @@ echo '» Bağlama'
 api PUT /api/backups/offsite "$(settings yanlis-gizli-anahtar)"; is 'yanlış gizli anahtar reddediliyor' 502 "$CODE"
 has 'neden anlaşılır' 'Gizli anahtar' "$(json .error)"
 api PUT /api/backups/offsite "$(settings ci-only-s3-secret | jq -c '.bucket="olmayan-depo"')"; is 'olmayan depo reddediliyor' 502 "$CODE"
+api PUT /api/backups/offsite "$(settings ci-only-s3-secret | jq -c '.prefix="./sunucu"')"; is 'tek noktalı klasör adı reddediliyor' 400 "$CODE"
 must GET /api/backups/offsite; is 'başarısız deneme kaydedilmiyor' false "$(json .connected)"
 api PUT /api/backups/offsite "$(settings ci-only-s3-secret)"; is 'depo bağlandı' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
 KEY="$(json .recovery_key)"

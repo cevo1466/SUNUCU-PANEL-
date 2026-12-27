@@ -95,6 +95,20 @@ export function isNginxDeployed(domainName: string): boolean {
   }
 }
 
+/**
+ * Yayındaki ayar, site izole edilmeden önce mi üretilmiş? O ayarda bağ
+ * denetimi yoktur (runtime.ts buildLocationBlock); yeniden yayınlanana kadar
+ * sitenin komut çalıştırmasına izin verilmez.
+ */
+export function isSymlinkGuardMissing(domainName: string): boolean {
+  assertValidDomainName(domainName);
+  try {
+    return !/^\s*disable_symlinks\s/m.test(fsSync.readFileSync(`/etc/nginx/conf.d/${domainName}.conf`, "utf8"));
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== "ENOENT"; // hiç yayınlanmamış
+  }
+}
+
 export function isConfigGenerated(domainName: string): boolean {
   return fsSync.existsSync(domainConfPath(domainName));
 }

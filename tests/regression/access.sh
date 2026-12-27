@@ -107,5 +107,9 @@ is 'gizli değer olmadan bildirilen adrese güvenilmiyor' 429 "$(burst yanlis '2
 is 'Cloudflare üzerinden gelen ziyaretçiler ayrı sayılıyor' 401 "$(burst "$secret" '203.0.113.$i' ayri)"
 is 'aynı ziyaretçi durduruluyor' 429 "$(burst "$secret" 198.51.100.7 ayni)"
 is 'aynı IPv6 bloğu tek ziyaretçi sayılıyor' 429 "$(burst "$secret" '2001:db8:1:2::$i' blok)"
+is 'gizli başlık dosyasını yalnız root okuyor' 600 "$(px stat -c %a /etc/nginx/conf.d/00-panel-edge.conf)"
+docker restart -t 60 "$NAME" >/dev/null; until_ok 240 curl -fsS "http://$IP/api/health" || die 'yeniden başlatmadan sonra açılmadı'
+is 'yeniden başlatınca da kapalı kalıyor' 600 "$(px stat -c %a /etc/nginx/conf.d/00-panel-edge.conf)"
+is 'yeniden başlatınca ayar sürüyor' açık "$(edge status)"
 ok 'kapatılabiliyor' edge off
 is 'kapatınca ayar eski hâline döndü' "$before" "$(panel_conf)"

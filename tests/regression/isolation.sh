@@ -97,6 +97,11 @@ is 'son eski site geçince ortak havuz yetkisiz' nobody "$(px sh -c "sed -n 's/^
 api POST "/api/domains/$LEGACY/isolation" '{"enabled":false}'; is 'geçiş geri alınabiliyor' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
 is 'geri alınan site açık' eski-site "$(site eski.test)"
 is 'geri alınan site ortak kullanıcıda' 1001 "$(run_in eski.test 'id -u')"
+must POST "/api/domains/$LEGACY/ftp" "{\"username\":\"eskiftp\",\"password\":\"$TEST_PASSWORD\"}"
+pure_pw="$(px sh -c 'command -v pure-pw')"; px chmod 000 "$pure_pw"
+api POST "/api/domains/$LEGACY/isolation" '{"enabled":true}'; is 'FTP yenilenemezse geçiş başarılı sayılmıyor' 500 "$CODE"; has 'neden yazıyor' FTP "$BODY"
+px chmod 755 "$pure_pw"
+is 'site eski kullanıcısında kaldı' false "$(isolation_of "$LEGACY")"; is 'site açık kaldı' eski-site "$(site eski.test)"
 legacy bagimli.test '<?php if (trim(shell_exec("id -u")) !== "1001") { http_response_code(500); exit("bozuk"); } echo "bagimli-site";'
 is 'ortak kullanıcıya bağımlı site açık' bagimli-site "$(site bagimli.test)"
 api POST "/api/domains/$LEGACY/isolation" '{"enabled":true}'; is 'bozulan geçiş reddediliyor' 409 "$CODE"
@@ -131,6 +136,12 @@ must GET "/api/domains/$CLOSED/isolation"; is 'panel kapalı dosyaları sayıyor
 api POST "/api/domains/$CLOSED/isolation/repair"; is 'izinler düzeltildi' 0 "$(json .check.unreadable)"
 is 'site yeniden okunuyor' kapali-site "$(site kapali.test)"
 is 'gizli dosya kapalı kaldı' 600 "$(px stat -c %a /var/www/vhosts/kapali.test/public/.env)"
+
+echo '» Yarıda kopan yükleme'
+session="$(awk -F'\t' 'NF==7 {printf "%s=%s; ", $6, $7}' "$JAR")"
+px sh -c "head -c 30000000 /dev/zero > /tmp/buyuk.bin; timeout 3 curl -s --limit-rate 1M -H 'Cookie: $session' -F path=public -F file=@/tmp/buyuk.bin http://127.0.0.1:3001/api/domains/$B/files/upload; rm /tmp/buyuk.bin"
+ok 'dosya işçisi kapanıyor' until_ok 15 px sh -c '! pgrep -f "[s]ite-worker"'
+is 'yarım dosya kalmıyor' '' "$(px sh -c 'ls -A /var/www/vhosts/b.test/public | grep buyuk')"
 
 echo '» Yaşam döngüsü'
 must POST "/api/domains/$A/customer-account" "{\"username\":\"amusteri\",\"email\":\"amusteri@example.com\",\"password\":\"$TEST_PASSWORD\"}"

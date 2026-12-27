@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import type { Pool } from "pg";
 import { cronMatches, parseCron } from "@studio-panel/shared";
-import { isPublishPaused } from "./domain.js";
+import { isPublishPaused, isSymlinkGuardMissing } from "./domain.js";
 import { rootArgs } from "./root.js";
 import { isIsolated } from "./site-user.js";
 
@@ -23,9 +23,10 @@ export interface DueJob {
 }
 
 /** Görev şu an neden çalıştırılamaz; çalışabiliyorsa null. */
-export function cronBlocked(domainName: string): "not_isolated" | "paused" | null {
+export function cronBlocked(domainName: string): "not_isolated" | "paused" | "unpublished" | null {
   if (!isIsolated(domainName)) return "not_isolated";
-  return isPublishPaused(domainName) ? "paused" : null;
+  if (isPublishPaused(domainName)) return "paused";
+  return isSymlinkGuardMissing(domainName) ? "unpublished" : null;
 }
 
 const active = new Set<number>();
@@ -66,7 +67,8 @@ function execute(job: DueJob): Promise<{ code: number | null; output: string }> 
 }
 
 async function runJob(pg: Pool, job: DueJob): Promise<void> {
-  // Sırada beklerken silinmiş olabilir.
+  // Sırada beklerken site durdurulmuş veya görev silinmiş olabilir.
+  if (cronBlocked(job.domain_name)) return;
   const { rows } = await pg.query<{ id: string }>(
     "INSERT INTO cron_runs (job_id) SELECT id FROM cron_jobs WHERE id = $1 RETURNING id",
     [job.id],

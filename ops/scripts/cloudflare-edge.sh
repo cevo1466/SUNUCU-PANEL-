@@ -45,6 +45,7 @@ commit() {
 apply() {
   local secret="$1"
   [[ "$secret" =~ ^[0-9a-f]{32}$ ]] || fail "Gizli başlık değeri bozuk: $SECRET_FILE"
+  if [ -f "$MAP" ]; then chmod 0600 "$MAP"; fi
   cat > "$MAP" <<CONF
 # ops/scripts/cloudflare-edge.sh üretir. Gizli değer içerir (0600).
 map \$http_x_studio_edge \$panel_client_ip {

@@ -33,7 +33,7 @@ const connectSchema = z.object({
     .trim()
     .max(100)
     .regex(/^[A-Za-z0-9._/-]*$/, "Klasör adında yalnız harf, rakam, nokta, tire ve / olabilir.")
-    .refine((value) => !/\.\.|\/\//.test(value), "Klasör adı geçersiz.")
+    .refine((value) => !/\.\.|\/\/|(^|\/)\.(\/|$)/.test(value), "Klasör adı geçersiz.")
     .default(""),
   access_key: z.string().trim().min(1, "Erişim anahtarı gerekli.").max(256),
   secret_key: z.string().trim().max(256).optional(),

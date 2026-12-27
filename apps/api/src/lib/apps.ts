@@ -106,7 +106,7 @@ export async function getApp(pg: Pool, id: number): Promise<AppRow> {
   return rows[0];
 }
 
-const UNFINISHED = "status NOT IN ('live', 'failed')";
+export const UNFINISHED = "status NOT IN ('live', 'failed')";
 
 /** Yayınlama kaydını açar ve agent'a verir. Bir uygulamanın aynı anda tek yayını olur. */
 export async function startRelease(

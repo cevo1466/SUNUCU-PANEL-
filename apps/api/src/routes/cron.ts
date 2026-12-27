@@ -124,7 +124,7 @@ const cronRoutes: FastifyPluginAsync = async (fastify) => {
     const { domain, job } = found;
     if (cronBlocked(domain.domain_name)) {
       reply.code(409);
-      return { error: "Site durdurulmuş veya kendi kullanıcısıyla çalışmıyor; görev başlatılmadı." };
+      return { error: "Site durdurulmuş, yeniden yayınlanmamış veya kendi kullanıcısıyla çalışmıyor; görev başlatılmadı." };
     }
     if (!enqueueJob(fastify.pg, { id: job.id, command: job.command, domain_name: domain.domain_name }, onError)) {
       reply.code(409);

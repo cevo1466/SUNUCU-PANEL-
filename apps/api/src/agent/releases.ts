@@ -138,6 +138,7 @@ export class Releases {
   private state: Record<string, AppState> = {};
   private readonly jobs = new Map<number, Release>();
   private chain: Promise<void> = Promise.resolve();
+  private writing: Promise<void> = Promise.resolve();
   private waiting = 0;
   private readonly backingUp = new Set<string>();
 
@@ -157,6 +158,11 @@ export class Releases {
     // Yarıda kalan işin kaynak kopyası.
     for (const name of await fs.readdir(this.file("src"))) await fs.rm(this.file("src", name), { recursive: true, force: true });
     for (const name of await fs.readdir(this.file("releases"))) {
+      // Yazılırken yarıda kalmış geçici dosya.
+      if (!/^\d+\.json$/.test(name)) {
+        await fs.rm(this.file("releases", name), { force: true });
+        continue;
+      }
       const release = JSON.parse(await fs.readFile(this.file("releases", name), "utf8")) as Release;
       this.jobs.set(release.id, release);
       if (release.status !== "live" && release.status !== "failed") {
@@ -174,10 +180,15 @@ export class Releases {
     }
   }
 
-  private async write(name: string, value: unknown) {
+  /** Sırayla yazar: bir uygulama silinirken diğeri yayınlanabilir, ikisi de aynı dosyayı değiştirir. */
+  private write(name: string, value: unknown): Promise<void> {
     const target = this.file(name);
-    await fs.writeFile(`${target}.new`, JSON.stringify(value), { mode: 0o600 });
-    await fs.rename(`${target}.new`, target);
+    const done = this.writing.then(async () => {
+      await fs.writeFile(`${target}.new`, JSON.stringify(value), { mode: 0o600 });
+      await fs.rename(`${target}.new`, target);
+    });
+    this.writing = done.catch(() => {});
+    return done;
   }
   private async update(release: Release, change: Partial<Release>) {
     Object.assign(release, change);

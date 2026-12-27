@@ -18,6 +18,7 @@ import {
   seal,
   sourceFields,
   startRelease,
+  UNFINISHED,
   validSignature,
 } from "../lib/apps.js";
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
@@ -291,10 +292,22 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const app = await appOf(request);
     const { confirm, delete_data } = z.object({ confirm: z.string(), delete_data: z.boolean().default(false) }).parse(request.body);
     if (confirm !== app.name) throw new AppError(400, "Silmek için uygulamanın adını yazın.");
+    const { rowCount: busy } = await fastify.pg.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
+    if (busy) throw new AppError(409, "Yayınlama sürerken uygulama silinemez.");
+    // Uygulama servisi yanıt vermiyorsa siteye hiç dokunulmaz.
+    const live = await appIsLive(app.name);
     // Önce alan adı ayrılır: silinen uygulamaya giden bir site kalmasın.
     if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
-    // Verisi saklanan mağaza uygulamasının önce son yedeği alınır; büyük veride uzun sürebilir.
-    await callAgent("DELETE", `/apps/${app.name}?data=${delete_data ? "delete" : "keep"}`, undefined, 1_800_000);
+    try {
+      // Verisi saklanan mağaza uygulamasının önce son yedeği alınır; büyük veride uzun sürebilir.
+      await callAgent("DELETE", `/apps/${app.name}?data=${delete_data ? "delete" : "keep"}`, undefined, 1_800_000);
+    } catch (err) {
+      // Silinemeyen uygulama (ör. son yedeği alınamadı) alan adında kalır.
+      if (app.domain_id && live && (await appIsLive(app.name).catch(() => true))) {
+        await publishDomain(fastify.pg, app.domain_id).catch((cause: unknown) => request.log.error(cause, "alan adı uygulamaya geri verilemedi"));
+      }
+      throw err;
+    }
     if (delete_data && app.data_path && !app.store_id) await callAgent("DELETE", `/volumes/sp-${dataVolume(app.name)}`);
     await fastify.pg.query("DELETE FROM apps WHERE id = $1", [app.id]);
     return { ok: true, data_kept: Boolean(app.data_path) && !delete_data };

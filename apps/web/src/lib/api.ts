@@ -687,7 +687,7 @@ export interface CronJob {
 }
 
 export interface CronJobs {
-  blocked: "not_isolated" | "paused" | null;
+  blocked: "not_isolated" | "paused" | "unpublished" | null;
   timezone: string;
   jobs: CronJob[];
 }

@@ -38,20 +38,18 @@ export function usesSharedPhp(domainName: string): boolean {
 }
 
 /** Dosya sahipliği değişince FTP hesapları da aynı kullanıcıya geçmeli. */
-async function refreshFtp(pg: Pool): Promise<void> {
+async function refreshFtp(pg: Pool, domainId: number): Promise<void> {
   await writePureFtpdPasswd(pg, env.VHOSTS_ROOT);
-  await applyPureFtpdReload();
+  const { applied, error } = await applyPureFtpdReload();
+  if (applied) return;
+  // FTP hesabı olmayan siteyi FTP'nin arızası etkilemez.
+  const { rowCount } = await pg.query("SELECT 1 FROM ftp_accounts WHERE domain_id = $1 LIMIT 1", [domainId]);
+  if (rowCount) throw new IsolationError(`FTP hesapları yenilenemedi: ${error}`, 500);
 }
 
-async function isolate(pg: Pool, domainId: number, domainName: string): Promise<void> {
-  await siteUserCtl("isolate", domainName, String(SITE_UID_BASE + domainId));
-  await refreshFtp(pg);
-}
-
-async function release(pg: Pool, domainName: string): Promise<void> {
-  await siteUserCtl("release", domainName);
-  await refreshFtp(pg);
-}
+const isolate = (domainId: number, domainName: string) =>
+  siteUserCtl("isolate", domainName, String(SITE_UID_BASE + domainId));
+const release = (domainName: string) => siteUserCtl("release", domainName);
 
 /**
  * PHP'ye YENİ geçen siteyi kendi kullanıcısına alır. Zaten yayında olan eski
@@ -60,8 +58,13 @@ async function release(pg: Pool, domainName: string): Promise<void> {
 export async function ensureIsolatedForPhp(pg: Pool, domainId: number, domainName: string): Promise<void> {
   if (isIsolated(domainName) || usesSharedPhp(domainName)) return;
   try {
-    await isolate(pg, domainId, domainName);
+    await isolate(domainId, domainName);
+    await refreshFtp(pg, domainId);
   } catch (err) {
+    if (isIsolated(domainName)) {
+      await release(domainName).catch(() => {});
+      await refreshFtp(pg, domainId).catch(() => {});
+    }
     throw new IsolationError(`PHP açılamadı: ${(err as Error).message}`);
   }
 }
@@ -195,11 +198,13 @@ export async function setIsolation(
   try {
     const runtime = await readRuntime(pg, id);
     const apply = async (target: boolean) => {
-      await (target ? isolate(pg, id, name) : release(pg, name));
+      await (target ? isolate(id, name) : release(name));
       await renderVhostConfig(name, domain.directory_path, runtime);
       const result = await applyNginxConfig(name);
       if (!result.applied) throw new IsolationError(`Nginx ayarı uygulanamadı: ${result.error}`, 500);
       if (target) await releaseSharedPool();
+      // En sonda: FTP arızası geri almada sitenin kendisini yarıda bırakmasın.
+      await refreshFtp(pg, id);
     };
 
     const before = await probe(name);
