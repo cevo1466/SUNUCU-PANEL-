@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
-import { appName, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
+import { appName, branchesInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
@@ -241,6 +241,7 @@ export function buildAgent(docker: DockerClient, releases: Releases) {
     await releases.remove(appName.parse((request.params as { name: string }).name));
     return { ok: true };
   });
+  app.post("/v1/branches", async (request) => releases.branches(branchesInput.parse(request.body)));
   app.post("/v1/detect", async (request) => releases.inspectSource(sourceInput.strict().parse(request.body)));
   app.post("/v1/releases", async (request, reply) => {
     reply.code(202);

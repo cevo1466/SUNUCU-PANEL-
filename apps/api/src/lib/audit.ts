@@ -104,6 +104,18 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "DELETE /api/docker/volumes/:id": "Veri alanı silindi",
   "POST /api/docker/networks": "Docker ağı oluşturuldu",
   "DELETE /api/docker/networks/:id": "Docker ağı silindi",
+  "POST /api/apps": "Uygulama oluşturuldu",
+  "PUT /api/apps/:id": "Uygulama ayarları değiştirildi",
+  "DELETE /api/apps/:id": "Uygulama silindi",
+  "POST /api/apps/:id/deploy": "Uygulama yayınlama başlatıldı",
+  "POST /api/apps/:id/rollback": "Uygulama önceki sürüme döndürüldü",
+  "PUT /api/apps/:id/domain": "Uygulamanın alan adı değiştirildi",
+  "POST /api/apps/:id/webhook": "Otomatik yayınlama açıldı",
+  "DELETE /api/apps/:id/webhook": "Otomatik yayınlama kapatıldı",
+  "POST /api/apps/branches": null,
+  "POST /api/apps/detect": null,
+  // GitHub gönderir; her yayınlama uygulamanın geçmişinde zaten görünür.
+  "POST /api/webhooks/github/:id": null,
 };
 
 export function auditLabel(kind: "auth" | "change", action: string): string {

@@ -73,7 +73,8 @@ mkdir -p "$ROOT"/data/{docker,vhosts,state}
 cd "$ROOT"
 echo '» Eski sürüm kuruluyor'
 docker compose --env-file .env build -q
-docker compose --env-file .env up -d
+# Port doluysa kimin tuttuğu günlükte görünsün.
+docker compose --env-file .env up -d || { ss -Hltnp; docker ps -a; fail 'eski sürüm başlatılamadı'; }
 ready=0
 for _ in {1..180}; do
   if panel_file ops/run/.installer-ready; then ready=1; break; fi

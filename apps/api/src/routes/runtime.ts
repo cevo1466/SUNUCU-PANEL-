@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
-import { discoverPhpVersions, validateRuntimeInput, RuntimeError } from "../lib/runtime.js";
+import { discoverPhpVersions, readRuntime, validateRuntimeInput, RuntimeError } from "../lib/runtime.js";
 import { ensureIsolatedForPhp, IsolationError } from "../lib/isolation.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -25,12 +25,8 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(404);
       return { error: "Domain bulunamadı." };
     }
-    const { rows } = await fastify.pg.query(
-      "SELECT runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-      [id],
-    );
     return {
-      runtime: rows[0],
+      runtime: await readRuntime(fastify.pg, id),
       installedPhpVersions: await discoverPhpVersions(),
     };
   });
@@ -71,6 +67,8 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
         "UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3 WHERE id = $4",
         [runtime.runtime_type, runtime.php_version, runtime.proxy_port, id],
       );
+      // Başka bir tip seçildi: domain artık uygulamaya ait değil.
+      await fastify.pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [id]);
       // Ayar kaydedildi ama nginx config'i HENÜZ yeniden üretilmedi — bunu
       // yapmak için istemci POST /api/domains/:id/nginx-config çağırmalı
       // (nginxTemplate.ts render sırasında güncel runtime'ı okur). İki işlemi

@@ -57,7 +57,8 @@ has 'gizli değer günlükte maskeli' 'deger=***' "$text"
 [[ "$text" != *ci-only-cok-gizli* ]] && pass 'gizli değer günlükte yok' || fail 'gizli değer günlüğe yazıldı'
 [[ "$(apps_docker history --no-trunc sp-app/magaza:1)" != *ci-only-cok-gizli* ]] && pass 'gizli değer imaj geçmişinde yok' || fail 'gizli değer imaj geçmişinde'
 is 'derleyici boşta bellek tutmuyor' '' "$(apps_docker ps --format '{{.Names}}' | grep buildx || true)"
-is 'derleyici sınırlı' true "$(apps_docker inspect -f '{{and (gt .HostConfig.Memory 0) (gt .HostConfig.CpuQuota 0)}}' buildx_buildkit_sp-builder0)"
+is 'derleyici sınırlı' true "$(apps_docker inspect buildx_buildkit_sp-builder0 | jq '.[0].HostConfig | .Memory > 0 and .Memory <= 4294967296 and .CpuQuota > 0')"
+is 'uygulama portu yalnız sunucunun kendisine açık' '127.0.0.1 true' "$(apps_docker inspect sp-magaza-1 | jq -r '[.[0].HostConfig.PortBindings[][]] | .[0] | "\(.HostIp) \((.HostPort | tonumber) < 32768)"')"
 is 'uygulama sınırı uygulanıyor' 402653184 "$(apps_docker exec sp-magaza-1 cat /sys/fs/cgroup/memory.max)"
 is 'Nginx kullanıcısı sokete ulaşıyor' 200 "$(px docker exec -u nginx proxy-server curl -s -o /dev/null -w '%{http_code}' --unix-socket /var/www/vhosts/_apps/magaza.sock http://ornek.test/)"
 is 'site kullanıcısı sokete ulaşamıyor' 7 "$(docker exec -u 20001 "$NAME" curl -s -o /dev/null --unix-socket /var/www/vhosts/_apps/magaza.sock http://ornek.test/; echo $?)"

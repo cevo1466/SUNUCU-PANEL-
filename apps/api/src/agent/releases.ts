@@ -22,6 +22,8 @@ export const sourceInput = z.object({
   token: z.string().max(500).regex(/^[\x21-\x7e]+$/).nullable().default(null),
 });
 
+export const branchesInput = sourceInput.pick({ repo: true, token: true }).strict();
+
 export const releaseInput = sourceInput
   .extend({
     id: z.number().int().positive(),
@@ -308,26 +310,22 @@ export class Releases {
     }
   }
 
+  /** Depodaki dallar; varsayılan dal önce gelir. */
+  async branches(input: z.infer<typeof branchesInput>): Promise<{ branches: string[]; default_branch: string | null }> {
+    const { code, output } = await execute("git", ["ls-remote", "--symref", `https://github.com/${input.repo}.git`, "HEAD", "refs/heads/*"], {
+      env: gitEnv(input.token),
+      timeoutMs: 30_000,
+      maxOutput: 4 * 1024 * 1024,
+    });
+    if (code !== 0) throw new DockerError(422, sourceError(output));
+    const main = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(output)?.[1] ?? null;
+    const names = [...output.matchAll(/^[a-f0-9]{40}\trefs\/heads\/(\S+)$/gm)].map((match) => match[1]).filter((name) => name !== main);
+    return { branches: [...(main ? [main] : []), ...names.sort()].slice(0, 500), default_branch: main };
+  }
+
   private async fetchSource(input: z.infer<typeof sourceInput>, dir: string, log: Log | null) {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    const settings: Array<[string, string]> = [
-      ["core.hooksPath", "/dev/null"],
-      ["core.symlinks", "true"],
-      ["protocol.allow", "never"],
-      ["protocol.https.allow", "always"],
-      ...(input.token
-        ? ([["http.https://github.com/.extraheader", `Authorization: Basic ${Buffer.from(`x-access-token:${input.token}`).toString("base64")}`]] as Array<[string, string]>)
-        : []),
-    ];
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env.PATH,
-      HOME: "/tmp",
-      GIT_TERMINAL_PROMPT: "0",
-      GIT_CONFIG_NOSYSTEM: "1",
-      GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_CONFIG_COUNT: String(settings.length),
-      ...Object.fromEntries(settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
-    };
+    const env = gitEnv(input.token);
     const git = (args: string[], timeoutMs = 30_000) => execute("git", ["-C", dir, ...args], { env, timeoutMs });
     log?.add(`Kaynak alınıyor: ${input.repo} (${input.commit?.slice(0, 7) ?? input.branch})`);
     await git(["init", "-q"]);
@@ -339,9 +337,7 @@ export class Releases {
       throw new ReleaseError(
         /couldn't find remote ref|not our ref/.test(fetched.output)
           ? `${input.commit ? "Commit" : `"${input.branch}" dalı`} depoda bulunamadı.`
-          : /could not read Username|Authentication failed|not found|403|401/i.test(fetched.output)
-            ? "Depoya erişilemedi: ad yanlış, depo silinmiş veya özel olabilir."
-            : `Kaynak alınamadı: ${fetched.output.trim().split("\n").pop()?.slice(0, 200)}`,
+          : sourceError(fetched.output),
       );
     }
     const checkout = await git(["checkout", "-q", "FETCH_HEAD"], 120_000);
@@ -365,7 +361,7 @@ export class Releases {
       for (const name of names.filter((item) => PUBLIC_ENV.test(item))) args.push("--build-arg", name);
     } else {
       dockerfile = `${this.file("src", String(input.id))}.Dockerfile`;
-      await fs.writeFile(dockerfile, dockerfileFor(plan, names));
+      await fs.writeFile(dockerfile, dockerfileFor(plan, names, input.volumes.map((volume) => volume.path)));
       const hash = createHash("sha256").update(JSON.stringify(input.env)).digest("hex").slice(0, 16);
       args.push("--build-arg", `SP_ENV_HASH=${hash}`);
       for (const name of names) args.push("--secret", `id=${name},env=SP_SECRET_${name}`);
@@ -424,7 +420,9 @@ export class Releases {
 
   private async freePort(): Promise<number> {
     const kept = new Set(Object.values(this.state).flatMap((app) => app.releases.map((release) => release.port)));
-    for (let port = 42_000; port < 43_000; port++) {
+    // 32768 ve üstünü Linux giden bağlantılara dağıtır; duran bir sürümün portu
+    // orada olsaydı geri dönüşte başkasının elinde olabilirdi.
+    for (let port = 28_000; port < 29_000; port++) {
       if (kept.has(port)) continue;
       const free = await new Promise<boolean>((resolve) => {
         const probe = net.createServer();
@@ -512,6 +510,35 @@ export class Releases {
 /** Tarayıcı kodunun içine zaten yazılan, gizli olmayan değişkenler. */
 const PUBLIC_ENV = /^(NEXT_PUBLIC_|VITE_|PUBLIC_|REACT_APP_|NUXT_PUBLIC_)/;
 
+/** Depodan gelen hiçbir ayar veya betik çalışmaz; yalnız https ile konuşulur. */
+function gitEnv(token: string | null): NodeJS.ProcessEnv {
+  const settings: Array<[string, string]> = [
+    ["core.hooksPath", "/dev/null"],
+    ["core.symlinks", "true"],
+    ["protocol.allow", "never"],
+    ["protocol.https.allow", "always"],
+    ...(token
+      ? ([["http.https://github.com/.extraheader", `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`]] as Array<[string, string]>)
+      : []),
+  ];
+  return {
+    PATH: process.env.PATH,
+    HOME: "/tmp",
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_COUNT: String(settings.length),
+    ...Object.fromEntries(settings.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]])),
+  };
+}
+
+function sourceError(output: string): string {
+  if (/could not read Username|Authentication failed|not found|403|401/i.test(output)) {
+    return "Depoya erişilemedi: ad yanlış, depo silinmiş veya özel olabilir. Özel depo için erişim anahtarı gerekir.";
+  }
+  return `Kaynak alınamadı: ${output.trim().split("\n").pop()?.slice(0, 200)}`;
+}
+
 async function planFor(input: ReleaseInput, root: string): Promise<Plan> {
   const plan = await detect(root).catch((err: Error) => {
     // Başlatma komutu elle yazıldıysa package.json içinde "start" olması gerekmez.
@@ -567,7 +594,7 @@ class Log {
 function execute(
   file: string,
   args: string[],
-  { env, timeoutMs, onLine }: { env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void },
+  { env, timeoutMs, onLine, maxOutput = 64 * 1024 }: { env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void; maxOutput?: number },
 ): Promise<{ code: number; output: string; timedOut: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -581,7 +608,7 @@ function execute(
     }, timeoutMs);
     const read = (data: Buffer) => {
       const text = data.toString("utf8");
-      output = (output + text).slice(-64 * 1024);
+      output = (output + text).slice(-maxOutput);
       if (!onLine) return;
       const lines = (rest + text).split("\n");
       rest = (lines.pop() ?? "").slice(-8192);

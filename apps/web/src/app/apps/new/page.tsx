@@ -1,0 +1,114 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState, type FormEvent } from "react";
+import { api, type Domain } from "@/lib/api";
+import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { Field, Note } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/button";
+import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { emptyForm, EnvFields, RuntimeFields, SourceFields, toInput, type AppFormState } from "@/components/features/apps/AppFields";
+import { errorText } from "@/components/features/docker/shared";
+
+export default function NewAppPage() {
+  const router = useRouter();
+  const [form, setForm] = useState<AppFormState>(emptyForm);
+  const [name, setName] = useState("");
+  const [domainId, setDomainId] = useState("");
+  const [domains, setDomains] = useState<Domain[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const change = (part: Partial<AppFormState>) => setForm((current) => ({ ...current, ...part }));
+
+  useEffect(() => {
+    api.listDomains().then((result) => setDomains(result.domains), () => undefined);
+  }, []);
+  const chosen = domains.find((domain) => String(domain.id) === domainId);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const { id } = await api.createApp({ ...toInput(form), name: name.trim(), domain_id: domainId ? Number(domainId) : null });
+      router.push(`/apps/${id}`);
+    } catch (err) {
+      setError(err instanceof Error && !(err instanceof TypeError) ? err.message : errorText(err));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <AppShell>
+      <PageHeader title="Yeni uygulama" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
+      <form className="sp-stack" onSubmit={submit} noValidate>
+        <Panel>
+          <PanelHead title="Kaynak" />
+          <PanelBody>
+            <SourceFields form={form} onChange={change} />
+          </PanelBody>
+        </Panel>
+        <Panel>
+          <PanelHead title="Ad ve alan adı" />
+          <PanelBody>
+            <div className="sp-stack">
+              <Field label="Uygulama adı" hint="Küçük harf, rakam ve - kullanın. Sonradan değiştirilemez.">
+                <input
+                  className="sp-input sp-mono"
+                  value={name}
+                  maxLength={31}
+                  placeholder="magaza"
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(event) => setName(event.target.value)}
+                />
+              </Field>
+              <Field label="Alan adı (isteğe bağlı)" hint="Listede yoksa önce Domainler sayfasından ekleyin.">
+                <select className="sp-input" value={domainId} onChange={(event) => setDomainId(event.target.value)}>
+                  <option value="">Sonra bağlayacağım</option>
+                  {domains.map((domain) => (
+                    <option key={domain.id} value={domain.id}>
+                      {domain.domain_name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {chosen?.nginx_deployed && (
+                <Note tone="warn">
+                  {chosen.domain_name} şu an yayında. Uygulama sağlıklı açılınca bu adres sitenin yerine uygulamayı gösterir. Sitenin
+                  dosyaları silinmez.
+                </Note>
+              )}
+            </div>
+          </PanelBody>
+        </Panel>
+        <Panel>
+          <PanelHead title="Ortam değişkenleri" />
+          <PanelBody>
+            <EnvFields form={form} onChange={change} />
+          </PanelBody>
+        </Panel>
+        <Panel>
+          <PanelHead title="Çalışma ayarları" note="Çoğu proje için olduğu gibi bırakabilirsiniz" />
+          <PanelBody>
+            <RuntimeFields form={form} onChange={change} />
+          </PanelBody>
+        </Panel>
+        {error && (
+          <div role="alert">
+            <Note tone="err">{error}</Note>
+          </div>
+        )}
+        <div className="sp-row">
+          <Button variant="primary" type="submit" loading={busy}>
+            Oluştur ve yayınla
+          </Button>
+          <Link className="sp-btn sp-btn--secondary" href="/apps">
+            Vazgeç
+          </Link>
+        </div>
+      </form>
+    </AppShell>
+  );
+}

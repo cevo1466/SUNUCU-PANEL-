@@ -278,7 +278,7 @@ export interface Domain {
   /** Müşteri kendi hesabında iki adımlı girişi açmış. */
   customer_two_factor: boolean;
   customer_email: string | null;
-  runtime_type: "static" | "php" | "proxy";
+  runtime_type: "static" | "php" | "proxy" | "app";
   php_version: string | null;
   proxy_port: number | null;
 }
@@ -300,9 +300,68 @@ export interface IsolationStatus {
 }
 
 export interface DomainRuntime {
-  runtime_type: "static" | "php" | "proxy";
+  runtime_type: "static" | "php" | "proxy" | "app";
   php_version: string | null;
   proxy_port: number | null;
+  /** runtime_type "app": siteyi sunan uygulama. */
+  app_name?: string | null;
+}
+
+export type AppReleaseStatus = "queued" | "cloning" | "building" | "starting" | "checking" | "live" | "failed";
+export interface AppRelease {
+  id: number;
+  status: AppReleaseStatus;
+  error: string | null;
+  commit_sha: string | null;
+  message: string | null;
+  kind: string | null;
+  trigger: "manual" | "webhook" | "rollback";
+  target_id?: number | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export interface AppSummary {
+  id: number;
+  name: string;
+  repo: string;
+  branch: string;
+  domain_name: string | null;
+  ssl_status: boolean | null;
+  auto_deploy: boolean;
+  last_release: AppRelease | null;
+}
+export interface AppSettings {
+  repo: string;
+  branch: string;
+  root_dir: string;
+  build_command: string | null;
+  start_command: string | null;
+  port: number | null;
+  health_path: string;
+  data_path: string | null;
+  memory_mb: number;
+  cpus: number;
+}
+export interface AppDetail extends AppSettings {
+  id: number;
+  name: string;
+  domain_id: number | null;
+  domain: { domain_name: string; ssl_status: boolean; runtime_type: string } | null;
+  env_names: string[];
+  has_token: boolean;
+  auto_deploy: boolean;
+  releases: AppRelease[];
+  /** 0: hiç yayınlanmadı. null: uygulama servisi yanıt vermedi. */
+  active_release: number | null;
+  kept_releases: number[];
+}
+/** env değeri null: kayıtlı değer korunur. */
+export type AppInput = AppSettings & { token?: string | null; env: Record<string, string | null> };
+export interface AppPlan {
+  kind: "dockerfile" | "next" | "node" | "spa" | "static";
+  build_command: string | null;
+  start_command: string | null;
+  port: number;
 }
 
 export interface FileEntry {
@@ -1321,6 +1380,33 @@ export const api = {
     ),
   removeCustomerAccount: (id: number) =>
     request<{ ok: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
+  listApps: () => request<{ apps: AppSummary[] }>("/api/apps"),
+  getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
+  appBranches: (repo: string, token: string | null) =>
+    request<{ branches: string[]; default_branch: string | null }>("/api/apps/branches", {
+      method: "POST",
+      body: JSON.stringify({ repo, token }),
+    }),
+  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null }) =>
+    request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
+  createApp: (input: AppInput & { name: string; domain_id: number | null }) =>
+    request<{ id: number; release_id: number | null }>("/api/apps", { method: "POST", body: JSON.stringify(input) }),
+  updateApp: (id: number, input: AppInput & { remove_token?: boolean }) =>
+    request<{ ok: boolean }>(`/api/apps/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  deployApp: (id: number) => request<{ release_id: number }>(`/api/apps/${id}/deploy`, { method: "POST" }),
+  rollbackApp: (id: number, releaseId: number) =>
+    request<{ release_id: number }>(`/api/apps/${id}/rollback`, { method: "POST", body: JSON.stringify({ release_id: releaseId }) }),
+  appReleaseLogs: (id: number, releaseId: number) => request<{ lines: string[] }>(`/api/apps/${id}/releases/${releaseId}/logs`),
+  appLogs: (id: number) => request<{ lines: string[] }>(`/api/apps/${id}/logs`),
+  setAppDomain: (id: number, domainId: number | null) =>
+    request<{ ok: boolean }>(`/api/apps/${id}/domain`, { method: "PUT", body: JSON.stringify({ domain_id: domainId }) }),
+  enableAppWebhook: (id: number) => request<{ path: string; secret: string }>(`/api/apps/${id}/webhook`, { method: "POST" }),
+  disableAppWebhook: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/webhook`, { method: "DELETE" }),
+  deleteApp: (id: number, confirm: string, deleteData: boolean) =>
+    request<{ ok: boolean; data_kept: boolean }>(`/api/apps/${id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ confirm, delete_data: deleteData }),
+    }),
   dockerStatus: () => request<DockerStatus>("/api/docker/status"),
   dockerContainers: () => request<DockerContainer[]>("/api/docker/containers"),
   dockerContainer: (id: string) => request<DockerContainerDetail>(`/api/docker/containers/${id}`),

@@ -203,7 +203,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
-        test: [module, deploy]
+        test: [module, deploy, accept]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

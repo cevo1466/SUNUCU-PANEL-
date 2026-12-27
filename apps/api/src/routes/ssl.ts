@@ -8,6 +8,7 @@ import { rootArgs } from "../lib/root.js";
 import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
+import { readRuntime } from "../lib/runtime.js";
 import { parseInfo, parseResult, runSslCustom, scriptFailureReason } from "../lib/ssl-custom.js";
 
 const execFileAsync = promisify(execFile);
@@ -406,11 +407,8 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       // Geri donulecek Let's Encrypt sertifikasi yok: vhost'u duz HTTP olarak
       // yeniden uret ve yayinla, sonra dosyalari sil. Sirasi onemli — canli
       // conf silinen dizini gostermeye devam ederse nginx acilmaz.
-      const { rows: dr } = await fastify.pg.query(
-        "SELECT runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-        [owned.domain.id],
-      );
-      await renderVhostConfig(name, owned.domain.directory_path, dr[0], { forceHttp: true });
+      const runtime = await readRuntime(fastify.pg, owned.domain.id);
+      await renderVhostConfig(name, owned.domain.directory_path, runtime, { forceHttp: true });
       try {
         await execFileAsync("sudo", rootArgs("deploy-vhost.sh", name), { timeout: 30_000 });
       } catch (err) {

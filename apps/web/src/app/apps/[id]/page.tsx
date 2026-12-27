@@ -1,0 +1,470 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, ApiError, type AppDetail, type AppRelease, type Domain } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
+import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { LogView } from "@/components/ui/LogView";
+import { Modal } from "@/components/ui/Modal";
+import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
+import { useToast } from "@/components/ui/Toast";
+import { EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/components/features/apps/AppFields";
+import { isUnfinished, KIND_LABELS, ReleaseBadge, TRIGGER_LABELS } from "@/components/features/apps/shared";
+import { errorText, ListError, useAction, usePolled } from "@/components/features/docker/shared";
+
+type View = "releases" | "logs" | "domain" | "settings";
+const VIEWS: TabDef<View>[] = [
+  { id: "releases", label: "Yayınlar" },
+  { id: "logs", label: "Uygulama günlüğü" },
+  { id: "domain", label: "Alan adı ve GitHub" },
+  { id: "settings", label: "Ayarlar" },
+];
+
+export default function AppPage() {
+  const id = Number(useParams<{ id: string }>().id);
+  const [view, setView] = useState<View>("releases");
+  const [missing, setMissing] = useState(false);
+  const read = useCallback(async () => {
+    try {
+      return await api.getApp(id);
+    } catch (err) {
+      if (err instanceof ApiError && [400, 403, 404].includes(err.status)) setMissing(true);
+      throw err;
+    }
+  }, [id]);
+  const { data: app, error, reload } = usePolled(read, 4000);
+  const act = useAction(reload);
+  const running = isUnfinished(app?.releases[0]);
+
+  return (
+    <AppShell>
+      <PageHeader
+        title={app?.name ?? "Uygulama"}
+        breadcrumb={<Link href="/apps">Uygulamalarım</Link>}
+        actions={
+          app && (
+            <Button
+              variant="primary"
+              loading={running}
+              onClick={() => void act(() => api.deployApp(id), "Yayınlama başladı", "Yayınlama başlatılamadı", app.name)}
+            >
+              {running ? "Yayınlanıyor" : "Yeniden yayınla"}
+            </Button>
+          )
+        }
+      />
+      {missing ? (
+        <Panel>
+          <EmptyState
+            title="Uygulama açılamadı"
+            text={error ?? undefined}
+            action={
+              <Link className="sp-btn sp-btn--primary" href="/apps">
+                Uygulamalara dön
+              </Link>
+            }
+          />
+        </Panel>
+      ) : !app ? (
+        <Panel>{error ? <ListError error={error} /> : <LoadingRow label="Uygulama okunuyor" />}</Panel>
+      ) : (
+        <div className="sp-stack">
+          {error && (
+            <div role="alert">
+              <Note tone="warn">Bilgiler yenilenemedi: {error}</Note>
+            </div>
+          )}
+          {app.active_release === null && (
+            <Note tone="warn">Uygulama servisi yanıt vermiyor. Hangi sürümün yayında olduğu şu an bilinmiyor.</Note>
+          )}
+          <Tabs tabs={VIEWS} active={view} onChange={setView} label="Uygulama bölümleri" />
+          <TabPanel id={view} active>
+            {view === "releases" ? (
+              <Releases app={app} act={act} />
+            ) : view === "logs" ? (
+              <AppLogs app={app} />
+            ) : view === "domain" ? (
+              <DomainAndGithub app={app} act={act} />
+            ) : (
+              <Settings app={app} reload={reload} />
+            )}
+          </TabPanel>
+        </div>
+      )}
+    </AppShell>
+  );
+}
+
+type Act = ReturnType<typeof useAction>;
+
+function Releases({ app, act }: { app: AppDetail; act: Act }) {
+  const [logs, setLogs] = useState<AppRelease | null>(null);
+  const [rollback, setRollback] = useState<AppRelease | null>(null);
+  const loadLogs = useCallback(() => api.appReleaseLogs(app.id, logs?.id ?? 0), [app.id, logs?.id]);
+  const busy = isUnfinished(app.releases[0]);
+
+  return (
+    <>
+      <Panel>
+        <PanelHead title="Yayın geçmişi" />
+        <PanelBody flush>
+          {app.releases.length === 0 ? (
+            <EmptyState title="Henüz yayınlanmadı" text="Yeniden yayınla düğmesiyle ilk yayını başlatın." />
+          ) : (
+            <div className="sp-table-wrap">
+              <table className="sp-table sp-table--stack">
+                <thead>
+                  <tr>
+                    <th>Sürüm</th>
+                    <th>Durum</th>
+                    <th>Başlatan</th>
+                    <th>Tarih</th>
+                    <th className="sp-cell-actions">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {app.releases.map((release) => (
+                    <tr key={release.id}>
+                      <td style={{ minWidth: 180 }}>
+                        <strong>#{release.id}</strong>{" "}
+                        {release.commit_sha && (
+                          <a
+                            className="sp-mono"
+                            href={`https://github.com/${app.repo}/commit/${release.commit_sha}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {release.commit_sha.slice(0, 7)}
+                          </a>
+                        )}
+                        <div className="sp-hint" style={{ overflowWrap: "anywhere" }}>
+                          {release.trigger === "rollback" ? `#${release.target_id} numaralı sürüme dönüş` : release.message}
+                        </div>
+                        {release.error && (
+                          <div className="sp-field-error" style={{ overflowWrap: "anywhere" }}>
+                            {release.error}
+                          </div>
+                        )}
+                      </td>
+                      <td data-label="Durum">
+                        <ReleaseBadge release={release} active={app.active_release} />
+                      </td>
+                      <td data-label="Başlatan">{TRIGGER_LABELS[release.trigger]}</td>
+                      <td data-label="Tarih">{formatDateTime(release.created_at)}</td>
+                      <td className="sp-cell-actions">
+                        <Button size="sm" variant="ghost" aria-label={`#${release.id} günlüğü`} onClick={() => setLogs(release)}>
+                          Günlük
+                        </Button>
+                        {app.kept_releases.includes(release.id) && release.id !== app.active_release && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy}
+                            aria-label={`#${release.id} sürümüne dön`}
+                            onClick={() => setRollback(release)}
+                          >
+                            Bu sürüme dön
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </PanelBody>
+      </Panel>
+      <Modal open={logs !== null} onClose={() => setLogs(null)} title={`#${logs?.id ?? ""} yayın günlüğü`}>
+        {logs && <LogView label="Yayın günlüğü" load={loadLogs} />}
+      </Modal>
+      <ConfirmDialog
+        open={rollback !== null}
+        onClose={() => setRollback(null)}
+        title={`#${rollback?.id ?? ""} sürümüne dönülsün mü?`}
+        destructive={false}
+        confirmLabel="Bu sürüme dön"
+        description="Eski sürüm açılır ve sağlık kontrolünden geçerse trafik ona çevrilir. Veritabanı ve kalıcı klasör geri alınmaz: yeni sürüm bunların yapısını değiştirdiyse eski sürüm hata verebilir."
+        onConfirm={() =>
+          act(() => api.rollbackApp(app.id, rollback!.id), "Geri dönüş başladı", "Geri dönüş başlatılamadı", `#${rollback!.id}`)
+        }
+      />
+    </>
+  );
+}
+
+function AppLogs({ app }: { app: AppDetail }) {
+  const load = useCallback(() => api.appLogs(app.id), [app.id]);
+  return (
+    <Panel>
+      <PanelHead title="Uygulama günlüğü" note="Yayındaki sürümün son 500 satırı" />
+      <PanelBody>
+        {app.active_release ? (
+          <LogView key={app.active_release} label="Uygulama günlüğü" load={load} />
+        ) : (
+          <EmptyState title="Uygulama yayında değil" text="Günlük, ilk başarılı yayından sonra burada görünür." />
+        )}
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
+  const toast = useToast();
+  const [domains, setDomains] = useState<Domain[] | null>(null);
+  const [choice, setChoice] = useState(app.domain_id ? String(app.domain_id) : "");
+  const [saving, setSaving] = useState(false);
+  const [hook, setHook] = useState<{ url: string; secret: string } | null>(null);
+  const [turnOff, setTurnOff] = useState(false);
+  useEffect(() => {
+    api.listDomains().then((result) => setDomains(result.domains), () => setDomains([]));
+  }, []);
+  const chosen = domains?.find((domain) => String(domain.id) === choice);
+
+  async function save() {
+    setSaving(true);
+    await act(
+      () => api.setAppDomain(app.id, choice ? Number(choice) : null),
+      choice ? "Alan adı bağlandı" : "Alan adı ayrıldı",
+      "Alan adı değiştirilemedi",
+      chosen?.domain_name ?? app.domain?.domain_name ?? app.name,
+    );
+    setSaving(false);
+  }
+  async function enable() {
+    try {
+      const { path, secret } = await api.enableAppWebhook(app.id);
+      setHook({ url: `${window.location.origin}${path}`, secret });
+    } catch (err) {
+      toast.error("Otomatik yayınlama açılamadı", errorText(err));
+    }
+  }
+  const copy = (text: string, what: string) =>
+    navigator.clipboard.writeText(text).then(
+      () => toast.ok("Kopyalandı", what),
+      () => toast.error("Kopyalanamadı", "Metni elle seçip kopyalayın."),
+    );
+
+  return (
+    <div className="sp-stack">
+      <Panel>
+        <PanelHead title="Alan adı" />
+        <PanelBody>
+          <div className="sp-stack">
+            <Field label="Bu uygulamayı gösterecek alan adı">
+              <select className="sp-input" value={choice} disabled={!domains} onChange={(event) => setChoice(event.target.value)}>
+                <option value="">Bağlı değil</option>
+                {domains?.map((domain) => (
+                  <option key={domain.id} value={domain.id}>
+                    {domain.domain_name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            {chosen && chosen.id !== app.domain_id && chosen.nginx_deployed && (
+              <Note tone="warn">
+                {chosen.domain_name} şu an yayında. Kaydettiğinizde sitenin yerine uygulama görünür. Sitenin dosyaları silinmez.
+              </Note>
+            )}
+            {app.domain && app.active_release === 0 && <Note>Alan adı, ilk başarılı yayından sonra uygulamayı gösterecek.</Note>}
+            {app.domain && app.active_release !== 0 && app.domain.runtime_type !== "app" && (
+              <Note tone="warn">
+                {app.domain.domain_name} henüz uygulamayı göstermiyor. Yeniden yayınladığınızda bağlantı bir kez daha denenir.
+              </Note>
+            )}
+            {app.domain && !app.domain.ssl_status && (
+              <Note tone="warn">
+                SSL sertifikası yok, site http ile açılır.{" "}
+                <Link href={`/domains/${app.domain_id}?tab=ssl`}>SSL sekmesinden sertifika alın.</Link>
+              </Note>
+            )}
+            <div>
+              <Button variant="primary" loading={saving} disabled={choice === String(app.domain_id ?? "")} onClick={() => void save()}>
+                Kaydet
+              </Button>
+            </div>
+          </div>
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelHead
+          title="Otomatik yayınlama"
+          actions={<Badge tone={app.auto_deploy ? "ok" : "neutral"}>{app.auto_deploy ? "Açık" : "Kapalı"}</Badge>}
+        />
+        <PanelBody>
+          <div className="sp-stack">
+            <p className="sp-hint">
+              Açıkken <span className="sp-mono">{app.branch}</span> dalına gönderilen her commit yayınlanır. Yeni sürüm sağlıklı
+              açılmazsa yayındaki sürüm değişmez.
+            </p>
+            <div className="sp-row">
+              <Button size="sm" variant={app.auto_deploy ? "secondary" : "primary"} onClick={() => void enable()}>
+                {app.auto_deploy ? "Yeni gizli anahtar üret" : "Otomatik yayınlamayı aç"}
+              </Button>
+              {app.auto_deploy && (
+                <Button size="sm" variant="ghost" onClick={() => setTurnOff(true)}>
+                  Kapat
+                </Button>
+              )}
+            </div>
+          </div>
+        </PanelBody>
+      </Panel>
+      <Modal
+        open={hook !== null}
+        onClose={() => setHook(null)}
+        title="GitHub'a bu bilgileri ekleyin"
+        footer={
+          <Button variant="primary" onClick={() => setHook(null)}>
+            Ekledim
+          </Button>
+        }
+      >
+        {hook && (
+          <div className="sp-stack">
+            <p>
+              GitHub&apos;da deponun <strong>Settings → Webhooks → Add webhook</strong> sayfasını açın. Content type olarak{" "}
+              <span className="sp-mono">application/json</span>, olay olarak yalnız push seçin.
+            </p>
+            <Field label="Payload URL">
+              <input className="sp-input sp-mono" readOnly value={hook.url} />
+            </Field>
+            <Field label="Secret">
+              <input className="sp-input sp-mono" readOnly value={hook.secret} />
+            </Field>
+            <div className="sp-row">
+              <Button size="sm" onClick={() => void copy(hook.url, "Payload URL")}>
+                Adresi kopyala
+              </Button>
+              <Button size="sm" onClick={() => void copy(hook.secret, "Secret")}>
+                Anahtarı kopyala
+              </Button>
+            </div>
+            <Note tone="warn">Anahtar bir daha gösterilmez. Kaybederseniz yenisini üretip GitHub&apos;da da değiştirin.</Note>
+          </div>
+        )}
+      </Modal>
+      <ConfirmDialog
+        open={turnOff}
+        onClose={() => setTurnOff(false)}
+        title="Otomatik yayınlama kapatılsın mı?"
+        confirmLabel="Kapat"
+        description="Yeni commit'ler artık yayınlanmaz. Yayındaki sürüm çalışmaya devam eder."
+        onConfirm={() => act(() => api.disableAppWebhook(app.id), "Otomatik yayınlama kapandı", "Kapatılamadı", app.name)}
+      />
+    </div>
+  );
+}
+
+function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void> }) {
+  const router = useRouter();
+  const toast = useToast();
+  // Sayfa kendini yeniler; form yalnız ilk açılışta ve kayıttan sonra doldurulur.
+  const [form, setForm] = useState(() => formOf(app));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [deleteData, setDeleteData] = useState(false);
+  const change = (part: Partial<typeof form>) => setForm((current) => ({ ...current, ...part }));
+  const kind = useMemo(() => app.releases.find((release) => release.kind)?.kind, [app.releases]);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.updateApp(app.id, { ...toInput(form), remove_token: form.remove_token });
+      setForm(formOf(await api.getApp(app.id)));
+      toast.ok("Ayarlar kaydedildi", "Bir sonraki yayında geçerli olur.");
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error && !(err instanceof TypeError) ? err.message : errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function remove() {
+    try {
+      const { data_kept } = await api.deleteApp(app.id, app.name, deleteData);
+      toast.ok("Uygulama silindi", data_kept ? "Kalıcı klasörü Docker sayfasındaki veri alanlarında duruyor." : app.name);
+      router.push("/apps");
+    } catch (err) {
+      toast.error("Uygulama silinemedi", errorText(err));
+    }
+  }
+
+  return (
+    <div className="sp-stack">
+      <Panel>
+        <PanelHead title="Kaynak" note={kind ? (KIND_LABELS[kind] ?? kind) : undefined} />
+        <PanelBody>
+          <SourceFields form={form} onChange={change} hasToken={app.has_token} />
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelHead title="Ortam değişkenleri" />
+        <PanelBody>
+          <EnvFields form={form} onChange={change} />
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelHead title="Çalışma ayarları" />
+        <PanelBody>
+          <RuntimeFields form={form} onChange={change} />
+        </PanelBody>
+      </Panel>
+      {error && (
+        <div role="alert">
+          <Note tone="err">{error}</Note>
+        </div>
+      )}
+      <div className="sp-row">
+        <Button variant="primary" loading={saving} onClick={() => void save()}>
+          Ayarları kaydet
+        </Button>
+        <span className="sp-hint">Değişiklikler bir sonraki yayında geçerli olur.</span>
+      </div>
+      <Panel>
+        <PanelHead title="Uygulamayı sil" />
+        <PanelBody>
+          <div className="sp-stack">
+            <p className="sp-hint">
+              Uygulama ve bütün sürümleri sunucudan kaldırılır, alan adı kendi dosyalarına döner. GitHub deposuna dokunulmaz.
+            </p>
+            <div>
+              <Button variant="danger" onClick={() => setRemoving(true)}>
+                Uygulamayı sil
+              </Button>
+            </div>
+          </div>
+        </PanelBody>
+      </Panel>
+      <ConfirmDialog
+        open={removing}
+        onClose={() => {
+          setRemoving(false);
+          setDeleteData(false);
+        }}
+        title={`${app.name} silinsin mi?`}
+        confirmPhrase={app.name}
+        description={
+          <div className="sp-stack">
+            <p>Uygulama hemen kapanır ve geri alınamaz.</p>
+            {app.data_path && (
+              <label className="sp-row">
+                <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} />
+                Kalıcı klasördeki dosyaları da sil ({app.data_path})
+              </label>
+            )}
+          </div>
+        }
+        onConfirm={remove}
+      />
+    </div>
+  );
+}

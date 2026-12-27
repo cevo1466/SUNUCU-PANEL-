@@ -101,6 +101,7 @@ export function RuntimeManager({
               <option value="static">Statik dosyalar</option>
               <option value="php">PHP (PHP-FPM)</option>
               <option value="proxy">Reverse proxy (ASP.NET / Node / özel uygulama)</option>
+              {runtime.runtime_type === "app" && <option value="app">Uygulama: {runtime.app_name}</option>}
             </select>
           </Field>
 
@@ -148,13 +149,19 @@ export function RuntimeManager({
             </Field>
           )}
 
+          {runtime.runtime_type === "app" && (
+            <Note tone="warn">
+              Bu alan adını {runtime.app_name} uygulaması sunuyor. Başka bir seçenek kaydederseniz alan adı uygulamadan ayrılır.
+            </Note>
+          )}
+
           <Note tone="info">
             Kaydetmek yalnızca ayarı günceller. Canlı Nginx yapılandırmasına yansıması için
             <strong> Nginx</strong> sekmesinden config&apos;i yeniden üretip uygulamanız gerekir.
           </Note>
 
           <div>
-            <Button variant="primary" onClick={save} loading={busy}>
+            <Button variant="primary" onClick={save} loading={busy} disabled={choice === "app"}>
               Kaydet
             </Button>
           </div>

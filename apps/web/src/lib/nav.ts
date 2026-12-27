@@ -10,6 +10,7 @@ import {
   FolderIcon,
   GlobeAltIcon,
   LockClosedIcon,
+  RocketLaunchIcon,
   ServerStackIcon,
   ShieldCheckIcon,
   Squares2X2Icon,
@@ -115,6 +116,14 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     title: "Uygulamalar",
     items: [
+      {
+        href: "/apps",
+        label: "Uygulamalarım",
+        icon: RocketLaunchIcon,
+        adminOnly: true,
+        appsModule: true,
+        keywords: ["uygulama", "app", "github", "deploy", "yayinla", "yayınla", "node", "nextjs", "next.js", "commit"],
+      },
       {
         href: "/docker",
         label: "Docker",

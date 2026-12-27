@@ -1,0 +1,294 @@
+import crypto from "node:crypto";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { AppsAgentError, appsModuleEnabled, callAgent } from "./apps-agent.js";
+import { isPublishPaused } from "./domain.js";
+import { applyNginxConfig } from "./nginx-apply.js";
+import { renderVhostConfig } from "./nginxTemplate.js";
+import { readRuntime } from "./runtime.js";
+import { secretBox } from "./secret-box.js";
+import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
+
+const box = secretBox("panel-secret.key");
+
+export class AppError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+const optionalText = (max: number) =>
+  z.string().trim().max(max).nullish().transform((value) => value || null);
+
+/** Tam adres de yazılabilir: https://github.com/sahip/depo.git */
+export const repoField = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/(\.git)?\/?$/, ""))
+  .pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/, "GitHub deposunu sahip/depo biçiminde yazın."));
+
+export const sourceFields = z.object({
+  repo: repoField,
+  branch: z.string().trim().min(1, "Dal seçin.").max(200),
+  root_dir: z.string().trim().max(200).default("").transform((value) => value.replace(/^\/+|\/+$/g, "")),
+  token: optionalText(500),
+});
+
+const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "Ortam değişkeni adı harf, rakam ve _ içerebilir.");
+
+export const appFields = sourceFields.extend({
+  name: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı küçük harf, rakam ve - içerebilir (2-31 karakter)."),
+  build_command: optionalText(500),
+  start_command: optionalText(500),
+  port: z.number().int().min(1).max(65_535).nullable().default(null),
+  health_path: z.string().trim().max(200).regex(/^\/\S*$/, "Kontrol adresi / ile başlamalı.").default("/"),
+  data_path: optionalText(255).pipe(
+    z
+      .string()
+      .regex(/^\/[A-Za-z0-9._/-]+$/, "Kalıcı klasör / ile başlayan tam yol olmalı.")
+      .refine((path) => !/(^|\/)\.\.?(\/|$)/.test(path) && !/^\/(proc|sys|dev)(\/|$)/.test(path), "Bu klasör kalıcı yapılamaz.")
+      .nullable(),
+  ),
+  memory_mb: z.number().int().min(64, "Bellek en az 64 MB olmalı.").max(65_536).default(512),
+  cpus: z.number().min(0.1, "İşlemci sınırı en az 0,1 olmalı.").max(64).default(1),
+  /** null: kayıtlı değer korunur (değerler tarayıcıya geri gönderilmez). */
+  env: z
+    .record(envName, z.string().max(32_768).nullable())
+    .refine((env) => Object.keys(env).length <= 200, "En çok 200 ortam değişkeni eklenebilir.")
+    .default({}),
+});
+export type AppFields = z.infer<typeof appFields>;
+
+export interface AppRow {
+  id: number;
+  name: string;
+  repo: string;
+  branch: string;
+  root_dir: string;
+  domain_id: number | null;
+  build_command: string | null;
+  start_command: string | null;
+  port: number | null;
+  health_path: string;
+  data_path: string | null;
+  memory_mb: number;
+  cpus: string;
+  env_encrypted: string;
+  token_encrypted: string | null;
+  webhook_encrypted: string | null;
+  redeploy: boolean;
+}
+
+export const seal = (value: string): string => box.encrypt(value);
+export const open = (value: string): string => box.decrypt(value);
+export const readEnv = (app: Pick<AppRow, "env_encrypted">): Record<string, string> =>
+  JSON.parse(open(app.env_encrypted)) as Record<string, string>;
+
+/** Formdan gelen değişkenleri kayıtlı değerlerle birleştirir. */
+export function mergeEnv(input: Record<string, string | null>, saved: Record<string, string>): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const [name, value] of Object.entries(input)) {
+    if (value !== null) result[name] = value;
+    else if (Object.hasOwn(saved, name)) result[name] = saved[name];
+    else throw new AppError(400, `${name} için değer yazın.`);
+  }
+  return result;
+}
+
+export async function getApp(pg: Pool, id: number): Promise<AppRow> {
+  const { rows } = await pg.query<AppRow>("SELECT * FROM apps WHERE id = $1", [id]);
+  if (!rows[0]) throw new AppError(404, "Uygulama bulunamadı.");
+  return rows[0];
+}
+
+const UNFINISHED = "status NOT IN ('live', 'failed')";
+
+/** Yayınlama kaydını açar ve agent'a verir. Bir uygulamanın aynı anda tek yayını olur. */
+export async function startRelease(
+  pg: Pool,
+  app: AppRow,
+  trigger: "manual" | "webhook" | "rollback",
+  { target, commit }: { target?: number; commit?: string } = {},
+): Promise<number> {
+  if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
+  // Satır kilidi: iki istek aynı anda gelirse ikincisi ilk kaydı görür.
+  const client = await pg.connect();
+  let id: number;
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT 1 FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
+    const { rows: busy } = await client.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
+    if (busy.length) throw new AppError(409, "Bu uygulamanın süren bir yayınlaması var. Bitince yeniden deneyin.");
+    const { rows } = await client.query<{ id: number }>(
+      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha) VALUES ($1, $2, $3, $4) RETURNING id",
+      [app.id, trigger, target ?? null, commit ?? null],
+    );
+    id = rows[0].id;
+    await client.query("UPDATE apps SET redeploy = FALSE WHERE id = $1", [app.id]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  try {
+    if (target) {
+      await callAgent("POST", "/rollback", { id, app: app.name, target });
+    } else {
+      const { rows } = await pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE id = $1", [app.domain_id]);
+      await callAgent("POST", "/releases", {
+        id,
+        app: app.name,
+        repo: app.repo,
+        branch: app.branch,
+        commit: commit ?? null,
+        root: app.root_dir,
+        token: app.token_encrypted ? open(app.token_encrypted) : null,
+        build_command: app.build_command,
+        start_command: app.start_command,
+        port: app.port,
+        health_path: app.health_path,
+        host: rows[0]?.domain_name ?? "localhost",
+        env: readEnv(app),
+        volumes: app.data_path ? [{ name: dataVolume(app.name), path: app.data_path }] : [],
+        memory_mb: app.memory_mb,
+        cpus: Number(app.cpus),
+      });
+    }
+  } catch (err) {
+    await pg.query("UPDATE app_releases SET status = 'failed', error = $2, finished_at = NOW() WHERE id = $1", [
+      id,
+      (err as Error).message.slice(0, 500),
+    ]);
+    throw err;
+  }
+  return id;
+}
+
+export const dataVolume = (appName: string): string => `${appName}-veri`;
+
+/** Alan adının Nginx ayarını veritabanındaki çalışma tipine göre yeniden yazar. */
+async function republish(pg: Pool, domainId: number): Promise<void> {
+  const { rows } = await pg.query<{ domain_name: string; directory_path: string }>(
+    "SELECT domain_name, directory_path FROM domains WHERE id = $1",
+    [domainId],
+  );
+  if (!rows[0]) return;
+  await renderVhostConfig(rows[0].domain_name, rows[0].directory_path, await readRuntime(pg, domainId));
+  const { applied, error } = await applyNginxConfig(rows[0].domain_name);
+  if (!applied) throw new AppError(500, `Alan adının Nginx ayarı uygulanamadı: ${error}`);
+}
+
+/**
+ * Alan adını uygulamaya çevirir. Uygulama yayında değilken çağrılmaz: site o
+ * ana kadar eski içeriğini göstermeye devam eder. Nginx ayarı kabul edilmezse
+ * çalışma tipi de eski hâline döner.
+ */
+export async function publishDomain(pg: Pool, domainId: number): Promise<void> {
+  const { rows } = await pg.query<{ domain_name: string; runtime_type: string; php_version: string | null; proxy_port: number | null }>(
+    "SELECT domain_name, runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
+    [domainId],
+  );
+  const before = rows[0];
+  if (!before) return;
+  if (isPublishPaused(before.domain_name)) throw new AppError(409, "Alan adının yayını durdurulmuş. Önce yayını devam ettirin.");
+  const save = (runtime: string, php: string | null, port: number | null) =>
+    pg.query("UPDATE domains SET runtime_type = $2, php_version = $3, proxy_port = $4 WHERE id = $1", [domainId, runtime, php, port]);
+  await save("app", null, null);
+  try {
+    await republish(pg, domainId);
+  } catch (err) {
+    await save(before.runtime_type, before.php_version, before.proxy_port);
+    throw err;
+  }
+}
+
+/** Alan adını uygulamadan ayırır; site kendi klasöründeki dosyalara döner. */
+export async function releaseDomain(pg: Pool, domainId: number): Promise<void> {
+  const { rowCount } = await pg.query("UPDATE domains SET runtime_type = 'static' WHERE id = $1 AND runtime_type = 'app'", [domainId]);
+  if (rowCount) await republish(pg, domainId);
+}
+
+export async function appIsLive(name: string): Promise<boolean> {
+  const running = await callAgent<Array<{ name: string }>>("GET", "/apps");
+  return running.some((app) => app.name === name);
+}
+
+interface AgentRelease {
+  status: string;
+  error: string | null;
+  commit: string | null;
+  message: string | null;
+  kind: string | null;
+}
+
+let syncing = false;
+/** Süren yayınlamaların durumunu agent'tan alır, bitenlerin gereğini yapar. */
+export async function syncReleases(pg: Pool, onError: (err: unknown) => void): Promise<void> {
+  if (syncing || !appsModuleEnabled()) return;
+  syncing = true;
+  try {
+    const { rows } = await pg.query<{ id: number; app_id: number; age: number }>(
+      `SELECT id, app_id, EXTRACT(EPOCH FROM NOW() - created_at)::int AS age FROM app_releases WHERE ${UNFINISHED} ORDER BY id`,
+    );
+    for (const row of rows) {
+      let release: AgentRelease;
+      try {
+        release = await callAgent<AgentRelease>("GET", `/releases/${row.id}`, undefined, 10_000);
+      } catch (err) {
+        // Agent kapalıysa beklenir. Kaydı hiç almadıysa yayınlama sürmüyordur.
+        if (!(err instanceof AppsAgentError) || err.status !== 404 || row.age < 60) continue;
+        release = { status: "failed", error: "Yayınlama uygulama servisine ulaşmadı.", commit: null, message: null, kind: null };
+      }
+      await finishOrUpdate(pg, row, release).catch(onError);
+    }
+  } finally {
+    syncing = false;
+  }
+}
+
+async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, release: AgentRelease): Promise<void> {
+  const app = await getApp(pg, row.app_id);
+  const finished = release.status === "live" || release.status === "failed";
+  let error = release.error;
+  if (release.status === "live" && app.domain_id) {
+    const runtime = await readRuntime(pg, app.domain_id);
+    if (runtime.runtime_type !== "app") {
+      await publishDomain(pg, app.domain_id).catch((err: Error) => {
+        error = `Uygulama çalışıyor ama alan adına bağlanamadı: ${err.message}`.slice(0, 500);
+      });
+    }
+  }
+  await pg.query(
+    `UPDATE app_releases SET status = $2, error = $3, commit_sha = COALESCE($4, commit_sha), message = COALESCE($5, message),
+            kind = COALESCE($6, kind), finished_at = CASE WHEN $7 THEN NOW() END WHERE id = $1`,
+    [row.id, release.status, error, release.commit, release.message, release.kind, finished],
+  );
+  if (!finished) return;
+  if (error) {
+    const fields: Array<[string, string]> = [["Yayınlama", `#${row.id}`], ["Neden", error.slice(0, 300)]];
+    if (release.status === "failed") fields.push(["Etkisi", "Önceki sürüm değişmedi"]);
+    void sendTelegramMessage(formatAlertCard("critical", `Uygulama yayınlanamadı: ${app.name}`, fields)).catch(() => undefined);
+  }
+  if (app.redeploy) await startRelease(pg, app, "webhook");
+}
+
+export function startReleaseSync(pg: Pool, onError: (err: unknown) => void): void {
+  setInterval(() => void syncReleases(pg, onError).catch(onError), 3000).unref();
+  setInterval(
+    () => void pg.query("DELETE FROM app_webhook_deliveries WHERE received_at < NOW() - INTERVAL '30 days'").catch(onError),
+    24 * 60 * 60_000,
+  ).unref();
+}
+
+export function validSignature(secret: string, body: Buffer, header: unknown): boolean {
+  if (typeof header !== "string") return false;
+  const expected = Buffer.from(`sha256=${crypto.createHmac("sha256", secret).update(body).digest("hex")}`);
+  const given = Buffer.from(header);
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}

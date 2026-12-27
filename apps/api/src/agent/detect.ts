@@ -108,7 +108,7 @@ function webServer(fallback: string): string[] {
 }
 
 /** Panelin hazırladığı Dockerfile. `secrets` derlemede ortam değişkeni olur, imaja yazılmaz. */
-export function dockerfileFor(plan: Plan, secrets: string[]): string {
+export function dockerfileFor(plan: Plan, secrets: string[], dataPaths: string[] = []): string {
   if (plan.kind === "static") {
     return [`FROM ${NGINX_IMAGE}`, "COPY . /usr/share/nginx/html", ...webServer("=404"), ""].join("\n");
   }
@@ -134,6 +134,8 @@ export function dockerfileFor(plan: Plan, secrets: string[]): string {
     `ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=${plan.port}`,
     "WORKDIR /app",
     "COPY --from=build --chown=node:node /app /app",
+    // Kalıcı alan ilk kez bağlanırken klasörün sahibini imajdan alır.
+    ...dataPaths.flatMap((path) => [`RUN ${JSON.stringify(["mkdir", "-p", path])}`, `RUN ${JSON.stringify(["chown", "node:node", path])}`]),
     "USER node",
     `EXPOSE ${plan.port}`,
     `CMD ${shell(`exec ${plan.start_command}`)}`,

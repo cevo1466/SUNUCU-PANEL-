@@ -26,6 +26,7 @@ import { autoconfigLeftovers, findDnsConflicts } from "./lib/dns-conflicts.js";
 import { runWebmailSelfTest } from "./lib/webmail-self-test.js";
 import { runBackupSelfTest } from "./lib/backup-self-test.js";
 import { runAgentSelfTest } from "./agent/self-test.js";
+import { runAppsSelfTest } from "./lib/apps-self-test.js";
 import { runArchiveSelfTest } from "./lib/archive-self-test.js";
 import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
 import { runIdentitySelfTest } from "./lib/identity-self-test.js";
@@ -3850,6 +3851,7 @@ async function main() {
     // --- Yedekleme: rotasyon kurallari ---
     await runBackupSelfTest();
     await runAgentSelfTest();
+    runAppsSelfTest();
 
     // --- Arsiv baglantilari, SQL ice aktarma ve geri yukleme ---
     await runArchiveSelfTest();

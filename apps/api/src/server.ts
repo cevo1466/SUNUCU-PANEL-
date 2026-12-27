@@ -27,8 +27,10 @@ import runtimeRoutes from "./routes/runtime.js";
 import isolationRoutes from "./routes/isolation.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
+import appsRoutes, { webhookRoutes } from "./routes/apps.js";
 import dockerRoutes from "./routes/docker.js";
 import { startAlertMonitor } from "./lib/alerts.js";
+import { startReleaseSync } from "./lib/apps.js";
 import { startCronScheduler } from "./lib/cron.js";
 import { startMetricsRecorder } from "./lib/metrics-history.js";
 import { startAuditRetention } from "./lib/audit.js";
@@ -168,6 +170,8 @@ export async function buildServer() {
   await fastify.register(isolationRoutes);
   await fastify.register(adminerRoutes);
   await fastify.register(dockerRoutes);
+  await fastify.register(appsRoutes);
+  await fastify.register(webhookRoutes);
   await fastify.register(panelUpdateRoutes);
 
   return fastify;
@@ -205,6 +209,7 @@ async function main() {
   startMetricsRecorder(fastify.pg, (err) => fastify.log.warn({ err }, "kaynak ölçümü kaydedilemedi"));
   startAlertMonitor(fastify.pg);
   startAuditRetention(fastify);
+  startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
   startTelegramBot();
 }
 

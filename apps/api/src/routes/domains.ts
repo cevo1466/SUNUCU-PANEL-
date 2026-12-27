@@ -26,6 +26,7 @@ import {
 } from "../lib/domain.js";
 import { zoneFilePath } from "../lib/localDns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
+import { readRuntime, type RuntimeType } from "../lib/runtime.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
@@ -80,7 +81,7 @@ function serializeDomain(row: {
   owner_email?: string | null;
   owner_role?: "admin" | "customer" | null;
   owner_two_factor?: boolean;
-  runtime_type?: "static" | "php" | "proxy";
+  runtime_type?: RuntimeType;
   php_version?: string | null;
   proxy_port?: number | null;
 }) {
@@ -502,15 +503,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(409);
       return { error: "Yayın durdurulmuş. Önce yayını devam ettirin, sonra config üretin." };
     }
-    const { rows: runtimeRows } = await fastify.pg.query(
-      "SELECT runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-      [id],
-    );
-    const runtime = runtimeRows[0] as
-      | { runtime_type: "static" | "php" | "proxy"; php_version: string | null; proxy_port: number | null }
-      | undefined;
+    const runtime = await readRuntime(fastify.pg, id);
     const sharedBefore = usesSharedPhp(domain_name);
-    if (runtime?.runtime_type === "php") {
+    if (runtime.runtime_type === "php") {
       try {
         await ensureIsolatedForPhp(fastify.pg, id, domain_name);
       } catch (err) {
@@ -527,7 +522,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     const { path: confPath, content, https } = await renderVhostConfig(
       domain_name,
       directory_path,
-      runtime ?? { runtime_type: "static", php_version: null, proxy_port: null },
+      runtime,
     );
     const apply = await applyNginxConfig(domain_name);
     if (sharedBefore && !usesSharedPhp(domain_name)) {

@@ -56,7 +56,9 @@ export function buildDomainTools({
       ? `PHP ${domain.php_version ?? "?"}`
       : domain.runtime_type === "proxy"
         ? `Proxy → :${domain.proxy_port ?? "?"}`
-        : "Statik dosyalar";
+        : domain.runtime_type === "app"
+          ? "Uygulama"
+          : "Statik dosyalar";
 
   const sections: ToolSection[] = [
     {

@@ -13,7 +13,7 @@ import { ensureIsolatedForPhp } from "./isolation.js";
 import { applyMailReload, assertValidLocalPart, writeDovecotUsers } from "./mail.js";
 import { applyNginxConfig } from "./nginx-apply.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
-import { discoverPhpVersions, validateRuntimeInput } from "./runtime.js";
+import { discoverPhpVersions, readRuntime, type DomainRuntime, validateRuntimeInput } from "./runtime.js";
 import { importCertificates } from "./ssl-backup.js";
 
 /**
@@ -232,7 +232,7 @@ async function restoreDns(
   return `${dnsRecords.length} DNS kaydı${dkim ? " ve DKIM anahtarı" : ""}`;
 }
 
-async function publish(domain: RestoredDomain, runtime: ReturnType<typeof validateRuntimeInput>, certificate?: "live" | "custom") {
+async function publish(domain: RestoredDomain, runtime: DomainRuntime, certificate?: "live" | "custom") {
   await renderVhostConfig(domain.domain_name, domain.directory_path, runtime, certificate ? { certificate } : {});
   const result = await applyNginxConfig(domain.domain_name);
   if (!result.applied) throw new Error(`Nginx ayarı uygulanamadı: ${result.error}`);
@@ -282,7 +282,16 @@ export async function restoreSettings(
     return done;
   });
 
-  const runtime = validateRuntimeInput(records.domain);
+  let runtime: DomainRuntime;
+  if (records.domain.runtime_type === "app") {
+    // Uygulama domain yedeğinde değildir. Hâlâ bu domaine bağlıysa öyle kalır.
+    const { rows } = await pg.query("SELECT 1 FROM apps WHERE domain_id = $1", [domain.id]);
+    runtime = rows.length ? await readRuntime(pg, domain.id) : validateRuntimeInput({ runtime_type: "static" });
+    if (!rows.length) result.notes.push("Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için site dosyalarıyla açıldı.");
+  } else {
+    runtime = validateRuntimeInput(records.domain);
+    await pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [domain.id]);
+  }
   const wasPublished = (await readIfPresent(path.join(metaDir, "nginx.conf"))) !== null;
   const publishable = !isPublishPaused(domain.domain_name) && (isNginxDeployed(domain.domain_name) || (fresh && wasPublished));
   let published = false;

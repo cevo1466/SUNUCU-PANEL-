@@ -1,14 +1,31 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import type { Pool } from "pg";
 
 const execFileAsync = promisify(execFile);
 
-export type RuntimeType = "static" | "php" | "proxy";
+export type RuntimeType = "static" | "php" | "proxy" | "app";
 
 export interface DomainRuntime {
   runtime_type: RuntimeType;
   php_version: string | null;
   proxy_port: number | null;
+  /** runtime_type "app": siteyi sunan uygulamanın adı. */
+  app_name?: string | null;
+}
+
+/** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain statik siteye döner. */
+export async function readRuntime(pg: Pool, domainId: number): Promise<DomainRuntime> {
+  const { rows } = await pg.query<DomainRuntime>(
+    `SELECT d.runtime_type, d.php_version, d.proxy_port, a.name AS app_name
+       FROM domains d LEFT JOIN apps a ON a.domain_id = d.id WHERE d.id = $1`,
+    [domainId],
+  );
+  const runtime = rows[0];
+  if (!runtime || (runtime.runtime_type === "app" && !runtime.app_name)) {
+    return { runtime_type: "static", php_version: null, proxy_port: null };
+  }
+  return runtime;
 }
 
 /**
@@ -141,10 +158,18 @@ function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | 
       "    }",
     ].join("\n");
   }
-  if (runtime.runtime_type === "proxy") {
+  if (runtime.runtime_type === "proxy" || runtime.runtime_type === "app") {
+    if (runtime.runtime_type === "app" && !/^[a-z0-9][a-z0-9-]{1,30}$/.test(runtime.app_name ?? "")) {
+      throw new RuntimeError("Uygulama adı geçersiz.", 500);
+    }
+    // Uygulamanın soketi sürüm değişince aynı kalır, Nginx ayarı yenilenmez (agent/relay.ts).
+    const target =
+      runtime.runtime_type === "app"
+        ? `unix:/var/www/vhosts/_apps/${runtime.app_name}.sock`
+        : `${NGINX_UPSTREAM_HOST}:${runtime.proxy_port}`;
     return [
       "    location / {",
-      `        proxy_pass http://${NGINX_UPSTREAM_HOST}:${runtime.proxy_port};`,
+      `        proxy_pass http://${target};`,
       "        proxy_http_version 1.1;",
       "        proxy_set_header Host $host;",
       "        proxy_set_header X-Real-IP $remote_addr;",

@@ -7,7 +7,7 @@ import { assertValidDomainName, isNginxDeployed, isPublishPaused } from "./domai
 import { applyPureFtpdReload, writePureFtpdPasswd } from "./ftp.js";
 import { applyNginxConfig } from "./nginx-apply.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
-import type { DomainRuntime } from "./runtime.js";
+import { readRuntime } from "./runtime.js";
 import { isIsolated, SITE_UID_BASE, siteUserCtl } from "./site-user.js";
 
 const LIVE_CONF_DIR = "/etc/nginx/conf.d";
@@ -118,11 +118,8 @@ export async function repairPermissions(
   const { id, domain_name: name } = domain;
   if (isPublishPaused(name)) throw new IsolationError("Yayın durdurulmuş. Önce yayını devam ettirin.");
   if (isNginxDeployed(name)) {
-    const { rows } = await pg.query<DomainRuntime>(
-      "SELECT runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-      [id],
-    );
-    await renderVhostConfig(name, domain.directory_path, rows[0]);
+    const runtime = await readRuntime(pg, id);
+    await renderVhostConfig(name, domain.directory_path, runtime);
     const result = await applyNginxConfig(name);
     if (!result.applied) throw new IsolationError(`Nginx ayarı uygulanamadı: ${result.error}`, 500);
   }
@@ -196,13 +193,10 @@ export async function setIsolation(
 
   running.add(name);
   try {
-    const { rows } = await pg.query<DomainRuntime>(
-      "SELECT runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-      [id],
-    );
+    const runtime = await readRuntime(pg, id);
     const apply = async (target: boolean) => {
       await (target ? isolate(pg, id, name) : release(pg, name));
-      await renderVhostConfig(name, domain.directory_path, rows[0]);
+      await renderVhostConfig(name, domain.directory_path, runtime);
       const result = await applyNginxConfig(name);
       if (!result.applied) throw new IsolationError(`Nginx ayarı uygulanamadı: ${result.error}`, 500);
       if (target) await releaseSharedPool();
