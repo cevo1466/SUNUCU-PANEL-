@@ -227,8 +227,45 @@ export async function withAccountLock<T>(account: string, fn: () => Promise<T>):
   }
 }
 
+/** Yeni hesabın parolası ya da (yedekten dönerken) motorun kendi parola özeti. */
+type Credential = { password: string } | { hash: string };
+
+/** Özet SQL metnine girer; yalnız motorun ürettiği biçim kabul edilir. */
+const HASH_PATTERNS: Record<DbEngine, RegExp> = {
+  postgres: /^(SCRAM-SHA-256\$[0-9]+:[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+|md5[0-9a-f]{32})$/,
+  mysql: /^\*[0-9A-F]{40}$/,
+};
+
+/**
+ * Hesabın parola özetini okur; böylece yedekten dönen site ayar dosyasındaki
+ * eski parolayla bağlanmaya devam eder. Okunamazsa veya biçim tanınmıyorsa null.
+ */
+export async function readAccountHash(engine: DbEngine, dbUser: string): Promise<string | null> {
+  assertValidIdentifier(dbUser, "Kullanıcı adı");
+  let hash: string | undefined;
+  if (engine === "postgres") {
+    // Döngüsel import olmasın diye burada yükleniyor (db-client bu dosyayı kullanır).
+    const { withPostgresAdmin } = await import("./db-client.js");
+    hash = await withPostgresAdmin("postgres", async (client) => {
+      const { rows } = await client.query("SELECT rolpassword FROM pg_authid WHERE rolname = $1", [dbUser]);
+      return rows[0]?.rolpassword ?? undefined;
+    });
+  } else {
+    // İçe aktarma sırasında hesaba geçici ikinci parola eklenir; ilki sitenindir.
+    hash = await withAccountLock(dbUser, () =>
+      withMysql(async (conn) => {
+        const [rows] = (await conn.query(`SHOW CREATE USER ${quoteIdent(dbUser, "mysql")}@'localhost'`)) as [
+          Array<Record<string, string>>,
+        ];
+        return /'(\*[0-9A-F]{40})'/.exec(Object.values(rows[0])[0])?.[1];
+      }),
+    );
+  }
+  return hash && HASH_PATTERNS[engine].test(hash) ? hash : null;
+}
+
 interface EngineOps {
-  create(dbName: string, dbUser: string, password: string): Promise<void>;
+  create(dbName: string, dbUser: string, credential: Credential): Promise<void>;
   setPassword(dbUser: string, password: string): Promise<void>;
   drop(dbName: string, dbUser: string): Promise<void>;
 }
@@ -237,9 +274,10 @@ function postgresOps(pg: Pool): EngineOps {
   const ident = (v: string) => quoteIdent(v, "postgres");
 
   return {
-    async create(dbName, dbUser, password) {
-      // Rol önce: veritabanının sahibi olacak.
-      await pg.query(`CREATE ROLE ${ident(dbUser)} LOGIN PASSWORD ${quoteLiteral(password)}`);
+    async create(dbName, dbUser, credential) {
+      // Rol önce: veritabanının sahibi olacak. PostgreSQL hazır özeti olduğu gibi alır.
+      const secret = "hash" in credential ? credential.hash : credential.password;
+      await pg.query(`CREATE ROLE ${ident(dbUser)} LOGIN PASSWORD ${quoteLiteral(secret)}`);
       try {
         // CREATE DATABASE transaction içinde çalışamaz; havuzdan tek sorgu.
         await pg.query(`CREATE DATABASE ${ident(dbName)} OWNER ${ident(dbUser)}`);
@@ -326,7 +364,11 @@ function mysqlOps(): EngineOps {
   const ident = (v: string) => quoteIdent(v, "mysql");
 
   return {
-    async create(dbName, dbUser, password) {
+    async create(dbName, dbUser, credential) {
+      const identified =
+        "hash" in credential
+          ? `IDENTIFIED BY PASSWORD ${quoteLiteral(credential.hash)}`
+          : `IDENTIFIED BY ${quoteLiteral(credential.password)}`;
       await withMysql(async (conn) => {
         await conn.query(
           `CREATE DATABASE ${ident(dbName)} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
@@ -335,7 +377,7 @@ function mysqlOps(): EngineOps {
           // Kullanıcı yalnızca localhost'tan bağlanabilir: panelin açtığı
           // veritabanı internete açık bir hesapla gelmez.
           await conn.query(
-            `CREATE USER ${ident(dbUser)}@'localhost' IDENTIFIED BY ${quoteLiteral(password)}`,
+            `CREATE USER ${ident(dbUser)}@'localhost' ${identified}`,
           );
           await conn.query(
             `GRANT ALL PRIVILEGES ON ${ident(dbName)}.* TO ${ident(dbUser)}@'localhost'`,
@@ -396,7 +438,7 @@ const PASSWORD_PATTERN = /^[A-Za-z0-9!@#$%^&*_+=-]{8,72}$/;
 
 export async function createDatabase(
   pg: Pool,
-  params: { domainId: number; engine: DbEngine; dbName: string; dbUser: string; password?: string },
+  params: { domainId: number; engine: DbEngine; dbName: string; dbUser: string; password?: string; passwordHash?: string },
 ): Promise<CreatedDatabase> {
   const { domainId, engine, dbName, dbUser } = params;
   assertValidIdentifier(dbName, "Veritabanı adı");
@@ -406,6 +448,10 @@ export async function createDatabase(
       "Parola 8-72 karakter olmalı ve yalnızca harf, rakam, !@#$%^&*_+=- içerebilir.",
       400,
     );
+  }
+
+  if (params.passwordHash !== undefined && !HASH_PATTERNS[engine].test(params.passwordHash)) {
+    throw new DatabaseError("Yedekteki veritabanı parola özeti tanınmıyor.", 400);
   }
 
   const existing = await pg.query(
@@ -420,7 +466,7 @@ export async function createDatabase(
   const ops = opsFor(engine, pg);
 
   try {
-    await ops.create(dbName, dbUser, password);
+    await ops.create(dbName, dbUser, params.passwordHash ? { hash: params.passwordHash } : { password });
   } catch (err) {
     if (err instanceof DatabaseError) throw err;
     throw new DatabaseError(

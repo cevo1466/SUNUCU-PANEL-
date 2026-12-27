@@ -70,9 +70,6 @@ run_container() {
 
 PANEL_RUN_ARGS=()
 start_panel() {
-  # install.sh gibi root açar: OpenDKIM, başka kullanıcının yazabildiği bir
-  # yoldaki anahtarı güvensiz sayıp iletiyi geri çevirir.
-  sudo install -d -o root -g root "$DATA" "$DATA"/{docker,vhosts,state}
   cat > "$WORK/panel.env" <<ENV
 PANEL_DISPLAY_NAME=Deneme Paneli
 PANEL_CONTAINER_NAME=$NAME
@@ -94,11 +91,31 @@ DATABASE_URL=postgres://studio:ci-only-pg-password@127.0.0.1:5433/studio_panel
 SESSION_SECRET=ci-only-session-secret-long-enough-123456
 ENV
   docker network create --subnet "$SUBNET" "$NET" >/dev/null || die 'test ağı kurulamadı'
+  first_boot
+}
+
+# Boş verilerle ilk açılış: yöneticiyi oluşturur ve giriş yapar.
+first_boot() {
+  # install.sh gibi root açar: OpenDKIM, başka kullanıcının yazabildiği bir
+  # yoldaki anahtarı güvensiz sayıp iletiyi geri çevirir.
+  sudo install -d -o root -g root "$DATA" "$DATA"/{docker,vhosts,state}
   run_container
   printf '%s\n' "$ADMIN_PASSWORD" | docker exec -i -w "$PANEL" "$NAME" \
     node ops/scripts/seed-admin.mjs "$ADMIN_EMAIL" ci-admin >/dev/null || die 'yönetici açılamadı'
   login "$JAR" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
   [[ "$CODE" == 200 ]] || die "yönetici girişi: $CODE $BODY"
+}
+
+# Başka bir sunucuya taşınma: eski panelden yalnız yedek klasörü gelir.
+move_to_new_server() {
+  local backups="$DATA/vhosts/studio-panel/ops/backups"
+  docker stop -t 60 "$NAME" >/dev/null
+  docker rm "$NAME" >/dev/null
+  sudo rm -rf "$WORK/tasinan"
+  sudo cp -a "$backups" "$WORK/tasinan"
+  sudo rm -rf "$DATA"
+  first_boot
+  sudo cp -a "$WORK/tasinan/." "$backups/"
 }
 
 # Konteyneri silip aynı verilerle yeniden kurar (güncellemede olan da budur).

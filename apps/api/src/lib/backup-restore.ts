@@ -5,11 +5,12 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import type { Pool } from "pg";
-import { assertValidDomainName, domainRootPath, VHOSTS_ROOT } from "./domain.js";
-import { quoteIdent, quoteLiteral, withMysql } from "./databases.js";
+import { assertValidDomainName, domainDirectoryPath, domainRootPath, VHOSTS_ROOT } from "./domain.js";
+import { createDatabase, quoteIdent, quoteLiteral, withMysql, type DbEngine } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
-import { isIsolated, siteUserCtl } from "./site-user.js";
-import { BACKUP_ROOT, localTarget } from "./backup-storage.js";
+import { anyIsolated, isIsolated, siteUserCtl } from "./site-user.js";
+import { BACKUP_ROOT, extractArchive, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
+import { readBackupRecords, restoreSettings, type SettingsResult } from "./backup-settings.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 import { BackupError, dumpDatabase } from "./backup-snapshot.js";
 
@@ -54,6 +55,8 @@ export interface RestoreResult extends RestorePlan {
   quarantine_dir: string;
   databases_restored: string[];
   databases_failed: Array<{ name: string; error: string }>;
+  /** Hesaplar, DNS ve SSL istenmediyse null. */
+  settings: SettingsResult | null;
 }
 
 async function countFiles(dir: string): Promise<number | null> {
@@ -201,12 +204,15 @@ async function restoreMysqlDump(dumpPath: string, dbName: string): Promise<void>
  *   FALSE: "dosyalari geri al ama veritabanina dokunma" mesru ve sik bir
  *   senaryo (ornegin yanlislikla silinen bir dosyayi kurtarmak). Veritabanini
  *   geri yuklemek CANLI VERIYI GERI SARAR ve ayrica istenmeli.
+ * @param options.restoreSettings Posta/FTP hesaplari, DNS, DKIM, yayin ayari
+ *   ve SSL. Ayni sebeple varsayilan FALSE. Yedekten sonra acilan hesaplar kalir.
+ * @param options.fresh Domain panelde yeni acildi (bkz. recoverDomain).
  */
 export async function restoreBackup(
   pg: Pool,
   domainName: string,
   archiveName: string,
-  options: { restoreDatabases?: boolean } = {},
+  options: { restoreDatabases?: boolean; restoreSettings?: boolean; fresh?: boolean } = {},
 ): Promise<RestoreResult> {
   const plan = await planRestore(domainName, archiveName);
   const stored = (await localTarget.resolve(domainName, archiveName))!;
@@ -220,7 +226,7 @@ export async function restoreBackup(
   try {
     // 1) Arsivi calisma alanina ac. Hedefe DOGRUDAN acmiyoruz: arsiv bozuksa
     //    canli dizini yarim icerikle karistirmis olurduk.
-    await execFileAsync("tar", ["-xzf", stored.absolutePath, "-C", work], { maxBuffer: 1024 * 1024 });
+    await extractArchive(stored.absolutePath, work);
     const extracted = path.join(work, domainName);
     if (!fsSync.existsSync(extracted)) {
       throw new BackupError("Arşivde domain dizini yok; yedek bozuk görünüyor.", 422);
@@ -237,11 +243,26 @@ export async function restoreBackup(
     try {
       await fs.rename(extracted, targetDir);
       if (isIsolated(domainName)) await siteUserCtl("adopt", domainName);
+      // Arsivde ACL yok: izole siteler bu domainin dosyalarini okuyamasin.
+      else if (anyIsolated()) await siteUserCtl("gate", domainName);
     } catch (err) {
       if (fsSync.existsSync(targetDir)) await fs.rename(targetDir, `${quarantine}-yarim`).catch(() => {});
       if (fsSync.existsSync(quarantine)) await fs.rename(quarantine, targetDir).catch(() => {});
       throw new BackupError(`Geri yükleme başarısız, eski hal geri alındı: ${(err as Error).message}`, 500);
     }
+
+    const metaDir = path.join(work, "_studio-panel");
+    const { rows: domains } = await pg.query<{ id: number; domain_name: string; directory_path: string }>(
+      "SELECT id, domain_name, directory_path FROM domains WHERE domain_name = $1",
+      [domainName],
+    );
+    let settings: SettingsResult | null = null;
+    const records = options.restoreSettings
+      ? await readBackupRecords(metaDir).catch((err: Error) => {
+          settings = { restored: [], notes: [], failed: [{ name: "Panel kayıtları", error: err.message }] };
+          return null;
+        })
+      : null;
 
     // 4) Veritabanlari — istenmisse.
     const databases_restored: string[] = [];
@@ -252,11 +273,24 @@ export async function restoreBackup(
         const dumpPath = path.join(work, db.dump);
         try {
           // Yalnizca panelde BU alan adina kayitli veritabani degistirilir.
-          const { rows } = await pg.query<{ db_user: string }>(
+          const account = records?.databases.find((d) => d.engine === db.engine && d.name === db.name);
+          const readUser = () => pg.query<{ db_user: string }>(
             `SELECT pd.db_user FROM panel_databases pd JOIN domains d ON d.id = pd.domain_id
               WHERE d.domain_name = $1 AND pd.engine = $2 AND pd.db_name = $3`,
             [domainName, db.engine, db.name],
           );
+          let { rows } = await readUser();
+          if (!rows[0] && account && domains[0]) {
+            // Ayni kullanici ve ayni parola ozetiyle: site ayar dosyasi degismeden baglanir.
+            await createDatabase(pg, {
+              domainId: domains[0].id,
+              engine: db.engine as DbEngine,
+              dbName: account.name,
+              dbUser: account.user,
+              passwordHash: account.password_hash ?? undefined,
+            });
+            ({ rows } = await readUser());
+          }
           if (!rows[0]) {
             throw new Error("Bu veritabanı panelde artık kayıtlı değil; önce aynı adla yeniden oluşturun.");
           }
@@ -272,15 +306,21 @@ export async function restoreBackup(
       }
     }
 
+    // 5) Hesaplar, DNS, yayin ayari ve SSL — istenmisse.
+    if (records && domains[0]) {
+      settings = await restoreSettings(pg, domains[0], metaDir, records, options.fresh ?? false);
+    }
+    const problems = [...databases_failed, ...(settings?.failed ?? [])];
+
     await pg.query(
       `INSERT INTO backup_runs (domain_name, kind, archive_name, started_at, finished_at, manifest, status, error)
        VALUES ($1, 'domain', $2, NOW(), NOW(), $3, $4, $5)`,
       [
         domainName,
         `RESTORE:${stored.name}`,
-        JSON.stringify({ action: "restore", databases_restored, databases_failed, quarantine }),
-        databases_failed.length > 0 ? "failed" : "ok",
-        databases_failed.map((db) => `${db.name}: ${db.error}`).join("; ") || null,
+        JSON.stringify({ action: "restore", databases_restored, databases_failed, settings, quarantine }),
+        problems.length > 0 ? "failed" : "ok",
+        problems.map((problem) => `${problem.name}: ${problem.error}`).join("; ") || null,
       ],
     ).catch(() => {});
 
@@ -290,8 +330,74 @@ export async function restoreBackup(
       quarantine_dir: quarantine,
       databases_restored,
       databases_failed,
+      settings,
     };
   } finally {
-    await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+    await removeTree(work);
+  }
+}
+
+export interface RecoverableDomain {
+  domain_name: string;
+  backups: Array<{ name: string; size_bytes: number; created_at: string }>;
+}
+
+/** Yedegi duran ama panelde kayitli olmayan (silinmis veya tasinan) domainler. */
+export async function recoverableDomains(pg: Pool): Promise<RecoverableDomain[]> {
+  const { rows } = await pg.query<{ domain_name: string }>("SELECT domain_name FROM domains");
+  const known = new Set(rows.map((row) => row.domain_name));
+  const names = await fs.readdir(BACKUP_ROOT).catch(() => [] as string[]);
+  const found: RecoverableDomain[] = [];
+  for (const name of names.sort()) {
+    if (known.has(name)) continue;
+    let backups: StoredBackup[];
+    try {
+      backups = await localTarget.list(name);
+    } catch {
+      continue; // .staging, .verify, .restore: domain degil
+    }
+    if (!backups.length) continue;
+    found.push({
+      domain_name: name,
+      backups: backups.map((backup) => ({
+        name: backup.name,
+        size_bytes: backup.sizeBytes,
+        created_at: new Date(backup.createdAtMs).toISOString(),
+      })),
+    });
+  }
+  return found;
+}
+
+/**
+ * Panelde olmayan bir domaini yedeginden yeniden acar.
+ *
+ * Musteri girisi yedekte yoktur (panel hesabi domaine ait degildir); domain
+ * yoneticiye acilir, musteri hesabi sonradan yeniden baglanir.
+ */
+export async function recoverDomain(
+  pg: Pool,
+  ownerId: number,
+  domainName: string,
+  archiveName: string,
+): Promise<RestoreResult & { domain_id: number }> {
+  await planRestore(domainName, archiveName); // arsiv yoksa hicbir sey acilmaz
+  const { rows } = await pg.query<{ id: number }>(
+    `INSERT INTO domains (user_id, domain_name, directory_path) VALUES ($1, $2, $3)
+     ON CONFLICT (domain_name) DO NOTHING RETURNING id`,
+    [ownerId, domainName, domainDirectoryPath(domainName)],
+  );
+  if (!rows[0]) throw new BackupError("Bu domain panelde zaten kayıtlı.", 409);
+  try {
+    const result = await restoreBackup(pg, domainName, archiveName, {
+      restoreDatabases: true,
+      restoreSettings: true,
+      fresh: true,
+    });
+    return { ...result, domain_id: rows[0].id };
+  } catch (err) {
+    // Dosyalar yerine konamadi: panelde bos bir domain kaydi birakilmaz.
+    await pg.query("DELETE FROM domains WHERE id = $1", [rows[0].id]);
+    throw err;
   }
 }

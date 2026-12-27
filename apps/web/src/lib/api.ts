@@ -239,6 +239,19 @@ export interface FileEntry {
   mtimeMs: number;
 }
 
+export interface RestoreResult extends RestorePlan {
+  restored: true;
+  quarantine_dir: string;
+  databases_restored: string[];
+  databases_failed: Array<{ name: string; error: string }>;
+  settings: { restored: string[]; notes: string[]; failed: Array<{ name: string; error: string }> } | null;
+}
+
+export interface RecoverableDomain {
+  domain_name: string;
+  backups: Array<{ name: string; size_bytes: number; created_at: string }>;
+}
+
 export interface BackupInfo {
   exists: boolean;
   sizeBytes?: number;
@@ -794,8 +807,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name }),
     }),
-  restoreBackup: (id: number, name: string, confirmDomain: string, restoreDatabases: boolean) =>
-    request<RestorePlan & { restored: true; quarantine_dir: string; databases_restored: string[]; databases_failed: Array<{ name: string; error: string }> }>(
+  recoverableDomains: () => request<{ domains: RecoverableDomain[] }>("/api/backups/recoverable"),
+  recoverDomain: (domainName: string, name: string) =>
+    request<RestoreResult & { domain_id: number }>("/api/backups/recover", {
+      method: "POST",
+      body: JSON.stringify({ domain_name: domainName, name }),
+    }),
+  restoreBackup: (
+    id: number,
+    name: string,
+    confirmDomain: string,
+    restoreDatabases: boolean,
+    restoreSettings: boolean,
+  ) =>
+    request<RestoreResult>(
       `/api/domains/${id}/backups/restore`,
       {
         method: "POST",
@@ -803,6 +828,7 @@ export const api = {
           name,
           confirm_domain: confirmDomain,
           restore_databases: restoreDatabases,
+          restore_settings: restoreSettings,
         }),
       },
     ),

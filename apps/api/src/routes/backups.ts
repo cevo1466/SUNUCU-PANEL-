@@ -1,11 +1,11 @@
 import fs from "node:fs";
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { getOwnedDomain, InvalidDomainError, parseIdParam } from "../lib/domain.js";
 import { env } from "../env.js";
 import { BackupError, createDomainSnapshot } from "../lib/backup-snapshot.js";
 import { localTarget, rotateBackups } from "../lib/backup-storage.js";
-import { planRestore, restoreBackup } from "../lib/backup-restore.js";
+import { planRestore, recoverableDomains, recoverDomain, restoreBackup } from "../lib/backup-restore.js";
 import { verifyBackup } from "../lib/backup-verify.js";
 import { getBackupSchedule, setBackupSchedule } from "../lib/backup-schedule.js";
 
@@ -258,6 +258,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
           /** Domain adinin tekrar yazilmasi — silme akisiyla ayni desen. */
           confirm_domain: z.string().min(1).max(255),
           restore_databases: z.boolean().optional().default(false),
+          restore_settings: z.boolean().optional().default(false),
         })
         .safeParse(request.body);
       if (!body.success) {
@@ -271,12 +272,38 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
       try {
         return await restoreBackup(fastify.pg, resolved.domain.domain_name, body.data.name, {
           restoreDatabases: body.data.restore_databases,
+          restoreSettings: body.data.restore_settings,
         });
       } catch (err) {
         return fail(reply, err);
       }
     },
   );
+
+  // --- Panelde olmayan domaini yedeginden acma ---
+  fastify.get("/api/backups/recoverable", { preHandler: fastify.requireAdmin }, async () => ({
+    domains: await recoverableDomains(fastify.pg),
+  }));
+
+  fastify.post("/api/backups/recover", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const body = z
+      .object({ domain_name: z.string().min(1).max(255), name: z.string().min(1).max(128) })
+      .safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: "Domain adı ve yedek adı gerekli." };
+    }
+    try {
+      reply.code(201);
+      return await recoverDomain(fastify.pg, request.currentUser!.id, body.data.domain_name, body.data.name);
+    } catch (err) {
+      if (err instanceof InvalidDomainError) {
+        reply.code(400);
+        return { error: err.message };
+      }
+      return fail(reply, err);
+    }
+  });
 };
 
 export default backupsRoutes;

@@ -12,6 +12,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button, ButtonLink } from "@/components/ui/button";
 import { Badge, LoadingRow, Note } from "@/components/ui/Bits";
 import { useToast } from "@/components/ui/Toast";
+import { RecoverDomains } from "@/components/features/RecoverDomains";
 
 /**
  * Genel bakis satiri: her domainin EN SON yedegi ve DOGRULAMA durumu.
@@ -175,6 +176,7 @@ function BackupsView() {
           </PanelBody>
         </Panel>
       )}
+      {user?.role === "admin" && <RecoverDomains />}
       <DomainGate domains={domains}>
         {(list) => (
           <div className="sp-stack">

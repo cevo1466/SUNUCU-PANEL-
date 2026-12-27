@@ -82,10 +82,14 @@ export const dnsRecordSchema = z.object({
 });
 export type DnsRecord = z.infer<typeof dnsRecordSchema>;
 
+// Zone dosyasında her kayıt tek satırdır; satır sonu taşıyan bir değer dosyaya
+// ikinci bir satır (ör. $INCLUDE) ekleyebilirdi.
+const singleLine = /^[^\u0000-\u001f\u007f]+$/;
+
 const createDnsRecordBaseSchema = z.object({
   record_type: dnsRecordTypeSchema,
-  name: z.string().min(1).max(255),
-  content: z.string().min(1),
+  name: z.string().min(1).max(255).regex(singleLine, "Kayıt adı tek satır olmalı."),
+  content: z.string().min(1).regex(singleLine, "Kayıt değeri tek satır olmalı."),
   ttl: z.number().int().min(60).max(86400).optional().default(3600),
   proxied: z.boolean().optional().default(false),
   priority: z.number().int().min(0).max(65535).optional(),

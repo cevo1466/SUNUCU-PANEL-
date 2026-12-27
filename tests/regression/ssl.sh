@@ -66,6 +66,30 @@ is 'özel sertifika yükleme' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "${BODY:
 has 'özel sertifika sunuluyor' 'CI Ara' "$(served ozel.test -issuer)"
 is 'özel sertifika zinciri doğrulanıyor' ozel-site "$(curl -sS -m 20 --cacert "$WORK/ca.crt" --resolve "ozel.test:443:$IP" https://ozel.test/ 2>&1)"
 
+echo '» Yedekten geri kurma'
+declare -A ARCHIVES
+for item in "$D guvenli.test" "$C ozel.test"; do
+  api POST "/api/domains/${item% *}/backups"; is "${item#* } yedeği eksiksiz" '201 true' "$CODE $(json .complete)"
+  ARCHIVES[${item#* }]="$(json .name)"
+done
+SERIAL="$(served guvenli.test -serial)" WEBMAIL_SERIAL="$(served webmail.guvenli.test -serial)" CUSTOM_SERIAL="$(served ozel.test -serial)"
+move_to_new_server
+until_ok 30 api GET /api/backups/recoverable
+# Yeni sunucuda sertifika makamı ayarı da yeniden yapılır; hesabı bilerek yok.
+px sh -c 'mkdir -p /etc/letsencrypt; printf "server = https://172.30.0.20:14000/dir\nno-verify-ssl = true\nno-random-sleep-on-renew = true\n" > /etc/letsencrypt/cli.ini'
+for host in guvenli.test ozel.test; do
+  api POST /api/backups/recover "$(jq -nc --arg d "$host" --arg n "${ARCHIVES[$host]}" '{domain_name:$d,name:$n}')"
+  is "$host yedekten açıldı" '201 0' "$CODE $(json '.settings.failed|length')"; note "$(json '.settings|tojson')"
+done
+is "aynı Let's Encrypt sertifikası sunuluyor" "$SERIAL" "$(served guvenli.test -serial)"
+is 'aynı webmail sertifikası sunuluyor' "$WEBMAIL_SERIAL" "$(served webmail.guvenli.test -serial)"
+is 'aynı özel sertifika sunuluyor' "$CUSTOM_SERIAL" "$(served ozel.test -serial)"
+is 'geri gelen site HTTPS üzerinden açılıyor' php-https "$(https guvenli.test /t.php)"
+px sh -c 'for f in /etc/letsencrypt/renewal/*.conf; do sed -i "1i renew_before_expiry = 3650 days" "$f"; done'
+ok 'geri gelen sertifikalar yenileniyor' px su - "$PANEL_USER" -c 'sudo -n /opt/panel-template/ops/scripts/root.sh ssl-renew.sh'
+renewed="$(served guvenli.test -serial)"
+[[ -n "$renewed" && "$renewed" != "$SERIAL" ]] && pass 'yenilenen sertifika sunuluyor' || fail "yenilenen sertifika sunuluyor — eski $SERIAL, yeni $renewed"
+
 echo '» Kalıcılık'
 recreate_panel
 is 'konteyner yenilenince sertifika korunuyor' "$renewed" "$(served guvenli.test -serial)"

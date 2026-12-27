@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# ops/scripts/webmail-ssl.sh <domain>
+# ops/scripts/webmail-ssl.sh <domain> [--existing]
+#
+# --existing: sertifika istemez, sunucuda duranı yayınlar (bkz. ssl-backup.sh).
 #
 # `webmail.<domain>` icin Let's Encrypt sertifikasi alir ve o hostname icin
 # HTTPS server blogunu yazar.
@@ -18,7 +20,7 @@ set -euo pipefail
 
 fail() { echo "HATA: $*" >&2; exit 1; }
 
-[ "$#" -eq 1 ] || fail "Kullanim: $0 <domain>   (ornek: $0 musteri.test)"
+[ "$#" -eq 1 ] || [ "$#" -eq 2 -a "${2:-}" = --existing ] || fail "Kullanim: $0 <domain> [--existing]   (ornek: $0 musteri.test)"
 DOMAIN="$1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -60,6 +62,7 @@ resolves_host() {
   getent ahostsv4 "$_rh_host" >/dev/null 2>&1
 }
 
+if [ "${2:-}" != --existing ]; then
 RESOLVED="$(getent ahostsv4 "$HOST" 2>/dev/null | awk '{print $1; exit}' || true)"
 if [ -z "$RESOLVED" ] && resolves_host "$HOST"; then
   # Otoriter sunucu adi biliyor ama yerel cozumleyici negatif onbellekte.
@@ -77,6 +80,7 @@ certbot certonly --webroot -w "$WEBROOT" -d "$HOST" \
   --non-interactive --agree-tos --register-unsafely-without-email \
   --keep-until-expiring \
   || fail "certbot basarisiz. $HOST'un 80 portundan disaridan erisilebildigini dogrulayin."
+fi
 
 [ -f "$LIVE/fullchain.pem" ] || fail "Sertifika dosyasi bulunamadi: $LIVE/fullchain.pem"
 

@@ -11,7 +11,7 @@ import {
   ShieldCheckIcon,
   TrashIcon,
 } from "@heroicons/react/24/outline";
-import { api, ApiError, type BackupVersion, type RestorePlan } from "@/lib/api";
+import { api, ApiError, type BackupVersion, type RestorePlan, type RestoreResult } from "@/lib/api";
 import { formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import { useElapsedSeconds } from "@/lib/useElapsedSeconds";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
@@ -20,6 +20,7 @@ import { EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
+import { RestoreOutcome } from "@/components/features/RestoreOutcome";
 
 /**
  * Yedek sürümleri.
@@ -74,7 +75,9 @@ export function BackupManager({
   const [restorePlan, setRestorePlan] = useState<RestorePlan | null>(null);
   const [restoreConfirm, setRestoreConfirm] = useState("");
   const [restoreDbs, setRestoreDbs] = useState(false);
+  const [restoreSettings, setRestoreSettings] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [outcome, setOutcome] = useState<RestoreResult | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -140,6 +143,7 @@ export function BackupManager({
       setRestorePlan(await api.restorePlan(domainId, backup.name));
       setRestoreConfirm("");
       setRestoreDbs(false);
+      setRestoreSettings(false);
     } catch (err) {
       toast.error("Geri yükleme planı alınamadı", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
     }
@@ -149,11 +153,9 @@ export function BackupManager({
     if (!restorePlan) return;
     setRestoring(true);
     try {
-      const result = await api.restoreBackup(domainId, restorePlan.archive, restoreConfirm, restoreDbs);
-      const dbNote = result.databases_failed.length
-        ? ` ${result.databases_failed.length} veritabanı geri yüklenemedi.`
-        : "";
-      toast.ok("Geri yüklendi", `Eski hâl ${result.quarantine_dir} altına alındı.${dbNote}`);
+      setOutcome(
+        await api.restoreBackup(domainId, restorePlan.archive, restoreConfirm, restoreDbs, restoreSettings),
+      );
       setRestorePlan(null);
       await load();
     } catch (err) {
@@ -203,7 +205,7 @@ export function BackupManager({
             <EmptyState
               icon={ArchiveBoxIcon}
               title="Henüz yedek yok"
-              text="Yedek alın: dosyalar, veritabanları, nginx yapılandırması, DNS kayıtları ve DKIM anahtarı tek arşivde toplanır."
+              text="Yedek alın: dosyalar, veritabanları, posta ve FTP hesapları, DNS kayıtları, DKIM anahtarı ve SSL sertifikaları tek arşivde toplanır."
             />
           ) : (
             <div className="sp-table-wrap">
@@ -339,6 +341,18 @@ export function BackupManager({
               </label>
             )}
 
+            <label className="sp-check">
+              <input
+                type="checkbox"
+                checked={restoreSettings}
+                onChange={(e) => setRestoreSettings(e.target.checked)}
+              />
+              <span>
+                Hesapları ve ayarları da geri yükle (posta ve FTP hesapları, DNS, yayın türü, SSL) —{" "}
+                <strong>parolalar yedekteki hâline döner.</strong> Yedekten sonra açılan hesaplar silinmez.
+              </span>
+            </label>
+
             <label className="wm-field">
               <span>
                 Onaylamak için domain adını yazın: <strong>{domainName}</strong>
@@ -354,6 +368,8 @@ export function BackupManager({
           </div>
         )}
       </Modal>
+
+      <RestoreOutcome result={outcome} onClose={() => setOutcome(null)} />
 
       <ConfirmDialog
         open={Boolean(deleting)}

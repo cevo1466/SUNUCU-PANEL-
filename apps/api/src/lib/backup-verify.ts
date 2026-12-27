@@ -8,7 +8,7 @@ import type { Pool } from "pg";
 import { env } from "../env.js";
 import { withMysql } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
-import { BACKUP_ROOT, localTarget, type StoredBackup } from "./backup-storage.js";
+import { BACKUP_ROOT, extractArchive, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 
 const execFileAsync = promisify(execFile);
@@ -111,7 +111,7 @@ export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> 
   try {
     // 1) Arsiv gercekten aciliyor mu (bozuk gzip / kesik tar burada yakalanir)
     try {
-      await execFileAsync("tar", ["-xzf", stored.absolutePath, "-C", work], { maxBuffer: 1024 * 1024 });
+      await extractArchive(stored.absolutePath, work);
       detail.archive_readable = true;
     } catch (err) {
       return { ok: false, error: `Arşiv açılamadı: ${(err as Error).message}`, detail };
@@ -184,7 +184,7 @@ export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> 
       ? { ok: true, detail }
       : { ok: false, error: problems.join("; "), detail };
   } finally {
-    await fs.rm(work, { recursive: true, force: true }).catch(() => {});
+    await removeTree(work);
   }
 }
 

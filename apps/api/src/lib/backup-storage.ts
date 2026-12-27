@@ -1,8 +1,12 @@
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { PROJECT_ROOT } from "../env.js";
 import { assertValidDomainName } from "./domain.js";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * Yedeklerin nerede durdugu.
@@ -141,6 +145,23 @@ export const localTarget: BackupTarget = {
     await fs.rm(found.manifestPath, { force: true });
   },
 };
+
+/**
+ * Arsivi bos bir dizine acar.
+ *
+ * bsdtar: busybox tar yazmaya kapali (0555) bir klasoru ONCE kapatip icine
+ * yazamadigi icin boyle bir klasoru olan sitenin yedegi hic acilamiyordu.
+ * -p izinleri oldugu gibi korur.
+ */
+export async function extractArchive(archivePath: string, destination: string): Promise<void> {
+  await execFileAsync("bsdtar", ["-xpf", archivePath, "-C", destination], { maxBuffer: 1024 * 1024 });
+}
+
+/** Acilmis bir arsivi siler; yazmaya kapali klasorlerin ici dogrudan silinemez. */
+export async function removeTree(dir: string): Promise<void> {
+  await execFileAsync("find", [dir, "-type", "d", "!", "-perm", "-700", "-exec", "chmod", "u+rwx", "{}", ";"]).catch(() => {});
+  await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+}
 
 /** Bos alan (bayt). Yedek oncesi kontrol icin. */
 export function freeBytes(onPath: string = BACKUP_ROOT): number | null {

@@ -39,6 +39,13 @@ DOMAINS="$(certbot certificates 2>/dev/null | awk '/Certificate Name:/{print $3}
 
 [ -n "$DOMAINS" ] || { echo "✓ Sunucuda Let's Encrypt sertifikası yok."; exit 0; }
 
+# Yeni sunucuya yedekten kurulan sertifikanın Let's Encrypt hesabı gelmez;
+# hesap yoksa certbot yenilerken açar. Hesabı olan kurulumda bir şey değişmez.
+ACCOUNT_ARGS=()
+if [ -z "$(find /etc/letsencrypt/accounts -name regr.json -print -quit 2>/dev/null)" ]; then
+  ACCOUNT_ARGS=(--agree-tos --register-unsafely-without-email)
+fi
+
 FAILED=0
 while IFS= read -r DOMAIN; do
   [ -n "$DOMAIN" ] || continue
@@ -59,7 +66,7 @@ while IFS= read -r DOMAIN; do
   # `docker cp` ile senkronize etmeli (bkz. ssl-issue.sh, aynı desen).
   # \$RENEWED_LINEAGE burada BİLEREK kaçırılıyor — certbot'un çalıştırdığı
   # hook alt kabuğunda genişlemeli, bu script'in kendi kabuğunda DEĞİL.
-  if certbot renew --cert-name "$DOMAIN" --non-interactive --deploy-hook \
+  if certbot renew --cert-name "$DOMAIN" --non-interactive "${ACCOUNT_ARGS[@]}" --deploy-hook \
     "docker exec proxy-server mkdir -p \"\$RENEWED_LINEAGE\" && docker cp -L \"\$RENEWED_LINEAGE/fullchain.pem\" \"proxy-server:\$RENEWED_LINEAGE/fullchain.pem\" && docker cp -L \"\$RENEWED_LINEAGE/privkey.pem\" \"proxy-server:\$RENEWED_LINEAGE/privkey.pem\" && docker exec proxy-server nginx -t && $SCRIPT_DIR/nginx-reload.sh"; then
     EXPIRY="$(openssl x509 -enddate -noout -in "/etc/letsencrypt/live/$DOMAIN/fullchain.pem" | cut -d= -f2)"
     # DB guncellemesi yalnizca panel domainleri icin anlamli: webmail.* ve

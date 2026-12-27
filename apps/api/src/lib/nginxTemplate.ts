@@ -186,7 +186,7 @@ export async function renderVhostConfig(
   domainName: string,
   documentRoot: string,
   runtime: DomainRuntime = STATIC_RUNTIME,
-  options: { forceHttp?: boolean } = {},
+  options: { forceHttp?: boolean; certificate?: "live" | "custom" } = {},
 ): Promise<{ path: string; content: string; https: boolean }> {
   assertValidDomainName(domainName);
 
@@ -217,9 +217,10 @@ export async function renderVhostConfig(
   // Sertifika alma tek tıka indiği için bu tuzağa düşmek de kolaylaştı.
   // forceHttp: özel sertifika kaldırılırken geri dönülecek Let's Encrypt
   // sertifikası yoksa vhost bilinçli olarak düz HTTP'ye çevrilir.
-  const https = !options.forceHttp && httpsIsLive(domainName);
+  // certificate: yedekten dönen sitede canlı vhost henüz yok, sertifika hazır.
+  const https = !options.forceHttp && (options.certificate !== undefined || httpsIsLive(domainName));
   let content = https ? (activateHttps(rendered) ?? rendered) : rendered;
-  if (https && customCertIsLive(domainName)) {
+  if (https && (options.certificate ? options.certificate === "custom" : customCertIsLive(domainName))) {
     content = content.replaceAll(
       `/etc/letsencrypt/live/${domainName}/`,
       `${customCertDir(domainName)}/`,

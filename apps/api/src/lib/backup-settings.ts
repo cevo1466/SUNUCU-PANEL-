@@ -1,0 +1,314 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { Pool } from "pg";
+import { z } from "zod";
+import { createDnsRecordInputSchema, dnsProviderSchema, type CreateDnsRecordInput } from "@studio-panel/shared";
+import { env } from "../env.js";
+import { dkimPrivateKeyPath } from "./dkim.js";
+import { applyDomainLocalDns } from "./dnsProvision.js";
+import { domainRootPath, isNginxDeployed, isPublishPaused } from "./domain.js";
+import { applyPureFtpdReload, assertValidUsername, ftpHomeDir, writePureFtpdPasswd } from "./ftp.js";
+import { ensureIsolatedForPhp } from "./isolation.js";
+import { applyMailReload, assertValidLocalPart, writeDovecotUsers } from "./mail.js";
+import { applyNginxConfig } from "./nginx-apply.js";
+import { renderVhostConfig } from "./nginxTemplate.js";
+import { discoverPhpVersions, validateRuntimeInput } from "./runtime.js";
+import { importCertificates } from "./ssl-backup.js";
+
+/**
+ * Yedekteki panel kayıtlarını (posta, FTP, DNS, DKIM, yayın ayarı, SSL) geri kurar.
+ *
+ * Arşiv başka bir sunucudan taşınmış olabilir: içindeki her değer, panelin
+ * formlarından gelmiş gibi doğrulanır. Parola özetleri iki noktayla ayrılan
+ * hesap dosyalarına yazıldığı için biçimleri özellikle dar tutulur.
+ */
+const cryptHash = z.string().regex(/^\$6\$[A-Za-z0-9./]{1,16}\$[A-Za-z0-9./]{86}$/, "parola özeti tanınmıyor");
+const quota = z.number().int().positive().nullable();
+
+const recordsSchema = z.object({
+  domain: z.object({
+    ssl_status: z.boolean().nullish(),
+    ssl_type: z.enum(["letsencrypt", "custom"]).nullish(),
+    ssl_issuer: z.string().max(255).nullish(),
+    runtime_type: z.string(),
+    php_version: z.string().nullish(),
+    proxy_port: z.number().nullish(),
+    dns_provider: dnsProviderSchema.catch("none"),
+    mail_quota_default_mb: quota.nullish(),
+  }),
+  mail_accounts: z.array(
+    z.object({ local_part: z.string(), password_hash: cryptHash, quota_mb: quota, enabled: z.boolean() }),
+  ),
+  ftp_accounts: z.array(
+    z.object({
+      username: z.string(),
+      password_hash: cryptHash,
+      home_dir: z.string(),
+      quota_mb: quota,
+      enabled: z.boolean(),
+    }),
+  ),
+  // Eski yedeklerde yok.
+  databases: z
+    .array(
+      z.object({
+        engine: z.enum(["postgres", "mysql"]),
+        name: z.string(),
+        user: z.string(),
+        password_hash: z.string().nullable(),
+      }),
+    )
+    .default([]),
+});
+export type BackupRecords = z.infer<typeof recordsSchema>;
+
+export async function readBackupRecords(metaDir: string): Promise<BackupRecords> {
+  const parsed = recordsSchema.safeParse(JSON.parse(await fs.readFile(path.join(metaDir, "panel-records.json"), "utf8")));
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new Error(`Yedekteki panel kayıtları okunamadı (${issue.path.join(".")}: ${issue.message}).`);
+  }
+  return parsed.data;
+}
+
+export interface SettingsResult {
+  restored: string[];
+  /** Kullanıcının bilmesi veya yapması gerekenler. */
+  notes: string[];
+  failed: Array<{ name: string; error: string }>;
+}
+
+interface RestoredDomain {
+  id: number;
+  domain_name: string;
+  directory_path: string;
+}
+
+async function readIfPresent(file: string): Promise<string | null> {
+  return fs.readFile(file, "utf8").catch((err: NodeJS.ErrnoException) => {
+    if (err.code === "ENOENT") return null;
+    throw err;
+  });
+}
+
+async function restoreMail(pg: Pool, domain: RestoredDomain, records: BackupRecords): Promise<string> {
+  for (const account of records.mail_accounts) {
+    assertValidLocalPart(account.local_part);
+    await pg.query(
+      `INSERT INTO mail_accounts (domain_id, local_part, password_hash, quota_mb, enabled) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (domain_id, local_part) DO UPDATE
+         SET password_hash = EXCLUDED.password_hash, quota_mb = EXCLUDED.quota_mb, enabled = EXCLUDED.enabled`,
+      [domain.id, account.local_part, account.password_hash, account.quota_mb, account.enabled],
+    );
+  }
+  await pg.query("UPDATE domains SET mail_quota_default_mb = $1 WHERE id = $2", [
+    records.domain.mail_quota_default_mb ?? null,
+    domain.id,
+  ]);
+  await writeDovecotUsers(pg, env.VHOSTS_ROOT);
+  const reload = await applyMailReload();
+  if (!reload.applied) throw new Error(`posta servisi yenilenemedi: ${reload.error}`);
+  return `${records.mail_accounts.length} posta hesabı`;
+}
+
+async function restoreFtp(pg: Pool, domain: RestoredDomain, records: BackupRecords): Promise<string> {
+  const root = domainRootPath(domain.domain_name);
+  const taken: string[] = [];
+  for (const account of records.ftp_accounts) {
+    assertValidUsername(account.username);
+    // Hesap domain dizininin dışına asla açılmaz.
+    const home = path.resolve(account.home_dir);
+    const inside = home.startsWith(`${root}/`) && !/[:\n\r]/.test(home);
+    const { rowCount } = await pg.query(
+      `INSERT INTO ftp_accounts (domain_id, username, password_hash, home_dir, quota_mb, enabled)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (username) DO UPDATE
+         SET password_hash = EXCLUDED.password_hash, home_dir = EXCLUDED.home_dir,
+             quota_mb = EXCLUDED.quota_mb, enabled = EXCLUDED.enabled
+         WHERE ftp_accounts.domain_id = EXCLUDED.domain_id`,
+      [
+        domain.id,
+        account.username,
+        account.password_hash,
+        inside ? home : ftpHomeDir(domain.domain_name),
+        account.quota_mb,
+        account.enabled,
+      ],
+    );
+    if (!rowCount) taken.push(account.username);
+  }
+  await writePureFtpdPasswd(pg, env.VHOSTS_ROOT);
+  const reload = await applyPureFtpdReload();
+  if (!reload.applied) throw new Error(`FTP servisi yenilenemedi: ${reload.error}`);
+  if (taken.length) throw new Error(`şu kullanıcı adları artık başka bir domainde: ${taken.join(", ")}`);
+  return `${records.ftp_accounts.length} FTP hesabı`;
+}
+
+async function restoreDns(
+  pg: Pool,
+  domain: RestoredDomain,
+  metaDir: string,
+  fresh: boolean,
+  notes: string[],
+): Promise<string> {
+  const rows = z.array(z.record(z.string(), z.unknown())).parse(
+    JSON.parse(await fs.readFile(path.join(metaDir, "dns-records.json"), "utf8")),
+  );
+  const dnsRecords: CreateDnsRecordInput[] = [];
+  const rejected: string[] = [];
+  for (const row of rows) {
+    // Tabloda boş alanlar NULL; form şeması ise alanın hiç olmamasını bekler.
+    const filled = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null));
+    // Cloudflare'de "otomatik" süre 1 olarak tutulur; formda bu değer yoktur.
+    const automatic = filled.ttl === 1;
+    const parsed = createDnsRecordInputSchema.safeParse(automatic ? { ...filled, ttl: 60 } : filled);
+    if (parsed.success) dnsRecords.push(automatic ? { ...parsed.data, ttl: 1 } : parsed.data);
+    else rejected.push(`${String(row.record_type)} ${String(row.name)}`);
+  }
+  // Yaşayan domainde eksik bir listeyle mevcut kayıtların yerine geçilmez.
+  if (rejected.length && !fresh) throw new Error(`şu kayıtlar geri yüklenemiyor: ${rejected.join(", ")}`);
+  if (rejected.length) notes.push(`Şu DNS kayıtları geri yüklenemedi, elle ekleyin: ${rejected.join(", ")}.`);
+
+  const client = await pg.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("DELETE FROM dns_records WHERE domain_id = $1", [domain.id]);
+    for (const record of dnsRecords) {
+      await client.query(
+        `INSERT INTO dns_records (domain_id, record_type, name, content, ttl, priority, weight, port, proxied, cloudflare_id, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULL,NOW())`,
+        [
+          domain.id,
+          record.record_type,
+          record.name,
+          record.content,
+          record.ttl,
+          record.priority ?? null,
+          record.weight ?? null,
+          record.port ?? null,
+          record.proxied,
+        ],
+      );
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  // DKIM anahtarı DNS'teki açık anahtarla eşleşir; ikisi birlikte döner.
+  const dkim = await readIfPresent(path.join(metaDir, "dkim.private"));
+  if (dkim) {
+    const target = dkimPrivateKeyPath(domain.domain_name);
+    await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    await fs.writeFile(target, dkim, { mode: 0o600 });
+    const reload = await applyMailReload();
+    if (!reload.applied) throw new Error(`DKIM anahtarı yüklenemedi: ${reload.error}`);
+  }
+
+  const elsewhere = [
+    ...new Set(dnsRecords.filter((r) => r.record_type === "A" && r.content !== env.SERVER_PUBLIC_IP).map((r) => r.content)),
+  ];
+  if (env.SERVER_PUBLIC_IP && elsewhere.length) {
+    notes.push(`Bazı A kayıtları bu sunucuyu (${env.SERVER_PUBLIC_IP}) göstermiyor: ${elsewhere.join(", ")}.`);
+  }
+  return `${dnsRecords.length} DNS kaydı${dkim ? " ve DKIM anahtarı" : ""}`;
+}
+
+async function publish(domain: RestoredDomain, runtime: ReturnType<typeof validateRuntimeInput>, certificate?: "live" | "custom") {
+  await renderVhostConfig(domain.domain_name, domain.directory_path, runtime, certificate ? { certificate } : {});
+  const result = await applyNginxConfig(domain.domain_name);
+  if (!result.applied) throw new Error(`Nginx ayarı uygulanamadı: ${result.error}`);
+}
+
+/**
+ * @param fresh Domain panelde yeni açıldı (silinmişti veya başka sunucudan
+ *   geliyor). Yaşayan bir domainde Cloudflare kayıtlarına dokunulmaz ve
+ *   yayında olmayan site kendiliğinden yayına alınmaz.
+ */
+export async function restoreSettings(
+  pg: Pool,
+  domain: RestoredDomain,
+  metaDir: string,
+  records: BackupRecords,
+  fresh: boolean,
+): Promise<SettingsResult> {
+  const result: SettingsResult = { restored: [], notes: [], failed: [] };
+  // Parçalar birbirinden bağımsız: biri dönemezse diğerleri yine kurulur ama
+  // eksik kalan sonuçta açıkça görünür.
+  const step = async (name: string, run: () => Promise<string | null>) => {
+    try {
+      const done = await run();
+      if (done) result.restored.push(done);
+    } catch (err) {
+      result.failed.push({ name, error: (err as Error).message });
+    }
+  };
+
+  await step("E-posta", () => restoreMail(pg, domain, records));
+
+  const { dns_provider: provider } = records.domain;
+  await step("DNS", async () => {
+    if (fresh) await pg.query("UPDATE domains SET dns_provider = $1 WHERE id = $2", [provider, domain.id]);
+    const { rows } = await pg.query<{ dns_provider: string }>("SELECT dns_provider FROM domains WHERE id = $1", [domain.id]);
+    if (rows[0].dns_provider === "cloudflare" && !fresh) {
+      result.notes.push("DNS kayıtları Cloudflare'de yönetildiği için değiştirilmedi.");
+      return null;
+    }
+    const done = await restoreDns(pg, domain, metaDir, fresh, result.notes);
+    if (rows[0].dns_provider === "cloudflare") {
+      result.notes.push("DNS kayıtları panele yazıldı, Cloudflare'e gönderilmedi. DNS sekmesinden gönderebilirsiniz.");
+    } else if (rows[0].dns_provider === "local") {
+      const applied = await applyDomainLocalDns(pg, domain.id, domain.domain_name);
+      if (!applied.applied) throw new Error(`DNS sunucusuna uygulanamadı: ${applied.apply_error}`);
+    }
+    return done;
+  });
+
+  const runtime = validateRuntimeInput(records.domain);
+  const wasPublished = (await readIfPresent(path.join(metaDir, "nginx.conf"))) !== null;
+  const publishable = !isPublishPaused(domain.domain_name) && (isNginxDeployed(domain.domain_name) || (fresh && wasPublished));
+  let published = false;
+  await step("Yayın ayarı", async () => {
+    if (runtime.runtime_type === "php" && !(await discoverPhpVersions()).includes(runtime.php_version!)) {
+      throw new Error(`bu sunucuda PHP ${runtime.php_version} yok; site sürümü elle seçilmeli`);
+    }
+    await pg.query("UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3 WHERE id = $4", [
+      runtime.runtime_type,
+      runtime.php_version,
+      runtime.proxy_port,
+      domain.id,
+    ]);
+    if (runtime.runtime_type === "php") await ensureIsolatedForPhp(pg, domain.id, domain.domain_name);
+    if (!publishable) return null;
+    await publish(domain, runtime);
+    published = true;
+    return "yayın ayarı";
+  });
+
+  // İzolasyon dosya sahibini değiştirdiği için FTP hesapları ondan sonra yazılır.
+  await step("FTP", () => restoreFtp(pg, domain, records));
+
+  await step("SSL", async () => {
+    const pem = await readIfPresent(path.join(metaDir, "certificates.pem"));
+    if (!pem) {
+      if (records.domain.ssl_status) result.notes.push("Bu yedekte SSL sertifikası yok; SSL sekmesinden yeniden alın.");
+      return null;
+    }
+    const certificates = await importCertificates(domain.domain_name, pem);
+    if (!records.domain.ssl_status || !published) return null;
+    const custom = records.domain.ssl_type === "custom" && certificates.custom !== null;
+    const expiry = custom ? certificates.custom : certificates.live;
+    if (!expiry) throw new Error(certificates.log.split("\n").at(-1) || "yedekteki sertifika kurulamadı");
+    await publish(domain, runtime, custom ? "custom" : "live");
+    await pg.query(
+      `UPDATE domains SET ssl_status = TRUE, ssl_expiry = $1::timestamptz, ssl_type = $2, ssl_issuer = $3 WHERE id = $4`,
+      [expiry, custom ? "custom" : "letsencrypt", custom ? (records.domain.ssl_issuer ?? null) : null, domain.id],
+    );
+    return certificates.webmail ? "SSL sertifikaları (webmail dahil)" : "SSL sertifikası";
+  });
+
+  return result;
+}

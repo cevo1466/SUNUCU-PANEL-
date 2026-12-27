@@ -15,8 +15,10 @@ import {
 import { dkimPrivateKeyPath } from "./dkim.js";
 import { zoneFilePath } from "./localDns.js";
 import { pgDumpBinary } from "./backup-pg.js";
+import { readAccountHash, type DbEngine } from "./databases.js";
+import { exportCertificates } from "./ssl-backup.js";
 import { exportSiteFiles, isIsolated, siteUserCtl } from "./site-user.js";
-import { BACKUP_ROOT, backupNameForNow, freeBytes, localTarget, type StoredBackup } from "./backup-storage.js";
+import { BACKUP_ROOT, backupNameForNow, freeBytes, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -273,7 +275,7 @@ export async function createDomainSnapshot(
     // Hash'ler olmadan geri yukleme, tum kullanicilarin parolalarini
     // sifirlamak demektir. Duz parola YOK, yalnizca dogrulanabilir hash.
     const domainRow = await pg.query(
-      `SELECT domain_name, directory_path, ssl_status, ssl_expiry, runtime_type, php_version,
+      `SELECT domain_name, directory_path, ssl_status, ssl_expiry, ssl_type, ssl_issuer, runtime_type, php_version,
               proxy_port, dns_provider, mail_quota_default_mb, created_at
          FROM domains WHERE domain_name = $1`,
       [domainName],
@@ -290,14 +292,35 @@ export async function createDomainSnapshot(
         WHERE d.domain_name = $1 ORDER BY f.username`,
       [domainName],
     );
+    const dbRows = await pg.query<{ engine: DbEngine; db_name: string; db_user: string }>(
+      `SELECT pd.engine, pd.db_name, pd.db_user FROM panel_databases pd
+         JOIN domains d ON d.id = pd.domain_id
+        WHERE d.domain_name = $1 ORDER BY pd.db_name`,
+      [domainName],
+    );
+    // Özet manifest'e YAZILMAZ: manifest panelin yedek listesinde döner.
+    const dbAccounts = [];
+    for (const db of dbRows.rows) {
+      const hash = await readAccountHash(db.engine, db.db_user).catch(() => null);
+      if (!hash) {
+        warnings.push(`"${db.db_user}" veritabanı kullanıcısının parolası yedeklenemedi; geri yüklemede yenisi üretilir.`);
+      }
+      dbAccounts.push({ engine: db.engine, name: db.db_name, user: db.db_user, password_hash: hash });
+    }
     const stateJson = path.join(metaDir, "panel-records.json");
     await fs.writeFile(
       stateJson,
       JSON.stringify(
-        { domain: domainRow.rows[0] ?? null, mail_accounts: mailRows.rows, ftp_accounts: ftpRows.rows },
+        {
+          domain: domainRow.rows[0] ?? null,
+          mail_accounts: mailRows.rows,
+          ftp_accounts: ftpRows.rows,
+          databases: dbAccounts,
+        },
         null,
         2,
       ),
+      { mode: 0o600 },
     );
     await addPart(
       stateJson,
@@ -305,13 +328,18 @@ export async function createDomainSnapshot(
       `domain kaydı + ${mailRows.rowCount} mail, ${ftpRows.rowCount} FTP hesabı`,
     );
 
+    // --- SSL sertifikalari (ozel anahtarlariyla) ---
+    const pem = await exportCertificates(domainName).catch((err: Error) => {
+      warnings.push(`SSL sertifikaları okunamadı: ${err.message}`);
+      return "";
+    });
+    if (pem) {
+      const certificates = path.join(metaDir, "certificates.pem");
+      await fs.writeFile(certificates, pem, { mode: 0o600 });
+      await addPart(certificates, "_studio-panel/certificates.pem", "SSL sertifikaları");
+    }
+
     // --- Veritabanlari ---
-    const dbRows = await pg.query<{ engine: string; db_name: string }>(
-      `SELECT pd.engine, pd.db_name FROM panel_databases pd
-         JOIN domains d ON d.id = pd.domain_id
-        WHERE d.domain_name = $1 ORDER BY pd.db_name`,
-      [domainName],
-    );
     for (const db of dbRows.rows) {
       const dumpName = `db-${db.engine}-${db.db_name}.sql`;
       const dumpPath = path.join(metaDir, dumpName);
@@ -385,9 +413,7 @@ export async function createDomainSnapshot(
   } finally {
     // Hazirlik dizini her durumda temizlenir — icinde DKIM ozel anahtari ve
     // veritabani dokumu var, ortalikta birakilamaz.
-    // Sahibine kapali (0555) klasorlerin ici silinemez; once yazilabilir yapilir.
-    await execFileAsync("find", [stage, "-type", "d", "!", "-perm", "-700", "-exec", "chmod", "u+rwx", "{}", ";"]).catch(() => {});
-    await fs.rm(stage, { recursive: true, force: true }).catch(() => {});
+    await removeTree(stage);
   }
 }
 
