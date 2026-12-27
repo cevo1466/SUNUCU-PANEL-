@@ -82,7 +82,15 @@ async function testServer(): Promise<void> {
     assert.match(seen.at(-1)!, /^DELETE \/containers\/a+\?force=1$/, "açılamayan konteyner temizlenmeli");
 
     const pull = await agent.inject({ method: "POST", url: "/v1/images/pull", payload: { image: "yok" } });
-    assert.equal(pull.statusCode, 502, "200 içindeki indirme hatası yakalanmalı");
+    assert.equal(pull.statusCode, 202);
+    let pulls: Array<{ status: string; error: string }> = [];
+    for (let i = 0; i < 100 && pulls[0]?.status !== "failed"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      pulls = (await agent.inject({ method: "GET", url: "/v1/pulls" })).json();
+    }
+    assert.equal(pulls[0].error, "manifest unknown", "200 içindeki indirme hatası yakalanmalı");
+    const limits = await agent.inject({ method: "PUT", url: "/v1/containers/abc/limits", payload: { memory_mb: 0, cpus: 1 } });
+    assert.equal(limits.statusCode, 400, "sınır kaldırılamamalı");
 
     const before = seen.length;
     for (const id of ["..%2F..%2Finfo", "a%2Fexec", "a%3Fforce%3D1"]) {

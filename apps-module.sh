@@ -80,11 +80,22 @@ install_packages() {
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
     engine=$(dpkg-query -W -f '${Version}' docker-ce 2>/dev/null) || err 'Docker Engine (docker-ce) paketi kurulu değil.'
     apt-get update -qq
+    if ! apt-cache madison docker-ce-rootless-extras | grep -qF " $engine "; then
+      add_docker_repo
+      apt-get update -qq
+      apt-cache madison docker-ce-rootless-extras | grep -qF " $engine " \
+        || err "Docker $engine sürümüne uygun ek paket bulunamadı. Önce Docker'ı güncelleyin."
+    fi
     apt-get install -y -qq --no-install-recommends uidmap dbus-user-session slirp4netns iptables \
       "docker-ce-rootless-extras=$engine" >/dev/null
     [[ "$(dpkg-query -W -f '${Version}' docker-ce)" == "$engine" ]] || err 'Ana Docker sürümü değişti; işlem durduruldu.'
   else
     engine=$(rpm -q --qf '%{VERSION}-%{RELEASE}' docker-ce 2>/dev/null) || err 'Docker Engine (docker-ce) paketi kurulu değil.'
+    if ! dnf list -q "docker-ce-rootless-extras-$engine" >/dev/null 2>&1; then
+      add_docker_repo
+      dnf list -q "docker-ce-rootless-extras-$engine" >/dev/null 2>&1 \
+        || err "Docker $engine sürümüne uygun ek paket bulunamadı. Önce Docker'ı güncelleyin."
+    fi
     dnf install -y -q shadow-utils dbus-daemon slirp4netns iptables-nft "docker-ce-rootless-extras-$engine" >/dev/null
     [[ "$(rpm -q --qf '%{VERSION}-%{RELEASE}' docker-ce)" == "$engine" ]] || err 'Ana Docker sürümü değişti; işlem durduruldu.'
   fi

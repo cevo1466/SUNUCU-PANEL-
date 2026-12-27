@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { ServerStackIcon } from "@heroicons/react/24/outline";
-import { NAV_GROUPS, isNavItemActive } from "@/lib/nav";
+import { NAV_GROUPS, isNavItemActive, isNavItemVisible } from "@/lib/nav";
 import { StatusDot } from "@/components/ui/Bits";
 
 export function SidebarContent({
@@ -10,6 +10,7 @@ export function SidebarContent({
   domainCount,
   dbState,
   isAdmin,
+  appsModule,
   onNavigate,
 }: {
   pathname: string;
@@ -17,6 +18,7 @@ export function SidebarContent({
   /** /api/health sonucundan gelir; sabit "her şey yolunda" yazısı yok. */
   dbState: "ok" | "err" | "idle";
   isAdmin: boolean;
+  appsModule: boolean;
   onNavigate?: () => void;
 }) {
   return (
@@ -31,7 +33,7 @@ export function SidebarContent({
       <nav className="sp-nav-scroll" aria-label="Ana menü">
         {NAV_GROUPS.map((group) => ({
           ...group,
-          items: group.items.filter((item) => isAdmin || !item.adminOnly),
+          items: group.items.filter((item) => isNavItemVisible(item, isAdmin, appsModule)),
         })).filter((group) => group.items.length > 0).map((group) => (
           <div className="sp-nav-group" key={group.title}>
             <p className="sp-nav-group-title">{group.title}</p>

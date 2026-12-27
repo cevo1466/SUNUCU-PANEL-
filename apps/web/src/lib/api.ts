@@ -18,6 +18,75 @@ export class ApiError extends Error {
   }
 }
 
+export interface DockerStatus {
+  enabled: boolean;
+  info: { version: string; containers: number; running: number; images: number; cpus: number; memory_bytes: number } | null;
+  error: string | null;
+}
+export interface DockerContainer {
+  id: string;
+  name: string;
+  image: string;
+  state: string;
+  status: string;
+  created_at: string;
+  ports: number[];
+  project: string | null;
+}
+export interface DockerContainerDetail {
+  id: string;
+  name: string;
+  image: string;
+  memory_mb: number | null;
+  cpus: number | null;
+  env_names: string[];
+  volumes: Array<{ name: string | null; path: string }>;
+  networks: string[];
+  health: string | null;
+  exit_code: number;
+  out_of_memory: boolean;
+}
+export interface DockerStats {
+  id: string;
+  cpu_percent: number | null;
+  memory_bytes: number | null;
+}
+export interface DockerImage {
+  id: string;
+  tags: string[];
+  size_bytes: number;
+  created_at: string;
+}
+export interface DockerPull {
+  image: string;
+  status: "running" | "ok" | "failed";
+  error: string | null;
+}
+export interface DockerVolume {
+  name: string;
+  created_at: string | null;
+  used_by: string[];
+}
+export interface DockerNetwork {
+  id: string;
+  name: string;
+  driver: string;
+  subnet: string | null;
+  system: boolean;
+}
+export interface DockerContainerInput {
+  name: string;
+  image: string;
+  port: number | null;
+  memory_mb: number;
+  cpus: number;
+  network: string | null;
+  env: Record<string, string>;
+  volumes: Array<{ name: string; path: string }>;
+  restart: boolean;
+}
+export type DockerKind = "containers" | "images" | "volumes" | "networks";
+
 /** Tek bir domain dizininin diskte kapladığı alan. */
 export interface DomainDiskUsage {
   id: number;
@@ -1252,6 +1321,27 @@ export const api = {
     ),
   removeCustomerAccount: (id: number) =>
     request<{ ok: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
+  dockerStatus: () => request<DockerStatus>("/api/docker/status"),
+  dockerContainers: () => request<DockerContainer[]>("/api/docker/containers"),
+  dockerContainer: (id: string) => request<DockerContainerDetail>(`/api/docker/containers/${id}`),
+  dockerLogs: (id: string) => request<{ lines: string[] }>(`/api/docker/containers/${id}/logs`),
+  dockerStats: () => request<DockerStats[]>("/api/docker/stats"),
+  dockerImages: () => request<DockerImage[]>("/api/docker/images"),
+  dockerPulls: () => request<DockerPull[]>("/api/docker/pulls"),
+  dockerVolumes: () => request<DockerVolume[]>("/api/docker/volumes"),
+  dockerNetworks: () => request<DockerNetwork[]>("/api/docker/networks"),
+  createDockerContainer: (input: DockerContainerInput) =>
+    request<{ id: string; name: string }>("/api/docker/containers", { method: "POST", body: JSON.stringify(input) }),
+  dockerAction: (id: string, action: "start" | "stop" | "restart") =>
+    request<{ ok: boolean }>(`/api/docker/containers/${id}/${action}`, { method: "POST" }),
+  setDockerLimits: (id: string, input: { memory_mb: number; cpus: number }) =>
+    request<{ ok: boolean }>(`/api/docker/containers/${id}/limits`, { method: "PUT", body: JSON.stringify(input) }),
+  pullDockerImage: (image: string) =>
+    request<{ image: string }>("/api/docker/images/pull", { method: "POST", body: JSON.stringify({ image }) }),
+  createDockerResource: (kind: "volumes" | "networks", name: string) =>
+    request<{ name: string }>(`/api/docker/${kind}`, { method: "POST", body: JSON.stringify({ name }) }),
+  deleteDockerResource: (kind: DockerKind, id: string) =>
+    request<{ ok: boolean }>(`/api/docker/${kind}/${encodeURIComponent(id)}`, { method: "DELETE" }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
   getIsolation: (id: number) => request<IsolationStatus>(`/api/domains/${id}/isolation`),

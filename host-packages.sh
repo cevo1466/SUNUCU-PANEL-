@@ -51,6 +51,19 @@ install_updater_tools() {
   fi
 }
 
+# Docker'ın resmî paket deposu.
+add_docker_repo() {
+  if [[ $PANEL_PACKAGE_MANAGER == apt ]]; then
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL "https://download.docker.com/linux/$PANEL_DOCKER_REPO/gpg" -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
+      "$(dpkg --print-architecture)" "$PANEL_DOCKER_REPO" "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
+  else
+    dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+  fi
+}
+
 install_host_docker() {
   if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
     return 0
@@ -60,15 +73,11 @@ install_host_docker() {
     return 1
   fi
   if [[ $PANEL_PACKAGE_MANAGER == apt ]]; then
-    install -m 0755 -d /etc/apt/keyrings
-    curl -fsSL "https://download.docker.com/linux/$PANEL_DOCKER_REPO/gpg" -o /etc/apt/keyrings/docker.asc
-    chmod a+r /etc/apt/keyrings/docker.asc
-    printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
-      "$(dpkg --print-architecture)" "$PANEL_DOCKER_REPO" "$VERSION_CODENAME" > /etc/apt/sources.list.d/docker.list
+    add_docker_repo
     apt-get update -qq
     apt-get install -y -qq docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   else
-    dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+    add_docker_repo
     dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   fi
 }

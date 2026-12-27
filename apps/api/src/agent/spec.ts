@@ -13,6 +13,10 @@ export const imageRef = z
     "İmaj adı geçersiz (ör. nginx:1.31-alpine).",
   );
 
+const memoryMb = z.number("Bellek sınırını sayı olarak yazın.").int("Bellek tam sayı olmalı.").min(32, "Bellek en az 32 MB olmalı.").max(65_536, "Bellek en çok 65536 MB olabilir.");
+const cpus = z.number("İşlemci sınırını sayı olarak yazın.").min(0.1, "İşlemci sınırı en az 0,1 olmalı.").max(64, "İşlemci sınırı en çok 64 olabilir.");
+export const limitsInput = z.object({ memory_mb: memoryMb, cpus }).strict();
+
 export const containerInput = z
   .object({
     name: resourceName,
@@ -22,7 +26,7 @@ export const containerInput = z
       .refine((env) => Object.keys(env).length <= 200, "En çok 200 ortam değişkeni eklenebilir.")
       .default({}),
     /** Uygulamanın konteyner içinde dinlediği port. */
-    port: z.number().int().min(1).max(65_535).nullable().default(null),
+    port: z.number("Port sayı olmalı.").int("Port tam sayı olmalı.").min(1, "Port 1-65535 arasında olmalı.").max(65_535, "Port 1-65535 arasında olmalı.").nullable().default(null),
     volumes: z
       .array(
         z.object({
@@ -37,8 +41,8 @@ export const containerInput = z
       .max(20)
       .default([]),
     network: resourceName.nullable().default(null),
-    memory_mb: z.number().int().min(32).max(65_536),
-    cpus: z.number().min(0.1).max(64),
+    memory_mb: memoryMb,
+    cpus,
     restart: z.boolean().default(true),
   })
   .strict();

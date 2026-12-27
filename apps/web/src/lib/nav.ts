@@ -5,6 +5,7 @@ import {
   CircleStackIcon,
   ClipboardDocumentListIcon,
   CloudIcon,
+  CubeIcon,
   EnvelopeIcon,
   FolderIcon,
   GlobeAltIcon,
@@ -24,6 +25,8 @@ export interface NavItem {
   keywords: string[];
   /** Müşteri hesabı bu sayfanın verisini okuyamaz; menüde de görünmez. */
   adminOnly?: boolean;
+  /** Yalnız Uygulamalar modülü açıkken görünür. */
+  appsModule?: boolean;
 }
 
 export interface NavGroup {
@@ -110,6 +113,19 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    title: "Uygulamalar",
+    items: [
+      {
+        href: "/docker",
+        label: "Docker",
+        icon: CubeIcon,
+        adminOnly: true,
+        appsModule: true,
+        keywords: ["docker", "konteyner", "container", "imaj", "image", "volume", "veri alani", "veri alanı", "network"],
+      },
+    ],
+  },
+  {
     title: "Sunucu",
     items: [
       {
@@ -145,6 +161,11 @@ export const NAV_GROUPS: NavGroup[] = [
 ];
 
 export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((group) => group.items);
+
+/** Hesabın görebileceği menü öğesi mi? */
+export function isNavItemVisible(item: NavItem, isAdmin: boolean, appsModule: boolean): boolean {
+  return (isAdmin || !item.adminOnly) && (appsModule || !item.appsModule);
+}
 
 /** Aktif menü öğesi. /domains/12 gibi alt yollar üst öğeyi işaretler. */
 export function isNavItemActive(href: string, pathname: string): boolean {

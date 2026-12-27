@@ -1,0 +1,363 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { CubeIcon, PlusIcon, TrashIcon } from "@heroicons/react/24/outline";
+import { api, type DockerContainer, type DockerContainerDetail, type DockerImage, type DockerNetwork } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
+import { Badge, EmptyState, Field, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { LogView } from "@/components/ui/LogView";
+import { Modal } from "@/components/ui/Modal";
+import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { errorText, FormModal, ListError, removeResource, useAction, usePolled } from "./shared";
+
+const STATES: Record<string, { tone: BadgeTone; label: string }> = {
+  running: { tone: "ok", label: "Çalışıyor" },
+  exited: { tone: "neutral", label: "Durdu" },
+  created: { tone: "neutral", label: "Başlatılmadı" },
+  paused: { tone: "warn", label: "Duraklatıldı" },
+  restarting: { tone: "err", label: "Sürekli yeniden başlıyor" },
+  dead: { tone: "err", label: "Açılamıyor" },
+};
+
+export function Containers() {
+  const { data, error, reload } = usePolled(api.dockerContainers, 5000);
+  const stats = usePolled(api.dockerStats, 10_000);
+  const act = useAction(reload);
+  const [creating, setCreating] = useState(false);
+  const [detail, setDetail] = useState<DockerContainer | null>(null);
+  const [logs, setLogs] = useState<DockerContainer | null>(null);
+  const [confirm, setConfirm] = useState<{ item: DockerContainer; action: "stop" | "delete" } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const loadLogs = useCallback(() => api.dockerLogs(logs?.id ?? ""), [logs?.id]);
+
+  async function run(item: DockerContainer, action: "start" | "restart") {
+    setBusy(item.id);
+    await act(
+      () => api.dockerAction(item.id, action),
+      action === "start" ? "Konteyner başlatıldı" : "Konteyner yeniden başlatıldı",
+      "İşlem yapılamadı",
+      item.name,
+    );
+    setBusy(null);
+  }
+
+  return (
+    <>
+      <Panel>
+        <PanelHead
+          title="Konteynerler"
+          actions={
+            <Button size="sm" variant="primary" onClick={() => setCreating(true)}>
+              <PlusIcon aria-hidden="true" />
+              Konteyner oluştur
+            </Button>
+          }
+        />
+        <ListError error={error} />
+        <PanelBody flush>
+          {!data ? (
+            !error && <LoadingRow label="Konteynerler okunuyor" />
+          ) : data.length === 0 ? (
+            <EmptyState
+              icon={CubeIcon}
+              title="Henüz konteyner yok"
+              text="Önce İmajlar sekmesinden bir imaj indirin, sonra ondan konteyner oluşturun."
+            />
+          ) : (
+            <div className="sp-table-wrap">
+              <table className="sp-table sp-table--stack">
+                <thead>
+                  <tr>
+                    <th>Konteyner</th>
+                    <th>Durum</th>
+                    <th className="sp-num">İşlemci</th>
+                    <th className="sp-num">Bellek</th>
+                    <th className="sp-cell-actions">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.map((item) => {
+                    const running = item.state === "running";
+                    const usage = running ? stats.data?.find((entry) => entry.id === item.id) : undefined;
+                    const state = STATES[item.state] ?? { tone: "neutral" as const, label: item.state };
+                    return (
+                      <tr key={item.id}>
+                        <td style={{ minWidth: 160 }}>
+                          <strong>{item.name}</strong>
+                          <div className="sp-hint sp-mono" style={{ overflowWrap: "anywhere" }}>
+                            {item.image}
+                          </div>
+                        </td>
+                        <td data-label="Durum">
+                          <Badge tone={state.tone}>{state.label}</Badge>
+                        </td>
+                        <td className="sp-num" data-label="İşlemci">
+                          {usage?.cpu_percent == null ? "—" : `%${usage.cpu_percent.toLocaleString("tr-TR")}`}
+                        </td>
+                        <td className="sp-num" data-label="Bellek">
+                          {usage?.memory_bytes == null ? "—" : formatBytes(usage.memory_bytes)}
+                        </td>
+                        <td className="sp-cell-actions">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            loading={busy === item.id}
+                            aria-label={`${item.name} konteynerini ${running ? "yeniden başlat" : "başlat"}`}
+                            onClick={() => void run(item, running ? "restart" : "start")}
+                          >
+                            {running ? "Yeniden başlat" : "Başlat"}
+                          </Button>
+                          {running && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              aria-label={`${item.name} konteynerini durdur`}
+                              onClick={() => setConfirm({ item, action: "stop" })}
+                            >
+                              Durdur
+                            </Button>
+                          )}
+                          <Button size="sm" variant="ghost" aria-label={`${item.name} günlüğü`} onClick={() => setLogs(item)}>
+                            Günlük
+                          </Button>
+                          <Button size="sm" variant="ghost" aria-label={`${item.name} ayrıntıları`} onClick={() => setDetail(item)}>
+                            Ayrıntı
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            aria-label={`${item.name} konteynerini sil`}
+                            onClick={() => setConfirm({ item, action: "delete" })}
+                          >
+                            <TrashIcon aria-hidden="true" />
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </PanelBody>
+      </Panel>
+
+      {creating && <CreateForm onClose={() => setCreating(false)} onCreated={reload} />}
+      {detail && <Detail item={detail} onClose={() => setDetail(null)} onChanged={reload} />}
+      <Modal open={logs !== null} onClose={() => setLogs(null)} title={`${logs?.name ?? ""} günlüğü`}>
+        {logs && <LogView label={`${logs.name} günlüğü`} load={loadLogs} />}
+      </Modal>
+      <ConfirmDialog
+        open={confirm !== null}
+        onClose={() => setConfirm(null)}
+        onConfirm={() => {
+          if (!confirm) return;
+          const { item, action } = confirm;
+          return action === "stop"
+            ? act(() => api.dockerAction(item.id, "stop"), "Konteyner durduruldu", "Durdurulamadı", item.name)
+            : act(removeResource("containers", item.id), "Konteyner silindi", "Silinemedi", item.name);
+        }}
+        title={confirm?.action === "stop" ? "Konteyneri durdur" : "Konteyneri sil"}
+        description={
+          confirm?.action === "stop"
+            ? `${confirm.item.name} siz başlatana kadar kapalı kalır.`
+            : `${confirm?.item.name ?? ""} silinecek. Adlı veri alanları durur; konteynerin içine yazılan diğer dosyalar kaybolur.`
+        }
+        confirmLabel={confirm?.action === "stop" ? "Durdur" : "Konteyneri sil"}
+      />
+    </>
+  );
+}
+
+function Detail({ item, onClose, onChanged }: { item: DockerContainer; onClose: () => void; onChanged: () => Promise<void> }) {
+  const [info, setInfo] = useState<DockerContainerDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [memory, setMemory] = useState("");
+  const [cpus, setCpus] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    api.dockerContainer(item.id).then(
+      (result) => {
+        if (cancelled) return;
+        setInfo(result);
+        setMemory(result.memory_mb?.toString() ?? "");
+        setCpus(result.cpus?.toString() ?? "");
+      },
+      (err) => !cancelled && setError(errorText(err)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [item.id]);
+
+  if (!info) {
+    return (
+      <Modal open onClose={onClose} title={item.name}>
+        {error ? <Note tone="warn">Ayrıntılar okunamadı: {error}</Note> : <LoadingRow label="Ayrıntılar okunuyor" />}
+      </Modal>
+    );
+  }
+  const rows: Array<[string, string]> = [
+    ["İmaj", info.image],
+    ["Dinlediği port", item.ports.join(", ") || "Yok"],
+    ["Ağ", info.networks.join(", ") || "Yok"],
+    ["Veri alanları", info.volumes.map((volume) => `${volume.name ?? "adsız"} → ${volume.path}`).join(", ") || "Yok"],
+    ["Ortam değişkenleri", info.env_names.join(", ") || "Yok"],
+  ];
+  return (
+    <FormModal
+      title={item.name}
+      submitLabel="Sınırları kaydet"
+      onClose={onClose}
+      onSubmit={async () => {
+        await api.setDockerLimits(item.id, { memory_mb: Number(memory), cpus: Number(cpus.replace(",", ".")) });
+        await onChanged();
+      }}
+    >
+      {info.out_of_memory && <Note tone="warn">Bu konteyner bellek sınırına takıldığı için kapandı. Sınırı artırın.</Note>}
+      {!info.out_of_memory && item.state === "exited" && info.exit_code !== 0 && (
+        <Note tone="warn">Uygulama {info.exit_code} hata koduyla kapandı. Nedeni günlükte yazar.</Note>
+      )}
+      <dl className="sp-stack" style={{ margin: 0 }}>
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt className="sp-label">{label}</dt>
+            <dd className="sp-mono" style={{ margin: 0, overflowWrap: "anywhere" }}>
+              {value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <Limits memory={memory} cpus={cpus} onMemory={setMemory} onCpus={setCpus} />
+    </FormModal>
+  );
+}
+
+function Limits({
+  memory,
+  cpus,
+  onMemory,
+  onCpus,
+}: {
+  memory: string;
+  cpus: string;
+  onMemory: (value: string) => void;
+  onCpus: (value: string) => void;
+}) {
+  return (
+    <>
+      <Field label="Bellek sınırı (MB)" hint="Uygulama bu sınırı aşarsa kapatılır; diğer siteler etkilenmez.">
+        <input className="sp-input" inputMode="numeric" value={memory} onChange={(event) => onMemory(event.target.value)} />
+      </Field>
+      <Field label="İşlemci sınırı (çekirdek)" hint="1 bir çekirdeğin tamamı, 0,5 yarısıdır.">
+        <input className="sp-input" inputMode="decimal" value={cpus} onChange={(event) => onCpus(event.target.value)} />
+      </Field>
+    </>
+  );
+}
+
+/** "AD=değer" ve "ad:/klasör" satırlarını okur; hatalı satırı numarasıyla bildirir. */
+function parseLines(text: string, separator: string, example: string): Array<[string, string]> {
+  return text.split("\n").flatMap((raw, index) => {
+    const line = raw.trim();
+    if (!line) return [];
+    const at = line.indexOf(separator);
+    if (at < 1) throw new Error(`${index + 1}. satır anlaşılamadı: örnek ${example}`);
+    return [[line.slice(0, at).trim(), line.slice(at + 1).trim()] as [string, string]];
+  });
+}
+
+function CreateForm({ onClose, onCreated }: { onClose: () => void; onCreated: () => Promise<void> }) {
+  const [images, setImages] = useState<DockerImage[] | null>(null);
+  const [networks, setNetworks] = useState<DockerNetwork[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [form, setForm] = useState({ name: "", image: "", port: "", env: "", volumes: "", network: "" });
+  const [memory, setMemory] = useState("256");
+  const [cpus, setCpus] = useState("0,5");
+  const set = (key: keyof typeof form) => (event: { target: { value: string } }) =>
+    setForm((current) => ({ ...current, [key]: event.target.value }));
+
+  useEffect(() => {
+    Promise.all([api.dockerImages(), api.dockerNetworks()]).then(
+      ([imageList, networkList]) => {
+        setImages(imageList);
+        setNetworks(networkList.filter((network) => network.name.startsWith("sp-")));
+        setForm((current) => ({ ...current, image: imageList.flatMap((image) => image.tags)[0] ?? "" }));
+      },
+      (err) => setLoadError(errorText(err)),
+    );
+  }, []);
+
+  const tags = images?.flatMap((image) => image.tags) ?? [];
+  if (loadError || !images || tags.length === 0) {
+    return (
+      <Modal open onClose={onClose} title="Konteyner oluştur">
+        {loadError ? (
+          <Note tone="warn">İmajlar okunamadı: {loadError}</Note>
+        ) : images ? (
+          <Note tone="info">Sunucuda imaj yok. Önce İmajlar sekmesinden bir imaj indirin.</Note>
+        ) : (
+          <LoadingRow label="İmajlar okunuyor" />
+        )}
+      </Modal>
+    );
+  }
+
+  return (
+    <FormModal
+      title="Konteyner oluştur"
+      submitLabel="Oluştur ve başlat"
+      onClose={onClose}
+      onSubmit={async () => {
+        await api.createDockerContainer({
+          name: form.name.trim(),
+          image: form.image,
+          port: form.port.trim() ? Number(form.port) : null,
+          memory_mb: Number(memory),
+          cpus: Number(cpus.replace(",", ".")),
+          network: form.network || null,
+          env: Object.fromEntries(parseLines(form.env, "=", "AD=değer")),
+          volumes: parseLines(form.volumes, ":", "veri:/data").map(([name, path]) => ({ name, path })),
+          restart: true,
+        });
+        await onCreated();
+      }}
+    >
+      <Field label="Ad" hint="Küçük harf, rakam ve tire. Panel başına sp- ekler.">
+        <input className="sp-input sp-mono" value={form.name} maxLength={41} autoComplete="off" spellCheck={false} onChange={set("name")} />
+      </Field>
+      <Field label="İmaj">
+        <select className="sp-select" value={form.image} onChange={set("image")}>
+          {tags.map((tag) => (
+            <option key={tag}>{tag}</option>
+          ))}
+        </select>
+      </Field>
+      <Field label="Uygulamanın portu" hint="Uygulamanın konteyner içinde dinlediği port. Port internete açılmaz.">
+        <input className="sp-input" inputMode="numeric" value={form.port} placeholder="İsteğe bağlı" onChange={set("port")} />
+      </Field>
+      <Limits memory={memory} cpus={cpus} onMemory={setMemory} onCpus={setCpus} />
+      <Field label="Ortam değişkenleri" hint="Her satıra bir tane: AD=değer. Değerler kaydedildikten sonra gösterilmez.">
+        <textarea className="sp-textarea sp-mono" rows={3} value={form.env} spellCheck={false} autoComplete="off" onChange={set("env")} />
+      </Field>
+      <Field label="Kalıcı veri" hint="Her satıra bir tane: veri:/data. Konteyner silinse de bu veri durur.">
+        <textarea className="sp-textarea sp-mono" rows={2} value={form.volumes} spellCheck={false} onChange={set("volumes")} />
+      </Field>
+      {networks.length > 0 && (
+        <Field label="Ağ" hint="Aynı ağdaki konteynerler birbirine adıyla ulaşır.">
+          <select className="sp-select" value={form.network} onChange={set("network")}>
+            <option value="">Varsayılan</option>
+            {networks.map((network) => (
+              <option key={network.id} value={network.name.slice(3)}>
+                {network.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+    </FormModal>
+  );
+}

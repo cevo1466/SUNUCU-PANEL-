@@ -43,6 +43,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [domainsError, setDomainsError] = useState<string | null>(null);
   const [dbState, setDbState] = useState<"ok" | "err" | "idle">("idle");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [appsModule, setAppsModule] = useState(false);
   // Oturum çözülene kadar sayfa içeriği ÇİZİLMEZ. Aksi halde boş verilerle
   // dolu bir panel bir an görünür, sonra /login'e atlanırdı — panel "sanki
   // ilk kurulmuş" gibi duruyordu. middleware.ts çerezi olmayanı zaten
@@ -87,6 +88,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [router]);
+
+  const isAdmin = user?.role === "admin";
+  useEffect(() => {
+    if (!isAdmin) return;
+    // Okunamazsa menü modülsüz kalır; panelin geri kalanı etkilenmez.
+    api.dockerStatus().then(({ enabled }) => setAppsModule(enabled), () => undefined);
+  }, [isAdmin]);
 
   // Sağlık durumu tek seferlik değildir: API/DB toparlandığında sayfayı elle
   // yenilemeden üst çubuk yeniden normale döner.
@@ -150,7 +158,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <ShellContext.Provider value={{ user, domains, domainsError, reloadDomains }}>
       <div className="sp-shell">
-        <Sidebar pathname={pathname} domainCount={domains?.length ?? null} dbState={dbState} isAdmin={user?.role === "admin"} />
+        <Sidebar pathname={pathname} domainCount={domains?.length ?? null} dbState={dbState} isAdmin={isAdmin} appsModule={appsModule} />
 
         {drawerOpen && (
           <>
@@ -160,7 +168,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 pathname={pathname}
                 domainCount={domains?.length ?? null}
                 dbState={dbState}
-                isAdmin={user?.role === "admin"}
+                isAdmin={isAdmin}
+                appsModule={appsModule}
                 onNavigate={() => setDrawerOpen(false)}
               />
             </div>
@@ -172,6 +181,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             user={user}
             domains={domains}
             dbState={dbState}
+            appsModule={appsModule}
             onOpenMenu={() => setDrawerOpen(true)}
             onLogout={logout}
           />

@@ -92,6 +92,18 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "PUT /api/server/alerts": "Alarm eşikleri değiştirildi",
   "POST /api/server/services/:name/restart": "Servis yeniden başlatıldı",
   "POST /api/adminer/php-version": "Adminer PHP sürümü değiştirildi",
+  "POST /api/docker/containers": "Konteyner oluşturuldu",
+  "POST /api/docker/containers/:id/start": "Konteyner başlatıldı",
+  "POST /api/docker/containers/:id/stop": "Konteyner durduruldu",
+  "POST /api/docker/containers/:id/restart": "Konteyner yeniden başlatıldı",
+  "PUT /api/docker/containers/:id/limits": "Konteyner sınırları değiştirildi",
+  "DELETE /api/docker/containers/:id": "Konteyner silindi",
+  "POST /api/docker/images/pull": "İmaj indirme başlatıldı",
+  "DELETE /api/docker/images/:id": "İmaj silindi",
+  "POST /api/docker/volumes": "Veri alanı oluşturuldu",
+  "DELETE /api/docker/volumes/:id": "Veri alanı silindi",
+  "POST /api/docker/networks": "Docker ağı oluşturuldu",
+  "DELETE /api/docker/networks/:id": "Docker ağı silindi",
 };
 
 export function auditLabel(kind: "auth" | "change", action: string): string {

@@ -9,7 +9,7 @@ import {
   GlobeAltIcon,
   MagnifyingGlassIcon,
 } from "@heroicons/react/24/outline";
-import { NAV_ITEMS, type NavIcon } from "@/lib/nav";
+import { NAV_ITEMS, isNavItemVisible, type NavIcon } from "@/lib/nav";
 import { StatusDot } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
@@ -36,12 +36,14 @@ export function Topbar({
   user,
   domains,
   dbState,
+  appsModule,
   onOpenMenu,
   onLogout,
 }: {
   user: CurrentUser | null;
   domains: Domain[] | null;
   dbState: "ok" | "err" | "idle";
+  appsModule: boolean;
   onOpenMenu: () => void;
   onLogout: () => void;
 }) {
@@ -58,7 +60,7 @@ export function Topbar({
 
     const pages: Hit[] = NAV_ITEMS.filter(
       (item) =>
-        (!item.adminOnly || user?.role === "admin") &&
+        isNavItemVisible(item, user?.role === "admin", appsModule) &&
         (normalize(item.label).includes(needle) ||
           item.keywords.some((keyword) => normalize(keyword).includes(needle))),
     ).map((item) => ({ href: item.href, label: item.label, note: "Sayfa", icon: item.icon }));
@@ -73,7 +75,7 @@ export function Topbar({
       }));
 
     return [...domainHits, ...pages].slice(0, 8);
-  }, [query, domains, user?.role]);
+  }, [query, domains, user?.role, appsModule]);
 
   useEffect(() => setCursor(0), [query]);
 

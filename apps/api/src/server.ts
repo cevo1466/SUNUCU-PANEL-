@@ -27,6 +27,7 @@ import runtimeRoutes from "./routes/runtime.js";
 import isolationRoutes from "./routes/isolation.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
+import dockerRoutes from "./routes/docker.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startCronScheduler } from "./lib/cron.js";
 import { startMetricsRecorder } from "./lib/metrics-history.js";
@@ -166,6 +167,7 @@ export async function buildServer() {
   await fastify.register(runtimeRoutes);
   await fastify.register(isolationRoutes);
   await fastify.register(adminerRoutes);
+  await fastify.register(dockerRoutes);
   await fastify.register(panelUpdateRoutes);
 
   return fastify;

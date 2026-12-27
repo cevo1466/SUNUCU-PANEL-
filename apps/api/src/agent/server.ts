@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
-import { containerConfig, containerInput, imageRef, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
+import { containerConfig, containerInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 
 interface RawContainer {
   Id: string;
@@ -72,6 +72,43 @@ export function buildAgent(docker: DockerClient) {
     );
   });
 
+  app.get("/v1/containers/:id", async (request) => {
+    const { id } = idParam.parse(request.params);
+    const item = await docker.json<{
+      Id: string;
+      Name: string;
+      Config: { Image: string; Env: string[] | null };
+      HostConfig: { Memory: number; NanoCpus: number };
+      Mounts: Array<{ Name?: string; Destination: string }>;
+      State: { ExitCode: number; OOMKilled: boolean; Health?: { Status: string } };
+      NetworkSettings: { Networks: Record<string, unknown> };
+    }>("GET", `/containers/${id}/json`);
+    return {
+      id: item.Id.slice(0, 12),
+      name: item.Name.replace(/^\//, ""),
+      image: item.Config.Image,
+      memory_mb: item.HostConfig.Memory ? Math.round(item.HostConfig.Memory / 1048576) : null,
+      cpus: item.HostConfig.NanoCpus ? item.HostConfig.NanoCpus / 1e9 : null,
+      // Değerler parola taşıyabilir; yalnız adlar gösterilir.
+      env_names: (item.Config.Env ?? []).map((line) => line.split("=")[0]),
+      volumes: item.Mounts.map((mount) => ({ name: mount.Name ?? null, path: mount.Destination })),
+      networks: Object.keys(item.NetworkSettings.Networks),
+      health: item.State.Health?.Status ?? null,
+      exit_code: item.State.ExitCode,
+      out_of_memory: item.State.OOMKilled,
+    };
+  });
+
+  app.put("/v1/containers/:id/limits", async (request) => {
+    const { id } = idParam.parse(request.params);
+    const { memory_mb, cpus } = limitsInput.parse(request.body);
+    const bytes = memory_mb * 1024 * 1024;
+    await docker.raw("POST", `/containers/${id}/update`, {
+      body: { Memory: bytes, MemorySwap: bytes, NanoCpus: Math.round(cpus * 1e9) },
+    });
+    return { ok: true };
+  });
+
   app.get("/v1/containers/:id/logs", async (request) => {
     const { id } = idParam.parse(request.params);
     const { tail } = z.object({ tail: z.coerce.number().int().min(1).max(2000).default(300) }).parse(request.query);
@@ -119,14 +156,29 @@ export function buildAgent(docker: DockerClient) {
     }));
   });
 
-  app.post("/v1/images/pull", async (request) => {
+  // İndirme dakikalar sürebilir: istek beklemez, sonuç /v1/pulls ile okunur.
+  const pulls = new Map<string, { image: string; status: "running" | "ok" | "failed"; error: string | null }>();
+  app.get("/v1/pulls", async () => [...pulls.values()]);
+  app.post("/v1/images/pull", async (request, reply) => {
     const { image } = z.object({ image: imageRef }).strict().parse(request.body);
     const ref = /[:@][^/]+$/.test(image) ? image : `${image}:latest`;
-    const output = await docker.raw("POST", `/images/create?fromImage=${encodeURIComponent(ref)}`, { timeoutMs: 600_000 });
-    // İndirme hatası 200 yanıtının içinde, son satırda gelir.
-    const failed = /"error":"((?:[^"\\]|\\.)*)"/.exec(output.toString("utf8"));
-    if (failed) throw new DockerError(502, `İmaj indirilemedi: ${failed[1]}`);
-    return { ok: true };
+    const active = [...pulls.values()].filter((pull) => pull.status === "running");
+    if (active.some((pull) => pull.image === ref)) throw new DockerError(409, "Bu imaj zaten indiriliyor.");
+    if (active.length >= 2) throw new DockerError(409, "Aynı anda en çok 2 imaj indirilebilir.");
+    pulls.delete(ref);
+    pulls.set(ref, { image: ref, status: "running", error: null });
+    for (const key of [...pulls.keys()].slice(0, -20)) pulls.delete(key);
+    void docker
+      .raw("POST", `/images/create?fromImage=${encodeURIComponent(ref)}`, { timeoutMs: 1_800_000 })
+      .then((output) => {
+        // İndirme hatası 200 yanıtının içinde, son satırda gelir.
+        const failed = /"error":"((?:[^"\\]|\\.)*)"/.exec(output.toString("utf8"));
+        if (failed) throw new Error(failed[1]);
+        pulls.set(ref, { image: ref, status: "ok", error: null });
+      })
+      .catch((err: Error) => pulls.set(ref, { image: ref, status: "failed", error: err.message.slice(0, 300) }));
+    reply.code(202);
+    return { image: ref };
   });
 
   app.delete("/v1/images/:id", async (request) => {

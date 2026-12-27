@@ -102,8 +102,15 @@ is 'agent ana Docker soketini görmüyor' 1 "$(docker exec "$NAME-apps" sh -c 't
 agent POST /containers '{"name":"kotu","image":"nginx","memory_mb":64,"cpus":0.5,"privileged":true}'; is 'ayrıcalıklı konteyner reddediliyor' 400 "$CODE"
 
 echo '» Konteyner'
-agent POST /images/pull "{\"image\":\"$APP_IMAGE\"}"; is 'imaj indirildi' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
-agent POST /images/pull '{"image":"nginx:boyle-bir-surum-yok"}'; is 'olmayan imaj hata veriyor' 502 "$CODE"
+pulled() { # pulled <imaj>: indirme bitince durumunu yazar
+  local state=running end=$((SECONDS + 180))
+  while [[ "$state" == running ]] && (( SECONDS < end )); do
+    sleep 1; agent GET /pulls; state="$(jq -r --arg i "$1" '.[]|select(.image==$i).status' <<< "$BODY")"
+  done
+  printf '%s' "$state"
+}
+agent POST /images/pull "{\"image\":\"$APP_IMAGE\"}"; is 'imaj indirildi' ok "$(pulled "$APP_IMAGE")"
+agent POST /images/pull '{"image":"nginx:boyle-bir-surum-yok"}'; is 'olmayan imaj hata veriyor' failed "$(pulled nginx:boyle-bir-surum-yok)"
 agent POST /networks '{"name":"ornek"}'; is 'ağ oluşturuldu' 201 "$CODE"
 agent POST /containers "{\"name\":\"ornek\",\"image\":\"$APP_IMAGE\",\"port\":80,\"memory_mb\":96,\"cpus\":0.5,\"network\":\"ornek\",\"env\":{\"GIZLI\":\"ci-only-deger\"},\"volumes\":[{\"name\":\"veri\",\"path\":\"/veri\"}]}"
 is 'konteyner açıldı' 201 "$CODE"; [[ "$CODE" == 201 ]] || note "$BODY"
@@ -113,11 +120,18 @@ PORT="$(apps_docker port sp-ornek 80/tcp)"; has 'port yalnız 127.0.0.1 üzerind
 is 'uygulama yanıt veriyor' 200 "$(curl -s -o /dev/null -m 10 -w '%{http_code}' "http://$PORT/")"
 agent GET /containers; is 'listede görünüyor' running "$(jq -r '.[]|select(.name=="sp-ornek").state' <<< "$BODY")"
 [[ "$BODY" != *ci-only-deger* ]] && pass 'liste ortam değişkeni sızdırmıyor' || fail 'liste ortam değişkeni sızdırıyor'
+agent PUT "/containers/$ID/limits" '{"memory_mb":128,"cpus":0.25}'; is 'sınır değişti' 200 "$CODE"
+is 'yeni sınır hemen uygulanıyor' '134217728 25000 100000' "$(apps_docker exec sp-ornek sh -c 'echo $(cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max)')"
+agent GET "/containers/$ID"; has 'ayrıntıda değişken adı var' GIZLI "$BODY"
+[[ "$BODY" != *ci-only-deger* ]] && pass 'ayrıntı değişken değerini göstermiyor' || fail 'ayrıntı değişken değerini gösteriyor'
 agent GET /stats; is 'bellek ölçülüyor' true "$(jq '.[0].memory_bytes > 0' <<< "$BODY")"
 agent GET "/containers/$ID/logs?tail=50"; is 'günlük okunuyor' true "$(jq '.lines|length > 0' <<< "$BODY")"
 apps_docker exec sp-ornek sh -c 'echo kalici > /veri/dosya'
 is 'uygulama internete çıkıyor' 0 "$(apps_docker exec sp-ornek wget -T 8 -q -O /dev/null http://example.com/; echo $?)"
 PANEL_ADDRESS="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$NAME")"
+# Önce aracın ve hedefin gerçekten çalıştığı gösterilir; yoksa "ulaşamıyor" bir şey kanıtlamaz.
+is 'kontrol: bağlantı aracı dışarıya bağlanıyor' 0 "$(apps_docker exec sp-ornek nc -w 6 -z example.com 80 >/dev/null 2>&1; echo $?)"
+is 'kontrol: panel adresi sunucudan açık' 0 "$(curl -s -o /dev/null -m 5 "http://$PANEL_ADDRESS/"; echo $?)"
 for target in "$PANEL_ADDRESS" 169.254.169.254; do
   apps_docker exec sp-ornek nc -w 4 -z "$target" 80 >/dev/null 2>&1 && fail "uygulama $target adresine ulaşıyor" || pass "uygulama $target adresine ulaşamıyor"
 done
