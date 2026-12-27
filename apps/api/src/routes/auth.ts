@@ -125,12 +125,12 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "Çok fazla deneme. Bir dakika sonra tekrar deneyin." };
     }
 
-    // Panel iki tür girişe açık: tek yönetici hesabı (OWNER_EMAIL) ve domain
-    // başına tanımlanmış müşteri hesapları (role=customer). Müşteri hesabını
-    // yalnız yönetici açabilir (POST /api/domains/:id/customer-account).
+    // Panel üç tür girişe açık: tek yönetici hesabı (OWNER_EMAIL), bayi hesapları
+    // (role=reseller) ve müşteri hesapları (role=customer). Bayi ve müşteri
+    // hesaplarını yönetici (bayi yalnız kendi müşterilerini) açabilir.
     const { rows } = await fastify.pg.query(
       `SELECT id, username, email, password_hash, role, totp_enabled_at
-         FROM users WHERE email = $1 AND (role = 'customer' OR email = $2)`,
+         FROM users WHERE email = $1 AND (role IN ('customer', 'reseller') OR email = $2)`,
       [email, env.OWNER_EMAIL],
     );
     const user = rows[0];

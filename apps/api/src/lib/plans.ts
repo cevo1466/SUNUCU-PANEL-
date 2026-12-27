@@ -169,8 +169,11 @@ export function diskGuard(fastify: FastifyInstance) {
       (await accountsDisk(fastify.pg, [user.id], refresh)).get(user.id)!.bytes + incoming > limit;
     // Ölçüm iki dakika saklanır: yer açan müşteri eski değere takılmasın.
     if ((await over(false)) && (await over(true))) {
-      await reply.code(409);
-      return reply.send({
+      // Yükleme gövdesi okunmadan 409 dönüldüğünde ters vekil akışın bitmesini bekleyip
+      // 504'e düşmesin diye kalan gövde tüketilir ve bağlantı kapatılır.
+      request.raw.resume();
+      reply.header("connection", "close");
+      return reply.code(409).send({
         error: `${plan.name} paketinin ${plan.disk_mb} MB disk sınırı bu işlem için yetmiyor. Yer açın veya hosting sağlayıcınızla görüşün.`,
       });
     }
