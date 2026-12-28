@@ -3,14 +3,20 @@
 #   curl -fsSL …/bootstrap.sh | sudo bash -s -- --cli
 set -Eeuo pipefail
 
-[[ $EUID -eq 0 ]] || { echo 'root olarak çalıştır: sudo bash bootstrap.sh' >&2; exit 1; }
-if ! command -v git >/dev/null 2>&1; then
+if [[ $EUID -ne 0 ]]; then
+  # Dosyadan çalıştırıldıysa kendini yükseltir (bilgisayardaki başlatıcı böyle çağırır).
+  # Soru satır sonuyla biter; başlatıcı çıktıyı satır satır okur.
+  if [[ -f "$0" ]] && command -v sudo >/dev/null 2>&1; then exec sudo -p $'Sunucudaki sudo parolanız:\n' bash "$0" "$@"; fi
+  echo 'root olarak çalıştır: sudo bash bootstrap.sh' >&2
+  exit 1
+fi
+if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq
-    apt-get install -y -qq ca-certificates git
+    apt-get install -y -qq ca-certificates curl git
   elif command -v dnf >/dev/null 2>&1; then
-    dnf install -y ca-certificates git
+    dnf install -y ca-certificates curl git
   else
     echo 'HATA: git için apt-get veya dnf gerekli.' >&2
     exit 1
@@ -31,6 +37,8 @@ use_latest_release() {
 open_installer() {
   # v2.2.0'dan eski yayınların kurulumu seçenek almaz, terminalden sorar.
   [[ -d "$target/installer" ]] || exec bash "$target/install.sh"
+  # "curl … | bash" ile gelindiyse giriş boru hattıdır; terminal soruları klavyeden okunmalı.
+  if [[ ! -t 0 ]] && { : < /dev/tty; } 2>/dev/null; then exec bash "$target/install.sh" "$@" < /dev/tty; fi
   exec bash "$target/install.sh" "$@"
 }
 if [[ -d "$target/.git" ]]; then
