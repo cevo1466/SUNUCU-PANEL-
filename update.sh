@@ -76,6 +76,8 @@ panel_healthy() {
       && docker exec "$container_name" docker exec proxy-server nginx -t >/dev/null 2>&1; then
       return 0
     fi
+    # Panel açılamadığını kendisi bildirdiyse süre dolana kadar beklenmez.
+    if docker exec "$container_name" test -e /run/panel-boot-failed 2>/dev/null; then return 1; fi
     sleep 2
   done
   return 1

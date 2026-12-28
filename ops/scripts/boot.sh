@@ -168,7 +168,9 @@ echo
 echo
 if [ "$api" = "200" ] && [ "$web" = "200" ] && [ "$edge" = "200" ]; then
   echo "✓ Panel ayakta — API 200 · web 200 · nginx 200"
-  exit "$fail"
+  # 3: panel hazir, ama bir yardimci servis eksik (bkz. container-init.sh).
+  [ "$fail" -eq 0 ] || exit 3
+  exit 0
 fi
 echo "✗ Panel 90 saniyede saglikli yanit vermedi (API=$api web=$web nginx=$edge)" >&2
 echo "  Loglar: ops/api.log · ops/web.log · ops/watchdog.log · ops/run/*.boot.log" >&2

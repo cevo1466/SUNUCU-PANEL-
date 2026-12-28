@@ -7,6 +7,9 @@ export HOME=/root
 
 log() { printf '[panel] %s\n' "$*"; }
 die() { printf '[panel] HATA: %s\n' "$*" >&2; exit 1; }
+# Beklenmeyen bir hata açılışı sessizce bitirmesin: hangi komut olduğu yazılır.
+trap 'log "HATA: $LINENO. satırdaki komut $? koduyla bitti: $BASH_COMMAND" >&2' ERR
+rm -f /run/panel-boot-failed
 need() { [[ -n "${!1:-}" ]] || die "$1 eksik"; }
 for key in PANEL_HOSTNAME MAIL_HOSTNAME SERVER_PUBLIC_IP PANEL_OWNER_EMAIL DATABASE_URL STUDIO_PG_PASSWORD SESSION_SECRET PANEL_SHELL_USER MYSQL_ADMIN_PASSWORD; do need "$key"; done
 
@@ -400,7 +403,12 @@ log "PostgreSQL başlıyor ve şema kuruluyor"
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" npm run db:start
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" npm run db:migrate
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/service.sh install-watchdog
-setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/boot.sh
-touch "$PANEL/ops/run/.installer-ready"
+setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/boot.sh || boot_code=$?
+# Bir servisin (ör. posta) açılamaması siteleri ve veritabanlarını kapatmaz;
+# dakikalık gözetmen eksik olanı yeniden dener.
+[[ "${boot_code:-0}" == 0 ]] || log "UYARI: Bazı servisler açılamadı; gözetmen dakikada bir yeniden deneyecek (ops/watchdog.log)"
+# 3 dışındaki hatada panelin kendisi yanıt vermiyordur. Siteler açık kalır;
+# kurulum bunu "hazır" saymaz, güncelleme beklemeden eski sürüme döner.
+if [[ "${boot_code:-0}" == @(0|3) ]]; then touch "$PANEL/ops/run/.installer-ready"; else touch /run/panel-boot-failed; fi
 log "Panel servisleri başladı"
 wait "$docker_pid"
