@@ -147,15 +147,35 @@ restore_previous() {
   docker compose --env-file .env up -d --no-build --force-recreate || true
 }
 
+# Yan yana güncellemeler imajı yeniler ama konteyneri yenilemez: önceki imajın
+# paketleri bu sunucuda hiç çalışmamış olabilir. O da açılmazsa, güncellemeden
+# hemen önce çalışan konteynerin kopyasına dönülür.
+keep_container() {
+  docker rmi "$container_name:infra-previous" >/dev/null 2>&1 || true
+  [[ "$(docker inspect -f '{{.Image}}' "$container_name")" != "$(docker image inspect -f '{{.Id}}' "$container_name:previous")" ]] || return 0
+  docker commit "$container_name" "$container_name:infra-previous" >/dev/null || printf 'UYARI: Çalışan konteynerin kopyası alınamadı.\n' >&2
+}
+previous_healthy() {
+  ! panel_healthy || return 0
+  docker image inspect "$container_name:infra-previous" >/dev/null 2>&1 || return 1
+  say "Önceki imaj açılmadı; güncellemeden önce çalışan konteynerin kopyasına dönülüyor"
+  docker tag "$container_name:infra-previous" "$image"
+  docker compose --env-file .env up -d --no-build --force-recreate || true
+  panel_healthy
+}
+
 # --- Yönetim güncellemesi (konteyner durmadan) -------------------------------
 
 # Konteynerdeki geçişin sonucu: 0 = yeni sürüm çalışıyor, 1 = eski sürüm.
 switch_state() { panel_exec cat /var/lib/panel-state/panel-switch 2>/dev/null || true; }
+# Önceki açılıştan kalan işaret sayılmaz: içinde o açılışın birinci süreci yazar.
+boot_finished() { panel_exec sh -c '[ "$(cat /run/panel-boot-done 2>/dev/null)" = "$(awk "{print \$22}" /proc/1/stat)" ]' 2>/dev/null; }
 recover_in_place() {
   local rc=0 state wanted="${backup_dir##*/}"
   panel_running || docker start "$container_name" >/dev/null 2>&1 || true
-  # Sunucu yeniden başladıysa konteyner önce kendi açılışını bitirir.
-  for _ in {1..90}; do panel_exec test -S /var/run/docker.sock 2>/dev/null && break; sleep 2; done
+  # Sunucu yeniden başladıysa konteyner önce kendi açılışını bitirir (veritabanı
+  # kurtarması uzun sürebilir); yarıda bakılsa sağlıklı sürüm bozuk sanılırdı.
+  for _ in {1..300}; do ! boot_finished || break; sleep 2; done
   state="$(switch_state)"
   if [[ "$state" == *" $wanted "* ]]; then
     panel_exec /opt/panel-releases/"$wanted"/ops/scripts/panel-switch.sh revert || rc=$?
@@ -163,6 +183,9 @@ recover_in_place() {
   fi
   docker tag "$container_name:previous" "$image" || true
   if (( rc != 3 )) && panel_healthy; then mark rolled-back || true; return 1; fi
+  # Önce aynı konteyner yeniden açılır; altyapısı değişmez.
+  docker restart -t 60 "$container_name" >/dev/null 2>&1 || true
+  if panel_healthy; then mark rolled-back || true; return 1; fi
   # Konteynerin içinden toparlanamadı: eski sürümün imajıyla yeniden kurulur.
   docker run --rm --entrypoint rsync -v "$ROOT/data/vhosts:/var/www/vhosts" "$image" -a --ignore-times --chown=1001:1001 \
     --exclude=/.env.loopkit --exclude=/packages/db/.pgdata/ --exclude=/ops/generated/ --exclude=/ops/backups/ \
@@ -172,24 +195,26 @@ recover_in_place() {
   return 1
 }
 
+drop_slot() { panel_exec rm -rf "/opt/panel-releases/${1:?}" || true; }
 update_in_place() {
   local slot="${backup_dir##*/}" rc=0
   say "Yeni sürüm çalışan panelin yanına konuyor; siteler ve panel açık"
   docker run --rm --entrypoint tar "$image" -C /opt/panel-releases/image -cf - . \
-    | docker exec -i "$container_name" sh -c "mkdir -p /opt/panel-releases/$slot && tar -C /opt/panel-releases/$slot -xpf -"
+    | docker exec -i "$container_name" sh -c "mkdir -p /opt/panel-releases/$slot && tar -C /opt/panel-releases/$slot -xpf -" \
+    || { drop_slot "$slot"; err "Yeni sürüm panelin yanına kopyalanamadı; çalışan panele dokunulmadı."; }
   say "Yeni sürüm, verilerin kopyasıyla deneniyor"
   if ! panel_exec "/opt/panel-releases/$slot/ops/scripts/panel-switch.sh" check "$slot"; then
-    panel_exec rm -r "/opt/panel-releases/$slot" || true
+    drop_slot "$slot"
     err "Yeni sürüm denemeyi geçemedi; çalışan panele dokunulmadı."
   fi
   mark inplace
   say "Panel yeni sürüme geçiyor; siteler, posta ve veritabanları çalışmaya devam ediyor"
   panel_exec "/opt/panel-releases/$slot/ops/scripts/panel-switch.sh" apply "$slot" || rc=$?
-  if (( rc != 0 )); then
-    recover_in_place || true
+  # Komut hata dönse de geçiş tamamlanmış olabilir; hangi sürümün çalıştığını konteyner söyler.
+  if (( rc != 0 )) && ! recover_in_place; then
     docker tag "$container_name:previous" "$image" || true
     trap - EXIT
-    if panel_healthy; then mark rolled-back || true; printf 'HATA: Yeni sürüm açılamadı; panel eski sürümle çalışıyor.\n' >&2; exit 1; fi
+    if panel_healthy; then mark rolled-back || true; drop_slot "$slot"; printf 'HATA: Yeni sürüm açılamadı; panel eski sürümle çalışıyor.\n' >&2; exit 1; fi
     exit 3
   fi
   trap - EXIT
@@ -234,6 +259,7 @@ note_infra() {
 # Yeni sürüm sağlıklı açıldıktan sonraki işler.
 complete() {
   mark done || true
+  docker rmi "$container_name:infra-previous" >/dev/null 2>&1 || true
   # Disk dolmasın: son üç güncelleme yedeği ve yalnız bir önceki imaj kalır.
   find "$upgrades" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended \
     -regex '.*/[0-9]{8}T[0-9]{6}Z-[0-9]+' | sort -r | tail -n +4 | xargs -r -d '\n' rm -rf --
@@ -289,7 +315,7 @@ recover() {
       ;;
   esac
   panel_running || docker compose --env-file .env up -d --no-build || true
-  panel_healthy || return 3
+  previous_healthy || return 3
   if unfinished; then mark rolled-back || true; fi
   return 1
 }
@@ -333,7 +359,7 @@ rollback() {
       printf '» Güncelleme tamamlanamadı; önceki sürüm geri yükleniyor\n' >&2
       docker logs --tail 60 "$container_name" >&2 2>&1 || true
       restore_previous
-      if panel_healthy; then mark rolled-back || true; status=1; else status=3; fi
+      if previous_healthy; then mark rolled-back || true; status=1; else status=3; fi
       ;;
   esac
   exit "$status"
@@ -386,6 +412,7 @@ fi
 say "Panel kısa süre durduruluyor; veri dizinleri korunarak kaynak kodu güncelleniyor"
 mark switching
 stop_panel
+keep_container
 # Önce değişecek her şey yedeklenir ve diske iner ("ready"), sonra kopyalanır.
 in_panel_files '
   copy() {

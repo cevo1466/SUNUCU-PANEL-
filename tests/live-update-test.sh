@@ -17,7 +17,7 @@ SUITE="live-update-${MODE:=panel}"
 SRC="$(dirname "$HERE")" ROOT="$WORK/kur" OLD_IMAGE="${OLD_IMAGE:-$IMAGE}"
 DATA="$ROOT/data"; mkdir -p "$ROOT" "$WORK/bin"
 printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/systemctl"; chmod +x "$WORK/bin/systemctl"
-stop_all() { local status=$?; touch "$WORK/dur"; docker rmi -f "$NAME:local" "$NAME:previous" >/dev/null 2>&1; (exit "$status"); finish; }
+stop_all() { local status=$?; touch "$WORK/dur"; docker rmi -f "$NAME:local" "$NAME:previous" "$NAME:infra-previous" >/dev/null 2>&1; (exit "$status"); finish; }
 trap stop_all EXIT
 cp "$SRC"/{compose.yaml,update.sh,panel-updater.sh,host-packages.sh,apps-module.sh} "$ROOT/"
 # Makinenin portları yerine test ağındaki adres kullanılır; paketler yan yana koşabilir.
@@ -133,13 +133,34 @@ if [[ "$MODE" == panel ]]; then
   is 'çalışan sürüm değişmedi' 'iki iki' "$(running_version)"
 
   echo '» Geçişte bozulan sürüm: otomatik geri dönüş'
-  version gecici "$(migration 9000000000003 gecis_tablosu)
+  version gecici "$(migration 9000000000002 gecis_tablosu)
 RUN sed -i '1i if (process.env.PANEL_STANDBY !== \"1\") process.exit(1);' /opt/panel-template/apps/api/dist/server.js && touch /opt/panel-template/yalniz-yeni"
   probe_start geridonus; begin=$SECONDS; rc=0; update || rc=$?; note "başarısız güncelleme ve geri dönüş: $((SECONDS - begin)) sn"; probe_stop
   is 'eski sürüme dönüldü' 1 "$rc"; (( rc == 1 )) || tail -40 "$WORK/guncelleme.log"
   is 'eski sürüm çalışıyor' 'iki iki' "$(running_version)"
   px test ! -e "$PANEL/yalniz-yeni" && pass 'yeni sürümün dosyası kalmadı' || fail 'yeni sürümün dosyası kaldı'
   no_outage 'geri dönüş'; data_kept 'geri dönüş'
+
+  echo '» Geçişin ortasında yalnız update.sh ölüyor (kopan SSH), konteynerdeki geçiş sürüyor'
+  version kopan "$(migration 9000000000003 kopan_tablo)"
+  cat > "$WORK/bin/docker" <<D
+#!/bin/bash
+"$(command -v docker)" "\$@" <&0 & pid=\$!
+if [[ "\$*" == *'panel-switch.sh apply'* && ! -e "$WORK/koptu" ]]; then
+  until "$(command -v docker)" exec "$NAME" grep -q '^switching' /var/lib/panel-state/panel-switch 2>/dev/null; do sleep 0.1; done
+  touch "$WORK/koptu"; kill -9 0
+fi
+wait \$pid
+D
+  chmod +x "$WORK/bin/docker"; probe_start kopan
+  (cd "$ROOT" && PATH="$WORK/bin:$PATH" setsid --wait bash update.sh) > "$WORK/guncelleme.log" 2>&1 || true
+  [[ -e "$WORK/koptu" ]] || fail 'kopma noktasına gelinmedi'
+  rm "$WORK/bin/docker"; rc=0; update --recover || rc=$?; probe_stop
+  # Geçiş bitmişse yeni, bitmemişse eski sürüm: ikisi de tam olmalı, karışık olmamalı.
+  now="$rc $(running_version)"; [[ "$now" == '0 kopan kopan' || "$now" == '1 iki iki' ]] && pass "toparlanma tutarlı bitti ($now)" || { fail "toparlanma tutarsız: $now"; tail -40 "$WORK/guncelleme.log"; }
+  is 'yan süreç ve yönlendirme kalmadı' '' "$(px sh -c 'netstat -tln | grep -E ":310[01] "; iptables -t nat -S | grep -E "310[01]"')"
+  no_outage 'kopan güncelleme'; data_kept 'kopan güncelleme'
+  CURRENT="$(running_version)"
 
   echo '» Geçişin ortasında sunucu kapanıyor'
   version uc "$(migration 9000000000004 son_tablo)"
@@ -157,7 +178,7 @@ D
   [[ -e "$WORK/kesildi" ]] || fail 'kesilme noktasına gelinmedi'
   rm "$WORK/bin/docker"; rc=0; update --recover || rc=$?
   is 'toparlanma eski sürümle bitti' 1 "$rc"; (( rc == 1 )) || tail -40 "$WORK/guncelleme.log"
-  is 'eski sürüm çalışıyor' 'iki iki' "$(running_version)"
+  is 'eski sürüm çalışıyor' "$CURRENT" "$(running_version)"
   until_ok 90 panel_ready || fail 'panel toparlanmadan sonra açılmadı'
   until_ok 60 curl -sf "ftp://$IP/" --user "probeftp:$TEST_PASSWORD" || true; data_kept 'kesilen güncelleme'
   proxy_app; rc=0; update || rc=$?; is 'yarıda kalan güncelleme yeniden denenince tamamlanıyor' '0 uc uc' "$rc $(running_version)"; (( rc == 0 )) || tail -40 "$WORK/guncelleme.log"
@@ -180,4 +201,14 @@ RUN printf '#!/bin/sh\\nexit 1\\n' > /opt/panel-template/ops/scripts/boot.sh"
   until_ok 60 curl -sf "ftp://$IP/" --user "probeftp:$TEST_PASSWORD"; proxy_app; probe_stop 8
   is 'eski sürüme dönüldü' '1 alti alti' "$rc $(running_version)"; (( rc == 1 )) || tail -40 "$WORK/guncelleme.log"
   data_kept 'altyapı geri dönüşü'
+
+  if [[ "$OLD_IMAGE" == "$IMAGE" ]]; then
+    echo '» Yan yana güncellemeden sonra altyapı güncellemesi bozuluyor, önceki imaj da açılmıyor'
+    version yan "RUN printf '#!/bin/sh\\nexit 1\\n' > /usr/local/sbin/panel-container-init"
+    rc=0; update || rc=$?; is 'yan yana güncelleme altyapıya dokunmadan tamamlandı' '0 yan yan' "$rc $(running_version)"
+    version bozuk2 "RUN printf '#!/bin/sh\\nexit 1\\n' > /opt/panel-template/ops/scripts/boot.sh"
+    rc=0; update --infra || rc=$?; is 'güncellemeden önce çalışan konteynerin kopyasına dönüldü' '1 yan yan' "$rc $(running_version)"
+    has 'neden yazıyor' 'Önceki imaj açılmadı' "$(cat "$WORK/guncelleme.log")"
+    until_ok 90 panel_ready || fail 'panel geri dönüşten sonra açılmadı'; proxy_app; data_kept 'kopyaya dönüş'
+  fi
 fi

@@ -9,7 +9,7 @@ log() { printf '[panel] %s\n' "$*"; }
 die() { printf '[panel] HATA: %s\n' "$*" >&2; exit 1; }
 # Beklenmeyen bir hata açılışı sessizce bitirmesin: hangi komut olduğu yazılır.
 trap 'log "HATA: $LINENO. satırdaki komut $? koduyla bitti: $BASH_COMMAND" >&2' ERR
-rm -f /run/panel-boot-failed
+rm -f /run/panel-boot-failed /run/panel-boot-done
 need() { [[ -n "${!1:-}" ]] || die "$1 eksik"; }
 for key in PANEL_HOSTNAME MAIL_HOSTNAME SERVER_PUBLIC_IP PANEL_OWNER_EMAIL DATABASE_URL STUDIO_PG_PASSWORD SESSION_SECRET PANEL_SHELL_USER MYSQL_ADMIN_PASSWORD; do need "$key"; done
 
@@ -430,5 +430,6 @@ setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_
 # 3 dışındaki hatada panelin kendisi yanıt vermiyordur. Siteler açık kalır;
 # kurulum bunu "hazır" saymaz, güncelleme beklemeden eski sürüme döner.
 if [[ "${boot_code:-0}" == @(0|3) ]]; then touch "$PANEL/ops/run/.installer-ready"; else touch /run/panel-boot-failed; fi
+awk '{print $22}' /proc/1/stat > /run/panel-boot-done # bu açılışın işareti (update.sh)
 log "Panel servisleri başladı"
 wait "$docker_pid"

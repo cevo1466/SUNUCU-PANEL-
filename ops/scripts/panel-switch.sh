@@ -32,6 +32,11 @@ DRAIN_SEC="${DRAIN_SEC:-120}"
 CHECK_DB=studio_panel_check
 say() { printf '  %s\n' "$*"; }
 
+# update.sh ölse de (Ctrl-C, kopan SSH) buradaki geçiş sürer. Ardından gelen geri
+# dönüş onun bitmesini bekler ve durumu ancak ondan sonra okur.
+if [ "${1:-}" != status ] && [ -z "${PANEL_SWITCH_LOCKED:-}" ]; then
+  PANEL_SWITCH_LOCKED=1 exec flock -o /run/panel-switch.lock "$HERE/panel-switch.sh" "$@"
+fi
 phase='' new='' old=''
 [ ! -f "$STATE" ] || read -r phase new old < "$STATE" || true
 mark() { phase="$1"; printf '%s %s %s\n' "$phase" "$new" "$old" > "$STATE.new"; sync "$STATE.new"; mv -f "$STATE.new" "$STATE"; }
@@ -193,12 +198,15 @@ case "$command" in
     start_main || stop_with 'Yeni sürüm asıl portta yanıt vermedi.' api.log web.log
     mark done
     trap - EXIT
+    # Yeni sürüm artık çalışıyor; aşağısı temizliktir, geçişi başarısız saydırmaz.
+    set +e
     retire_side
-    service restart adminer >/dev/null || true
+    service restart adminer >/dev/null
     service maintenance-off >/dev/null
     # Geri dönüş için yalnız bir önceki sürümün klasörü durur.
     find /opt/panel-releases -mindepth 1 -maxdepth 1 -type d ! -name "$new" ! -name "$old" ! -name image -exec rm -rf {} +
     say 'Yönetim katmanı yeni sürümde'
+    exit 0
     ;;
   revert)
     rc=0
