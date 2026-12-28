@@ -231,8 +231,13 @@ jobs:
         with:
           name: results-apps-${{ matrix.test }}-${{ matrix.os }}
           path: apps.tsv
-  # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş.
+  # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş. İlk sürümde
+  # kalmış müşteri de aradakileri atlayıp doğrudan son sürüme geçer.
   upgrade:
+    strategy:
+      fail-fast: false
+      matrix:
+        from: [v1.0.0, latest]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -240,11 +245,8 @@ jobs:
           fetch-depth: 0
       - name: Previous version
         run: |
-          # Yayın varsa müşterilerdeki kod odur; yoksa bir önceki main.
-          previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
-          if [ -z "$previous" ]; then
-            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then previous="origin/$GITHUB_BASE_REF"; else previous=HEAD^; fi
-          fi
+          previous='${{ matrix.from }}'
+          if [ "$previous" = latest ]; then previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1); fi
           echo "Eski sürüm: $previous"
           mkdir "$RUNNER_TEMP/old"
           git archive "$previous" | tar -x -C "$RUNNER_TEMP/old"
