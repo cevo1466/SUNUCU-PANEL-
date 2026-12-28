@@ -49,6 +49,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Panel updater tests
+        timeout-minutes: 10
         run: tests/panel-updater-test.sh
       # Konteyneri değiştiren bir düzenleme, bütün kurulumlarda kesinti demektir; sessizce geçmesin.
       - name: Infrastructure level
