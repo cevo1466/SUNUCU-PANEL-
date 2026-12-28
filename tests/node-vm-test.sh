@@ -241,7 +241,12 @@ tenant_app() { # tenant_app <hesap> <ad> [ek json]: id'yi TAPP'a yazar
   [[ "$CODE" == 201 ]] || die "$1/$2 açılamadı: $CODE $BODY"; TAPP="$(json .id)"
 }
 tenant_deploy() { api_as "$WORK/$1.jar" POST "/api/apps/$2/deploy"; [[ "$CODE" == 202 ]] || fail "$1 yayını başlamadı: $CODE $BODY"; }
-sock() { vm "runuser -u sp-apps -- curl -s -m 5 -o /dev/null -w '%{http_code}' --unix-socket /var/lib/studio-panel-agent/sockets/$1.sock http://x/"; }
+# Uzak sunucuda uygulama soketi yoktur (Nginx doğrudan porta gider); çalışan sürümün yayınladığı port yoklanır.
+app_code() {
+  local port; port="$(apps_docker ps --filter "name=^sp-$1-" --format '{{.Ports}}' | sed -n 's/^127\.0\.0\.1:\([0-9]*\)->.*/\1/p' | head -1)"
+  [[ -n "$port" ]] || { echo yok; return; }
+  vm "curl -s -m 15 -o /dev/null -w '%{http_code}' http://127.0.0.1:$port/"
+}
 tenant_app ali site; ALI=$TAPP; expect 'birinci müşterinin uygulaması yayında' live "$ALI"
 tenant_app veli site; VELI=$TAPP; expect 'ikinci müşterinin aynı adlı uygulaması yayında' live "$VELI"
 A_NAME="m$ID_ali-site" V_NAME="m$ID_veli-site"
@@ -259,18 +264,18 @@ must PUT "/api/plans/$PLAN" "$(tenant_plan '{"build_minutes":1}')"
 source_of() { jq -c --argjson o "$1" '. + {root_dir:"tests/fixtures/apps/pnpm",memory_mb:128,cpus:0.5} + $o' <<< "$app"; }
 must PUT "/api/apps/$ALI" "$(source_of '{"build_command":"sleep 300"}')"
 begin=$SECONDS; tenant_deploy ali "$ALI"; expect 'uzayan derleme paketin süresinde durduruluyor' failed "$ALI"; has 'nedeni yazıyor' 'Derleme 1 dakikada' "$ERROR"; note "durdurma: $((SECONDS - begin)) sn"
-is 'çalışan sürüm açık kaldı' 200 "$(sock "$A_NAME")"
+is 'çalışan sürüm açık kaldı' 200 "$(app_code "$A_NAME")"
 must PUT "/api/plans/$PLAN" "$(tenant_plan)"
 must PUT "/api/apps/$ALI" "$(source_of '{"data_path":"/veri","start_command":"head -c 1200M /dev/zero > /veri/dolu; node sunucu.js"}')"
 tenant_deploy ali "$ALI"; expect 'diski dolduran sürüm açılıyor' live "$ALI"
 halted() { api GET "/api/apps/$ALI"; [[ "$(json '.halted // ""')" == *'disk sınırını aştı'* ]]; }
 until_ok 420 halted && pass 'disk sınırını aşan uygulama durduruldu' || fail "durdurulmadı: $(json .halted)"
-is 'öteki müşterinin uygulaması açık' 200 "$(sock "$V_NAME")"
+is 'öteki müşterinin uygulaması açık' 200 "$(app_code "$V_NAME")"
 has 'verisi silinmedi' "sp-$A_NAME" "$(apps_docker volume ls -q)"
 api_as "$WORK/ali.jar" POST "/api/apps/$ALI/start"; is 'yer açılmadan yeniden başlatılamıyor' 409 "$CODE"
 must PUT "/api/plans/$PLAN" "$(tenant_plan '{"disk_mb":5000}')"
 api_as "$WORK/ali.jar" POST "/api/apps/$ALI/start"; is 'paket büyüyünce başlatılabiliyor' 200 "$CODE"; [[ "$CODE" == 200 ]] || note "$BODY"
-open_again() { [[ "$(sock "$A_NAME")" == 200 ]]; }
+open_again() { [[ "$(app_code "$A_NAME")" == 200 ]]; }
 until_ok 120 open_again && pass 'uygulama verisiyle yeniden açıldı' || fail 'uygulama açılmadı'
 for id in "$VELI"; do api_as "$WORK/veli.jar" DELETE "/api/apps/$id" "{\"confirm\":\"$V_NAME\",\"delete_data\":true}"; is 'müşteri uygulamasını sildi' 200 "$CODE"; done
 is 'son uygulamayla birlikte derleyicisi de silindi' '' "$(apps_docker ps -a --format '{{.Names}}' | grep "sp-builder-m${ID_veli}0" || true)"
