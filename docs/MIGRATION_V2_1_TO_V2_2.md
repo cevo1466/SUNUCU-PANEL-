@@ -30,14 +30,14 @@ Hepsi isteğe bağlıdır. Yanında yazan bellek yoksa açmayın.
 
 | Özellik | Nasıl açılır? | Ek bellek |
 | --- | --- | --- |
-| Güvenlik duvarı, Fail2ban, SSH ekranı | Sunucuda `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` | [ölçüm](TEST_REPORT.md) |
+| Güvenlik duvarı, Fail2ban, SSH ekranı | Sunucuda `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` | 11 MB, Fail2ban ile 36 MB |
 | Web terminali | Yukarıdakinden sonra `security-module.sh terminal on` | oturum açıkken |
 | WAF | Güvenlik → WAF → Kur, sonra site site izleme kipi | ~10 MB |
 | Zararlı yazılım taraması | Güvenlik → Zararlı yazılım | yalnız tarama sırasında, 1600 MB boş olmalı |
 | Spam filtresi | E-posta → Spam yönetimi | 145-357 MB |
 | Gönderim limitleri | E-posta → Gönderim limitleri | yok denecek kadar |
 | DNSSEC | DNS → DNSSEC, sonra DS kaydını alan adı firmanıza ekleyin | yok |
-| Müşteriye ayrı uygulama ortamı | Sunucuda `apps-accounts.sh enable <hesap no>` | [ölçüm](TEST_REPORT.md) |
+| Müşteriye ayrı uygulama ortamı | Sunucuda `apps-accounts.sh enable <hesap no>` | müşteri başına yaklaşık 100 MB, uygulamalar hariç |
 
 <a id="geri-donus"></a>
 ## v2.1.0'a elle dönmek
