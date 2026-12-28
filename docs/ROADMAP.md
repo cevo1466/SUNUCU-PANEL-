@@ -23,12 +23,22 @@
 | Müşteri uygulamaları | Bitti, varsayılan kapalı | Güvenilmeyen kod için ayrı sunucu önerilir |
 | Kesintisiz panel güncellemesi | Bitti | v2.0.0'dan ilk geçiş ve altyapı güncellemesi kısa kesintilidir |
 
+## v2.2.0 — kurulum ve güvenlik
+
+| İş | Durum | Kalan |
+| --- | --- | --- |
+| Tarayıcıdan kurulum, Linux ve Windows başlatıcıları, terminal seçenekleri | Bitti | Gerçek Windows 10/11, Linux Mint masaüstü ve gerçek VDS'te deneme |
+| Güvenlik Merkezi: güvenlik duvarı, Fail2ban, WAF, zararlı yazılım, SSH, web terminali, olaylar | Bitti, hepsi isteğe bağlı | ClamAV imza indirmesinin gerçek ağda denenmesi |
+| DNS: DNSSEC, ikincil sunucu, şablon, geçmiş, geri alma, sağlık | Bitti | Gerçek alan adı firmasında DS kaydı |
+| E-posta: kuyruk, spam, karantina, gönderim limiti, teslimat, sağlık | Bitti | İnternet postasıyla deneme |
+| IP ve ülke erişim kuralları | Bitti | Ülke verisinin gerçek ağdan indirilmesi |
+| Hesap başına uygulama ortamı ve uygulama disk sınırı | Kod bitti, varsayılan kapalı | Bkz. [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) |
+
 Ayrıntı ve sınanmayanlar: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
 
 ## Sonraki adaylar
 
-- Uygulama diskinin de çekirdekte sınırlanması (Docker veri klasörü için ayrı proje kotası).
-- Uygulamalar için hesap başına ayrı sistem kullanıcısı.
+- Bölge anahtarlarının ve güvenlik ayarlarının şifreli yedeğe girmesi.
 - Altyapı güncellemesinde veritabanı ve postanın kapalı kaldığı sürenin kısaltılması.
 
 Ödeme ve lisanslama bu planda yok; ayrı bir karar gerektirir.

@@ -111,6 +111,19 @@ Cloudflare DNS aktarımı mevcut panel kaynak koduyla birlikte gelir. Yeni sunuc
 
 HetrixTools izleme için aynı `.env` dosyasına kendi hesabının `HETRIX_API_KEY` anahtarı; Telegram bildirimleri için `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` eklenir. Ardından `sudo docker compose --env-file .env up -d` komutu konteyneri yeni ayarlarla açar. Anahtarlar Git deposuna yazılmaz. Panel özetindeki CPU, bellek ve disk kartları doğrudan bu VDS'yi ölçer; HetrixTools sonuçları yalnız anahtar bağlandıktan sonra ayrı bir kartta görünür.
 
+## Güvenlik Merkezi
+
+Aşağıdakiler isteğe bağlıdır ve hiçbiri kendiliğinden açılmaz. Güvenlik duvarı ve Fail2ban sunucuda bir kez `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` ister; ötekiler panelden açılır.
+
+| Bölüm | Ne yapar | Önce bilin |
+| --- | --- | --- |
+| Güvenlik duvarı | Adres engelleme, izin listesi, port kuralları, ülke kuralları | Riskli değişiklik 2 dakikada onaylanmazsa geri alınır |
+| Fail2ban | SSH, posta, FTP, panel ve WordPress'te parola denemelerini engeller | Vekil adresleri engellenmez |
+| WAF | ModSecurity ve OWASP kuralları, site bazında | Önce izleme kipinde açılır |
+| Zararlı yazılım | ClamAV taraması ve karantina | Tarama sırasında 1,6 GB boş bellek ister; dosya silmez |
+| Web terminali | Yetkisiz hesapla kısa oturum | Yalnız sunucudan açılabilir |
+| Güvenlik olayları | Bütün modüllerin olayları tek listede | Telegram eşiği seçilir |
+
 ## Ücretli SSL sertifikası (CSR / CRT / CA paketi)
 
 Panelde **Domainler → alan adı → SSL/TLS** sekmesi hem ücretsiz Let's Encrypt'i hem de ücretli CA sertifikalarını yönetir; ek kurulum gerekmez, tek komut kurulumla hazır gelir.
@@ -152,8 +165,8 @@ Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` d
 - [Tarayıcıdan kurulum](docs/WEB_INSTALLER.md) ve [terminalden kurulum](docs/CLI_INSTALLER.md)
 - [Mimari](docs/ARCHITECTURE.md)
 - [Yol haritası](docs/ROADMAP.md) ve [uygulama durumu](docs/IMPLEMENTATION_STATUS.md)
-- [Güvenlik](docs/SECURITY.md)
+- [Güvenlik](docs/SECURITY.md): [güvenlik duvarı](docs/FIREWALL.md), [Fail2ban](docs/FAIL2BAN.md), [WAF ve zararlı yazılım taraması](docs/WAF.md), [e-posta koruması](docs/MAIL_SECURITY.md), [DNSSEC ve ikincil DNS](docs/DNSSEC.md)
 - [Test raporu](docs/TEST_REPORT.md)
-- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md) ve [değişiklikler](CHANGELOG.md)
+- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.1.0'dan](docs/MIGRATION_V2_1_TO_V2_2.md) ve [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md), [değişiklikler](CHANGELOG.md)
 - [Disk kotası](docs/QUOTA_MANAGEMENT.md), [müşteri yalıtımı](docs/TENANT_ISOLATION.md), [uzak sunucuda yayın](docs/MULTI_SERVER_DEPLOYMENT.md)
 - [Felaketten kurtarma](docs/DISASTER_RECOVERY.md) ve [API](docs/API.md)

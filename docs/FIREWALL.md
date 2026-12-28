@@ -28,7 +28,7 @@ sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban
 | Güvenilir adresler | En çok 500. Engellerden önce gelir |
 | Port kuralı | Açık, kapalı veya yalnız belirli adreslere/ülkelere açık |
 | Katı kip | Hosting portları, SSH ve sizin açtıklarınız dışındaki her port kapanır |
-| Dışa ve içe aktarma | İçe aktarılan her satır elle eklenmiş gibi yeniden denetlenir |
+| Kuralları indir, dosyadan yükle | İçe aktarılan her satır elle eklenmiş gibi yeniden denetlenir |
 | Geçmiş | Son 200 değişiklik; saklanan son 30 sürümden birine dönülebilir |
 
 Uygulamadan önce **önizleme**, değişecek kuralları ve uyarıları gösterir.
