@@ -8,7 +8,10 @@ Geçiş adımları: [docs/MIGRATION_V2_TO_V2_1.md](docs/MIGRATION_V2_TO_V2_1.md)
 - Uygulamaya bağlanan alan adının PHP sürümü, proxy portu ve yayın türü artık kaybolmuyor; bağlantı kalkınca geri geliyor.
 - Başarısız güncellemeden dönüş, müşterilerin PostgreSQL veritabanlarını eski yedekle değiştirmiyor.
 - Uzak sunucudaki uygulama kendi alan adında ve HTTPS ile açılıyor. v2.0.0'da merkezi Nginx yerel sunucuya bakıyordu.
-- Uzak sunucu kurulum betiği temiz bir sunucuda çalışıyor.
+- Uzak sunucu kurulum betiği temiz bir sunucuda çalışıyor; uygulamaların ihtiyaç duyduğu çekirdek modülünü kendisi yükleyip
+  açılışa ekliyor.
+- Altyapı güncellemesi, geri dönüş için gereken kopyaları siteler açıkken alıyor; siteler daha kısa kapanıyor.
+- Yeni açılan MySQL uygulaması hemen kaldırılabiliyor.
 - Uzak uygulamaların dal listesi, algılaması ve yedekleri o sunucudan okunuyor; yedek kalıcı veriyi de içeriyor.
 - DNS, posta veya FTP'den birinin açılamaması konteyneri yeniden başlatma döngüsüne sokmuyor.
 - Konteyner dururken veritabanları ve posta düzgün kapanıyor.
@@ -26,6 +29,7 @@ Geçiş adımları: [docs/MIGRATION_V2_TO_V2_1.md](docs/MIGRATION_V2_TO_V2_1.md)
 
 ### Yöneticinin bilmesi gerekenler
 - Altyapı paketlerinin güvenlik düzeltmeleri artık ayrı kuruluyor: ayda bir `sudo bash update.sh --infra`.
+- Konteynerin tabanı Docker 29.10.1'e, bağımlılıklar güncel sürümlerine alındı.
 - Eski ortak Redis, siz kapatana kadar çalışmaya devam ediyor.
 - Disk kotasını çekirdekte uygulatmak için dosya sisteminde proje kotasını sizin açmanız gerekiyor.
 

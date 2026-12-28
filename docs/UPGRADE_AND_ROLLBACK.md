@@ -67,6 +67,7 @@ kaldığını söyler.
 
 Altyapı güncellemesinden (`--infra`) hemen önce çalışan konteynerin bir kopyası `<konteyner>:infra-previous` olarak
 saklanır. Önceki imaj açılmazsa bu kopyaya dönülür; güncelleme başarıyla bitince silinir.
+Kopya ve dosya yedeği siteler açıkken alınır; kesinti yalnız dosyalar kopyalanıp konteyner yeniden açılırken sürer.
 
 ## v2.1.0'dan v2.0.0'a elle dönmek
 

@@ -3,7 +3,7 @@
 ## v2.1.0 (28 Aralık 2026, yerel)
 
 Aşağıdaki sonuçlar **tek bir geliştirme makinesinde** (4 çekirdek, 16 GB, Docker 29, KVM yok) ve sahte verilerle alındı.
-Gerçek VDS, gerçek alan adı ve dış hesap kullanılmadı; dal henüz push edilmediği için GitHub Actions'ta koşmadı. Kesinti
+Gerçek VDS, gerçek alan adı ve dış hesap kullanılmadı. GitHub Actions sonuçları [aşağıda](#github-actions). Kesinti
 değerleri dışarıdan sürekli yoklamayla ölçüldü (statik site, PHP, vekil, API ve DNS 0,25 saniyede bir; ötekiler 0,5-1 saniyede bir).
 
 ### Paketler
@@ -42,28 +42,29 @@ yazılmaya devam edildi; sonunda hepsi sayıldı ve **hiçbir senaryoda kayıp �
 Yoklama aralığı 0,25–1 saniyedir; bundan kısa bir takılma görülmemiş olabilir. "Sunucu geçişin ortasında kapanıyor"
 senaryosunda servisler doğal olarak durur; orada yalnız tutarlı toparlanma sınandı ve geçti.
 
-**Konteynerin yeniden kurulduğu güncellemeler:** en uzun kesinti, saniye (`live-update-test.sh` altyapı kipi, 16 / 0 ve 23 / 0)
+**Konteynerin yeniden kurulduğu güncellemeler:** en uzun kesinti, saniye (`live-update-test.sh` altyapı kipi, 17 / 0 ve 26 / 0)
 
 | Servis | İlk geçiş v2.0.0 → v2.1.0 | v2.1.0'da `--infra` | `--infra`, açılmayan imaj ve geri dönüş |
 | --- | --- | --- | --- |
-| Statik site | 19,4 | 13,2 | 13,6 |
-| HTTPS | 19,4 | 13,2 | 13,6 |
-| PHP | 19,9 | 13,7 | 14,6 |
-| WordPress | 21,8 | 14,7 | 15,1 |
-| PHP + MariaDB | 21,7 | 14,0 | 14,9 |
-| PHP + PostgreSQL | 23,2 | 16,0 | 16,4 |
-| Ters vekil (uygulama) | 24,6 | 20,2 | 33,9 |
-| WebSocket | 14,6 | 10,0 | 23,9 |
-| DNS | 15,0 | 10,0 | 20,0 |
-| SMTP | 12,3 | 18,2 | 31,5 |
-| IMAP | 12,2 | 6,0 | 19,5 |
-| POP3 | 12,2 | 6,0 | 19,5 |
-| FTP yazma | 12,2 | 6,0 | 20,4 |
-| Webmail | 23,6 | 17,8 | 32,0 |
-| Panel ekranı | 23,6 | 17,8 | 32,0 |
-| Panel API | 23,4 | 17,5 | 31,6 |
+| Statik site | 20,3 | 21,2 | 17,5 |
+| HTTPS | 20,2 | 21,2 | 17,5 |
+| PHP | 20,8 | 22,4 | 17,7 |
+| WordPress | 23,0 | 24,0 | 18,9 |
+| PHP + MariaDB | 22,8 | 23,2 | 18,7 |
+| PHP + PostgreSQL | 24,3 | 24,2 | 20,3 |
+| Ters vekil (uygulama) | 28,8 | 33,4 | 41,5 |
+| WebSocket | 18,6 | 23,5 | 31,4 |
+| DNS | 15,0 | 20,0 | 30,0 |
+| SMTP | 14,0 | 26,9 | 40,1 |
+| IMAP | 12,8 | 15,8 | 29,0 |
+| POP3 | 12,9 | 15,7 | 29,0 |
+| FTP yazma | 13,8 | 16,7 | 28,9 |
+| Webmail | 25,7 | 27,5 | 40,4 |
+| Panel ekranı | 25,7 | 27,5 | 40,4 |
+| Panel API | 25,3 | 26,9 | 40,1 |
 
-Son sütun iki koşunun kötüsüdür. İlk geçişte önceki bir koşuda en kötü servis 36 saniye kapandı; süre makineye ve o anki yüke bağlıdır.
+Ölçüm sırasında makinede başka testler de koşuyordu. `--infra` sütunu gerçek kullanıma göredir: önce yan yana güncellenmiş
+panel, sonra bütün dosyaları yeni bir sürüm. Aynı ilk geçiş CI'da en kötü servis için 41 saniye sürdü; süre makineye bağlıdır.
 v2.0.0'da **her** panel güncellemesi siteleri 33, başarısız olanı 84 saniye kapatıyordu
 ([CI ölçümü](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52176654053/job/161345529316), başka bir makine).
 
@@ -80,9 +81,31 @@ sitesinin kullanıcısı, izinleri ve veritabanları denetlenir.
 | v1.0.0 → v2.0.0 | geçti |
 | v2.1.0 → v2.0.0 (elle geri dönüş) | geçti (son düzeltmelerden önceki derlemeyle) |
 
+### GitHub Actions
+
+İlk koşu: [52245773908](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52245773908), `72f35a4`. 49 işin 43'ü geçti, 6'sı kaldı.
+
+| Kalan iş | Neden | Düzeltme |
+| --- | --- | --- |
+| `node-vm` | **Ürün hatası.** Ana Docker'ın servisi başlamamış boş sunucuda `nf_tables` modülü yüklü değildi; kurulum betiği duruyordu | `apps-module.sh` modülü yükler ve açılışa ekler. Hata yerelde boş Ubuntu ile aynen üretildi |
+| `regression (redis)` | Test dosyasının çalıştırma izni yoktu | İzin verildi |
+| `apps-accept`, `apps-store` (iki Ubuntu'da da) | Üç denetim, v2.0.0'daki "müşteri uygulama ekranına hiç giremez" kuralını bekliyordu | Denetimler artık yalıtıma bakıyor: liste boş, başkasının uygulaması 404, paketsiz müşteri kuramıyor |
+
+Aynı koşuda ilk kez denenenler: rootless uygulamalarla `apps-deploy` 51 / 0, `apps-update` 24 / 0, `apps-compose` 44 / 0,
+`apps-multiserver` 30 / 0; wordpress.org'dan kurulumla `hosting` 59 / 0; cgroup v2 üzerinde `monitoring` 23 / 0;
+yönetim güncellemesi 45 / 0, **16.357 yoklamada 0 hata**; bütün yükseltme çiftleri.
+
+CI'ın gösterdiği bir eksik daha vardı: gerçek bir uygulama çalışırken `--infra` güncellemesi siteleri **51 saniye** kapattı.
+Yerel ölçüm bunu kaçırmıştı, çünkü önce yan yana güncelleme görmüş konteyneri ve bütün dosyaları yeni olan bir sürümü
+denemiyordu. Geri dönüş kopyaları siteler kapalıyken alınıyordu; artık siteler açıkken alınıyor, test de bu durumu kuruyor.
+
+Birleştirilmiş kod (`main`'in Docker 29.10.1 tabanıyla) ve düzeltmeler yerelde yeniden koşuldu: bütün regresyon paketleri
+yukarıdaki sonuçlarla aynı, yönetim güncellemesi 45 / 0 (14.075 yoklamada 0 hata), `--infra` 26 / 0, ilk geçiş 17 / 0,
+kesilme testi 12 / 0, `node-vm` 82 / 0; v2.0.0, v1.0.0 ve aynı sürümden yükseltme geçti.
+
 ### Uzak sunucu ve müşteri yalıtımı
 
-`node-vm-test.sh`, 81 / 0. Panel bir konteynerde, uzak sunucu **kendi çekirdeği olan** Ubuntu 24.04 sanal makinesindedir;
+`node-vm-test.sh`, 82 / 0 (hiçbir şey kurulu olmayan Ubuntu). Panel bir konteynerde, uzak sunucu **kendi çekirdeği olan** Ubuntu 24.04 sanal makinesindedir;
 ikisi aynı fiziksel makinededir. Bu bir VDS testi değildir: internet gecikmesi, sağlayıcı güvenlik duvarı ve herkese açık
 DNS yayılması sınanmaz.
 
@@ -116,16 +139,15 @@ Aynı makinede, iki siteli panel; `tests/regression/load.sh` (12 / 0, yük altı
 | Panel giriş sayfası, 10 bağlantı | 278/sn, p95 53,9 ms | 267/sn, p95 59,4 ms |
 | Panel API, 10 bağlantı | 1652/sn, p95 16,9 ms | 1605/sn, p95 18,6 ms |
 
-İmaj hazırken panel güncellemesi 28 sn, geçişten sonra bozulan sürüm ve geri dönüş 122 sn (siteler açık), `--infra` 22–28 sn,
-`--infra` geri dönüşü 26–36 sn sürdü. İmaj derlemesi ayrıca birkaç dakikadır ve siteler açıkken yapılır.
+İmaj hazırken panel güncellemesi 28 sn, geçişten sonra bozulan sürüm ve geri dönüş 122 sn (siteler açık), `--infra` 42–106 sn (çoğu siteler açıkken),
+`--infra` geri dönüşü 49–52 sn sürdü. İmaj derlemesi ayrıca birkaç dakikadır ve siteler açıkken yapılır.
 
 Tek koşudur; yüzde 3-4'lük farklar ölçüm gürültüsünden ayırt edilemez. Yeni site açılınca bir kez disk ölçümü yapılır ve
 işlemci kısa süre yükselir. Kendi Redis'ini açan her site ek bir süreç çalıştırır (bellek sınırı paketten gelir).
 
 ### Bu sürümde sınanmayanlar
 
-- GitHub Actions; systemd ve rootless Docker isteyen `apps-*` testleri (`apps-accept`, `apps-multiserver`,
-  `apps-update`, `apps-deploy`, `apps-compose`) bu makinede çalışmaz, dal push edilince koşar.
+- Yukarıdaki düzeltmelerin GitHub Actions koşusu.
 - İki gerçek VDS, gerçek Let's Encrypt, Cloudflare, GitHub App, internet postası, bulut S3.
 - XFS üzerinde kota (yalnız ext4).
 ## v2.0.0'a kadar

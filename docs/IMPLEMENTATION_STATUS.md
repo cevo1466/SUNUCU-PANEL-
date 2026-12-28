@@ -1,27 +1,28 @@
 # Uygulama durumu
 
-Son güncelleme: 28 Aralık 2026. Dal: `claude/confident-newton-83cbty` (v2.1.0 hazırlığı). `main` dalına dokunulmadı,
+Son güncelleme: 28 Aralık 2026. Dal: `gelistirme/v2.1.0-stability` (`main`'in 2a405e9 hâli içine alındı). `main` dalına dokunulmadı,
 sürüm yayınlanmadı.
 
 ## v2.1.0
 
 | Problem | Kod | Nerede doğrulandı | Doğrulanmayan |
 | --- | --- | --- | --- |
-| 1 Yükseltme testi | Bitti | Yerel: bütün sürüm çiftleri | GitHub Actions koşusu |
-| 2 Alan adı ayarı | Bitti | Yerel: `app-domain` (gerçek WordPress dahil) | Gerçek Docker'lı agent ile (`apps-accept`, CI) |
+| 1 Yükseltme testi | Bitti | Yerel ve CI: bütün sürüm çiftleri | — |
+| 2 Alan adı ayarı | Bitti | Yerel ve CI: `app-domain`; CI: `apps-accept` | — |
 | 3 Redis | Bitti | Yerel: `redis` | — |
 | 4 Kota | Bitti | Yerel: `quota`, ayrı çekirdekli sanal makinede `quota-kernel-test.sh` | XFS (yalnız ext4 denendi) |
 | 5 Uzak yayın | Bitti | Yerel: kendi çekirdeği olan sanal makine (`node-vm-test.sh`) | İki gerçek VDS |
 | 6 Müşteri uygulamaları | Bitti, varsayılan kapalı | Yerel: `tenants`, `node-vm-test.sh` | Gerçek GitHub App |
-| 7 Kesintisiz güncelleme | Bitti | Yerel: `live-update-test.sh`, `update-recovery-test.sh` | Rootless uygulama çalışırken (`apps-update-test.sh`, systemd ister, CI) |
+| 7 Kesintisiz güncelleme | Bitti | Yerel ve CI: `live-update-test.sh`, `update-recovery-test.sh`; CI: `apps-update` | Gerçek sunucuda süre |
 
 Sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md). **v2.1.0 üretime hazır ilan edilmedi**; önce aşağıdaki liste.
 
-Sıradaki somut iş: dalı push edip CI sonuçlarını okumak (proje sahibinin onayını bekliyor).
+Sıradaki somut iş: ilk CI koşusundaki altı kırmızının düzeltmelerini (bkz. [TEST_REPORT.md](TEST_REPORT.md#github-actions)) push edip
+CI'ı yeniden okumak.
 
 ### Yayından önce
 
-1. Dal push edilip CI'ın tamamı yeşil olmalı. systemd ve rootless Docker isteyen `apps-*` testleri yalnız orada koşar. CI
+1. CI'ın tamamı yeşil olmalı (ilk koşu 43 / 49). systemd ve rootless Docker isteyen `apps-*` testleri yalnız orada koşar. CI
    yalnız `main`, `gelistirme/**` ve PR'larda çalışır.
 2. İki gerçek VDS'te bir deneme alan adıyla [MULTI_SERVER_DEPLOYMENT.md](MULTI_SERVER_DEPLOYMENT.md) adımları.
 3. v2.0.0 kurulu bir deneme sunucusunda [MIGRATION_V2_TO_V2_1.md](MIGRATION_V2_TO_V2_1.md) adımları.
