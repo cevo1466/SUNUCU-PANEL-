@@ -70,8 +70,14 @@ api POST /api/apps "$(settings '{}' '{"name":"magaza"}')"; is 'aynı ad reddedil
 api POST /api/apps "$(settings '{}' "{\"name\":\"ikinci\",\"domain_id\":$APPDOM}")"; is 'başka uygulamanın alan adı reddediliyor' 409 "$CODE"
 must POST "/api/domains/$PHP/customer-account" "{\"username\":\"musteri\",\"email\":\"musteri@example.com\",\"password\":\"$PW\"}"
 request "$WORK/m.jar" POST /api/auth/login "{\"email\":\"musteri@example.com\",\"password\":\"$PW\"}"
-request "$WORK/m.jar" GET /api/apps; is 'müşteri uygulamaları göremiyor' 403 "$CODE"
-request "$WORK/m.jar" POST "/api/apps/$APP/deploy"; is 'müşteri yayınlama başlatamıyor' 403 "$CODE"
+# Müşteri yalnız kendi uygulamalarını görür; yöneticininki onun için yoktur.
+api GET "/api/apps/$APP"; releases="$(json '.releases|length')"
+request "$WORK/m.jar" GET /api/apps; is 'müşteri yöneticinin uygulamalarını göremiyor' '200 {"apps":[]}' "$CODE $BODY"
+for call in "GET /api/apps/$APP" "POST /api/apps/$APP/deploy" "POST /api/apps/$APP/start"; do
+  request "$WORK/m.jar" ${call% *} "${call#* }"; is "müşteri yöneticinin uygulamasına ulaşamıyor: ${call% *} ${call##*/}" 404 "$CODE"
+done
+request "$WORK/m.jar" POST /api/apps "$(settings '{}' '{"name":"musteri-app","domain_id":null}')"; is 'paketi olmayan müşteri uygulama açamıyor' 403 "$CODE"
+api GET "/api/apps/$APP"; is 'müşterinin denemesi yayın başlatmadı' "$releases" "$(json '.releases|length')"
 
 echo '» GitHub bildirimiyle otomatik yayın'
 must POST "/api/apps/$APP/webhook"; SECRET="$(json .secret)"
