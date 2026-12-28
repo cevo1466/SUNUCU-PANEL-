@@ -40,6 +40,19 @@ panel_read "$SRC_ZONE" > "$NEW_ZONE"
 if grep -qiE '^[[:space:]]*\$(INCLUDE|GENERATE)' "$NEW_ZONE"; then fail "Zone dosyasında izin verilmeyen yönerge var."; fi
 named-checkzone "$DOMAIN" "$NEW_ZONE" || fail "named-checkzone başarısız — zone uygulanmadı."
 
+# SOA seri numarası: ikincil sunucu yalnız numara büyüyünce yeni içeriği alır. Panelin
+# ürettiği numara saatliktir; içerik değiştiyse yayındakinden büyük, değişmediyse aynı kalır.
+serial_of() { sed -nE 's/^[[:space:]]*([0-9]+)[[:space:]]*; serial.*/\1/p' "$1" | head -1; }
+if [ -f "$DEST_ZONE" ]; then
+  OLD="$(serial_of "$DEST_ZONE")"; NEW="$(serial_of "$NEW_ZONE")"
+  if [ -n "$OLD" ] && [ -n "$NEW" ]; then
+    if cmp -s <(sed '/; serial/d' "$DEST_ZONE") <(sed '/; serial/d' "$NEW_ZONE"); then NEXT="$OLD"
+    elif (( NEW > OLD )); then NEXT="$NEW"
+    else NEXT=$((OLD + 1)); fi
+    sed -i -E "s/^([[:space:]]*)[0-9]+([[:space:]]*; serial)/\1$NEXT\2/" "$NEW_ZONE"
+  fi
+fi
+
 mkdir -p "$ZONES_DIR"
 if [ -f "$DEST_ZONE" ]; then
   cp "$DEST_ZONE" "${DEST_ZONE}.bak.$(date +%s)"
@@ -82,4 +95,6 @@ else
   echo "» rndc reload ${DOMAIN}..."
   rndc reload "$DOMAIN"
 fi
+# İkincil sunucu varsa yeni bölge oraya katalogla gider.
+"$SCRIPT_DIR/zone-ctl.py" sync || echo "UYARI: ikincil DNS listesi yenilenemedi" >&2
 echo "✓ ${DOMAIN} zone'u uygulandı ve BIND'e yeniden yüklendi."

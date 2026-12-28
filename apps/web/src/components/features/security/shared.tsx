@@ -272,9 +272,9 @@ function ChangeDialog({ change, preview, onClose, reload }: { change: FirewallCh
 }
 
 /** Parola isteyen SSH işlemleri için tek alan. */
-export function PasswordField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function PasswordField({ value, onChange, hint = "Sunucuya erişim verdiği için yeniden sorulur." }: { value: string; onChange: (value: string) => void; hint?: string }) {
   return (
-    <Field label="Panel parolanız" hint="Sunucuya erişim verdiği için yeniden sorulur.">
+    <Field label="Panel parolanız" hint={hint}>
       <input className="sp-input" type="password" autoComplete="current-password" value={value} onChange={(event) => onChange(event.target.value)} />
     </Field>
   );

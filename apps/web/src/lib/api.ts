@@ -741,7 +741,7 @@ export interface BackupInfo {
 export interface DnsRecord {
   id: number;
   domain_id: number;
-  record_type: "A" | "CNAME" | "TXT" | "MX" | "SRV";
+  record_type: "A" | "AAAA" | "CNAME" | "TXT" | "MX" | "SRV" | "CAA" | "NS";
   name: string;
   content: string;
   ttl: number;

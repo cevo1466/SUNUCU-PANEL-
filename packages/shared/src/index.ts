@@ -58,7 +58,7 @@ export const createDomainInputSchema = z.object({
 });
 export type CreateDomainInput = z.infer<typeof createDomainInputSchema>;
 
-export const dnsRecordTypeSchema = z.enum(["A", "CNAME", "TXT", "MX", "SRV"]);
+export const dnsRecordTypeSchema = z.enum(["A", "AAAA", "CNAME", "TXT", "MX", "SRV", "CAA", "NS"]);
 export type DnsRecordType = z.infer<typeof dnsRecordTypeSchema>;
 
 export const dnsRecordSchema = z.object({
@@ -123,6 +123,16 @@ export const createDnsRecordInputSchema = createDnsRecordBaseSchema.superRefine(
         message: "priority/weight/port yalnızca MX veya SRV kayıtlarında kullanılabilir.",
       });
     }
+  }
+  const bad = (message: string) => ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["content"], message });
+  if (data.record_type === "AAAA" && !z.ipv6().safeParse(data.content).success) {
+    bad("AAAA kaydının değeri bir IPv6 adresi olmalı.");
+  }
+  if (data.record_type === "CAA" && !/^(0|128) (issue|issuewild|iodef) "[^"\\]*"$/.test(data.content)) {
+    bad('CAA kaydı 0 issue "letsencrypt.org" biçiminde yazılır.');
+  }
+  if (data.record_type === "NS" && !/^([a-z0-9_]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9-]+\.?$/i.test(data.content)) {
+    bad("NS kaydının değeri ns1.ornek.com gibi bir sunucu adı olmalı.");
   }
 });
 export type CreateDnsRecordInput = z.infer<typeof createDnsRecordInputSchema>;

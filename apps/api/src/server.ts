@@ -18,6 +18,8 @@ import filesRoutes from "./routes/files.js";
 import backupsRoutes from "./routes/backups.js";
 import offsiteRoutes from "./routes/offsite.js";
 import dnsRoutes from "./routes/dns.js";
+import dnsChangeRoutes from "./routes/dns-changes.js";
+import dnsServerRoutes from "./routes/dns-server.js";
 import sslRoutes from "./routes/ssl.js";
 import ftpRoutes from "./routes/ftp.js";
 import mailRoutes from "./routes/mail.js";
@@ -179,6 +181,8 @@ export async function buildServer() {
   await fastify.register(backupsRoutes);
   await fastify.register(offsiteRoutes);
   await fastify.register(dnsRoutes);
+  await fastify.register(dnsChangeRoutes);
+  await fastify.register(dnsServerRoutes);
   await fastify.register(sslRoutes);
   await fastify.register(ftpRoutes);
   await fastify.register(mailRoutes);

@@ -156,6 +156,10 @@ export function toCloudflarePayload(record: {
       },
     };
   }
+  if (record.record_type === "CAA") {
+    const [, flags, tag, value] = /^(\d+)\s+(\S+)\s+"?([^"]*)"?$/.exec(record.content) ?? [null, "0", "issue", record.content];
+    return { type: "CAA", name: record.name, ttl: record.ttl, data: { flags: Number(flags), tag, value } };
+  }
   if (record.record_type === "MX") {
     return {
       type: "MX",

@@ -26,8 +26,11 @@ NAMED_CONF_LOCAL=/etc/bind/named.conf.local
 if grep -qsF "zone \"${DOMAIN}\" {" "$NAMED_CONF_LOCAL"; then
   sed -i "/^zone \"${DOMAIN//./\\.}\" {\$/,/^};\$/d" "$NAMED_CONF_LOCAL"
   rm -f "/etc/bind/zones/${DOMAIN}.zone" "/etc/bind/zones/${DOMAIN}.zone".bak.*
+  # DNSSEC anahtarları kalır: alan adı geri eklenirse üst bölgedeki DS geçerliliğini korur.
+  rm -f "/etc/bind/signed/${DOMAIN}.zone"*
   # BIND kapalıysa bir sonraki açılışında bölge zaten okunmaz.
   rndc reconfig || echo "UYARI: BIND yenilenemedi" >&2
+  "$SCRIPT_DIR/zone-ctl.py" sync || echo "UYARI: ikincil DNS listesi yenilenemedi" >&2
 fi
 
 "$SCRIPT_DIR/waf-ctl.py" forget "$DOMAIN" >/dev/null || echo "UYARI: WAF ayarı kaldırılamadı" >&2

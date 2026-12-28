@@ -35,7 +35,7 @@ finish() {
     echo '--- posta günlüğü'
     docker exec -u 0 "$NAME" sh -c 'f="$(find /var/log /var/lib/panel-state -name system.log 2>/dev/null | head -1)"; grep -aE "fatal|panic|warning|error|reload|terminat" "$f" | grep -aE "postfix|dovecot|opendkim" | tail -n 60' 2>&1 || true
   fi
-  docker rm -f "$NAME" "$NAME-pebble" "$NAME-s3" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-pebble" "$NAME-s3" "$NAME-ns1" "$NAME-ns2" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   sudo rm -rf "$WORK"
   printf '\n%s: %d geçti, %d kaldı\n' "$SUITE" "$PASS" "$FAIL"
@@ -155,6 +155,16 @@ api() { api_as "$JAR" "$@"; }
 must() { api "$@"; [[ "$CODE" == 2* ]] || die "$1 $2: $CODE $BODY"; }
 json() { jq -r "$1" <<<"$BODY"; }
 login() { api_as "$1" POST /api/auth/login "$(jq -nc --arg e "$2" --arg p "$3" '{email:$e,password:$p}')"; }
+
+# Kodu panelin kendi koduyla değil, bağımsız bir uygulamayla (openssl) üretir.
+totp() { # totp <base32 anahtar> [dilim farkı]
+  local key hash offset
+  key="$(base32 -d <<<"$1" | od -An -tx1 | tr -d ' \n')"
+  hash="$(printf '%016x' $(($(date +%s) / 30 + ${2:-0})) | xxd -r -p | openssl dgst -sha1 -mac HMAC -macopt "hexkey:$key" | awk '{print $NF}')"
+  offset=$((16#${hash:39:1} * 2))
+  printf '%06d' $(((16#${hash:offset:8} & 0x7fffffff) % 1000000))
+}
+next_step() { sleep $((31 - $(date +%s) % 30)); }
 
 # new_domain <alan adı>: yerel DNS ile açar, id'yi DOMAIN_ID'ye yazar
 new_domain() {

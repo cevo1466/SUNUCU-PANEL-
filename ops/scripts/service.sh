@@ -555,6 +555,7 @@ case "$CMD" in
       | grep -v 'rotate-logs.sh' \
       | grep -v 'scan-ctl.py' \
       | grep -v 'mail-limits.py' \
+      | grep -v 'zone-ctl.py' \
       > "$TMP" || true
     echo "* * * * * $PROJECT_ROOT/ops/scripts/service.sh ensure >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
     # DNS, posta ve FTP'nin gözetmeni; yalnız müdahale ettiğinde yazar.
@@ -564,6 +565,8 @@ case "$CMD" in
     echo "* * * * * sudo -n $ROOT_CTL mail-limits.py sweep >/dev/null 2>> $PROJECT_ROOT/ops/watchdog.log" >> "$TMP"
     # Zararlı yazılım taraması; panelden zamanlanmadıysa hiçbir şey yapmaz.
     echo "7 * * * * sudo -n $ROOT_CTL scan-ctl.py due >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
+    # DNSSEC: üst bölgedeki DS kaydını ölçer; imzalı bölge yoksa hiçbir şey yapmaz.
+    echo "23 * * * * sudo -n $ROOT_CTL zone-ctl.py check >/dev/null 2>> $PROJECT_ROOT/ops/watchdog.log" >> "$TMP"
     # Gunluk 03:17 UTC — yogun saat disi ve yuvarlak olmayan bir dakika
     # (Let's Encrypt tarafinda ayni dakikada toplanmayi onler).
     # ssl-renew.sh root ister; certbot ve `docker cp` icin.

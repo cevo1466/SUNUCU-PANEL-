@@ -65,15 +65,15 @@ export async function pullDnsRecordsFromCloudflare(
     if (existing.rows.length > 0) {
       await pg.query(
         `UPDATE dns_records
-            SET record_type = $1, name = $2, content = $3, ttl = $4, synced_at = NOW()
+            SET record_type = $1, name = $2, content = $3, ttl = $4, priority = COALESCE($6, priority), synced_at = NOW()
           WHERE id = $5`,
-        [r.type, r.name, r.content, r.ttl, existing.rows[0].id],
+        [r.type, r.name, r.content, r.ttl, existing.rows[0].id, r.priority ?? null],
       );
     } else {
       await pg.query(
-        `INSERT INTO dns_records (domain_id, record_type, name, content, ttl, cloudflare_id, synced_at)
-         VALUES ($1, $2, $3, $4, $5, $6, NOW())`,
-        [domainId, r.type, r.name, r.content, r.ttl, r.id],
+        `INSERT INTO dns_records (domain_id, record_type, name, content, ttl, cloudflare_id, priority, synced_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())`,
+        [domainId, r.type, r.name, r.content, r.ttl, r.id, r.priority ?? null],
       );
     }
   }

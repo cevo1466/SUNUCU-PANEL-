@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   ArrowPathIcon,
@@ -15,10 +16,10 @@ import { api, ApiError, type CloudflareStatus, type DnsRecord } from "@/lib/api"
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
+import { dnsChanges, RECORD_TYPES, recordValue, type DnsChangeRequest } from "@/lib/dns";
+import { BulkForm, ChangeDialog, ImportForm, TemplateForm } from "@/components/features/dns/changes";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { useToast } from "@/components/ui/Toast";
-
-const RECORD_TYPES = ["A", "CNAME", "TXT", "MX", "SRV"] as const;
 
 type Draft = {
   record_type: string;
@@ -29,6 +30,18 @@ type Draft = {
   weight?: number;
   port?: number;
   proxied?: boolean;
+};
+
+/** Her türün beklediği değerin örneği. */
+const EXAMPLES: Record<string, string> = {
+  A: "203.0.113.10",
+  AAAA: "2001:db8::10",
+  CNAME: "ornek.com",
+  TXT: "v=spf1 mx -all",
+  MX: "mail.ornek.com",
+  SRV: "sip.ornek.com",
+  CAA: '0 issue "letsencrypt.org"',
+  NS: "ns1.ornek.com",
 };
 
 const EMPTY_DRAFT: Draft = { record_type: "A", name: "", content: "", ttl: 3600, proxied: false };
@@ -278,6 +291,10 @@ export function DnsManager({
   const [deletingAll, setDeletingAll] = useState(false);
   const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
 
+  const [picked, setPicked] = useState<number[]>([]);
+  const [form, setForm] = useState<"template" | "import" | "bulk" | null>(null);
+  const [change, setChange] = useState<DnsChangeRequest | null>(null);
+
   const load = useCallback(async () => {
     // allSettled, Promise.all değil: Cloudflare'e ulaşılamaması YEREL kayıtları
     // gizlememeli. Kayıtlar kendi veritabanımızda ve o sorgu her zaman çalışıyor.
@@ -385,6 +402,23 @@ export function DnsManager({
     }
   }
 
+  /** Seçili kayıtlardaki farklı IP adresleri; toplu adres değişikliği bunlardan biriyle başlar. */
+  const chosen = records?.filter((record) => picked.includes(record.id)) ?? [];
+  const addresses = [...new Set(chosen.filter((record) => record.record_type === "A" || record.record_type === "AAAA").map((record) => record.content))];
+
+  async function exportZone() {
+    try {
+      const { name, zone } = await dnsChanges.exportZone(domainId);
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([zone], { type: "text/plain" }));
+      link.download = name;
+      link.click();
+      URL.revokeObjectURL(link.href);
+    } catch (err) {
+      toast.error("Bölge dışa aktarılamadı", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
+    }
+  }
+
   const unsyncedCount = records?.filter((r) => !r.cloudflare_id).length ?? 0;
 
   async function pushToCloudflare() {
@@ -469,6 +503,24 @@ export function DnsManager({
           }
         />
 
+        <div className="sp-row" style={{ padding: "12px 14px 0" }}>
+          {chosen.length > 0 ? (
+            <>
+              <strong>{chosen.length} kayıt seçili</strong>
+              <Button size="sm" onClick={() => setForm("bulk")}>Düzenle</Button>
+              <Button size="sm" onClick={() => setChange({ kind: "delete", ids: picked })}>Sil</Button>
+              <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Seçimi kaldır</Button>
+            </>
+          ) : (
+            <>
+              <Button size="sm" onClick={() => setForm("template")}>Şablon uygula</Button>
+              <Button size="sm" onClick={() => setForm("import")}>İçe aktar</Button>
+              <Button size="sm" onClick={() => void exportZone()} disabled={!records?.length}>Dışa aktar</Button>
+              <Link className="sp-btn sp-btn--ghost sp-btn--sm" href={`/dns/history?domain=${domainId}`}>Geçmiş</Link>
+            </>
+          )}
+        </div>
+
         {cfStatus && cfStatus.status !== "ok" && (
           <div style={{ padding: "12px 14px 0" }}>
             <CloudflareHelp status={cfStatus} />
@@ -486,9 +538,17 @@ export function DnsManager({
             />
           ) : (
             <div className="sp-table-wrap">
-              <table className="sp-table">
+              <table className="sp-table sp-table--stack">
                 <thead>
                   <tr>
+                    <th style={{ width: 36 }}>
+                      <input
+                        type="checkbox"
+                        aria-label="Bütün kayıtları seç"
+                        checked={picked.length === records.length}
+                        onChange={(e) => setPicked(e.target.checked ? records.map((record) => record.id) : [])}
+                      />
+                    </th>
                     <th style={{ width: 90 }}>Tip</th>
                     <th>Ad</th>
                     <th>İçerik</th>
@@ -503,6 +563,7 @@ export function DnsManager({
                   {records.map((record) =>
                     editingId === record.id ? (
                       <tr key={record.id}>
+                        <td />
                         <td>
                           <select
                             className="sp-select"
@@ -614,18 +675,22 @@ export function DnsManager({
                     ) : (
                       <tr key={record.id}>
                         <td>
+                          <input
+                            type="checkbox"
+                            aria-label={`${record.record_type} ${record.name} kaydını seç`}
+                            checked={picked.includes(record.id)}
+                            onChange={(e) => setPicked(e.target.checked ? [...picked, record.id] : picked.filter((id) => id !== record.id))}
+                          />
+                        </td>
+                        <td>
                           <Badge tone="neutral">{record.record_type}</Badge>
                         </td>
-                        <td className="sp-mono">{record.name}</td>
-                        <td className="sp-mono" style={{ color: "var(--sp-ink-muted)", overflowWrap: "anywhere" }}>
-                          {record.record_type === "SRV"
-                            ? `${record.priority ?? 0} ${record.weight ?? 0} ${record.port ?? 0} ${record.content}`
-                            : record.record_type === "MX"
-                              ? `${record.priority ?? 0} ${record.content}`
-                              : record.content}
+                        <td data-label="Ad" className="sp-mono" style={{ overflowWrap: "anywhere" }}>{record.name}</td>
+                        <td data-label="İçerik" className="sp-mono" style={{ color: "var(--sp-ink-muted)", overflowWrap: "anywhere" }}>
+                          {recordValue(record)}
                           {supportsProxy(record.record_type) && record.proxied && " ☁️"}
                         </td>
-                        <td className="sp-num sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
+                        <td data-label="TTL" className="sp-num sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
                           {record.ttl}
                         </td>
                         <td>
@@ -705,7 +770,7 @@ export function DnsManager({
                 className="sp-input sp-mono"
                 style={{ minWidth: 180 }}
                 required
-                placeholder="203.0.113.10"
+                placeholder={EXAMPLES[draft.record_type]}
                 value={draft.content}
                 onChange={(e) => setDraft({ ...draft, content: e.target.value })}
               />
@@ -779,6 +844,22 @@ export function DnsManager({
       </Panel>
 
       <LocalDnsPanel domainId={domainId} onRecordAdded={load} />
+
+      {form === "template" && <TemplateForm onClose={() => setForm(null)} onPick={setChange} />}
+      {form === "import" && <ImportForm onClose={() => setForm(null)} onPick={setChange} />}
+      {form === "bulk" && <BulkForm ids={picked} addresses={addresses} onClose={() => setForm(null)} onPick={setChange} />}
+      {change && (
+        <ChangeDialog
+          domainId={domainId}
+          title="Değişiklikleri gözden geçirin"
+          change={change}
+          onClose={() => setChange(null)}
+          onDone={async () => {
+            setPicked([]);
+            await load();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={confirmPush}

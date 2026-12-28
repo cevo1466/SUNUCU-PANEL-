@@ -22,6 +22,7 @@ import { runQuotaSelfTest } from "./lib/quota-self-test.js";
 import { runPublishingSelfTest } from "./lib/publishing-self-test.js";
 import { runRedisSelfTest } from "./lib/redis-self-test.js";
 import { runMailHealthSelfTest } from "./lib/mail-health-self-test.js";
+import { runDnsPlanSelfTest } from "./lib/dns-plan-self-test.js";
 import { runWafSelfTest } from "./lib/waf-self-test.js";
 import { runCronSelfTest } from "./lib/cron-self-test.js";
 import { runMonitoringSelfTest } from "./lib/monitoring-self-test.js";
@@ -239,6 +240,7 @@ async function main() {
     runRedisSelfTest();
     runWafSelfTest();
     await runMailHealthSelfTest();
+    runDnsPlanSelfTest();
     runCronSelfTest();
     assert.ok(metricsBody.memory.limitBytes > 0, "konteyner sınırı yoksa sunucu belleği kullanılmalı");
     for (const range of ["1h", "24h", "7d", "30d"]) {
