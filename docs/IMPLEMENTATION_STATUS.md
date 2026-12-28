@@ -17,12 +17,11 @@ sürüm yayınlanmadı.
 
 Sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md). **v2.1.0 üretime hazır ilan edilmedi**; önce aşağıdaki liste.
 
-Sıradaki somut iş: ilk CI koşusundaki altı kırmızının düzeltmelerini (bkz. [TEST_REPORT.md](TEST_REPORT.md#github-actions)) push edip
-CI'ı yeniden okumak.
+CI'ın tamamı yeşil (`0a69a64`, 51 / 51). Sıradaki somut iş: aşağıdaki 2. ve 3. madde.
 
 ### Yayından önce
 
-1. CI'ın tamamı yeşil olmalı (ilk koşu 43 / 49). systemd ve rootless Docker isteyen `apps-*` testleri yalnız orada koşar. CI
+1. Yayınlanacak commit'te CI'ın tamamı yeşil olmalı. systemd ve rootless Docker isteyen `apps-*` testleri yalnız orada koşar. CI
    yalnız `main`, `gelistirme/**` ve PR'larda çalışır.
 2. İki gerçek VDS'te bir deneme alan adıyla [MULTI_SERVER_DEPLOYMENT.md](MULTI_SERVER_DEPLOYMENT.md) adımları.
 3. v2.0.0 kurulu bir deneme sunucusunda [MIGRATION_V2_TO_V2_1.md](MIGRATION_V2_TO_V2_1.md) adımları.

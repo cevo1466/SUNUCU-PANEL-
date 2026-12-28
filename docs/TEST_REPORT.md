@@ -103,6 +103,16 @@ Birleştirilmiş kod (`main`'in Docker 29.10.1 tabanıyla) ve düzeltmeler yerel
 yukarıdaki sonuçlarla aynı, yönetim güncellemesi 45 / 0 (14.075 yoklamada 0 hata), `--infra` 26 / 0, ilk geçiş 17 / 0,
 kesilme testi 12 / 0, `node-vm` 82 / 0; v2.0.1, v2.0.0, v1.0.0 ve aynı sürümden yükseltme geçti.
 
+İkinci koşu: [52259329325](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52259329325), `0a69a64`. **51 işin 51'i geçti.**
+İlk denemede `stacks` kaldı: o makine `api.github.com`'a bağlanamadığı için PHP paketleri inmedi; aynı kodla ikinci denemede 19 / 0.
+
+| CI ölçümü | Sonuç |
+| --- | --- |
+| Yönetim güncellemesi | 17.322 yoklamada 0 hata |
+| `--infra`, uygulama çalışırken: site kapalı kalma | 19 sn (ilk koşuda 51); başarısız güncellemede 37 sn (56) |
+| `--infra`, 16 servis | 19–38 sn; geri dönüşte en çok 43 sn |
+| v2.0.0'dan ilk geçiş, 16 servis | 19–34 sn; başarısız olursa en çok 50 sn |
+
 ### Uzak sunucu ve müşteri yalıtımı
 
 `node-vm-test.sh`, 82 / 0 (hiçbir şey kurulu olmayan Ubuntu). Panel bir konteynerde, uzak sunucu **kendi çekirdeği olan** Ubuntu 24.04 sanal makinesindedir;
@@ -147,7 +157,6 @@ işlemci kısa süre yükselir. Kendi Redis'ini açan her site ek bir süreç ç
 
 ### Bu sürümde sınanmayanlar
 
-- Yukarıdaki düzeltmelerin GitHub Actions koşusu.
 - İki gerçek VDS, gerçek Let's Encrypt, Cloudflare, GitHub App, internet postası, bulut S3.
 - XFS üzerinde kota (yalnız ext4).
 ## v2.0.0'a kadar
