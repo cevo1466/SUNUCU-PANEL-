@@ -1,0 +1,158 @@
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
+import { z } from "zod";
+import { askGuard, guardActor, GuardError } from "../lib/guard.js";
+import { confirmPassword } from "../lib/reauth.js";
+import { invalidInput } from "../lib/validation.js";
+
+const password = z.string().min(1).max(256);
+const address = z.string().trim().min(2).max(64);
+const note = z.string().max(200).optional();
+const id = z.string().regex(/^[0-9a-f]{12}$/);
+const minutes = z.number().int().min(1).max(525_600).nullable().optional();
+
+const changeSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("enable") }),
+  z.object({ kind: z.literal("disable") }),
+  z.object({ kind: z.literal("strict"), data: z.object({ on: z.boolean() }) }),
+  z.object({ kind: z.literal("block_add"), data: z.object({ address, note, minutes }) }),
+  z.object({ kind: z.literal("block_remove"), data: z.object({ id }) }),
+  z.object({ kind: z.literal("trust_add"), data: z.object({ address, note }) }),
+  z.object({ kind: z.literal("trust_remove"), data: z.object({ id }) }),
+  z.object({
+    kind: z.literal("port_set"),
+    data: z.object({
+      protocol: z.enum(["tcp", "udp"]),
+      port: z.string().max(11),
+      access: z.enum(["open", "limited", "closed"]),
+      sources: z.array(address).max(200).optional(),
+      note,
+    }),
+  }),
+  z.object({ kind: z.literal("port_remove"), data: z.object({ id }) }),
+  z.object({ kind: z.literal("import"), data: z.object({ rules: z.record(z.string(), z.unknown()) }) }),
+  z.object({ kind: z.literal("revert"), data: z.object({ revision: z.number().int().min(0) }) }),
+]);
+const applySchema = z.object({ change: changeSchema, revision: z.number().int().min(0), password: password.optional() });
+const tokenSchema = z.object({ token: z.string().min(8).max(100) });
+
+const jail = z.enum(["ssh", "mail", "ftp", "panel", "wordpress", "web"]);
+const jailSchema = z.object({
+  enabled: z.boolean(),
+  maxretry: z.number().int(),
+  findtime: z.number().int(),
+  bantime: z.number().int(),
+});
+const banSchema = z.object({ name: jail, address });
+// Sunucuda önceden var olan jail'lerin engeli de kaldırılabilir.
+const unbanSchema = z.object({ name: z.string().regex(/^[\w.-]{1,64}$/), address });
+
+const user = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
+const keySchema = z.object({ user, key: z.string().min(20).max(4000), label: z.string().max(80).optional(), password });
+const keyRemoveSchema = z.object({ user, fingerprint: z.string().max(100), password });
+
+/** Güvenlik Merkezi. Sunucunun bütününü etkilediği için yalnız yöneticiye açıktır. */
+const securityRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.addHook("preHandler", fastify.requireAdmin);
+
+  /** Gövdeyi doğrular, işi yapar; servisin açıklamalı hatasını olduğu gibi iletir. */
+  async function handle<T>(request: FastifyRequest, reply: FastifyReply, schema: z.ZodType<T>, run: (input: T) => Promise<unknown>) {
+    const parsed = schema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    return relay(reply, () => run(parsed.data));
+  }
+
+  async function relay(reply: FastifyReply, run: () => Promise<unknown>) {
+    try {
+      const result = await run();
+      return reply.sent ? reply : (result ?? { ok: true });
+    } catch (err) {
+      if (!(err instanceof GuardError)) throw err;
+      reply.code(err.status);
+      return { error: err.message };
+    }
+  }
+
+  const ask = (request: FastifyRequest, op: string, args: Record<string, unknown> = {}) => {
+    // İşlem geçmişinde neyin değiştiği görünsün: adres, servis ya da kullanıcı.
+    const target = args.address ?? args.name ?? args.user;
+    if (typeof target === "string") request.auditTarget = target;
+    return askGuard(op, args, guardActor(request));
+  };
+  /** Servisin yazdığı özet ("203.0.113.5 engellendi") işlem geçmişine de geçer. */
+  const change = async (request: FastifyRequest, op: string, args: Record<string, unknown>) => {
+    const result = (await ask(request, op, args)) as { summary?: string };
+    request.auditTarget = result.summary ?? null;
+    return result;
+  };
+  const passwordOk = (request: FastifyRequest, reply: FastifyReply, value: string | undefined) => confirmPassword(fastify, request, reply, value ?? "");
+  const anything = z.object({});
+
+  fastify.get("/api/security/overview", async (request, reply) =>
+    relay(reply, async () => {
+      try {
+        return { installed: true, ...(await ask(request, "overview") as object) };
+      } catch (err) {
+        if (err instanceof GuardError && err.status === 503) return { installed: false };
+        throw err;
+      }
+    }),
+  );
+
+  fastify.get("/api/security/firewall", async (request, reply) => relay(reply, () => ask(request, "firewall.status")));
+  fastify.get("/api/security/firewall/export", async (request, reply) => relay(reply, () => ask(request, "firewall.export")));
+  fastify.post("/api/security/firewall/preview", async (request, reply) =>
+    handle(request, reply, z.object({ change: changeSchema }), (input) => ask(request, "firewall.preview", input.change)),
+  );
+  fastify.post("/api/security/firewall/apply", async (request, reply) =>
+    handle(request, reply, applySchema, async ({ change: wanted, revision, password: typed }) => {
+      // Korumayı kaldırmak açık kalmış bir oturumla yapılamasın.
+      if (wanted.kind === "disable" && !(await passwordOk(request, reply, typed))) return undefined;
+      return change(request, "firewall.apply", { ...wanted, revision });
+    }),
+  );
+  fastify.post("/api/security/firewall/confirm", async (request, reply) =>
+    handle(request, reply, tokenSchema, (input) => change(request, "firewall.confirm", input)),
+  );
+  fastify.post("/api/security/firewall/rollback", async (request, reply) =>
+    handle(request, reply, anything, () => ask(request, "firewall.rollback")),
+  );
+
+  fastify.get("/api/security/fail2ban", async (request, reply) => relay(reply, () => ask(request, "fail2ban.status")));
+  fastify.post("/api/security/fail2ban/install", async (request, reply) =>
+    handle(request, reply, anything, () => ask(request, "fail2ban.install")),
+  );
+  fastify.put<{ Params: { name: string } }>("/api/security/fail2ban/jails/:name", async (request, reply) => {
+    const name = jail.safeParse(request.params.name);
+    if (!name.success) {
+      reply.code(404);
+      return { error: "Böyle bir koruma yok." };
+    }
+    return handle(request, reply, jailSchema, (input) => ask(request, "fail2ban.save", { ...input, name: name.data }));
+  });
+  fastify.post("/api/security/fail2ban/ban", async (request, reply) =>
+    handle(request, reply, banSchema, (input) => ask(request, "fail2ban.ban", input)),
+  );
+  fastify.post("/api/security/fail2ban/unban", async (request, reply) =>
+    handle(request, reply, unbanSchema, (input) => ask(request, "fail2ban.unban", input)),
+  );
+
+  fastify.get("/api/security/ssh", async (request, reply) => relay(reply, () => ask(request, "ssh.status")));
+  fastify.post("/api/security/ssh/keys", async (request, reply) =>
+    handle(request, reply, keySchema, async ({ password: typed, ...input }) =>
+      (await passwordOk(request, reply, typed)) ? ask(request, "ssh.key_add", input) : undefined,
+    ),
+  );
+  fastify.post("/api/security/ssh/keys/remove", async (request, reply) =>
+    handle(request, reply, keyRemoveSchema, async ({ password: typed, ...input }) =>
+      (await passwordOk(request, reply, typed)) ? ask(request, "ssh.key_remove", input) : undefined,
+    ),
+  );
+  fastify.post("/api/security/ssh/sessions/close", async (request, reply) =>
+    handle(request, reply, z.object({ id: z.string().regex(/^[\w-]{1,32}$/) }), (input) => ask(request, "ssh.session_close", input)),
+  );
+};
+
+export default securityRoutes;

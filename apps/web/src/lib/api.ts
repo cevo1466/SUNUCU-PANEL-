@@ -326,7 +326,7 @@ export interface UploadItem {
   relPath: string;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   // Content-Type YALNIZCA gerçekten gövde varken gönderilir. Başlığı gövdesiz
   // bir isteğe koymak Fastify'ı FST_ERR_CTP_EMPTY_JSON_BODY ile 400'e düşürür;
   // silme, yedek alma, config üretme gibi gövdesiz yedi uç bu yüzden çalışmıyordu.

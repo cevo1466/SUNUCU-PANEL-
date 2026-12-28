@@ -14,6 +14,7 @@ import {
   takeChallenge,
   verifySecondFactor,
 } from "../lib/two-factor.js";
+import { reportFailedLogin } from "../lib/guard.js";
 import { recordAuth } from "../lib/audit.js";
 import { env } from "../env.js";
 import { invalidInput } from "../lib/validation.js";
@@ -137,6 +138,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const passwordOk = await verifyPassword(password, user?.password_hash ?? (await absentUserHash));
     if (!user || !passwordOk) {
       await recordAuth(fastify, request, "login.failed", { actor: email, userId: user?.id, outcome: "denied" });
+      reportFailedLogin(request);
       reply.code(401);
       return { error: "E-posta veya parola hatalı." };
     }
@@ -173,6 +175,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const method = await verifySecondFactor(fastify.pg, userId, code);
     if (!method) {
       await recordAuth(fastify, request, "login.code_failed", { actor: user.email, userId, outcome: "denied" });
+      reportFailedLogin(request);
       reply.code(401);
       return { error: "Kod geçersiz veya daha önce kullanılmış." };
     }

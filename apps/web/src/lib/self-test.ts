@@ -20,6 +20,8 @@ import { formatBytes, formatBytesPerSecond, formatDuration } from "./format.js";
 import { readFileSync } from "node:fs";
 import { panelUpdateView } from "./panel-update.js";
 import type { PanelUpdateInfo } from "./api.js";
+import { isNavItemActive } from "./nav.js";
+import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { passwordProblem } from "@studio-panel/shared";
 
 let failures = 0;
@@ -209,6 +211,38 @@ test("guncelleme ekrani kapanan paneli hata sanmaz, gercek hatayi gizlemez", () 
   assert.equal(panelUpdateView(info("idle", { pending: true }), false).kind, "busy");
   assert.equal(panelUpdateView(info("idle"), false).kind, "ready");
   assert.equal(panelUpdateView({ available: false, pending: false, status: null }, false).kind, "not-installed");
+});
+
+console.log("» güvenlik merkezi");
+test("portun erişimi: kural, katı kip ve kapalı duvar", () => {
+  const status = {
+    enabled: true,
+    strict: true,
+    ssh_ports: ["2222"],
+    hosting: [{ protocol: "tcp", port: "30000-30100", label: "FTP veri" }],
+    ports: [{ protocol: "tcp", port: "3000-3010", access: "limited" }],
+  } as unknown as FirewallStatus;
+  assert.equal(portAccess(status, "tcp", 3005).access, "limited");
+  assert.equal(portAccess(status, "udp", 3005).access, "closed");
+  assert.equal(portAccess(status, "tcp", 2222).access, "open");
+  assert.equal(portAccess(status, "tcp", 30050).access, "open");
+  assert.equal(portAccess(status, "tcp", 6379).access, "closed");
+  assert.equal(portAccess({ ...status, strict: false }, "tcp", 6379).access, "open");
+  assert.equal(portAccess({ ...status, enabled: false }, "tcp", 3005).access, "open");
+});
+test("kural farkı yalnız değişen satırları gösterir", () => {
+  const before = "table inet x {\n  chain a {\n    tcp dport 80 accept\n    tcp dport 80 accept\n  }\n}";
+  const after = "table inet x {\n  chain a {\n    tcp dport 80 accept\n    tcp dport 81 drop\n  }\n}";
+  assert.deepEqual(ruleDiff(before, after), [{ sign: "-", text: "tcp dport 80 accept" }, { sign: "+", text: "tcp dport 81 drop" }]);
+});
+test("süre metni", () => {
+  assert.deepEqual([600, 3600, 5400, 604800].map(periodText), ["10 dakika", "1 saat", "90 dakika", "7 gün"]);
+});
+test("alt sayfada yalnız kendi menü öğesi işaretlenir", () => {
+  assert.equal(isNavItemActive("/security", "/security/ssh"), false);
+  assert.equal(isNavItemActive("/security/ssh", "/security/ssh"), true);
+  assert.equal(isNavItemActive("/security", "/security"), true);
+  assert.equal(isNavItemActive("/domains", "/domains/12"), true);
 });
 
 if (failures > 0) {

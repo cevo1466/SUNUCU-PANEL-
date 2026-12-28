@@ -374,7 +374,7 @@ def apply(kind: str, data: dict, actor: dict, revision=None, seconds: int = 120)
             load(new)
             write_json(CONFIG, new)
             record(new, summary, actor)
-            return {"applied": True, "pending": None}
+            return {"applied": True, "summary": summary, "pending": None}
         seconds = min(600, max(30, int(seconds)))
         waiting = {"token": secrets.token_hex(16), "deadline": time.time() + seconds, "summary": summary, "actor": actor, "config": new}
         # Sıra önemli: geri dönüş kurulmadan yeni kural uygulanmaz.
@@ -387,7 +387,7 @@ def apply(kind: str, data: dict, actor: dict, revision=None, seconds: int = 120)
             cancel_rollback()
             load(conf)
             raise
-        return {"applied": True, "pending": public_pending(waiting)}
+        return {"applied": True, "summary": summary, "pending": public_pending(waiting)}
 
 
 def confirm(token: str) -> dict:
@@ -399,7 +399,7 @@ def confirm(token: str) -> dict:
         PENDING.unlink(missing_ok=True)
         cancel_rollback()
         record(waiting["config"], waiting["summary"], waiting["actor"])
-        return {"confirmed": True}
+        return {"confirmed": True, "summary": waiting["summary"]}
 
 
 def rollback(token=None, reason: str = "geri alındı") -> dict:
@@ -434,7 +434,7 @@ def cancel_rollback() -> None:
 
 
 def public_pending(waiting):
-    return waiting and {"token": waiting["token"], "deadline": waiting["deadline"], "summary": waiting["summary"], "actor": waiting["actor"]["name"]}
+    return waiting and {"token": waiting["token"], "seconds": max(0, round(waiting["deadline"] - time.time())), "summary": waiting["summary"], "actor": waiting["actor"]["name"]}
 
 
 def restore() -> None:
@@ -473,10 +473,12 @@ def tick() -> None:
 
 def status() -> dict:
     with lock:
-        conf = config()
+        waiting = pending()
+        # Onay beklenirken çekirdekte yeni kurallar çalışır; ekranda da onlar görünür.
+        conf = waiting["config"] if waiting else config()
         counters = read_counters()
         return {
-            **conf, "active": active(), "pending": public_pending(pending()),
+            **conf, "active": active(), "pending": public_pending(waiting),
             "counters": {name: value[0] for name, value in counters.items()},
             "listening": network.listening(), "ssh_ports": network.ssh_ports(), "ssh_peers": addresses.ssh_peers(),
             "hosting": [{"protocol": protocol, "port": port, "label": label} for protocol, port, label in HOSTING],

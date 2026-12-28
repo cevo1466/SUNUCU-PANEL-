@@ -28,6 +28,7 @@ import isolationRoutes from "./routes/isolation.js";
 import { quotaChanged, startQuotaMonitor } from "./lib/quota.js";
 import quotaRoutes from "./routes/quota.js";
 import redisRoutes from "./routes/redis.js";
+import securityRoutes from "./routes/security.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
@@ -195,6 +196,7 @@ export async function buildServer() {
   await fastify.register(webhookRoutes);
   await fastify.register(wordpressRoutes);
   await fastify.register(panelUpdateRoutes);
+  await fastify.register(securityRoutes);
 
   return fastify;
 }

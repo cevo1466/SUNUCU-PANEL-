@@ -4,7 +4,6 @@ Sunucuda önceden kurulu fail2ban'ın dosyaları değiştirilmez; panelinkiler a
 dosyadadır (jail.d/studio-panel.local). Engeller prerouting'de uygulanır, çünkü
 paketin hazır kuralları Docker'ın yayınladığı posta ve FTP portlarını kapsamaz.
 """
-import json
 import re
 import time
 from pathlib import Path
@@ -191,6 +190,13 @@ def number(text: str, label: str) -> int:
     return int(match[1]) if match else 0
 
 
+def unenforced(rows: list, name: str, table: str) -> list:
+    """Fail2ban'ın listesinde olup çekirdekteki kümede bulunmayanlar: kağıt üstünde kalan engel."""
+    body = re.search(rf"set ban_{name}4 \{{.*?\n\t\}}.*?set ban_{name}6 \{{.*?\n\t\}}", table, re.S)
+    live = set(re.findall(r"[0-9a-f.:]{3,}", body[0])) if body else set()
+    return [row["address"] for row in rows if row["address"] not in live]
+
+
 def status() -> dict:
     conf = settings()
     result = {"installed": installed(), "running": False, "managed": conf["managed"], "version": None, "jails": [], "other_jails": []}
@@ -199,15 +205,17 @@ def status() -> dict:
     result["version"] = run("fail2ban-client", "version")[1].strip() or None
     result["running"] = running()
     live = set()
+    table = run("nft", "list", "table", "inet", BAN_TABLE)[1]
     if result["running"]:
         found = re.search(r"Jail list:\s*(.+)", run("fail2ban-client", "status")[1])
-        live = {item.strip() for item in found[1].split(",")} if found else set()
+        live = {item.strip() for item in found[1].split(",") if item.strip()} if found else set()
     for name, spec in JAILS.items():
         jail = PREFIX + name
         text = run("fail2ban-client", "status", jail)[1] if jail in live else ""
+        rows = banned(jail) if jail in live else []
         result["jails"].append({"name": name, "label": spec["label"], **conf["jails"][name], "active": jail in live,
                                 "failed_now": number(text, "Currently failed"), "failed_total": number(text, "Total failed"),
-                                "banned_total": number(text, "Total banned"), "banned": banned(jail) if jail in live else []})
+                                "banned_total": number(text, "Total banned"), "banned": rows, "unenforced": unenforced(rows, name, table)})
     result["other_jails"] = [{"name": jail, "banned": banned(jail)} for jail in sorted(live) if not jail.startswith(PREFIX)]
     return result
 
@@ -244,6 +252,3 @@ def uninstall_files() -> None:
         run("fail2ban-client", "reload", timeout=60)
     run("nft", "delete", "table", "inet", BAN_TABLE)
 
-
-def describe() -> str:
-    return json.dumps(status(), ensure_ascii=False)

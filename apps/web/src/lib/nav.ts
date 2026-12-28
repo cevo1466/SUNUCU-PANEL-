@@ -6,14 +6,18 @@ import {
   CircleStackIcon,
   ClipboardDocumentListIcon,
   CodeBracketSquareIcon,
+  CommandLineIcon,
   Cog6ToothIcon,
   CloudIcon,
   ComputerDesktopIcon,
   CubeIcon,
   EnvelopeIcon,
+  FireIcon,
   FolderIcon,
   GlobeAltIcon,
   LockClosedIcon,
+  MapPinIcon,
+  NoSymbolIcon,
   RocketLaunchIcon,
   ServerStackIcon,
   ShieldCheckIcon,
@@ -162,6 +166,46 @@ export const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    title: "Güvenlik Merkezi",
+    items: [
+      {
+        href: "/security",
+        label: "Genel bakış",
+        icon: ShieldCheckIcon,
+        adminOnly: true,
+        keywords: ["guvenlik", "güvenlik", "merkez", "koruma", "saldiri", "saldırı"],
+      },
+      {
+        href: "/security/firewall",
+        label: "Güvenlik duvarı",
+        icon: FireIcon,
+        adminOnly: true,
+        keywords: ["firewall", "guvenlik duvari", "güvenlik duvarı", "port", "nftables", "ufw", "firewalld"],
+      },
+      {
+        href: "/security/fail2ban",
+        label: "Fail2ban",
+        icon: NoSymbolIcon,
+        adminOnly: true,
+        keywords: ["fail2ban", "hatali giris", "hatalı giriş", "ban", "engel", "brute force", "wordpress"],
+      },
+      {
+        href: "/security/addresses",
+        label: "IP yönetimi",
+        icon: MapPinIcon,
+        adminOnly: true,
+        keywords: ["ip", "adres", "engelle", "guvenilir", "güvenilir", "izin", "beyaz liste", "kara liste", "cidr"],
+      },
+      {
+        href: "/security/ssh",
+        label: "SSH güvenliği",
+        icon: CommandLineIcon,
+        adminOnly: true,
+        keywords: ["ssh", "anahtar", "key", "oturum", "sunucu girisi", "sunucu girişi"],
+      },
+    ],
+  },
+  {
     title: "Sunucu",
     items: [
       {
@@ -226,6 +270,7 @@ export function isNavItemVisible(item: NavItem, roleOrIsAdmin: Role | boolean | 
 
 /** Aktif menü öğesi. /domains/12 gibi alt yollar üst öğeyi işaretler. */
 export function isNavItemActive(href: string, pathname: string): boolean {
-  if (href === pathname) return true;
-  return pathname.startsWith(`${href}/`);
+  const covers = (target: string) => target === pathname || pathname.startsWith(`${target}/`);
+  // /security/ssh açıkken yalnız o öğe işaretlenir, /security değil.
+  return covers(href) && !NAV_ITEMS.some((item) => item.href.length > href.length && covers(item.href));
 }

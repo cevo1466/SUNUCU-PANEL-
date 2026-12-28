@@ -41,8 +41,9 @@ def f2b_install(args, actor):
 
 def overview(args, actor):
     conf = firewall.config()
-    return {"firewall": {"enabled": conf["enabled"], "active": firewall.active(), "strict": conf["strict"], "blocks": len(conf["blocks"])},
-            "fail2ban": {"installed": fail2ban.installed(), "running": fail2ban.running()}, "job": dict(jobs.current)}
+    return {"firewall": {"enabled": conf["enabled"], "active": firewall.active(), "strict": conf["strict"],
+                         "blocks": len(conf["blocks"]), "pending": firewall.public_pending(firewall.pending())},
+            "fail2ban": fail2ban.status(), "logins": list(logins.recent)[-20:][::-1], "job": dict(jobs.current)}
 
 
 OPERATIONS = {

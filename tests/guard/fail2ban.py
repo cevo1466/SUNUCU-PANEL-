@@ -117,6 +117,10 @@ def main():
     check("Cloudflare adresi engellenmez", "104.16.1.1" not in str(bans("panel")["banned"]))
     row = bans("panel")["banned"][0]
     check("engelin başlangıcı ve bitişi görünür", 3500 < row["until"] - row["since"] <= 3700)
+    check("engel çekirdekte de var görünür", wait(lambda: bans("panel")["unenforced"] == []))
+    core.run("nft", "flush", "set", "inet", fail2ban.BAN_TABLE, "ban_panel4")
+    check("çekirdekten silinen engel fark edilir", bans("panel")["unenforced"] == ["198.51.100.7"])
+    core.run("nft", "add", "element", "inet", fail2ban.BAN_TABLE, "ban_panel4", "{ 198.51.100.7 }")
     # Fail2ban önce listeye yazar, çekirdekteki kuralı hemen ardından kurar.
     wait(lambda: "198.51.100.7" in core.run("nft", "list", "table", "inet", fail2ban.BAN_TABLE)[1])
     table = core.run("nft", "list", "table", "inet", fail2ban.BAN_TABLE)[1]

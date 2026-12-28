@@ -39,6 +39,10 @@ const FIELD_LABELS: Record<string, string> = {
   php_version: "PHP sürümü",
   runtime_type: "Çalışma tipi",
   url: "Adres",
+  address: "IP adresi",
+  key: "Anahtar",
+  user: "Kullanıcı",
+  minutes: "Süre (dakika)",
 };
 
 function labelFor(issue: $ZodIssue): string {
