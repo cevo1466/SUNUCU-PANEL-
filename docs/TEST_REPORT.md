@@ -9,7 +9,7 @@ GitHub Actions bu sürümde henüz çalışmadı.** Ölçülen süreler makineye
 
 | Test | Geçen / kalan | Kapsam |
 | --- | --- | --- |
-| `tests/installer/unit.py` | 39 / 0 | Doğrulama kuralları, oturum, tek kullanımlık kod, yetki ayrımı, sır temizleme |
+| `tests/installer/unit.py` | 40 / 0 | Doğrulama kuralları, oturum, tek kullanımlık kod, yetki ayrımı, sır temizleme |
 | `tests/installer/wizard.cjs` | 41 / 0 | Gerçek tarayıcıda on adım; 1920x1080, 1440x900, 1366x768, 1024x768, 390x844; açık ve koyu tema; yenileme, hata, yeniden deneme |
 | `tests/installer/terminal.py` | 6 / 0 | `--check`, `--cli`, `--unattended`, `--resume`; Ctrl+C, unutulan parola, bozuk dosya |
 | `tests/installer/launcher.sh` | 24 / 0 | `kur.sh` ve `kur.ps1` (PowerShell 7.6, Linux) |
@@ -95,6 +95,15 @@ uygulamanın taşınması 239 sn sürdü; gerçek sunucuda daha kısa olması be
 | Ülke kuralı | Nginx yenilemesi 0,9 sn (TR), 4,5 sn (US); ülke verisi 15 MB disk |
 
 Yeni modüllerin hiçbiri açılmadan panelin boştaki tüketimi: @IDLE@
+
+### GitHub Actions'ın bulduğu hatalar
+
+Yerel makine cgroup v1 kullandığı için görünmeyen üç hata GitHub Actions'ta (Ubuntu 24.04) ve sanal makinede ortaya çıktı, düzeltildi:
+
+- Zararlı yazılım taraması ve spam filtresi cgroup v2 kullanan sunucuda hiç açılmıyordu; bellek sınırı artık işlem başına konuyor.
+- Sitelerin PHP `mail()` gönderim limiti, Ubuntu'nun `fs.protected_regular=2` ayarında sayım yapamıyordu.
+- Sunucuda başka bir Docker projesi varsa panelin dış ağı iç ağıyla aynı adres aralığını alabiliyor ve panele ulaşılamıyordu
+  (v2.1.0'da da var). Web ve terminal kurulumu artık aralığı önceden ayırır.
 
 ### Bu sürümde sınanmayanlar
 

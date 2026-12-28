@@ -45,6 +45,16 @@ def write(path: Path, text: str, mode: int = 0o644) -> None:
     os.replace(temp, path)
 
 
+def memory_cap(megabytes: int, sacrifice: int) -> list:
+    """İç Docker için bellek sınırı.
+
+    --memory, --cpus ve --pids-limit burada kullanılamaz: cgroup v2 kullanan sunucuda (Ubuntu 22.04+) panel konteynerinin
+    kök cgroup'u iş parçacıklı kiptedir ve sınırlı konteyner hiç açılmaz. Sınır işlem başınadır; sunucuda bellek
+    biterse çekirdek veritabanı veya siteler yerine önce bu konteyneri kapatır."""
+    size = megabytes * 1024 * 1024
+    return ["--ulimit", f"data={size}:{size}", "--oom-score-adj", str(sacrifice)]
+
+
 def read_json(path: Path, default):
     try:
         return json.loads(path.read_text())

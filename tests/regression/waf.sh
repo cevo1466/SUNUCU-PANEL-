@@ -61,7 +61,7 @@ mode api.test block; is 'uygulama sitesinde açılır' 200 "$CODE"
 send() { local what="$1" want="$2"; shift 2; is "$what" "$want" "$(site api.test "$@")"; }
 send 'Laravel formu' 'POST 0 0' / -F _token=Qm9vdHN0cmFwVG9rZW4 -F '_method=PUT' -F 'aciklama=Ürün 3 & 4 için "%20 indirim" (yeni)'
 J='{"components":[{"snapshot":"{\"data\":{\"ad\":\"Ayşe\"},\"memo\":{\"id\":\"x1\",\"path\":\"/\"}}","updates":{"ad":"Ali"},"calls":[]}]}'
-send 'Livewire JSON' "POST ${#J} 0" /livewire/update -H 'Content-Type: application/json' -H 'X-Livewire: 1' --data-binary "$J" || true
+send 'Livewire JSON' "POST $(printf %s "$J" | wc -c) 0" /livewire/update -H 'Content-Type: application/json' -H 'X-Livewire: 1' --data-binary "$J" || true
 send 'Next.js sunucu işlemi' 'POST 4 0' / -H 'Next-Action: 7f3c9a' -H 'Content-Type: text/plain;charset=UTF-8' --data-binary '["1]'
 is 'Next.js RSC isteği' 'GET 0 0' "$(site api.test '/?_rsc=1ab2c' -H 'RSC: 1' -H 'Next-Router-State-Tree: %5B%22%22%2C%7B%7D%5D')"
 for m in PUT PATCH DELETE; do send "REST $m" "$m 14 0" /v1/urun/5 -X $m -H 'Content-Type: application/json' --data-binary '{"fiyat":1250}'; done

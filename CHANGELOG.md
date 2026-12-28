@@ -22,6 +22,7 @@
 - Nginx, sitelere 1 MB'tan büyük dosya yüklenmesini engelliyordu (WordPress medya yüklemeleri dahil). Sınır artık 64 MB.
 - Var olmayan adrese gelen posta artık kabul anında reddediliyor. Önceden kabul edilip gönderene iade ediliyordu; gönderen
   sahteyse sunucu üçüncü kişilere iade yollayıp kara listeye girebiliyordu.
+- Sunucuda başka bir Docker projesi varken kurulan panele ulaşılamayabiliyordu; kurulum artık panelin iç ağ aralığını ayırır.
 
 ### Yöneticinin bilmesi gerekenler
 - Güncelleme hiçbir yeni korumayı kendiliğinden açmaz. WAF, ClamAV ve Rspamd siz kurana kadar kaynak kullanmaz.

@@ -55,7 +55,7 @@ WordPress sitesinin haftalarca izlenmesi yapılmadı; bu yüzden izleme kipinden
 
 - Sürekli çalışan servis yoktur. Tarama ağa çıkamayan, dosyalara yazamayan tek kullanımlık bir konteynerde koşar ve biter.
 - Resmî imzalar bellekte 1 GB'ı aşar. **1600 MB boş bellek** ve 1500 MB boş disk yoksa tarama başlamaz; siteler
-  yavaşlatılmaz. Konteyner en çok 2 GB bellek kullanır, bir tarama en çok 6 saat sürer.
+  yavaşlatılmaz. Tarama en çok 2 GB bellek kullanır, bir tarama en çok 6 saat sürer.
 - Hiçbir dosya kendiliğinden silinmez veya taşınmaz. Karantinaya alma, geri yükleme ve kalıcı silme ayrı ayrı onay ister.
 - Açılamayan veya sınırı aşan dosya "temiz" değil, "denetlenemedi" yazılır.
 

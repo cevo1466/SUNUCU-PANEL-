@@ -25,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from ctl_lib import DOMAIN, Failure, Lock, main, need_domain, read_json, run, write
+from ctl_lib import DOMAIN, Failure, Lock, main, memory_cap, need_domain, read_json, run, write
 
 HERE = Path(__file__).resolve().parent
 VHOSTS = Path("/var/www/vhosts")
@@ -121,7 +121,7 @@ def fetch_signatures() -> None:
         run("docker", "pull", "-q", IMAGE, timeout=1200)
     SIGNATURES.mkdir(parents=True, exist_ok=True)
     # freshclam imzaların sağlamasını kendi doğrular; yarım inen dosya yerine konmaz.
-    run("docker", "run", "--rm", "--name", f"{CONTAINER}-imza", "--memory", f"{MEMORY_MB}m", "--memory-swap", f"{MEMORY_MB}m", "--cpus", "1",
+    run("docker", "run", "--rm", "--name", f"{CONTAINER}-imza", *memory_cap(MEMORY_MB, 800),
         "-v", f"{SIGNATURES}:/var/lib/clamav", "--entrypoint", "sh", IMAGE, "-c",
         "chown clamav: /var/lib/clamav && exec freshclam --stdout --no-warnings --log=/dev/null", timeout=1800)
 
@@ -155,7 +155,7 @@ def clamscan(domains: list, path: str) -> subprocess.CompletedProcess:
     try:
         return run(
             "docker", "run", "--rm", "--name", CONTAINER, "--network", "none", "--read-only", "--tmpfs", "/tmp:size=400m",
-            "--memory", f"{MEMORY_MB}m", "--memory-swap", f"{MEMORY_MB}m", "--cpus", "1", "--pids-limit", "64",
+            *memory_cap(MEMORY_MB, 800),
             "--cap-drop", "ALL", "--cap-add", "DAC_READ_SEARCH", "--security-opt", "no-new-privileges",
             "-v", f"{SIGNATURES}:/var/lib/clamav:ro", *mounts, "--entrypoint", "nice", IMAGE,
             "-n", "19", "ionice", "-c3", "clamscan", "--recursive", "--infected", "--stdout",

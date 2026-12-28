@@ -9,7 +9,7 @@ EICAR='X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-'; EICAR+='STANDARD-ANTIVIRUS-TEST-FILE
 DB=/var/lib/panel-state/scan/signatures
 ROOT=/var/www/vhosts
 wait_job() { local i; for i in $(seq 300); do api GET $S; [[ "$(json .job.state)" == running ]] || return 0; sleep 1; done; return 1; }
-scan() { api POST $S/start "$(jq -nc --arg d "$1" --arg p "${2:-}" '{domain:(if $d=="" then null else $d end),path:$p}')"; [[ "$CODE" == 202 ]] || return 0; sleep 1; wait_job; }
+scan() { api POST $S/start "$(jq -nc --arg d "$1" --arg p "${2:-}" '{domain:(if $d=="" then null else $d end),path:$p}')"; [[ "$CODE" == 202 ]] || return 0; sleep 1; wait_job; [[ "$(json .job.state)" != failed ]] || json .job.error >&2; }
 last() { json ".reports[0]$1"; }
 
 echo '» Hazırlık'

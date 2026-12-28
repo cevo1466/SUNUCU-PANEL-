@@ -38,7 +38,8 @@ kullanıcıyla gönderir; kimin gönderdiği ayrılamadığı için sayılmaz. B
 - Dış kara liste sorgusu kapalı gelir. Açarsanız gönderen sunucunun IP adresi o kuruluşlara iletilir ve bazı listeler
   ticari kullanımda ücretlidir (ör. [Spamhaus koşulları](https://www.spamhaus.org/organization/dnsblusage/)).
 
-Ölçülen bellek: boşta 145 MB, yükte en çok yaklaşık 357 MB. Konteyner 512 MB ile sınırlıdır.
+Ölçülen bellek: boşta 145 MB, yükte en çok yaklaşık 357 MB. Rspamd'nin her işlemi 512 MB ile sınırlıdır; sunucuda bellek biterse siteler ve
+veritabanı yerine önce o kapanır.
 
 ## E-posta sağlığı
 

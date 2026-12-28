@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-from ctl_lib import DOMAIN, Failure, Lock, main, read_json, run, write
+from ctl_lib import DOMAIN, Failure, Lock, main, memory_cap, read_json, run, write
 
 STATE = Path("/var/lib/panel-state/spam")
 CONFIG = STATE / "config.json"
@@ -104,7 +104,7 @@ def start() -> None:
     else:
         run("docker", "rm", "-f", NAME, check=False)
         run("docker", "run", "-d", "--name", NAME, "--restart", "unless-stopped", "--publish", "127.0.0.1:11332:11332",
-            "--memory", f"{MEMORY_MB}m", "--memory-swap", f"{MEMORY_MB}m", "--cpus", "1", "--pids-limit", "100", "--log-opt", "max-size=5m", "--log-opt", "max-file=2",
+            *memory_cap(MEMORY_MB, 500), "--ulimit", "nproc=100:100", "--log-opt", "max-size=5m", "--log-opt", "max-file=2",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "-v", f"{LOCAL}:/etc/rspamd/local.d:ro", "-v", f"{DATA}:/var/lib/rspamd", IMAGE)
     for _ in range(60):

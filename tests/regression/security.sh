@@ -104,6 +104,7 @@ switch() { sudo python3 -c 'import json,sys; json.dump({"enabled":sys.argv[2]=="
 api_as "$AJ" GET $T; is 'müşteri terminal sayfasını okuyamaz' 403 "$CODE"
 api_as "$AJ" POST $T/start "{\"password\":\"$TEST_PASSWORD\",\"code\":\"123456\",\"cols\":90,\"rows\":30}"; is 'müşteri terminal açamaz' 403 "$CODE"
 api GET $T; is 'kapalı gelir, iki adımlı doğrulama yok, bağlantı şifresiz' 'false false false' "$(json '"\(.enabled) \(.two_factor) \(.secure)"')"
+sleep 60 # parola denemesi dakikada 8 ile sınırlı; önceki bölümün denemeleri düşsün
 must POST /api/account/two-factor/setup "{\"password\":\"$ADMIN_PASSWORD\"}"; SECRET="$(json .secret)"
 must POST /api/account/two-factor/enable "{\"code\":\"$(totp "$SECRET")\"}"; next_step
 start "$ADMIN_PASSWORD" "$(totp "$SECRET")"; is 'kapalıyken doğru parola ve kodla da açılmaz' 409 "$CODE"
