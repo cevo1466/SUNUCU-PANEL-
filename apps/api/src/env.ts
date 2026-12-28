@@ -4,7 +4,8 @@ import dotenv from "dotenv";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 // Kök: apps/api/src -> apps/api -> apps -> <proje kökü>
-const projectRoot = path.resolve(here, "..", "..", "..");
+// Güncellemede yeni sürüm kendi klasöründen, panelin verisiyle yan portta açılır (ops/scripts/panel-switch.sh).
+const projectRoot = process.env.PANEL_PROJECT_ROOT || path.resolve(here, "..", "..", "..");
 dotenv.config({ path: path.join(projectRoot, ".env.loopkit") });
 
 function optional(name: string): string | undefined {

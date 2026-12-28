@@ -10,9 +10,9 @@ RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
     php84 php84-bcmath php84-ctype php84-curl php84-dom php84-exif \
     php84-fileinfo php84-fpm php84-gd php84-iconv php84-intl php84-mbstring \
     php84-mysqli php84-openssl php84-pdo php84-pdo_mysql php84-pdo_pgsql \
-    php84-pgsql php84-phar php84-session php84-simplexml php84-sodium \
+    php84-pecl-redis php84-pgsql php84-phar php84-session php84-simplexml php84-sodium \
     php84-tokenizer php84-xml php84-xmlreader php84-xmlwriter php84-zip \
-    postfix postgresql16 postgresql16-client pure-ftpd redis rsync sudo \
+    postfix postgresql16 postgresql16-client pure-ftpd quota-tools redis rsync sudo \
     tzdata unzip util-linux
 RUN if ! command -v php >/dev/null 2>&1; then ln -s /usr/bin/php84 /usr/bin/php; fi
 
@@ -23,13 +23,18 @@ RUN addgroup -g 1001 "$PANEL_SHELL_USER" \
     && printf '%s ALL=(root) NOPASSWD: /opt/panel-template/ops/scripts/root.sh\n' "$PANEL_SHELL_USER" > "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && chmod 0440 "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && printf '%s\n' 'if [ -r /var/www/vhosts/studio-panel/.env.loopkit ]; then set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a; fi' >> "/home/$PANEL_SHELL_USER/.profile" \
-    && mkdir -p /opt/panel-template /etc/opendkim
+    && mkdir -p /opt/panel-releases/image /etc/opendkim \
+    && ln -s /opt/panel-releases/image /opt/panel-template
 
-WORKDIR /opt/panel-template
+# Kod kendi sürüm klasöründedir; /opt/panel-template çalışan sürüme bağdır.
+# Güncelleme yeni klasörü yanına koyup bağı değiştirir (ops/scripts/panel-switch.sh).
+WORKDIR /opt/panel-releases/image
 COPY package.json package-lock.json ./
 COPY apps ./apps
 COPY packages ./packages
 COPY ops ./ops
+# Uzak sunucunun kurulum betiğine eklenir (bkz. lib/servers.ts).
+COPY apps-module.sh host-packages.sh ./
 RUN find apps packages ops -type f \( -name '*.sh' -o -name '*.ts' -o -name '*.tsx' -o -name '*.mjs' -o -name '*.sql' -o -name '*.php' \) \
       -exec sed -i "s/devuser/${PANEL_SHELL_USER}/g" {} + \
     && chmod -R a+rX . \
@@ -49,6 +54,7 @@ RUN npm run build --workspace=apps/web \
 
 COPY deploy/container-init.sh /usr/local/sbin/panel-container-init
 COPY deploy/proxy/Dockerfile /usr/local/share/panel/proxy.Dockerfile
+COPY deploy/infra-level /etc/panel-infra-level
 RUN chmod 0755 /usr/local/sbin/panel-container-init
 
 ENTRYPOINT ["/usr/local/sbin/panel-container-init"]

@@ -3,7 +3,7 @@ import fsSync from "node:fs";
 import path from "node:path";
 import { PROJECT_ROOT } from "../env.js";
 import { assertValidDomainName, domainConfPath, domainRootPath, GENERATED_DIR } from "./domain.js";
-import { buildLocationBlock, type DomainRuntime } from "./runtime.js";
+import { buildLocationBlock, nodeProxy, type DomainRuntime } from "./runtime.js";
 import { phpSocket } from "./site-user.js";
 
 const TEMPLATE_PATH = path.join(
@@ -182,12 +182,18 @@ export function customCertIsLive(domainName: string): boolean {
   }
 }
 
-export async function renderVhostConfig(
+interface RenderOptions {
+  forceHttp?: boolean;
+  certificate?: "live" | "custom";
+}
+
+/** Vhost metnini üretir, hiçbir yere yazmaz. */
+export async function buildVhostConfig(
   domainName: string,
   documentRoot: string,
   runtime: DomainRuntime = STATIC_RUNTIME,
-  options: { forceHttp?: boolean; certificate?: "live" | "custom" } = {},
-): Promise<{ path: string; content: string; https: boolean }> {
+  options: RenderOptions = {},
+): Promise<{ content: string; https: boolean }> {
   assertValidDomainName(domainName);
 
   const template = await fs.readFile(TEMPLATE_PATH, "utf8");
@@ -197,13 +203,16 @@ export async function renderVhostConfig(
     socket ? { root: domainRootPath(domainName), phpSocket: socket } : null,
     domainName,
   );
+  // Uzak sunucu kendi sertifikasını yeniler; DNS buraya bakıyorsa doğrulama isteği de buraya gelir.
+  const acmeFallback = runtime.runtime_type === "app" && runtime.node ? nodeProxy(runtime.node).join(" ") : `root ${documentRoot};`;
   const rendered = template
     .replaceAll("{{HSTS_VALUE}}", HSTS_VALUE)
     .replaceAll("{{SERVER_NAMES}}", serverNamesFor(domainName))
     .replaceAll("{{DOMAIN}}", domainName)
     .replaceAll("{{DOCUMENT_ROOT}}", documentRoot)
-    .replaceAll("{{LOCATION_BLOCK}}", locationBlock)
-    .replaceAll("{{LOCATION_BLOCK_HTTPS}}", commentEachLine(locationBlock))
+    .replaceAll("{{ACME_FALLBACK}}", () => acmeFallback)
+    .replaceAll("{{LOCATION_BLOCK}}", () => locationBlock)
+    .replaceAll("{{LOCATION_BLOCK_HTTPS}}", () => commentEachLine(locationBlock))
     // HTTPS bolumunun tamami yorumlu duruyor; bu blok da oyle uretilmeli,
     // yoksa sertifika alinmadan once `listen 443 ssl` gecerli bir sertifika
     // olmadan devreye girer ve `nginx -t` duser.
@@ -227,13 +236,22 @@ export async function renderVhostConfig(
       `${customCertDir(domainName)}/`,
     );
   }
+  return { content, https };
+}
 
+export async function renderVhostConfig(
+  domainName: string,
+  documentRoot: string,
+  runtime: DomainRuntime = STATIC_RUNTIME,
+  options: RenderOptions = {},
+): Promise<{ path: string; content: string; https: boolean }> {
+  const { content, https } = await buildVhostConfig(domainName, documentRoot, runtime, options);
   const outPath = domainConfPath(domainName);
   await fs.mkdir(GENERATED_DIR, { recursive: true });
   await fs.writeFile(outPath, content, "utf8");
 
   const htpasswdPath = path.join(GENERATED_DIR, `${domainName}.htpasswd`);
-  if (runtime.runtime_type === "app" && runtime.basic_auth_line) {
+  if (runtime.runtime_type === "app" && runtime.basic_auth_line && !runtime.node) {
     await fs.writeFile(htpasswdPath, `${runtime.basic_auth_line}\n`, { mode: 0o600 });
     await fs.chmod(htpasswdPath, 0o600);
   } else {

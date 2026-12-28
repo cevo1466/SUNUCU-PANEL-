@@ -15,6 +15,10 @@ async function main() {
     direction,
     migrationsTable: "pgmigrations",
     count: direction === "down" ? 1 : Infinity,
+    // Geri alınan bir sürümün eklediği şema veritabanında kalır (update.sh veriyi geri
+    // sarmaz). Sonraki sürüm o adımı taşımıyorsa sıra denetimi güncellemeyi kilitlerdi.
+    // Adımların yalnız genişlettiğini self-test.ts denetler.
+    checkOrder: false,
     verbose: true,
   });
   console.log(`✓ Migration '${direction}' tamamlandı`);

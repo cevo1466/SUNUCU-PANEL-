@@ -7,13 +7,13 @@ start_panel
 BUCKET="$WORK/s3/yedekler"
 mkdir -p "$BUCKET"
 start_s3() {
-  docker run -d --name sp-s3 --network "$NET" --ip 172.30.0.30 -v "$WORK/s3:/data" \
+  docker run -d --name "$NAME-s3" --network "$NET" --ip "$LAN".30 -v "$WORK/s3:/data" \
     ghcr.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158 \
     --port :7070 --access ci-only-access --secret ci-only-s3-secret --region eu-central-1 posix /data >/dev/null || die 'S3 sunucusu açılmadı'
 }
 start_s3
 settings() { # settings <gizli anahtar> [kurtarma anahtarı] [saklanan]
-  jq -nc --arg s "$1" --arg r "${2:-}" --argjson k "${3:-5}" '{endpoint:"http://172.30.0.30:7070",region:"eu-central-1",bucket:"yedekler",prefix:"sunucu-1",access_key:"ci-only-access",secret_key:$s,keep:$k} + (if $r=="" then {} else {recovery_key:$r} end)'
+  jq -nc --arg lan "$LAN" --arg s "$1" --arg r "${2:-}" --argjson k "${3:-5}" '{endpoint:"http://\($lan).30:7070",region:"eu-central-1",bucket:"yedekler",prefix:"sunucu-1",access_key:"ci-only-access",secret_key:$s,keep:$k} + (if $r=="" then {} else {recovery_key:$r} end)'
 }
 backup_state() { api GET "/api/domains/$D/backups"; json '.backups[0].offsite_status'; }
 state_is() { [[ "$(backup_state)" == "$1" ]]; }
@@ -66,7 +66,7 @@ sudo sh -c "printf X | dd of='$REMOTE' bs=1 seek=2000 conv=notrunc status=none"
 if cli backup-verify.sh >/dev/null 2>&1; then fail 'bozulan dış kopya yakalanıyor'; else pass 'bozulan dış kopya yakalanıyor'; fi
 is 'bozulma panelde görünüyor' failed "$(backup_state)"
 sudo cp "$WORK/saglam.enc" "$REMOTE"
-docker rm -f sp-s3 >/dev/null
+docker rm -f "$NAME-s3" >/dev/null
 api POST "/api/domains/$D/backups"; is 'dış depo kapalıyken yerel yedek alınıyor' '201 true' "$CODE $(json .complete)"
 ok 'gönderilemeyen yedek işaretleniyor' until_ok 90 state_is failed
 is 'site bu sırada açık' GIZLI-ICERIK-dis-site "$(site dis.test)"

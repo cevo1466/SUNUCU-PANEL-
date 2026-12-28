@@ -7,6 +7,7 @@ import {
   ArchiveBoxIcon,
   ArrowTopRightOnSquareIcon,
   ChevronRightIcon,
+  BoltIcon,
   CircleStackIcon,
   ClockIcon,
   CloudIcon,
@@ -38,12 +39,13 @@ import { FtpManager } from "@/components/features/FtpManager";
 import { DatabaseManager } from "@/components/features/DatabaseManager";
 import { CustomerAccessManager } from "@/components/features/CustomerAccessManager";
 import { RuntimeManager } from "@/components/features/RuntimeManager";
+import { RedisManager } from "@/components/features/RedisManager";
 import { SiteIsolation } from "@/components/features/SiteIsolation";
 import { CronManager } from "@/components/features/CronManager";
 import { SiteLogs } from "@/components/features/SiteLogs";
 import { MailManager } from "@/components/features/MailManager";
 
-const TAB_IDS = ["panel", "files", "ftp", "mail", "databases", "dns", "ssl", "backups", "nginx", "runtime", "cron", "logs", "access"] as const;
+const TAB_IDS = ["panel", "files", "ftp", "mail", "databases", "redis", "dns", "ssl", "backups", "nginx", "runtime", "cron", "logs", "access"] as const;
 type TabId = (typeof TAB_IDS)[number];
 
 function isTabId(value: string | null): value is TabId {
@@ -115,6 +117,7 @@ function DomainWorkspace({ domainId }: { domainId: number }) {
       { id: "nginx", label: "Nginx", icon: Cog6ToothIcon },
       { id: "runtime", label: "Runtime", icon: CommandLineIcon },
       { id: "cron", label: "Görevler", icon: ClockIcon },
+      { id: "redis", label: "Redis", icon: BoltIcon },
       { id: "logs", label: "Günlük", icon: DocumentTextIcon },
       ...(isAdmin ? [{ id: "access" as const, label: "Erişim", icon: UserIcon }] : []),
     ],
@@ -244,6 +247,10 @@ function DomainWorkspace({ domainId }: { domainId: number }) {
 
         <TabPanel id="databases" active={activeTab === "databases"}>
           <DatabaseManager domainId={domain.id} />
+        </TabPanel>
+
+        <TabPanel id="redis" active={activeTab === "redis"}>
+          <RedisManager domainId={domain.id} />
         </TabPanel>
 
         <TabPanel id="ssl" active={activeTab === "ssl"}>

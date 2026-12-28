@@ -72,7 +72,10 @@ export async function detect(root: string): Promise<Plan> {
   }
   const other = (await detectPython(root, base)) ?? (await detectPhp(root, base, null));
   if (other) return other;
-  const compose = await detectCompose(root);
+  // Tür belli, yalnız servis seçilemedi: hata türü de taşır.
+  const compose = await detectCompose(root).catch((err: Error) => {
+    throw err instanceof DetectError ? new DetectError(err.message, { ...base, kind: "compose" }) : err;
+  });
   if (compose) return { ...base, kind: "compose", compose_service: compose.service, port: compose.port };
   if ((await readInside(root, "index.html")) !== null) return base;
   throw new DetectError(

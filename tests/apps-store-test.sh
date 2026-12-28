@@ -43,7 +43,7 @@ is 'boş veritabanı bırakmadı' "$before" "$(my 'SHOW DATABASES' | wc -l)"
 api POST "/api/domains/$UNDO/wordpress" "$FORM"; is 'geri alınan alan adına yeniden kurulabiliyor' 201 "$CODE"
 
 echo '» Mağaza kendiliğinden bir şey kurmuyor'
-as GET /api/store; is 'müşteri sunucu uygulamalarını göremiyor' 403 "$CODE"
+as POST /api/store/uptime-kuma/install "{\"name\":\"izinsiz\",\"domain_id\":$DOMAIN_ID}"; is 'paketi olmayan müşteri mağazadan kuramıyor' 403 "$CODE"
 new_domain izle.test; WATCH=$DOMAIN_ID; put_file "$WATCH" public/index.html eski-site; publish "$WATCH"
 new_domain akis.test; FLOW=$DOMAIN_ID; publish "$FLOW"; certify "$FLOW" akis.test
 api POST /api/store/n8n/install "{\"name\":\"n8n\",\"domain_id\":$FLOW}"; is 'modül kapalıyken kurulmuyor' 409 "$CODE"
@@ -97,6 +97,7 @@ must POST "/api/apps/$N8N/backups/$LAST/restore"; expect 'silinen n8n son yedeğ
 echo '» Panel arşivi, şifreli dış kopya ve sunucu kaybı'
 cli() { px su - panelops -c "cd /var/www/vhosts/studio-panel && ops/scripts/$*" 2>&1; }
 mark arsiv; must GET "/api/apps/$KUMA/backups"; before="$(json '[.backups[].id]|join(",")')"
+request "$WORK/m.jar" GET /api/store; is 'müşteri yöneticinin kurduğunu göremiyor' '200 0' "$CODE $(json '[.apps[].installed[]]|length')"
 request "$WORK/m.jar" POST "/api/backups/apps/$KUMA"; is 'müşteri uygulama yedeği alamıyor' 403 "$CODE"
 begin=$SECONDS; api POST "/api/backups/apps/$KUMA"; is 'uygulama panel arşivine yedeklendi' 201 "$CODE"; ARCHIVE="$(json .name)"; [[ "$CODE" == 201 ]] && note "arşiv: $(json .size_bytes) bayt, $((SECONDS - begin)) sn" || note "$BODY"
 until_ok 60 kuma_ready && pass 'arşivden sonra uygulama yeniden açık' || fail 'arşivden sonra uygulama yeniden açık'

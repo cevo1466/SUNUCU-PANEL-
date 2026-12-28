@@ -22,6 +22,9 @@ jobs:
           bash install.sh --check-os
       - name: Panel updater tests
         run: tests/panel-updater-test.sh
+      # Konteyneri değiştiren bir düzenleme, bütün kurulumlarda kesinti demektir; sessizce geçmesin.
+      - name: Infrastructure level
+        run: tests/infra-level-test.sh
       - name: Compose configuration
         run: |
           cat > "$RUNNER_TEMP/panel.env" <<'EOF'
@@ -174,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [hosting, isolation, mail, ssl, access, plans, identity, backup, offsite, persistence, monitoring, services, cron]
+        suite: [hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -196,6 +199,74 @@ jobs:
         with:
           name: results-${{ matrix.suite }}
           path: ${{ matrix.suite }}.tsv
+  # Disk sınırını çekirdek uygular mı? Ayrı çekirdekli sanal makinede, tam panelle.
+  quota-kernel:
+    needs: regression-image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - run: tests/quota-kernel-test.sh
+  # Güncelleme sürerken müşteri servisleri sürekli yoklanır ve veri yazılır.
+  live-update:
+    needs: regression-image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: management, mode: panel, from: '' }
+          - { name: infrastructure, mode: infra, from: '' }
+          - { name: first-transition, mode: infra, from: v2.0.0 }
+    name: live-update (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - name: Previous release image
+        if: matrix.from != ''
+        run: |
+          mkdir "$RUNNER_TEMP/old"
+          git archive '${{ matrix.from }}' | tar -x -C "$RUNNER_TEMP/old"
+          docker build --build-arg PANEL_DISPLAY_NAME='Deneme Paneli' --build-arg PANEL_SHELL_USER=panelops -t panel:old "$RUNNER_TEMP/old"
+      - run: |
+          sudo IMAGE=clean-panel:test MODE='${{ matrix.mode }}' OLD_IMAGE='${{ matrix.from && 'panel:old' || 'clean-panel:test' }}' \
+            RESULTS="$PWD/live-update.tsv" tests/live-update-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-live-update-${{ matrix.name }}
+          path: live-update.tsv
+  # Uzak sunucuda yayın: ikinci sunucu kendi çekirdeği ve systemd'si olan sanal makinedir.
+  node-vm:
+    needs: regression-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          sudo IMAGE=clean-panel:test REPO="$GITHUB_REPOSITORY" BRANCH="$BRANCH" COMMIT="$COMMIT" \
+            RESULTS="$PWD/node-vm.tsv" tests/node-vm-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-node-vm
+          path: node-vm.tsv
   # Sunucuya kullanıcı ve paket ekler; bu yüzden panel testlerinden ayrı makinede.
   apps-module:
     needs: regression-image
@@ -231,29 +302,47 @@ jobs:
         with:
           name: results-apps-${{ matrix.test }}-${{ matrix.os }}
           path: apps.tsv
-  # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş. İlk sürümde
-  # kalmış müşteri de aradakileri atlayıp doğrudan son sürüme geçer.
+  # Yayınlanmış her sürümden bu koda geçiş, yayınlar arası geçiş ve aynı sürümün
+  # yeniden kurulması. Her geçiş bozuk sürümden geri dönüşü de sınar.
+  upgrade-pairs:
+    runs-on: ubuntu-24.04
+    outputs:
+      pairs: ${{ steps.pairs.outputs.pairs }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Version selection tests
+        run: tests/release-versions-test.sh
+      - id: pairs
+        run: |
+          pairs="$(tests/release-versions.sh pairs)"
+          echo "$pairs" | jq -r '.[] | "\(.from) → \(.to)"'
+          echo "pairs=$pairs" >> "$GITHUB_OUTPUT"
+      - name: Interrupted update recovery
+        run: sudo tests/update-recovery-test.sh
   upgrade:
+    needs: upgrade-pairs
     strategy:
       fail-fast: false
       matrix:
-        from: [v1.0.0, latest]
+        pair: ${{ fromJSON(needs.upgrade-pairs.outputs.pairs) }}
+    name: upgrade (${{ matrix.pair.from }} → ${{ matrix.pair.to }})
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Previous version
-        run: |
-          previous='${{ matrix.from }}'
-          if [ "$previous" = latest ]; then previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1); fi
-          echo "Eski sürüm: $previous"
-          mkdir "$RUNNER_TEMP/old"
-          git archive "$previous" | tar -x -C "$RUNNER_TEMP/old"
-      - name: Interrupted update recovery
-        run: sudo tests/update-recovery-test.sh
       - name: Upgrade and rollback
-        run: sudo tests/upgrade-test.sh "$RUNNER_TEMP/old"
+        env:
+          FROM: ${{ matrix.pair.from }}
+          TO: ${{ matrix.pair.to }}
+        run: |
+          for side in FROM TO; do
+            mkdir "$RUNNER_TEMP/$side"
+            git archive "${!side}" | tar -x -C "$RUNNER_TEMP/$side"
+          done
+          sudo tests/upgrade-test.sh "$RUNNER_TEMP/FROM" "$RUNNER_TEMP/TO"
   host-packages:
     strategy:
       fail-fast: false

@@ -12,8 +12,10 @@ import { applyPureFtpdReload, assertValidUsername, ftpHomeDir, writePureFtpdPass
 import { ensureIsolatedForPhp } from "./isolation.js";
 import { applyMailReload, assertValidLocalPart, writeDovecotUsers } from "./mail.js";
 import { applyNginxConfig } from "./nginx-apply.js";
+import { settleDomain } from "./node-publishing.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
 import { discoverPhpVersions, readRuntime, type DomainRuntime, validateRuntimeInput } from "./runtime.js";
+import { enableRedis, hasRedis, REDIS_MAX_MB, REDIS_MIN_MB } from "./redis.js";
 import { importCertificates } from "./ssl-backup.js";
 
 /**
@@ -34,6 +36,10 @@ const recordsSchema = z.object({
     runtime_type: z.string(),
     php_version: z.string().nullish(),
     proxy_port: z.number().nullish(),
+    previous_runtime: z
+      .object({ runtime_type: z.string(), php_version: z.string().nullish(), proxy_port: z.number().nullish() })
+      .nullish()
+      .catch(null),
     dns_provider: dnsProviderSchema.catch("none"),
     mail_quota_default_mb: quota.nullish(),
   }),
@@ -62,6 +68,9 @@ const recordsSchema = z.object({
     .default([]),
   // Eski yedeklerde yok; o zaman mevcut görevlere dokunulmaz.
   cron_jobs: z.array(cronJobInputSchema).max(MAX_JOBS_PER_DOMAIN).optional(),
+  redis: z
+    .object({ memory_mb: z.number().int().min(REDIS_MIN_MB).max(REDIS_MAX_MB), password_sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+    .nullish(),
 });
 export type BackupRecords = z.infer<typeof recordsSchema>;
 
@@ -283,14 +292,24 @@ export async function restoreSettings(
   });
 
   let runtime: DomainRuntime;
+  let keepPrevious = false;
+  let unlinked: Array<{ server_id: number | null }> = [];
   if (records.domain.runtime_type === "app") {
     // Uygulama domain yedeğinde değildir. Hâlâ bu domaine bağlıysa öyle kalır.
     const { rows } = await pg.query("SELECT 1 FROM apps WHERE domain_id = $1", [domain.id]);
-    runtime = rows.length ? await readRuntime(pg, domain.id) : validateRuntimeInput({ runtime_type: "static" });
-    if (!rows.length) result.notes.push("Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için site dosyalarıyla açıldı.");
+    const previous = records.domain.previous_runtime;
+    keepPrevious = rows.length > 0;
+    runtime = keepPrevious ? await readRuntime(pg, domain.id) : validateRuntimeInput(previous ?? { runtime_type: "static" });
+    if (!keepPrevious) {
+      result.notes.push(
+        previous
+          ? "Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için uygulamadan önceki yayın ayarıyla açıldı."
+          : "Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için site dosyalarıyla açıldı.",
+      );
+    }
   } else {
     runtime = validateRuntimeInput(records.domain);
-    await pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [domain.id]);
+    ({ rows: unlinked } = await pg.query<{ server_id: number | null }>("UPDATE apps SET domain_id = NULL WHERE domain_id = $1 RETURNING server_id", [domain.id]));
   }
   const wasPublished = (await readIfPresent(path.join(metaDir, "nginx.conf"))) !== null;
   const publishable = !isPublishPaused(domain.domain_name) && (isNginxDeployed(domain.domain_name) || (fresh && wasPublished));
@@ -299,17 +318,29 @@ export async function restoreSettings(
     if (runtime.runtime_type === "php" && !(await discoverPhpVersions()).includes(runtime.php_version!)) {
       throw new Error(`bu sunucuda PHP ${runtime.php_version} yok; site sürümü elle seçilmeli`);
     }
-    await pg.query("UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3 WHERE id = $4", [
+    await pg.query("UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3, previous_runtime = CASE WHEN $5 THEN previous_runtime END WHERE id = $4", [
       runtime.runtime_type,
       runtime.php_version,
       runtime.proxy_port,
       domain.id,
+      keepPrevious,
     ]);
     if (runtime.runtime_type === "php") await ensureIsolatedForPhp(pg, domain.id, domain.domain_name);
     if (!publishable) return null;
     await publish(domain, runtime);
     published = true;
     return "yayın ayarı";
+  });
+  // Uzak sunucudaki uygulamadan ayrıldıysa DNS bu sunucuya döner.
+  if (unlinked.length) {
+    const warning = await settleDomain(pg, domain.id, unlinked.map((app) => app.server_id));
+    if (warning) result.notes.push(warning);
+  }
+
+  await step("Redis", async () => {
+    if (!records.redis || (await hasRedis(pg, domain.id))) return null;
+    await enableRedis(pg, domain, records.redis.memory_mb, true, records.redis.password_sha256);
+    return "Redis (önbelleği boş)";
   });
 
   // İzolasyon dosya sahibini değiştirdiği için FTP hesapları ondan sonra yazılır.

@@ -3,12 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { api, type Domain, type StoreItem, type StoreSecret } from "@/lib/api";
+import { api, type AppAccess, type Domain, type StoreItem, type StoreSecret } from "@/lib/api";
 import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
 import { Badge, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { AttachWarning } from "@/components/features/apps/DomainSwitch";
 import { FormModal, ListError, usePolled } from "@/components/features/docker/shared";
 
 type Installed = { url: string; admin_user: string; admin_password: string };
@@ -24,7 +25,10 @@ export default function StorePage() {
 
 function Store() {
   const { user } = useShell();
-  const isAdmin = user?.role === "admin";
+  const [access, setAccess] = useState<AppAccess | null>(null);
+  useEffect(() => {
+    if (user) api.appAccess().then(setAccess, () => undefined);
+  }, [user]);
   const [wordpress, setWordpress] = useState(false);
   const [done, setDone] = useState<Installed | null>(null);
   const [chosen, setChosen] = useState<StoreItem | null>(null);
@@ -59,10 +63,10 @@ function Store() {
             </div>
           </PanelBody>
         </Panel>
-        {isAdmin && <Packages onInstall={setChosen} />}
+        {access && (access.admin || access.rights?.store) && <Packages onInstall={setChosen} admin={access.admin} />}
       </div>
       {wordpress && <WordPressForm onClose={() => setWordpress(false)} onDone={setDone} />}
-      {chosen && <PackageForm item={chosen} onClose={() => setChosen(null)} onSecret={setApp} />}
+      {chosen && access && <PackageForm item={chosen} servers={access.servers} onClose={() => setChosen(null)} onSecret={setApp} />}
       <Modal
         open={app !== null}
         onClose={() => undefined}
@@ -127,7 +131,7 @@ function Store() {
   );
 }
 
-function Packages({ onInstall }: { onInstall: (item: StoreItem) => void }) {
+function Packages({ onInstall, admin }: { onInstall: (item: StoreItem) => void; admin: boolean }) {
   const read = useCallback(() => api.store(), []);
   const { data, error } = usePolled(read, 10_000);
   return (
@@ -137,8 +141,14 @@ function Packages({ onInstall }: { onInstall: (item: StoreItem) => void }) {
       {data && !data.module_enabled && (
         <PanelBody>
           <Note>
-            Bunları kurmak için Uygulamalar modülü açık olmalı. Sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın:{" "}
-            <span className="sp-mono">sudo bash apps-module.sh enable</span>
+            {admin ? (
+              <>
+                Bunları kurmak için Uygulamalar modülü açık olmalı. Sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın:{" "}
+                <span className="sp-mono">sudo bash apps-module.sh enable</span>
+              </>
+            ) : (
+              "Uygulama servisi şu an kapalı. Yöneticinize başvurun."
+            )}
           </Note>
         </PanelBody>
       )}
@@ -231,14 +241,15 @@ function DomainField({ value, onChange, needsSsl }: { value: string; onChange: (
   );
 }
 
-function PackageForm({ item, onClose, onSecret }: { item: StoreItem; onClose: () => void; onSecret: (app: InstalledApp) => void }) {
+function PackageForm({ item, servers, onClose, onSecret }: { item: StoreItem; servers: AppAccess["servers"]; onClose: () => void; onSecret: (app: InstalledApp) => void }) {
   const router = useRouter();
   const [name, setName] = useState(item.id);
   const [domain, setDomain] = useState("");
   const [memory, setMemory] = useState(String(item.memory_mb));
+  const [server, setServer] = useState(String(servers.some(({ id }) => id === 0) ? 0 : (servers[0]?.id ?? 0)));
   async function install() {
     if (!domain) throw new Error("Alan adı seçin.");
-    const { id, secret } = await api.installStoreApp(item.id, { name: name.trim(), domain_id: Number(domain), memory_mb: Number(memory) });
+    const { id, secret } = await api.installStoreApp(item.id, { name: name.trim(), domain_id: Number(domain), memory_mb: Number(memory), server_id: Number(server) || null });
     if (secret) onSecret({ id, name: item.name, first_run: item.first_run, secret });
     else router.push(`/apps/${id}`);
   }
@@ -246,6 +257,18 @@ function PackageForm({ item, onClose, onSecret }: { item: StoreItem; onClose: ()
     <FormModal title={`${item.name} kur`} submitLabel="Kur" onClose={onClose} onSubmit={install}>
       {item.licence_note && <Note>{item.licence_note}</Note>}
       <DomainField value={domain} onChange={setDomain} needsSsl />
+      <AttachWarning domainId={domain ? Number(domain) : null} appIsLive={false} />
+      {servers.some(({ id }) => id !== 0) && (
+        <Field label="Hedef sunucu">
+          <select className="sp-input" value={server} onChange={(event) => setServer(event.target.value)}>
+            {servers.map(({ id, name: label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
       <Field label="Ad" hint="Panelde görünecek ad. Küçük harf, rakam ve - kullanılabilir.">
         <input
           className="sp-input sp-mono"

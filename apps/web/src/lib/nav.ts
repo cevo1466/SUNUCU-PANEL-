@@ -34,7 +34,7 @@ export interface NavItem {
   adminOnly?: boolean;
   /** İzinli roller. Tanımlıysa `adminOnly` yerine bu liste kullanılır. */
   roles?: readonly Role[];
-  /** Yalnız Uygulamalar modülü açıkken görünür. */
+  /** Yalnız uygulama yayınlanabiliyorsa görünür: yöneticide modül, müşteride paketi açıkken. */
   appsModule?: boolean;
 }
 
@@ -141,7 +141,6 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/apps",
         label: "Uygulamalarım",
         icon: RocketLaunchIcon,
-        adminOnly: true,
         appsModule: true,
         keywords: ["uygulama", "app", "github", "deploy", "yayinla", "yayınla", "node", "nextjs", "next.js", "commit"],
       },
@@ -149,7 +148,6 @@ export const NAV_GROUPS: NavGroup[] = [
         href: "/apps/github",
         label: "GitHub bağlantıları",
         icon: CodeBracketSquareIcon,
-        adminOnly: true,
         appsModule: true,
         keywords: ["github", "app", "depo", "repo", "webhook", "ozel", "özel"],
       },

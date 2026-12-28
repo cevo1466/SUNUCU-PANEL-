@@ -1,11 +1,10 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
+import { type AgentPolicy, AppPolicyError, authorizeRelease, releaseLimits, requireDiskRoom } from "./app-access.js";
 import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
-import { isPublishPaused } from "./domain.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "./github-app.js";
-import { applyNginxConfig } from "./nginx-apply.js";
-import { renderVhostConfig } from "./nginxTemplate.js";
+import { publishDomain } from "./publishing.js";
 import { readRuntime } from "./runtime.js";
 import { secretBox } from "./secret-box.js";
 import { callTargetAgent } from "./servers.js";
@@ -69,6 +68,8 @@ export type AppFields = z.infer<typeof appFields>;
 export interface AppRow {
   id: number;
   name: string;
+  /** Uygulamanın sahibi. NULL = yönetici; alan adı kime ait olursa olsun müşteri göremez. */
+  user_id: number | null;
   repo: string;
   branch: string;
   root_dir: string;
@@ -131,27 +132,33 @@ export async function startRelease(
   { target, commit, backup }: { target?: number; commit?: string; backup?: string } = {},
 ): Promise<number> {
   if (!app.server_id && !appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
+  if (!target) await requireDiskRoom(pg, app.user_id);
   // Satır kilidi: iki istek aynı anda gelirse ikincisi ilk kaydı görür.
   const client = await pg.connect();
   let id: number;
+  let policy: AgentPolicy | null;
   try {
     await client.query("BEGIN");
     await client.query("SELECT 1 FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
     const { rows: busy } = await client.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy.length) throw new AppError(409, "Bu uygulamanın süren bir yayınlaması var. Bitince yeniden deneyin.");
+    let limits = releaseLimits(app);
     let releaseEnv: string | null = app.env_encrypted;
     let releaseCommit: string | null = commit ?? null;
     if (target) {
-      const { rows: prev } = await client.query<{ env_encrypted: string | null; commit_sha: string | null }>(
-        "SELECT env_encrypted, commit_sha FROM app_releases WHERE id = $1 AND app_id = $2",
+      const { rows: prev } = await client.query<{ env_encrypted: string | null; commit_sha: string | null; memory_mb: number | null; cpus: string | null }>(
+        "SELECT env_encrypted, commit_sha, memory_mb, cpus FROM app_releases WHERE id = $1 AND app_id = $2",
         [target, app.id],
       );
       releaseEnv = prev[0]?.env_encrypted ?? null;
       releaseCommit = releaseCommit ?? prev[0]?.commit_sha ?? null;
+      // Konteyner kurulduğu günkü sınırla geri açılır.
+      limits = { memory_mb: prev[0]?.memory_mb ?? limits.memory_mb, cpus: Number(prev[0]?.cpus ?? limits.cpus) };
     }
+    policy = await authorizeRelease(client, app, trigger, limits);
     const { rows } = await client.query<{ id: number }>(
-      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha, env_encrypted) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-      [app.id, trigger, target ?? null, releaseCommit, releaseEnv],
+      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha, env_encrypted, memory_mb, cpus) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+      [app.id, trigger, target ?? null, releaseCommit, releaseEnv, limits.memory_mb, limits.cpus],
     );
     id = rows[0].id;
     await client.query("UPDATE apps SET redeploy = FALSE WHERE id = $1", [app.id]);
@@ -186,6 +193,7 @@ export async function startRelease(
           memory_mb: app.memory_mb,
           cpus: Number(app.cpus),
           backup: backup ?? app.restore_backup,
+          ...(policy && { policy }),
         });
         return id;
       }
@@ -216,6 +224,7 @@ export async function startRelease(
         memory_mb: app.memory_mb,
         cpus: Number(app.cpus),
         backup: app.restore_backup,
+        ...(policy && { policy }),
       });
     }
   } catch (err) {
@@ -229,48 +238,6 @@ export async function startRelease(
 }
 
 export const dataVolume = (appName: string): string => `${appName}-veri`;
-
-/** Alan adının Nginx ayarını veritabanındaki çalışma tipine göre yeniden yazar. */
-export async function republish(pg: Pool, domainId: number): Promise<void> {
-  const { rows } = await pg.query<{ domain_name: string; directory_path: string }>(
-    "SELECT domain_name, directory_path FROM domains WHERE id = $1",
-    [domainId],
-  );
-  if (!rows[0]) return;
-  await renderVhostConfig(rows[0].domain_name, rows[0].directory_path, await readRuntime(pg, domainId));
-  const { applied, error } = await applyNginxConfig(rows[0].domain_name);
-  if (!applied) throw new AppError(500, `Alan adının Nginx ayarı uygulanamadı: ${error}`);
-}
-
-/**
- * Alan adını uygulamaya çevirir. Uygulama yayında değilken çağrılmaz: site o
- * ana kadar eski içeriğini göstermeye devam eder. Nginx ayarı kabul edilmezse
- * çalışma tipi de eski hâline döner.
- */
-export async function publishDomain(pg: Pool, domainId: number): Promise<void> {
-  const { rows } = await pg.query<{ domain_name: string; runtime_type: string; php_version: string | null; proxy_port: number | null }>(
-    "SELECT domain_name, runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-    [domainId],
-  );
-  const before = rows[0];
-  if (!before) return;
-  if (isPublishPaused(before.domain_name)) throw new AppError(409, "Alan adının yayını durdurulmuş. Önce yayını devam ettirin.");
-  const save = (runtime: string, php: string | null, port: number | null) =>
-    pg.query("UPDATE domains SET runtime_type = $2, php_version = $3, proxy_port = $4 WHERE id = $1", [domainId, runtime, php, port]);
-  await save("app", null, null);
-  try {
-    await republish(pg, domainId);
-  } catch (err) {
-    await save(before.runtime_type, before.php_version, before.proxy_port);
-    throw err;
-  }
-}
-
-/** Alan adını uygulamadan ayırır; site kendi klasöründeki dosyalara döner. */
-export async function releaseDomain(pg: Pool, domainId: number): Promise<void> {
-  const { rowCount } = await pg.query("UPDATE domains SET runtime_type = 'static' WHERE id = $1 AND runtime_type = 'app'", [domainId]);
-  if (rowCount) await republish(pg, domainId);
-}
 
 export async function appIsLive(pg: Pool, name: string, serverId?: number | null): Promise<boolean> {
   const running = await callTargetAgent<Array<{ name: string }>>(pg, serverId, "GET", "/apps");
@@ -343,11 +310,42 @@ async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, rel
     if (!app.store_id) await callTargetAgent(pg, app.server_id, "DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
     app.restore_backup = null;
   }
-  if (app.redeploy) await startRelease(pg, app, "webhook");
+  if (app.redeploy) await webhookRelease(pg, app);
+}
+
+/**
+ * GitHub bildirimiyle gelen yayın. Paketin izin vermediği yayın sessizce
+ * kaybolmaz: nedeni uygulamanın yayın geçmişine yazılır. Yalnız sırası gelmemiş
+ * olan bekletilir.
+ */
+export async function webhookRelease(pg: Pool, app: AppRow, commit?: string): Promise<number | null> {
+  try {
+    return await startRelease(pg, app, "webhook", { commit });
+  } catch (err) {
+    if (!(err instanceof AppPolicyError)) throw err;
+    await pg.query("UPDATE apps SET redeploy = $2 WHERE id = $1", [app.id, err.retry]);
+    if (!err.retry) {
+      await pg.query(
+        "INSERT INTO app_releases (app_id, trigger, status, error, commit_sha, finished_at) VALUES ($1, 'webhook', 'failed', $2, $3, NOW())",
+        [app.id, err.message.slice(0, 500), commit ?? null],
+      );
+    }
+    return null;
+  }
+}
+
+/** Hesabın sırası dolu olduğu için bekletilen yayınları, sıra açılınca başlatır. */
+async function startWaiting(pg: Pool, onError: (err: unknown) => void): Promise<void> {
+  const { rows } = await pg.query<AppRow>(
+    `SELECT a.* FROM apps a WHERE a.redeploy AND a.user_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM app_releases r WHERE r.app_id = a.id AND r.${UNFINISHED}) ORDER BY a.id LIMIT 20`,
+  );
+  for (const app of rows) await webhookRelease(pg, app).catch(onError);
 }
 
 export function startReleaseSync(pg: Pool, onError: (err: unknown) => void): void {
   setInterval(() => void syncReleases(pg, onError).catch(onError), 3000).unref();
+  setInterval(() => void startWaiting(pg, onError).catch(onError), 30_000).unref();
   setInterval(
     () => void pg.query("DELETE FROM app_webhook_deliveries WHERE received_at < NOW() - INTERVAL '30 days'").catch(onError),
     24 * 60 * 60_000,

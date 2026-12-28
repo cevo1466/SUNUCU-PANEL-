@@ -403,6 +403,13 @@ function ServersContent() {
                       <span className="sp-hint">
                         Son görülme: <strong>{formatDateTime(selectedRemote.last_seen_at)}</strong>
                       </span>
+                      {selectedRemote.web_status?.sites && (
+                        <span className="sp-hint">
+                          Alan adları: <strong>{selectedRemote.web_status.sites.length}</strong>
+                          {selectedRemote.web_status.running === false && " · web sunucusu kapalı"}
+                        </span>
+                      )}
+                      {selectedRemote.web_status?.error && <span className="sp-hint">Yayın: {selectedRemote.web_status.error}</span>}
                       {selectedRemote.notes && (
                         <span className="sp-hint">Not: {selectedRemote.notes}</span>
                       )}
@@ -1147,6 +1154,7 @@ function CreateServerModal({
   const [host, setHost] = useState("");
   const [port, setPort] = useState("9443");
   const [notes, setNotes] = useState("");
+  const [publicIp, setPublicIp] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1160,8 +1168,8 @@ function CreateServerModal({
       setError("Ad, kısa ad (slug) ve adres alanları zorunludur.");
       return;
     }
-    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-      setError("Port 1 ile 65535 arasında geçerli bir sayı olmalıdır.");
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65534) {
+      setError("Port 1 ile 65534 arasında geçerli bir sayı olmalıdır.");
       return;
     }
     setBusy(true);
@@ -1173,6 +1181,7 @@ function CreateServerModal({
         host: trimmedHost,
         port: parsedPort,
         notes: notes.trim() || null,
+        public_ip: publicIp.trim() || null,
       });
       await onCreated(server);
     } catch (err) {
@@ -1250,6 +1259,7 @@ function CreateServerModal({
             onChange={(event) => setPort(event.target.value)}
           />
         </Field>
+        <PublicIpField value={publicIp} onChange={setPublicIp} />
         <Field label="Notlar (isteğe bağlı)">
           <textarea
             className="sp-textarea"
@@ -1279,6 +1289,7 @@ function EditServerModal({
   const [port, setPort] = useState(String(server.port));
   const [enabled, setEnabled] = useState(server.enabled);
   const [notes, setNotes] = useState(server.notes ?? "");
+  const [publicIp, setPublicIp] = useState(server.public_ip ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1291,8 +1302,8 @@ function EditServerModal({
       setError("Ad ve adres alanları zorunludur.");
       return;
     }
-    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
-      setError("Port 1 ile 65535 arasında geçerli bir sayı olmalıdır.");
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65534) {
+      setError("Port 1 ile 65534 arasında geçerli bir sayı olmalıdır.");
       return;
     }
     setBusy(true);
@@ -1304,6 +1315,7 @@ function EditServerModal({
         port: parsedPort,
         enabled,
         notes: notes.trim() || null,
+        public_ip: publicIp.trim() || null,
       });
       await onSaved(updated);
     } catch (err) {
@@ -1356,6 +1368,7 @@ function EditServerModal({
             onChange={(event) => setPort(event.target.value)}
           />
         </Field>
+        <PublicIpField value={publicIp} onChange={setPublicIp} />
         <Field label="Notlar">
           <textarea
             className="sp-textarea"
@@ -1371,6 +1384,25 @@ function EditServerModal({
         </label>
       </form>
     </Modal>
+  );
+}
+
+function PublicIpField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  return (
+    <Field
+      label="Genel IPv4 adresi (isteğe bağlı)"
+      hint="Alan adlarının DNS kayıtları bu adresi gösterir. Yukarıdaki adres zaten genel bir IPv4 ise boş bırakın."
+    >
+      <input
+        className="sp-input sp-mono"
+        value={value}
+        maxLength={45}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="203.0.113.10"
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </Field>
   );
 }
 
@@ -1419,6 +1451,17 @@ function InstallScriptModal({
     } catch {
       toast.error("Kopyalanamadı", "Komutu manuel olarak seçip kopyalayın.");
     }
+  }
+
+  const fileName = `studio-panel-${server.slug}.sh`;
+  function downloadScript() {
+    if (!script) return;
+    const url = URL.createObjectURL(new Blob([script], { type: "text/x-shellscript" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   async function rotateToken() {
@@ -1483,11 +1526,20 @@ function InstallScriptModal({
             <div className="sp-stack">
               <div className="sp-row" style={{ justifyContent: "space-between", alignItems: "center" }}>
                 <span className="sp-label">Uzak sunucuda root yetkisiyle çalıştırın</span>
-                <Button size="sm" variant="primary" onClick={() => void copyScript()}>
-                  {copied ? <CheckIcon aria-hidden="true" /> : <ClipboardDocumentIcon aria-hidden="true" />}
-                  {copied ? "Kopyalandı" : "Komutu kopyala"}
-                </Button>
+                <div className="sp-row" style={{ gap: 8 }}>
+                  <Button size="sm" variant="secondary" onClick={() => void copyScript()}>
+                    {copied ? <CheckIcon aria-hidden="true" /> : <ClipboardDocumentIcon aria-hidden="true" />}
+                    {copied ? "Kopyalandı" : "Kopyala"}
+                  </Button>
+                  <Button size="sm" variant="primary" onClick={downloadScript}>
+                    Dosyayı indir
+                  </Button>
+                </div>
               </div>
+              <p className="sp-hint">
+                Dosyayı uzak sunucuya kopyalayıp <span className="sp-mono">sudo bash {fileName}</span> ile çalıştırın. Docker, agent ve web
+                sunucusunu kurar; yeniden çalıştırmak günceller. Dosya gizli anahtar içerir, kurulumdan sonra silin.
+              </p>
               <pre
                 className="sp-code"
                 style={{
@@ -1497,7 +1549,7 @@ function InstallScriptModal({
                   overflowWrap: "anywhere",
                 }}
               >
-                {script}
+                {script.replace(/(<<'EOF_FILES'[^\n]*\n)[\s\S]*?(\nEOF_FILES)/, "$1… (agent ve kurulum dosyaları, kısaltıldı) …$2")}
               </pre>
             </div>
           ) : null}

@@ -31,6 +31,10 @@ const statusSchema = z.object({
     })
     .nullable(),
   update_available: z.boolean(),
+  /** Sıradaki sürüm altyapıyı da değiştiriyor: siteler kısa süre kapanır. */
+  maintenance: z.boolean().default(false),
+  /** Yenisi bekleyen altyapı paketleri; yalnız sunucuda, bakım saatinde kurulur. */
+  infra: z.object({ packages: z.number(), command: z.string() }).nullable().default(null),
   checked_at: z.string().nullable(),
   check_error: z.string().nullable(),
   last_update: z

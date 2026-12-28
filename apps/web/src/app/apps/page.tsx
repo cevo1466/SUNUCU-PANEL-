@@ -22,8 +22,15 @@ export default function AppsPage() {
   const [denied, setDenied] = useState(false);
   const read = useCallback(async () => {
     try {
-      const [status, list] = await Promise.all([api.dockerStatus(), api.listApps()]);
-      return { enabled: status.enabled, apps: list.apps };
+      const [access, list] = await Promise.all([api.appAccess(), api.listApps()]);
+      return {
+        admin: access.admin,
+        // Paketi sonradan kapatılan müşteri var olan uygulamalarını görmeye devam eder.
+        allowed: access.admin || access.rights!.enabled,
+        reason: access.rights?.reason ?? null,
+        enabled: access.module_enabled || access.servers.length > 0,
+        apps: list.apps,
+      };
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) setDenied(true);
       throw err;
@@ -33,9 +40,9 @@ export default function AppsPage() {
 
   return (
     <AppShell>
-      <PageHeader title="Uygulamalarım" breadcrumb="Uygulamalar" actions={data?.enabled ? <NewLink /> : undefined} />
-      {denied || data?.enabled === false ? (
-        <AccessNotice denied={denied} />
+      <PageHeader title="Uygulamalarım" breadcrumb="Uygulamalar" actions={data?.enabled && data.allowed ? <NewLink /> : undefined} />
+      {denied || (data && !data.apps.length && (!data.enabled || !data.allowed)) ? (
+        <AccessNotice denied={denied || !data?.allowed} reason={data?.reason} />
       ) : (
         <Panel>
           <ListError error={error} />
@@ -69,6 +76,7 @@ export default function AppsPage() {
                               <strong>{app.name}</strong>
                             </Link>
                             {app.server_name && <Badge tone="info">{app.server_name}</Badge>}
+                            {data.admin && app.owner_name && <Badge>{app.owner_name}</Badge>}
                           </div>
                           <div className="sp-hint sp-mono" style={{ overflowWrap: "anywhere" }}>
                             {app.store_id ? "Mağazadan kuruldu" : `${app.repo} · ${app.branch}`}

@@ -23,7 +23,7 @@ export interface Plan {
 }
 
 export class DetectError extends Error {
-  /** `plan`: tür anlaşıldı, yalnız başlatma komutu bulunamadı. */
+  /** `plan`: tür anlaşıldı, yalnız başlatma komutu veya bağlanacak servis bulunamadı. */
   constructor(message: string, readonly plan: Plan | null = null) {
     super(message);
   }

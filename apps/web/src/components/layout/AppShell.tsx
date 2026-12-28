@@ -91,10 +91,13 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isAdmin = user?.role === "admin";
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!user) return;
     // Okunamazsa menü modülsüz kalır; panelin geri kalanı etkilenmez.
-    api.dockerStatus().then(({ enabled }) => setAppsModule(enabled), () => undefined);
-  }, [isAdmin]);
+    api.appAccess().then(
+      (access) => setAppsModule(access.admin ? access.module_enabled || access.servers.length > 0 : access.rights?.enabled === true),
+      () => undefined,
+    );
+  }, [user]);
 
   // Sağlık durumu tek seferlik değildir: API/DB toparlandığında sayfayı elle
   // yenilemeden üst çubuk yeniden normale döner.

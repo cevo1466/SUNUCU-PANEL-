@@ -81,9 +81,10 @@ mkdir -p "$ROOT/stubs" "$ROOT/data/state/mysql"
 cat > "$ROOT/stubs/start-panel" <<'EOF'
 #!/bin/bash
 cd /var/www/vhosts/studio-panel || exit 1
-# Gerçek panel gibi: kendi göçlerini uygular, tanımadığı göç görürse açılmaz.
+# Gerçek panel gibi: kendi göçlerini uygular; sonradan eklenmiş, tanımadığı göç
+# açılmasına engel değildir (gerçek panelle kanıtı: upgrade-test.sh).
 for file in packages/db/migrations/*; do touch "packages/db/.pgdata/applied-${file##*/}"; done
-for done in packages/db/.pgdata/applied-*; do [ -e "packages/db/migrations/${done##*applied-}" ] || exit 1; done
+[ ! -e packages/db/migrations/v1.1.0 ] || echo siparis > packages/db/.pgdata/yeni-surumde-yazilan
 [ ! -e bozuk ] || exit 1
 [ "$(cat image-version)" = "$(cat /opt/panel-template/image-version)" ] || exit 1
 touch /tmp/healthy
@@ -92,6 +93,7 @@ EOF
 printf '#!/bin/sh\ntest -e /tmp/healthy\n' > "$ROOT/stubs/curl"
 printf '#!/bin/sh\nexit 0\n' > "$ROOT/stubs/docker"
 printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/mariadb-dump"
+printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/pg_dumpall"
 chmod +x "$ROOT"/stubs/*
 printf 'detect_host_os() { :; }\ninstall_updater_tools() { :; }\n' > "$ROOT/host-packages.sh"
 printf 'exit 0\n' > "$ROOT/panel-updater.sh"
@@ -120,6 +122,7 @@ install_old() {
   source_version v1.0.0
   mkdir -p "$APP/packages/db/.pgdata"
   cp -a "$ROOT/template/." "$APP/"
+  : > "$APP/.env.loopkit"
   echo korunan > "$APP/packages/db/.pgdata/veri"
   chown -R 1001:1001 "$APP"
   (cd "$ROOT" && docker compose --env-file .env build -q && docker compose --env-file .env up -d) >> "$WORK/log" 2>&1
@@ -129,6 +132,8 @@ healthy() {
   for _ in {1..20}; do if docker exec "$NAME" curl >/dev/null 2>&1; then return 0; fi; sleep 0.5; done
   return 1
 }
+# Dosyaları gerçekten değiştiren komut; hazırlıktaki deneme kopyası (copy --dry-run) değil.
+COPYING=$'after:\n  copy\n  sync'
 crash_during_update() { # crash_during_update <kesilme noktası>
   printf '%s' "$1" > "$WORK/crash"
   (cd "$ROOT" && setsid --wait bash update.sh) >> "$WORK/log" 2>&1 && fail "güncelleme '$1' noktasında kesilmedi" || true
@@ -143,7 +148,9 @@ expect_version() { # expect_version <sürüm> <açıklama>
   [[ "$(cat "$APP/packages/db/.pgdata/veri")" == korunan ]] || fail "$2: veri kayboldu"
   if [[ "$1" == v1.0.0 ]]; then
     [[ ! -e "$APP/yeni [dosya] ğ" ]] || fail "$2: yeni sürümün dosyası kaldı"
-    [[ ! -e "$APP/packages/db/.pgdata/applied-v1.1.0" ]] || fail "$2: yeni şema kaldı"
+    # Yeni sürüm açıkken yazılan müşteri kaydı geri dönüşte silinmemeli.
+    [[ ! -e "$APP/packages/db/.pgdata/applied-v1.1.0" || -e "$APP/packages/db/.pgdata/yeni-surumde-yazilan" ]] \
+      || fail "$2: güncelleme sırasında yazılan veri silindi"
   fi
 }
 back_to_old() { # back_to_old <kesilme noktası> <açıklama>
@@ -159,16 +166,19 @@ back_to_old() { # back_to_old <kesilme noktası> <açıklama>
 scenario_derleme() {
   back_to_old 'after:compose --env-file .env build' 'imaj derlendikten sonra kesilme'
 }
+scenario_hazirlik() {
+  back_to_old 'after:/upgrade-backup/changes' 'yedek alındıktan sonra, panel durmadan kesilme'
+}
 scenario_durdurma() {
   back_to_old 'after:stop panel' 'panel durdurulduktan sonra kesilme'
 }
 scenario_kopya() {
-  back_to_old 'after:/opt/panel-template/ ./' 'dosyalar kopyalandıktan sonra kesilme'
+  back_to_old "$COPYING" 'dosyalar kopyalandıktan sonra kesilme'
 }
 # Kopyanın ortası: yeni kod gelmiş, veritabanı ve kalan dosyalar eski.
 scenario_yarim_kopya() {
   install_old; source_version v1.1.0
-  crash_during_update 'after:/opt/panel-template/ ./'
+  crash_during_update "$COPYING"
   echo v1.0.0 > "$APP/image-version"
   rc=0; recover || rc=$?
   [[ $rc == 1 ]] || fail "yarım kopya: çıkış kodu $rc"
@@ -178,7 +188,7 @@ scenario_yarim_kopya() {
 # Toparlanmanın kendisi de kesilebilir.
 scenario_kesilen_toparlanma() {
   install_old; source_version v1.1.0
-  crash_during_update 'after:/opt/panel-template/ ./'
+  crash_during_update "$COPYING"
   printf 'after:overwritten/ ./' > "$WORK/crash"
   (cd "$ROOT" && setsid --wait bash update.sh --recover) >> "$WORK/log" 2>&1 && fail 'toparlanma kesilmedi' || true
   rc=0; recover || rc=$?
@@ -204,6 +214,7 @@ scenario_bozuk_surum() {
   rc=0; recover || rc=$?
   [[ $rc == 1 ]] || fail "bozuk sürüm: çıkış kodu $rc"
   expect_version v1.0.0 'bozuk sürüm açılırken kesilme'
+  [[ -e "$APP/packages/db/.pgdata/yeni-surumde-yazilan" ]] || fail 'yeni sürüm açılırken yazılan veri silindi'
   pass 'bozuk sürüm açılırken kesilme: eski sürüme dönüldü'
 }
 # Geri dönüş biterken kesilme: çalışan eski sürüm, yeni sürüm sanılmamalı.
@@ -230,7 +241,7 @@ scenario_kayit_yazilamiyor() {
 # Elle yeniden çalıştırma: önce toparlanır, sonra baştan günceller.
 scenario_elle_yeniden() {
   install_old; source_version v1.1.0
-  crash_during_update 'after:/opt/panel-template/ ./'
+  crash_during_update "$COPYING"
   (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 || fail 'kesilen güncelleme yeniden çalıştırılamadı'
   expect_version v1.1.0 'elle yeniden çalıştırma'
   pass 'kesilen güncelleme elle yeniden çalıştırılabiliyor'

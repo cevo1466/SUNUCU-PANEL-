@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { withAccountLock, withMysql } from "./databases.js";
+import { databaseSizes } from "./database-sizes.js";
+import { withAccountLock } from "./databases.js";
 import { domainsDiskUsage } from "./disk-usage.js";
-import { rootArgs } from "./root.js";
-
-const execFileAsync = promisify(execFile);
+import { collectTraffic, currentMonth } from "./quota.js";
 
 const count = (min: number) => z.number().int().min(min).max(100_000).nullable();
 const optionalInt = (min: number, max = 100_000) =>
@@ -33,6 +30,30 @@ export const planSchema = z.object({
   max_memory_mb: optionalInt(64, 10_000_000),
   max_cpus: optionalCpus(),
   max_customers: optionalInt(0, 10_000),
+  /** Hesabın bütün Redis'lerinin toplam belleği; 0 = Redis kapalı. */
+  redis_mb: optionalInt(0, 1_000_000),
+  /** Dosya ve klasör sayısı; çekirdek kotası açıksa zorunlu, değilse ölçülür. */
+  max_inodes: optionalInt(1_000, 1_000_000_000),
+  /** Aylık trafik dolunca: yalnız uyar ya da ay sonuna dek siteyi durdur. */
+  traffic_policy: z.enum(["warn", "pause"]).default("warn"),
+  /** Müşterinin kendi uygulamasını yayınlaması. Kapalı gelir; yönetici açıkça açar (lib/app-access.ts). */
+  apps_enabled: z.boolean().default(false),
+  allow_github: z.boolean().default(false),
+  allow_auto_deploy: z.boolean().default(false),
+  allow_store: z.boolean().default(false),
+  allow_compose: z.boolean().default(false),
+  /** 0 = panelin kendi sunucusu, diğerleri managed_servers.id. */
+  app_servers: z.array(z.number().int().min(0)).max(100).default([]).transform((ids) => [...new Set(ids)].sort((a, b) => a - b)),
+  build_minutes: optionalInt(1, 60),
+  max_builds: optionalInt(1, 10),
+  daily_deploys: optionalInt(0, 10_000),
+}).superRefine((plan, context) => {
+  if (!plan.apps_enabled) return;
+  // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
+  const missing = ([["disk_mb", "Disk"], ["max_apps", "Uygulama sayısı"], ["max_memory_mb", "Uygulama belleği"], ["max_cpus", "Uygulama işlemcisi"]] as const)
+    .filter(([key]) => plan[key] === null);
+  if (missing.length) context.addIssue({ code: "custom", message: `Uygulama yayınlama açıkken şu sınırlar boş bırakılamaz: ${missing.map(([, label]) => label).join(", ")}.` });
+  if (!plan.app_servers.length) context.addIssue({ code: "custom", message: "Uygulama yayınlama için en az bir hedef sunucu seçin." });
 });
 export type PlanInput = z.infer<typeof planSchema>;
 export const PLAN_COLUMNS = Object.keys(planSchema.shape) as Array<keyof PlanInput>;
@@ -54,12 +75,13 @@ export const USAGE_SQL = `json_build_object(
         `,\n  '${key}', (SELECT COUNT(*) FROM ${table} x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)`,
     )
     .join("")},
-  'apps', (SELECT COUNT(*) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
-  'memory_mb', (SELECT COALESCE(SUM(a.memory_mb), 0) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
-  'cpus', (SELECT COALESCE(SUM(a.cpus), 0)::float8 FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
+  'apps', (SELECT COUNT(*) FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE COALESCE(a.user_id, d.user_id) = users.id),
+  'memory_mb', (SELECT COALESCE(SUM(a.memory_mb), 0) FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE COALESCE(a.user_id, d.user_id) = users.id),
+  'cpus', (SELECT COALESCE(SUM(a.cpus), 0)::float8 FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE COALESCE(a.user_id, d.user_id) = users.id),
+  'redis_mb', (SELECT COALESCE(SUM(r.memory_mb), 0) FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.user_id = users.id),
   'customers', (SELECT COUNT(*) FROM users c WHERE c.reseller_id = users.id))`;
 
-export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "customers", number>;
+export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "redis_mb" | "customers", number>;
 export type Plan = PlanInput & { id: number };
 
 export async function accountPlan(pg: Pool | PoolClient, userId: number): Promise<{ plan: Plan | null; usage: Usage }> {
@@ -100,26 +122,6 @@ export function planned(fastify: FastifyInstance, resource: Counted, handler: Ro
   };
 }
 
-/** Veritabanlarının diskteki boyutu. Okunamayan motor null döner. */
-async function databaseSizes(pg: Pool): Promise<{ postgres: Map<string, number> | null; mysql: Map<string, number> | null }> {
-  const [postgres, mysql] = await Promise.all([
-    pg
-      .query<{ name: string; bytes: string }>(
-        `SELECT datname AS name, pg_database_size(oid) AS bytes FROM pg_database
-          WHERE datname IN (SELECT db_name FROM panel_databases WHERE engine = 'postgres')`,
-      )
-      .then(({ rows }) => new Map(rows.map((row) => [row.name, Number(row.bytes)])))
-      .catch(() => null),
-    withMysql(async (conn) => {
-      const [rows] = (await conn.query(
-        "SELECT table_schema AS name, SUM(data_length + index_length) AS bytes FROM information_schema.tables GROUP BY table_schema",
-      )) as [Array<{ name: string; bytes: string | number | null }>];
-      return new Map(rows.map((row) => [row.name, Number(row.bytes ?? 0)]));
-    }).catch(() => null),
-  ]);
-  return { postgres, mysql };
-}
-
 export interface DiskTotal {
   /** Ölçülebilenlerin toplamı: siteler, posta kutuları ve veritabanları. */
   bytes: number;
@@ -153,98 +155,54 @@ export async function accountsDisk(pg: Pool, userIds: number[], refresh = false)
   return totals;
 }
 
+/** Hesabın kendi paketi ve bağlı olduğu bayinin paketi; bayi sınırı müşterileriyle ortaktır. */
+async function diskScopes(pg: Pool, userId: number): Promise<Array<{ name: string; disk_mb: number; ids: number[]; reseller: boolean }>> {
+  const { rows } = await pg.query<{ name: string; disk_mb: number; ids: number[]; reseller: boolean }>(
+    `SELECT p.name, p.disk_mb, owner.id <> $1 AS reseller,
+            ARRAY(SELECT x.id FROM users x WHERE x.id = owner.id OR x.reseller_id = owner.id) AS ids
+       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) JOIN hosting_plans p ON p.id = owner.plan_id
+      WHERE me.id = $1 AND p.disk_mb IS NOT NULL ORDER BY reseller`,
+    [userId],
+  );
+  return rows;
+}
+
 /**
- * Panelden gelen dosyayı disk sınırına göre reddeder. Sitenin kendi kodunun,
- * FTP'nin ve gelen postanın yazdığı burada durdurulamaz; ölçüme girer.
+ * Panelden gelen dosyayı disk sınırına göre baştan reddeder. Sitenin kendi
+ * kodunu, FTP'yi ve gelen postayı ancak çekirdek kotası durdurur (lib/quota.ts).
  */
 export function diskGuard(fastify: FastifyInstance) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const user = request.currentUser;
     if (!user || user.role === "admin") return;
-    const { plan } = await accountPlan(fastify.pg, user.id);
-    if (!plan?.disk_mb) return;
-    const limit = plan.disk_mb * 1024 * 1024;
     const incoming = Number(request.headers["content-length"] ?? 0) || 0;
-    const over = async (refresh: boolean) =>
-      (await accountsDisk(fastify.pg, [user.id], refresh)).get(user.id)!.bytes + incoming > limit;
-    // Ölçüm iki dakika saklanır: yer açan müşteri eski değere takılmasın.
-    if ((await over(false)) && (await over(true))) {
+    for (const scope of await diskScopes(fastify.pg, user.id)) {
+      const limit = scope.disk_mb * 1024 * 1024;
+      const over = async (refresh: boolean) =>
+        [...(await accountsDisk(fastify.pg, scope.ids, refresh)).values()].reduce((sum, item) => sum + item.bytes, incoming) > limit;
+      // Ölçüm iki dakika saklanır: yer açan müşteri eski değere takılmasın.
+      if (!(await over(false)) || !(await over(true))) continue;
       // Yükleme gövdesi okunmadan 409 dönüldüğünde ters vekil akışın bitmesini bekleyip
       // 504'e düşmesin diye kalan gövde tüketilir ve bağlantı kapatılır.
       request.raw.resume();
       reply.header("connection", "close");
       return reply.code(409).send({
-        error: `${plan.name} paketinin ${plan.disk_mb} MB disk sınırı bu işlem için yetmiyor. Yer açın veya hosting sağlayıcınızla görüşün.`,
+        error: scope.reseller
+          ? "Hosting sağlayıcınızın disk alanı doldu. Sağlayıcınızla görüşün."
+          : `${scope.name} paketinin ${scope.disk_mb} MB disk sınırı bu işlem için yetmiyor. Yer açın veya hosting sağlayıcınızla görüşün.`,
       });
     }
   };
 }
 
-/** Hesapların aylık Nginx erişim trafiğini bayt cinsinden ölçer; ölçülemeyen complete=false döner. */
+/** Hesapların bu ayki web trafiği. Günlük okunamadıysa son bilinen değer complete=false ile döner. */
 export async function accountsTraffic(pg: Pool, userIds: number[]): Promise<Map<number, DiskTotal>> {
-  const totals = new Map<number, DiskTotal>(userIds.map((id) => [id, { bytes: 0, complete: true }]));
-  if (!userIds.length) return totals;
-  const { rows } = await pg.query<{ user_id: number; domain_name: string }>(
-    "SELECT user_id, domain_name FROM domains WHERE user_id = ANY($1) ORDER BY domain_name",
-    [userIds],
+  const complete = await collectTraffic(pg).then(() => true, () => false);
+  const totals = new Map<number, DiskTotal>(userIds.map((id) => [id, { bytes: 0, complete }]));
+  const { rows } = await pg.query<{ user_id: number; bytes: string }>(
+    "SELECT user_id, SUM(bytes) AS bytes FROM domain_traffic WHERE month = $2 AND user_id = ANY($1) GROUP BY user_id",
+    [userIds, currentMonth()],
   );
-  if (!rows.length) return totals;
-  const uniqueDomains = [...new Set(rows.map((row) => row.domain_name))];
-  try {
-    const { stdout } = await execFileAsync("sudo", rootArgs("domain-traffic", ...uniqueDomains), { timeout: 15_000 });
-    const byDomain = new Map<string, number>();
-    for (const line of stdout.split("\n")) {
-      const [domain, raw] = line.trim().split("\t");
-      const bytes = Number(raw);
-      if (domain && Number.isFinite(bytes) && bytes >= 0) byDomain.set(domain, bytes);
-    }
-    for (const row of rows) {
-      const entry = totals.get(row.user_id)!;
-      const measured = byDomain.get(row.domain_name);
-      if (measured === undefined) entry.complete = false;
-      else entry.bytes += measured;
-    }
-  } catch {
-    for (const entry of totals.values()) entry.complete = false;
-  }
+  for (const row of rows) totals.get(row.user_id)!.bytes = Number(row.bytes);
   return totals;
-}
-
-/**
- * Bir domainin sahibinin paketindeki uygulama sayısı, toplam bellek (MB) ve
- * toplam işlemci (çekirdek) kotalarını doğrular. Sınır aşılırsa açıklayıcı hata döner.
- */
-export async function checkAppQuota(
-  pg: Pool | PoolClient,
-  domainId: number | null,
-  next: { memory_mb: number; cpus: number; excludeAppId?: number },
-): Promise<string | null> {
-  if (!domainId) return null;
-  const { rows } = await pg.query<{ user_id: number; role: string }>(
-    "SELECT d.user_id, u.role FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = $1",
-    [domainId],
-  );
-  if (!rows[0] || rows[0].role === "admin") return null;
-  const { plan } = await accountPlan(pg, rows[0].user_id);
-  if (!plan) return null;
-  const { rows: usedRows } = await pg.query<{ apps: string; memory_mb: string; cpus: string }>(
-    `SELECT COUNT(*)::text AS apps, COALESCE(SUM(a.memory_mb), 0)::text AS memory_mb,
-            COALESCE(SUM(a.cpus), 0)::float8::text AS cpus
-       FROM apps a JOIN domains d ON d.id = a.domain_id
-      WHERE d.user_id = $1 AND ($2::int IS NULL OR a.id <> $2)`,
-    [rows[0].user_id, next.excludeAppId ?? null],
-  );
-  const usedApps = Number(usedRows[0]?.apps ?? 0);
-  const usedMemory = Number(usedRows[0]?.memory_mb ?? 0);
-  const usedCpus = Number(usedRows[0]?.cpus ?? 0);
-  if (plan.max_apps !== null && usedApps + 1 > plan.max_apps) {
-    return limitMessage(plan, plan.max_apps, "uygulama");
-  }
-  if (plan.max_memory_mb !== null && usedMemory + next.memory_mb > plan.max_memory_mb) {
-    return `${plan.name} paketinin toplam ${plan.max_memory_mb} MB uygulama bellek sınırı aşılıyor.`;
-  }
-  if (plan.max_cpus !== null && usedCpus + next.cpus > Number(plan.max_cpus) + 1e-6) {
-    return `${plan.name} paketinin toplam ${plan.max_cpus} çekirdek uygulama işlemci sınırı aşılıyor.`;
-  }
-  return null;
 }

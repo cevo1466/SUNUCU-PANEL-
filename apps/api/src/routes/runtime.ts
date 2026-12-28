@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
-import { discoverPhpVersions, readRuntime, validateRuntimeInput, RuntimeError } from "../lib/runtime.js";
+import { discoverPhpVersions, isReservedPort, readRuntime, validateRuntimeInput, RuntimeError } from "../lib/runtime.js";
 import { ensureIsolatedForPhp, IsolationError } from "../lib/isolation.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -50,21 +50,22 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
 
     // Müşteri, panelin kendi iç servislerine (web 3000, API 3001, DB'ler, Adminer)
     // vhost proxy'si kuramaz.
-    const port = parsed.data.proxy_port;
-    if (
-      request.currentUser!.role !== "admin" &&
-      typeof port === "number" &&
-      (port < 1024 || [3000, 3001, 3306, 5432, 5433, 8098].includes(port))
-    ) {
+    if (request.currentUser!.role !== "admin" && isReservedPort(parsed.data.proxy_port)) {
       reply.code(403);
       return { error: "Bu port panel iç servisleri için ayrılmış." };
     }
 
     try {
       const runtime = validateRuntimeInput(parsed.data);
+      // Bağlantı buradan koparsa DNS uzak sunucuda kalır ve site kapanırdı.
+      const { rows: remote } = await fastify.pg.query<{ name: string }>("SELECT name FROM apps WHERE domain_id = $1 AND server_id IS NOT NULL", [id]);
+      if (remote[0]) {
+        reply.code(409);
+        return { error: `Bu alan adı uzak sunucudaki ${remote[0].name} uygulamasına bağlı. Önce uygulamanın sayfasından ayırın; DNS de geri alınır.` };
+      }
       if (runtime.runtime_type === "php") await ensureIsolatedForPhp(fastify.pg, id, owned.domain_name);
       await fastify.pg.query(
-        "UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3 WHERE id = $4",
+        "UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3, previous_runtime = NULL WHERE id = $4",
         [runtime.runtime_type, runtime.php_version, runtime.proxy_port, id],
       );
       // Başka bir tip seçildi: domain artık uygulamaya ait değil.

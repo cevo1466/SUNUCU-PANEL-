@@ -192,6 +192,8 @@ test("guncelleme ekrani kapanan paneli hata sanmaz, gercek hatayi gizlemez", () 
       current: { version: "v1.0.0", commit: "abc" },
       latest: null,
       update_available: false,
+      maintenance: false,
+      infra: null,
       checked_at: null,
       check_error: null,
       last_update: null,

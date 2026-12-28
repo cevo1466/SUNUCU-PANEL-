@@ -190,6 +190,10 @@ export async function setIsolation(
   if (isIsolated(name) === enabled) {
     throw new IsolationError(enabled ? "Site zaten izole." : "Site zaten ortak kullanıcıyla çalışıyor.");
   }
+  // Redis'in klasörüne yalnız sitenin kendi kullanıcısı girebilir.
+  if (!enabled && (await pg.query("SELECT 1 FROM domain_redis WHERE domain_id = $1", [id])).rowCount) {
+    throw new IsolationError("Sitenin kendi Redis'i açık. Önce Redis'i kapatın.");
+  }
   if (enabled && !(await checkIsolation(name)).acl) {
     throw new IsolationError("Sunucunun dosya sistemi ACL desteklemiyor; site izole edilemez.");
   }

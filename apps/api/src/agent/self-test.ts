@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -8,10 +9,11 @@ import { interpolate, readCompose } from "./compose.js";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
-import { databaseService, masker, releaseInput, Releases } from "./releases.js";
+import { builderOf, databaseService, masker, planFor, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
-import { serviceBody } from "./stack.js";
+import { serviceBody, shareLimits } from "./stack.js";
+import { NodeWeb } from "./web.js";
 
 const valid = { name: "ornek", image: "nginx:1.31-alpine", memory_mb: 256, cpus: 0.5 };
 
@@ -231,6 +233,45 @@ async function testState(): Promise<void> {
   }
 }
 
+/** Müşteri uygulamalarının sınırı: hangi uygulamanın durdurulduğu ve ne zaman açılabildiği. */
+async function testPolicies(): Promise<void> {
+  assert.equal(builderOf(null), "sp-builder");
+  const policy = (owner: number, disk_mb: number | null) => ({ owner, compose: false, build_minutes: 5, disk_mb });
+  assert.notEqual(builderOf(policy(1, 1)), builderOf(policy(2, 1)), "derleme önbelleği hesaplar arasında paylaşılmamalı");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-policy-"));
+  try {
+    await fs.mkdir(path.join(dir, "releases"));
+    const live = { active: 1, releases: [{ id: 1, port: 28001, image: "x", container: "c" }] };
+    await fs.writeFile(path.join(dir, "apps.json"), JSON.stringify({ buyuk: live, kucuk: live, komsu: live, yonetim: live }));
+    await fs.writeFile(path.join(dir, "policies.json"), JSON.stringify({ buyuk: policy(1, 100), kucuk: policy(1, 100), komsu: policy(2, 100) }));
+    const MB = 1024 * 1024;
+    const size: Record<string, number> = { buyuk: 90 * MB, kucuk: 20 * MB, komsu: 99 * MB, yonetim: 999 * MB };
+    const docker = {
+      json: async () => ({ Volumes: [], Containers: Object.entries(size).map(([app, SizeRw]) => ({ Labels: { "studio-panel.app": app }, SizeRw })) }),
+    };
+    const releases = new Releases(docker as never, "", {} as never, dir);
+    const stopped: string[] = [], started: string[] = [];
+    Object.assign(releases, {
+      state: JSON.parse(await fs.readFile(path.join(dir, "apps.json"), "utf8")),
+      policies: JSON.parse(await fs.readFile(path.join(dir, "policies.json"), "utf8")),
+      stopAll: async (app: string) => void stopped.push(app),
+      startAll: async (app: string) => void started.push(app),
+    });
+    await releases.watchDisk(true);
+    assert.deepEqual(stopped, ["buyuk"], "yalnız sınırı aşan hesabın en çok yazan uygulaması durmalı");
+    assert.match(releases.apps().find((app) => app.name === "buyuk")?.halted ?? "", /100 MB disk sınırını aştı/);
+    await releases.watchDisk(true);
+    assert.deepEqual(stopped, ["buyuk"], "duran uygulama yeniden sayılmamalı");
+    size.buyuk = 150 * MB;
+    await assert.rejects(releases.restart("buyuk", 100), /hâlâ 150 MB/);
+    await releases.restart("buyuk", 400);
+    assert.deepEqual(started, ["buyuk"]);
+    assert.equal(releases.apps().find((app) => app.name === "buyuk")?.halted, null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Compose dosyası güvenilmez: tanınan ayarlar sınırlı tanıma çevrilir, gerisi hata olur. */
 async function testCompose(): Promise<void> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-compose-"));
@@ -273,6 +314,10 @@ volumes: { veri: }
     assert.deepEqual(body.HostConfig.SecurityOpt, ["no-new-privileges"]);
     assert.ok(!("PortBindings" in body.HostConfig), "yan servis sunucuda port açmamalı");
 
+    const share = shareLimits([plan.web, db, job], 512, 1);
+    assert.deepEqual([share(db).memory_mb, share(plan.web).memory_mb, share(job).memory_mb, share(plan.web).cpus], [128, 192, 192, 0.33], "sınır servislere bölünmeli, çarpılmamalı");
+    assert.throws(() => shareLimits([plan.web, db], 100, 1), DetectError);
+
     const own = databaseService(
       { image: "mysql:8", path: "/var/lib/mysql", env: { A: "1" }, password_env: ["P1", "P2"], app_password_env: "X", command: [], test: "true", memory_mb: 256 },
       "uretilen-parola",
@@ -298,6 +343,8 @@ volumes: { veri: }
       "bilinmeyen ayar": service("oom_score_adj: -1000"),
       "başka dosya": service('extends: { file: "../../etc/passwd", service: x }'),
       "depo dışı derleme": 'services: { web: { build: "../..", ports: ["80"] } }',
+      "başka uygulamanın yerel imajı": "services: { web: { image: \"sp-app/m1-site:3\", ports: [\"80\"] } }",
+      "tam adıyla yerel imaj": "services: { web: { image: \"docker.io/sp-app/m1-site:3\", ports: [\"80\"] } }",
       "uzak derleme": 'services: { web: { build: "https://ornek.test/x.git", ports: ["80"] } }',
       "eksik değişken": service('environment: { A: "${YOK}" }'),
       döngü: 'services: { web: { image: "a:1", ports: ["80"], depends_on: [b] }, b: { image: "b:1", depends_on: [web] } }',
@@ -306,6 +353,14 @@ volumes: { veri: }
     })) {
       await assert.rejects(read(yaml, { KLASOR: "/etc" }), DetectError, name);
     }
+    // Paketi Compose'a kapalı müşteri, servisi seçemeyen dosyada da asıl nedeni görür.
+    await fs.writeFile(path.join(dir, "compose.yaml"), 'services: { a: { image: "a:1", ports: ["80"] }, b: { image: "b:1", ports: ["81"] } }');
+    const asked = { compose: null, build_command: null, start_command: null, port: null };
+    const closed = { owner: 1, compose: false, build_minutes: 5, disk_mb: null };
+    await assert.rejects(planFor({ ...asked, policy: closed }, dir), /Compose projeleri kapalı/);
+    await assert.rejects(planFor({ ...asked, compose: "a", policy: closed }, dir), /Compose projeleri kapalı/);
+    await assert.rejects(planFor({ ...asked, policy: { ...closed, compose: true } }, dir), /hangi servisin/);
+    assert.equal((await planFor({ ...asked, compose: "a", policy: null }, dir)).kind, "compose");
     const bomb = ["a: &a [x,x,x,x,x,x,x,x,x]", ..."bcdefghi".split("").map((key, i) => `${key}: &${key} [${Array(9).fill(`*${"abcdefgh"[i]}`).join(",")}]`)].join("\n");
     await assert.rejects(read(`${bomb}\nservices: { web: { image: "a:1" } }`), DetectError, "şişen dosya");
     await fs.rm(path.join(dir, "compose.yaml"));
@@ -313,6 +368,32 @@ volumes: { veri: }
     await assert.rejects(readCompose(dir, null, {}, null), DetectError, "depo dışını gösteren bağ");
     assert.equal(interpolate("$$A ${A:+var} ${B:-yok} ${B-}", { A: "1" }), "$A var yok ");
   } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Depodaki `build.args` adları docker komutunun ortamına geçmemeli: LD_PRELOAD agent'ın yetkisiyle kod çalıştırırdı. */
+async function testBuildArguments(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-build-"));
+  const PATH = process.env.PATH;
+  try {
+    await fs.mkdir(path.join(dir, "bin"));
+    await fs.writeFile(path.join(dir, "Dockerfile"), "FROM scratch\n");
+    await fs.writeFile(path.join(dir, "bin", "docker"), `#!/bin/sh\n[ "$2" != build ] || { env > ${dir}/env; printf '%s\\n' "$@" > ${dir}/args; }\n`, { mode: 0o755 });
+    process.env.PATH = `${dir}/bin:${PATH}`;
+    const releases = new Releases({} as never, "", {} as never, dir);
+    const hostile = { GIT_DIR: "sahte", GIT_CONFIG_COUNT: "1", LD_PRELOAD: "/x.so", HTTPS_PROXY: "http://x", SURUM: "a b=c" };
+    await (releases as unknown as { build: (...args: unknown[]) => Promise<void> }).build(
+      { id: 1, env: { NEXT_PUBLIC_AD: "açık", GIZLI: "sir" }, volumes: [], policy: null }, "dockerfile", dir, "x:1", { add: () => {} },
+      { context: ".", dockerfile: "Dockerfile", target: null, args: hostile },
+    );
+    const environment = await fs.readFile(path.join(dir, "env"), "utf8");
+    for (const name of Object.keys(hostile)) assert.ok(!new RegExp(`^${name}=`, "m").test(environment), `${name} docker komutunun ortamına geçti`);
+    const args = await fs.readFile(path.join(dir, "args"), "utf8");
+    assert.ok(args.includes("--build-arg\nSURUM=a b=c\n") && args.includes("--build-arg\nNEXT_PUBLIC_AD=açık\n"));
+    assert.ok(!(environment + args).includes("sir"), "gizli değişken derleme geçmişine yazılmamalı");
+  } finally {
+    process.env.PATH = PATH;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
@@ -429,6 +510,54 @@ async function testRelay(): Promise<void> {
   }
 }
 
+/** Arka plandaki yenileme ile "sertifika al" isteği çakışınca certbot kendi kilidine takılmamalı. */
+async function testCertificateQueue(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-web-"));
+  await fs.mkdir(path.join(dir, "bin"));
+  const PATH = process.env.PATH;
+  const bin = async (name: string, script: string) => fs.writeFile(path.join(dir, "bin", name), `#!/bin/sh\n${script}`, { mode: 0o755 });
+  await bin("nginx", "echo 'nginx version: nginx/1.24.0' >&2\n");
+  // Gerçek certbot gibi: ikinci kopyayı reddeder, sertifikayı live/<ad> altına yazar.
+  await bin("certbot", `cd ${dir} || exit 1
+mkdir lock 2>/dev/null || { echo 'Another instance of Certbot is already running.' >&2; echo 'Ask for help or search for solutions' >&2; exit 1; }
+while [ $# -gt 1 ]; do [ "$1" = --cert-name ] && name=$2; [ "$1 $2" = '-d www.uc.test' ] && { rmdir lock; exit 1; }; shift; done
+echo "$name" >> runs; sleep 0.3; mkdir -p "certbot/live/$name"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 90 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \\
+  -keyout "certbot/live/$name/privkey.pem" -out "certbot/live/$name/fullchain.pem" 2>/dev/null
+rmdir lock
+`);
+  process.env.PATH = `${dir}/bin:${PATH}`;
+  const web = new NodeWeb({ dir, transitPort: 1, tls: { cert: "", key: "", ca: "" } });
+  const lookup = dns.lookup;
+  Object.assign(web, { reload: async () => {} }); // Nginx'in kendisi node-vm-test.sh'te sınanır
+  try {
+    await web.start();
+    const site = { app: "ornek", paused: false, basic_auth: null, certificate: null };
+    await Promise.all([web.publish("bir.test", site), web.publish("iki.test", site)]);
+    await Promise.all([web.issueNow("bir.test"), web.issueNow("iki.test"), web.issueNow("bir.test")]);
+    assert.deepEqual((await fs.readFile(path.join(dir, "runs"), "utf8")).trim().split("\n").sort(), ["bir.test", "iki.test"], "her ad için tek alım");
+    // www başka sunucuyu gösterse de ana ad sertifikasını alır.
+    dns.lookup = (async () => ({ address: "192.0.2.1", family: 4 })) as unknown as typeof dns.lookup;
+    await web.publish("uc.test", site);
+    await web.issueNow("uc.test");
+    const third = (await web.status()).sites.find((item) => item.domain === "uc.test");
+    assert.deepEqual([third?.certificate_error, Boolean(third?.https)], [null, true]);
+    // Agent yeniden açılınca yayındaki sitenin portu ilk yazımda bilinir; yoksa site 503 verirdi.
+    await web.close();
+    const again = new NodeWeb({ dir, transitPort: 1, tls: { cert: "", key: "", ca: "" } });
+    Object.assign(again, { reload: async () => {} });
+    await again.start([["ornek", 28001]]);
+    const conf = (await fs.readdir(path.join(dir, "sites"))).filter((name) => name.startsWith("bir.test"));
+    assert.match(await fs.readFile(path.join(dir, "sites", conf[0]), "utf8"), /127\.0\.0\.1:28001/);
+    await again.close();
+  } finally {
+    dns.lookup = lookup;
+    await web.close();
+    process.env.PATH = PATH;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function runAgentSelfTest(): Promise<void> {
   testSpec();
   testParsing();
@@ -437,7 +566,10 @@ export async function runAgentSelfTest(): Promise<void> {
   await testCompose();
   await testRelay();
   await testState();
+  await testPolicies();
   await testBackupTransfer();
+  await testBuildArguments();
+  await testCertificateQueue();
   await testRemoveStartingDatabase();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");

@@ -11,6 +11,26 @@
 | 7 | Çoklu sunucu | Bitti (`apps-multiserver-test.sh` 30/0 geçti) |
 | 8 | Paketler, kotalar, bayi, API anahtarları, özel marka | Bitti (`plans` 54/0 geçti) |
 
+## v2.1.0 — güvenilirlik
+
+| İş | Durum | Kalan |
+| --- | --- | --- |
+| Yükseltme testi | Bitti | — |
+| Alan adı yayın ayarının geri gelmesi | Bitti | — |
+| Site başına Redis | Bitti | Yükseltilen kurulumda ortak Redis'i yönetici kapatır |
+| Disk kotası ve trafik | Bitti | Proje kotasını dosya sisteminde yönetici açar |
+| Uzak sunucuda yayın | Bitti | İki gerçek VDS'te deneme |
+| Müşteri uygulamaları | Bitti, varsayılan kapalı | Güvenilmeyen kod için ayrı sunucu önerilir |
+| Kesintisiz panel güncellemesi | Bitti | v2.0.0'dan ilk geçiş ve altyapı güncellemesi kısa kesintilidir |
+
+Ayrıntı ve sınanmayanlar: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md).
+
+## Sonraki adaylar
+
+- Uygulama diskinin de çekirdekte sınırlanması (Docker veri klasörü için ayrı proje kotası).
+- Uygulamalar için hesap başına ayrı sistem kullanıcısı.
+- Altyapı güncellemesinde veritabanı ve postanın kapalı kaldığı sürenin kısaltılması.
+
 Ödeme ve lisanslama bu planda yok; ayrı bir karar gerektirir.
 
 ## Kritik bağımlılıklar

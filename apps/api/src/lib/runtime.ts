@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
+import net from "node:net";
 import { promisify } from "node:util";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { secretBox } from "./secret-box.js";
 
 const execFileAsync = promisify(execFile);
@@ -16,17 +17,22 @@ export interface DomainRuntime {
   app_name?: string | null;
   /** runtime_type "app": Nginx auth_basic_user_file satırı (kullanıcı:$6$...). */
   basic_auth_line?: string | null;
+  /** Uygulama uzak sunucudaysa Nginx'in karşılıklı TLS ile bağlandığı yer. */
+  node?: { id: number; host: string; port: number } | null;
 }
 
-/** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain statik siteye döner. */
-export async function readRuntime(pg: Pool, domainId: number): Promise<DomainRuntime> {
-  const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null }>(
-    `SELECT d.runtime_type, d.php_version, d.proxy_port, a.name AS app_name, a.env_encrypted AS app_env_encrypted
-       FROM domains d LEFT JOIN apps a ON a.domain_id = d.id WHERE d.id = $1`,
+/** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain önceki ayarına, o da bilinmiyorsa statik siteye döner. */
+export async function readRuntime(pg: Pick<Pool | PoolClient, "query">, domainId: number): Promise<DomainRuntime> {
+  const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null; previous_runtime?: DomainRuntime | null }>(
+    `SELECT d.runtime_type, d.php_version, d.proxy_port, d.previous_runtime, a.name AS app_name, a.env_encrypted AS app_env_encrypted,
+            CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id', s.id, 'host', s.host, 'port', s.port) END AS node
+       FROM domains d LEFT JOIN apps a ON a.domain_id = d.id LEFT JOIN managed_servers s ON s.id = a.server_id WHERE d.id = $1`,
     [domainId],
   );
   const runtime = rows[0];
   if (!runtime || (runtime.runtime_type === "app" && !runtime.app_name)) {
+    const previous = runtime?.previous_runtime;
+    if (previous) return { runtime_type: previous.runtime_type, php_version: previous.php_version, proxy_port: previous.proxy_port };
     return { runtime_type: "static", php_version: null, proxy_port: null };
   }
   let basicAuthLine: string | null = null;
@@ -46,6 +52,7 @@ export async function readRuntime(pg: Pool, domainId: number): Promise<DomainRun
     proxy_port: runtime.proxy_port,
     ...(runtime.app_name !== undefined && { app_name: runtime.app_name }),
     ...(basicAuthLine && { basic_auth_line: basicAuthLine }),
+    ...(runtime.node && { node: runtime.node }),
   };
 }
 
@@ -111,6 +118,11 @@ export function validateRuntimeInput(input: {
   throw new RuntimeError('runtime_type "static", "php" veya "proxy" olmalı.', 400);
 }
 
+/** Panelin kendi servislerinin kapıları: müşteri bunlara vekil siteler kuramaz. */
+export function isReservedPort(port: number | null | undefined): boolean {
+  return typeof port === "number" && (port < 1024 || [3000, 3001, 3306, 5432, 5433, 6379, 8098, 9000].includes(port));
+}
+
 /** ops/nginx/templates/vhost.conf.tmpl içindeki {{LOCATION_BLOCK}} yer
  * tutucusunu doldurur. Girinti şablonla hizalı (8 boşluk). */
 /**
@@ -165,6 +177,27 @@ export function buildLocationBlock(
   return links + HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime, site, domainName);
 }
 
+/** Uzak sunucunun Nginx'ine giden bağlantı. Karşı tarafın sertifikası, o sunucuya özel CA ile doğrulanır. */
+export function nodeProxy({ id, host, port }: NonNullable<DomainRuntime["node"]>): string[] {
+  if (!Number.isInteger(id) || !Number.isInteger(port) || !/^[A-Za-z0-9.:-]+$/.test(host)) throw new RuntimeError("Uzak sunucu adresi geçersiz.", 500);
+  const files = `/etc/nginx/conf.d/.node-${id}`;
+  const isName = net.isIP(host) === 0;
+  return [
+    // Ad, değişkenle çözülür: sunucunun DNS'i açılışta yanıt vermezse Nginx yine de açılır.
+    ...(isName ? ["resolver 127.0.0.11 valid=60s ipv6=off;", `set $sp_node ${host};`] : []),
+    `proxy_pass https://${isName ? "$sp_node" : net.isIPv6(host) ? `[${host}]` : host}:${port + 1};`,
+    `proxy_ssl_certificate ${files}/client.crt;`,
+    `proxy_ssl_certificate_key ${files}/client.key;`,
+    `proxy_ssl_trusted_certificate ${files}/ca.crt;`,
+    "proxy_ssl_verify on;",
+    `proxy_ssl_name ${host};`,
+    "proxy_ssl_protocols TLSv1.2 TLSv1.3;",
+    "proxy_set_header Host $host;",
+  ];
+}
+/** Yayındaki dosya uygulamayı bu uzak sunucudan mı alıyor? */
+export const nodeMark = ({ id, host, port }: NonNullable<DomainRuntime["node"]>): string => `# Uygulama uzak sunucuda: ${id} ${host}:${port}`;
+
 function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null, domainName?: string): string {
   if (runtime.runtime_type === "php") {
     return [
@@ -188,6 +221,22 @@ function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | 
       throw new RuntimeError("Uygulama adı geçersiz.", 500);
     }
     // Uygulamanın soketi sürüm değişince aynı kalır, Nginx ayarı yenilenmez (agent/relay.ts).
+    if (runtime.runtime_type === "app" && runtime.node) {
+      // Parolayı uzak sunucu sorar; burada da sorulsa iki ayrı kayıt olurdu.
+      return [
+        `    ${nodeMark(runtime.node)}`,
+        "    location / {",
+        ...nodeProxy(runtime.node).map((line) => `        ${line}`),
+        "        proxy_http_version 1.1;",
+        "        proxy_set_header X-Real-IP $remote_addr;",
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "        proxy_set_header X-Forwarded-Proto $scheme;",
+        "        proxy_set_header Upgrade $http_upgrade;",
+        '        proxy_set_header Connection "upgrade";',
+        "        proxy_read_timeout 3600s;",
+        "    }",
+      ].join("\n");
+    }
     const target =
       runtime.runtime_type === "app"
         ? `unix:/var/www/vhosts/_apps/${runtime.app_name}.sock`

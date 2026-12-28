@@ -1,5 +1,166 @@
 # Test raporu
 
+## v2.1.0 (28 Aralık 2026, yerel)
+
+Aşağıdaki sonuçlar **tek bir geliştirme makinesinde** (4 çekirdek, 16 GB, Docker 29, KVM yok) ve sahte verilerle alındı.
+Gerçek VDS, gerçek alan adı ve dış hesap kullanılmadı. GitHub Actions sonuçları [aşağıda](#github-actions). Kesinti
+değerleri dışarıdan sürekli yoklamayla ölçüldü (statik site, PHP, vekil, API ve DNS 0,25 saniyede bir; ötekiler 0,5-1 saniyede bir).
+
+### Paketler
+
+| Paket | Geçen / kalan | Not |
+| --- | --- | --- |
+| `app-domain` | 55 / 0 | Problem 2; gerçek WordPress, SSL, yeniden başlatma, bozuk Nginx dahil |
+| `redis` | 72 / 0 | Problem 3; iki müşteri birbirinin verisine ulaşamıyor |
+| `quota` | 43 / 0 | Problem 4; ölçüm, uyarılar, trafik |
+| `quota-kernel-test.sh` | 17 / 0 | Problem 4; ext4 proje kotası, ayrı çekirdekli sanal makine |
+| `tenants` | 107 / 0 | Problem 6; bir yönetici, üç bayi, yedi müşteri |
+| `plans`, `access`, `isolation` | 54, 37, 79 / 0 | |
+| `backup`, `offsite` | 60, 46 / 0 | Dış depo yerel S3 sunucusu |
+| `ssl`, `mail`, `cron` | 28, 22, 40 / 0 | Sertifika: gerçek certbot, yerel Pebble |
+| `identity`, `services`, `persistence` | 68, 45, 18 / 0 | |
+| `monitoring` | 20 / 3 | Üç hata v2.0.0'da da **aynı**: bu makinenin çekirdeği cgroup v1 kullanıyor, panel v2 okur |
+| `hosting` | 45 / 0, sonra durdu | wordpress.org bu makineye kapalı; paketin kalanı koşmadı. WordPress ayrıca `app-domain` ve `live-update` içinde resmi imajla sınandı |
+| `npm test`, `npm run lint`, derleme | geçti | `npm test` cgroup v2 dosyaları taklit edilerek koştu |
+| `update-recovery-test.sh`, `panel-updater-test.sh`, `release-versions-test.sh`, `infra-level-test.sh` | geçti | |
+
+### Güncelleme kesintisi
+
+16 servis (statik, HTTPS, PHP, WordPress, iki veritabanı, ters vekil, sürekli açık WebSocket, DNS, SMTP, IMAP, POP3, FTP,
+webmail, panel ve API) güncelleme boyunca dışarıdan yoklandı. Veritabanlarına kayıt, FTP'ye dosya ve postaya ileti
+yazılmaya devam edildi; sonunda hepsi sayıldı ve **hiçbir senaryoda kayıp çıkmadı**.
+
+**Panel güncellemesi (v2.1.0'dan sonraki her sürüm):** `live-update-test.sh`, 45 / 0
+
+| Senaryo | Deneme | Hatalı |
+| --- | --- | --- |
+| Başarılı güncelleme | 1.353 | 0 |
+| Denemede açılmayan sürüm | 4.634 | 0 |
+| Geçişten sonra bozulan sürüm, otomatik geri dönüş | 5.120 | 0 |
+| `update.sh` ölüyor (kopan SSH), konteynerdeki geçiş sürüyor | 1.336 | 0 |
+
+Yoklama aralığı 0,25–1 saniyedir; bundan kısa bir takılma görülmemiş olabilir. "Sunucu geçişin ortasında kapanıyor"
+senaryosunda servisler doğal olarak durur; orada yalnız tutarlı toparlanma sınandı ve geçti.
+
+**Konteynerin yeniden kurulduğu güncellemeler:** en uzun kesinti, saniye (`live-update-test.sh` altyapı kipi, 17 / 0 ve 26 / 0)
+
+| Servis | İlk geçiş v2.0.0 → v2.1.0 | v2.1.0'da `--infra` | `--infra`, açılmayan imaj ve geri dönüş |
+| --- | --- | --- | --- |
+| Statik site | 20,3 | 21,2 | 17,5 |
+| HTTPS | 20,2 | 21,2 | 17,5 |
+| PHP | 20,8 | 22,4 | 17,7 |
+| WordPress | 23,0 | 24,0 | 18,9 |
+| PHP + MariaDB | 22,8 | 23,2 | 18,7 |
+| PHP + PostgreSQL | 24,3 | 24,2 | 20,3 |
+| Ters vekil (uygulama) | 28,8 | 33,4 | 41,5 |
+| WebSocket | 18,6 | 23,5 | 31,4 |
+| DNS | 15,0 | 20,0 | 30,0 |
+| SMTP | 14,0 | 26,9 | 40,1 |
+| IMAP | 12,8 | 15,8 | 29,0 |
+| POP3 | 12,9 | 15,7 | 29,0 |
+| FTP yazma | 13,8 | 16,7 | 28,9 |
+| Webmail | 25,7 | 27,5 | 40,4 |
+| Panel ekranı | 25,7 | 27,5 | 40,4 |
+| Panel API | 25,3 | 26,9 | 40,1 |
+
+Ölçüm sırasında makinede başka testler de koşuyordu. `--infra` sütunu gerçek kullanıma göredir: önce yan yana güncellenmiş
+panel, sonra bütün dosyaları yeni bir sürüm. Aynı ilk geçiş CI'da en kötü servis için 41 saniye sürdü; süre makineye bağlıdır.
+v2.0.0'da **her** panel güncellemesi siteleri 33, başarısız olanı 84 saniye kapatıyordu
+([CI ölçümü](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52176654053/job/161345529316), başka bir makine).
+
+### Yükseltme çiftleri
+
+`upgrade-test.sh`: bozuk sürüm ve geri dönüş, dosyalar değişirken kapanma, ardından gerçek güncelleme. Her çiftte PHP
+sitesinin kullanıcısı, izinleri ve veritabanları denetlenir.
+
+| Geçiş | Sonuç |
+| --- | --- |
+| v2.0.0 → v2.1.0 | geçti |
+| v1.0.0 → v2.1.0 | geçti |
+| v2.1.0 → v2.1.0 (aynı sürüm) | geçti |
+| v1.0.0 → v2.0.0 | geçti |
+| v2.1.0 → v2.0.0 (elle geri dönüş) | geçti (son düzeltmelerden önceki derlemeyle) |
+
+### GitHub Actions
+
+İlk koşu: [52245773908](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52245773908), `72f35a4`. 49 işin 43'ü geçti, 6'sı kaldı.
+
+| Kalan iş | Neden | Düzeltme |
+| --- | --- | --- |
+| `node-vm` | **Ürün hatası.** Ana Docker'ın servisi başlamamış boş sunucuda `nf_tables` modülü yüklü değildi; kurulum betiği duruyordu | `apps-module.sh` modülü yükler ve açılışa ekler. Hata yerelde boş Ubuntu ile aynen üretildi |
+| `regression (redis)` | Test dosyasının çalıştırma izni yoktu | İzin verildi |
+| `apps-accept`, `apps-store` (iki Ubuntu'da da) | Üç denetim, v2.0.0'daki "müşteri uygulama ekranına hiç giremez" kuralını bekliyordu | Denetimler artık yalıtıma bakıyor: liste boş, başkasının uygulaması 404, paketsiz müşteri kuramıyor |
+
+Aynı koşuda ilk kez denenenler: rootless uygulamalarla `apps-deploy` 51 / 0, `apps-update` 24 / 0, `apps-compose` 44 / 0,
+`apps-multiserver` 30 / 0; wordpress.org'dan kurulumla `hosting` 59 / 0; cgroup v2 üzerinde `monitoring` 23 / 0;
+yönetim güncellemesi 45 / 0, **16.357 yoklamada 0 hata**; bütün yükseltme çiftleri.
+
+CI'ın gösterdiği bir eksik daha vardı: gerçek bir uygulama çalışırken `--infra` güncellemesi siteleri **51 saniye** kapattı.
+Yerel ölçüm bunu kaçırmıştı, çünkü önce yan yana güncelleme görmüş konteyneri ve bütün dosyaları yeni olan bir sürümü
+denemiyordu. Geri dönüş kopyaları siteler kapalıyken alınıyordu; artık siteler açıkken alınıyor, test de bu durumu kuruyor.
+
+Birleştirilmiş kod (`main`'in Docker 29.10.1 tabanıyla) ve düzeltmeler yerelde yeniden koşuldu: bütün regresyon paketleri
+yukarıdaki sonuçlarla aynı, yönetim güncellemesi 45 / 0 (14.075 yoklamada 0 hata), `--infra` 26 / 0, ilk geçiş 17 / 0,
+kesilme testi 12 / 0, `node-vm` 82 / 0; v2.0.1, v2.0.0, v1.0.0 ve aynı sürümden yükseltme geçti.
+
+İkinci koşu: [52259329325](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52259329325), `0a69a64`. **51 işin 51'i geçti.**
+İlk denemede `stacks` kaldı: o makine `api.github.com`'a bağlanamadığı için PHP paketleri inmedi; aynı kodla ikinci denemede 19 / 0.
+
+| CI ölçümü | Sonuç |
+| --- | --- |
+| Yönetim güncellemesi | 17.322 yoklamada 0 hata |
+| `--infra`, uygulama çalışırken: site kapalı kalma | 19 sn (ilk koşuda 51); başarısız güncellemede 37 sn (56) |
+| `--infra`, 16 servis | 19–38 sn; geri dönüşte en çok 43 sn |
+| v2.0.0'dan ilk geçiş, 16 servis | 19–34 sn; başarısız olursa en çok 50 sn |
+
+### Uzak sunucu ve müşteri yalıtımı
+
+`node-vm-test.sh`, 82 / 0 (hiçbir şey kurulu olmayan Ubuntu). Panel bir konteynerde, uzak sunucu **kendi çekirdeği olan** Ubuntu 24.04 sanal makinesindedir;
+ikisi aynı fiziksel makinededir. Bu bir VDS testi değildir: internet gecikmesi, sağlayıcı güvenlik duvarı ve herkese açık
+DNS yayılması sınanmaz.
+
+| Senaryo | Sonuç |
+| --- | --- |
+| 1–2 Sunucu ekleme, temiz makineye kurulum, agent | geçti; istemci sertifikasız bağlantı reddediliyor |
+| 3–6 Next.js yayını, alan adı, DNS, sertifika | geçti; DNS geçişinde hatalı yanıt yok |
+| 7–8 HTTPS ve WebSocket | geçti (test istemcisi aynı makinede) |
+| 9–11 Otomatik yayın, bozuk derleme, çöken sürüm, geri dönüş | geçti; eski sürüm yayında kaldı |
+| 12, 14 Panel kapalı, uzak sunucu yeniden başlıyor | geçti; siteler panel olmadan 72 saniyede açıldı |
+| 13 Agent kapalı | geçti; site açık |
+| 15 Sertifika yenileme | geçti (yerel ACME sunucusu Pebble) |
+| 16 Yedek ve geri yükleme | geçti; kalıcı veri yerinde |
+| Kurulum betiğinin yeniden çalıştırılması | geçti; yayın başından bu adıma kadar 715 istekte 0 hata |
+| Müşteri yalıtımı: ağ, Docker, Compose izni, derleme süresi, disk sınırı | geçti |
+
+### Kaynak tüketimi
+
+Aynı makinede, iki siteli panel; `tests/regression/load.sh` (12 / 0, yük altında iki sürümde de düşen istek yok).
+
+| Ölçüm | v2.0.0 | v2.1.0 |
+| --- | --- | --- |
+| İmaj | 2592 MiB | 2604 MiB |
+| Boş veriyle ilk açılış | 17 sn | 18 sn |
+| Dolu veriyle yeniden açılış | 7 sn | 10 sn |
+| Boşta bellek | 553 MiB | 563 MiB |
+| Boşta işlemci (5 dakikalık ortalama) | %0,47 | %0,52 |
+| Statik site, 50 bağlantı | 8198/sn, p95 12,5 ms | 7970/sn, p95 12,9 ms |
+| PHP, 20 bağlantı | 7089/sn, p95 6,8 ms | 6910/sn, p95 7,1 ms |
+| PHP + MariaDB, 20 bağlantı | 5569/sn, p95 7,8 ms | 5385/sn, p95 8,1 ms |
+| Panel giriş sayfası, 10 bağlantı | 278/sn, p95 53,9 ms | 267/sn, p95 59,4 ms |
+| Panel API, 10 bağlantı | 1652/sn, p95 16,9 ms | 1605/sn, p95 18,6 ms |
+
+İmaj hazırken panel güncellemesi 28 sn, geçişten sonra bozulan sürüm ve geri dönüş 122 sn (siteler açık), `--infra` 42–106 sn (çoğu siteler açıkken),
+`--infra` geri dönüşü 49–52 sn sürdü. İmaj derlemesi ayrıca birkaç dakikadır ve siteler açıkken yapılır.
+
+Tek koşudur; yüzde 3-4'lük farklar ölçüm gürültüsünden ayırt edilemez. Yeni site açılınca bir kez disk ölçümü yapılır ve
+işlemci kısa süre yükselir. Kendi Redis'ini açan her site ek bir süreç çalıştırır (bellek sınırı paketten gelir).
+
+### Bu sürümde sınanmayanlar
+
+- İki gerçek VDS, gerçek Let's Encrypt, Cloudflare, GitHub App, internet postası, bulut S3.
+- XFS üzerinde kota (yalnız ext4).
+## v2.0.0'a kadar
+
 Bütün testler GitHub Actions'ta, sahte verilerle çalışır. Regresyon paketleri gerçek konteyner, gerçek Nginx, DNS,
 SMTP/IMAP, FTP ve veritabanı kullanır; mock yoktur.
 

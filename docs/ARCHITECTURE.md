@@ -6,7 +6,8 @@
 sunucu
 └─ panel konteyneri (compose.yaml, ayrıcalıklı)
    ├─ web 3000 (Next.js) ─ api 3001 (Fastify) ─ PostgreSQL 5433 (panel verisi)
-   ├─ MariaDB 3306, Redis 6379, Adminer 8098 (yalnız 127.0.0.1)
+   ├─ MariaDB 3306, Adminer 8098 (yalnız 127.0.0.1)
+   ├─ Redis: site başına ayrı süreç ve soket (yükseltilen kurulumda ek olarak eski ortak Redis, kapatılana kadar)
    ├─ PHP-FPM: ortak havuz (9000) + izole siteler için ayrı kullanıcı ve havuz
    ├─ BIND, Postfix, Dovecot, OpenDKIM, Pure-FTPd, cronie
    └─ iç Docker → proxy-server (Nginx, 80/443; tek ters vekil)
@@ -15,13 +16,35 @@ sunucu
 Kalıcı veri üç klasördedir: `data/vhosts` (siteler, panel, yedekler), `data/state` (servis ayarları,
 veritabanları, sertifikalar), `data/docker` (iç Docker).
 
+## Üç katman, üç yaşam döngüsü
+
+| Katman | İçinde ne var | Ne zaman yenilenir | Siteler kapanır mı? |
+| --- | --- | --- | --- |
+| Yönetim | web, API, betikler, panel şeması | Her panel güncellemesinde, çalışan konteynerin içinde | Hayır |
+| Hosting | Nginx, PHP, MariaDB, PostgreSQL, Redis, BIND, posta, FTP | Yalnız `update.sh --infra` ile veya sürüm bunu gerektirince | Kısa süre |
+| Uygulama | Rootless Docker, agent, müşteri uygulamaları | Agent yalnız kodu değişince; uygulamalar hiç | Hayır |
+
+Servisler ayrı konteynerlere **bölünmedi**. Bölmek düşük kaynaklı sunucuya ek bellek ve mevcut kurulumlara riskli bir
+veri taşıması getirirdi. Kesintinin nedeni tek konteyner değil, panel kodunun imajın içinde olmasıydı: kod
+değişince her şey yeniden kuruluyordu. Panel kodu artık `/opt/panel-releases/<sürüm>` klasöründedir;
+`/opt/panel-template` geçerli sürümü gösteren bağdır ve tek adımda değişir. Geçişi `ops/scripts/panel-switch.sh`
+yapar. Şema yalnız genişler; bu yüzden eski ve yeni panel aynı veritabanıyla çalışabilir.
+Ayrıntı: [UPGRADE_AND_ROLLBACK.md](UPGRADE_AND_ROLLBACK.md).
+
+## Uygulamaya bağlanan alan adı
+
+Domain bir uygulamaya bağlanınca önceki yayın ayarı (`previous_runtime`) aynı veritabanı işleminde saklanır. Bağlantı
+kalkınca yalnız uygulamanın değiştirdiği alanlar geri gelir; o arada değişen SSL, yönlendirme ve site güvenliği
+ayarlarına dokunulmaz. Nginx yenilenemezse veritabanı kaydı da geri alınır. Önceki ayarı bilinmeyen v2.0.0
+kayıtlarında panel tahmin etmez; seçim ve önizleme ister.
+
 ## Sınırlar
 
 | Sınır | Kural |
 | --- | --- |
 | Panel → root | Tek kapı `ops/scripts/root.sh`; izinli işlem listesi, imajdaki root'a ait kopya çalışır |
 | Müşteri sitesi → panel | İzole sitede ayrı sistem kullanıcısı, ayrı PHP havuzu, `open_basedir`, kapalı domain klasörü |
-| Müşteri → müşteri | Bütün domain uçları sahiplik denetler; sunucu uçları `packages/shared` içindeki yetki haritasına bakar |
+| Müşteri → müşteri | Bütün domain ve uygulama uçları sahiplik denetler; ayrıntı: [TENANT_ISOLATION.md](TENANT_ISOLATION.md) |
 | İstemci adresi | Yalnız iç Nginx'in `X-Real-IP` başlığı kabul edilir |
 | Nginx ayarı | Yedekle → yaz → `nginx -t` → yenile → sına; hata olursa önceki ayar geri gelir |
 
@@ -86,8 +109,9 @@ AlmaLinux 9/10 ve Debian 12/13 paket doğrulaması CI'da (`host-packages`) 4/4 g
   klasik barındırma ile yerel Docker ekranları değişmez.
 - Uzak düğümlerde aynı `apps/api/src/agent/` ikilisi HTTPS + karşılıklı TLS (`mTLS`, ECDSA P-256 CA + sunucu SAN +
   istemci sertifikası, `rejectUnauthorized: true`) ve AES-256-GCM ile saklanan `Bearer` belirteciyle çalışır.
-- Uzak düğüm bağımsızdır (`ops/scripts/node-agent-install.sh`, `sp-apps` rootless Docker); merkezi panel veya
-  agent bağlantısı kopsa bile uzak düğümdeki siteler ve konteynerler çalışmaya devam eder.
+- Uzak düğüm kendi Nginx'ini ve sertifikalarını taşır (`studio-panel-node-web`, `ops/scripts/node-agent-install.sh`). DNS'i
+  düğüme dönmüş alan adları merkezi panel veya agent kapalıyken de açık kalır. DNS dönmeden önce merkezi Nginx trafiği
+  karşılıklı TLS ile aktarır. Ayrıntı: [MULTI_SERVER_DEPLOYMENT.md](MULTI_SERVER_DEPLOYMENT.md).
 - `server_permissions` tablosu sunucu bazlı `viewer` / `operator` / `deployer` yetkilerini uygular; `apps.server_id`
   uygulamaların hedef sunucusunu seçer (`NULL` = yerel sunucu).
 

@@ -46,7 +46,8 @@ is 'open_basedir domain dışını kapatıyor' kapali "$(site a.test /ac.php)"
 put_file "$A" public/fcgi.php '<?php $f=@fsockopen($_GET["h"],9000,$e,$s,3); if(!$f){echo "kapali";exit;} fwrite($f,"\x01\x09\x00\x00\x00\x00\x00\x00"); echo strlen((string)fread($f,8)) ? "acik" : "kapali";'
 is 'ortak PHP havuzuna 127.0.0.1 üzerinden bağlanılamıyor' kapali "$(site a.test '/fcgi.php?h=172.19.0.1')"
 
-echo '» Ortak Redis'
+echo '» Ortak Redis (v2.0.0 dan yükseltilen kurulumlar)'
+must PUT /api/redis/shared '{"enabled":true}'
 redis() { run_in a.test "redis-cli -h 127.0.0.1 $1"; }
 redis 'set deneme deger' >/dev/null; is 'site Redis önbelleğini kullanabiliyor' deger "$(redis 'get deneme')"
 for command in 'config get dir' 'replicaof 127.0.0.1 1' 'module list' 'debug sleep 0' 'acl list' save shutdown; do

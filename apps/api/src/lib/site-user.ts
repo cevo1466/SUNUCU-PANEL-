@@ -48,7 +48,7 @@ export function phpSocket(domainName: string): string | null {
   return uid === null ? null : `/var/www/vhosts/.sp-php/${uid}.sock`;
 }
 
-type Command = "isolate" | "release" | "refresh" | "adopt" | "remove" | "gate" | "check" | "repair" | "usage";
+type Command = "isolate" | "release" | "refresh" | "adopt" | "remove" | "gate" | "check" | "repair" | "usage" | "redis-usage";
 
 export async function siteUserCtl(command: Command, ...args: string[]): Promise<string> {
   try {

@@ -11,30 +11,42 @@ import {
   getApp,
   mergeEnv,
   open,
-  publishDomain,
   readEnv,
-  releaseDomain,
   repoField,
   seal,
   sourceFields,
   startRelease,
   UNFINISHED,
   validSignature,
+  webhookRelease,
 } from "../lib/apps.js";
+import {
+  AppPolicyError, appLockKey, appRights, canManageOwner, checkAppQuota, checkRights, countedLimits, LOCAL_SERVER, ownedName, releaseLimits, requireDiskRoom, requireOwnKeys, requireOwnersDomain, requireOwnersGitHub,
+  resolveOwner, VISIBLE_SQL,
+} from "../lib/app-access.js";
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
+import { appArchives, createAppBackup } from "../lib/app-backup.js";
+import { BackupError } from "../lib/backup-snapshot.js";
+import { queueOffsiteSync } from "../lib/offsite.js";
 import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "../lib/github-app.js";
 import { callTargetAgent, requireEnabledServer } from "../lib/servers.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
+import { nodeDnsPreview, releaseDns, retryCertificate, settleDomain, switchDnsToNode } from "../lib/node-publishing.js";
+import { publishDomain, PublishError, publishPreview, type RuntimeSelection, switchPublishing } from "../lib/publishing.js";
+import { isReservedPort, RuntimeError, validateRuntimeInput } from "../lib/runtime.js";
 import { hashPassword } from "../lib/password.js";
 import { sha512Crypt } from "../lib/crypt.js";
-import { checkAppQuota, planned } from "../lib/plans.js";
+import { withAccountLock } from "../lib/databases.js";
+import { planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import { installWordPress, WORDPRESS } from "../lib/wordpress.js";
 
 const appsRoutes: FastifyPluginAsync = async (fastify) => {
-  fastify.addHook("preHandler", fastify.requireAdmin);
+  // Rol değil sahiplik ayırır: her uç aşağıdaki denetimlerden (appOf, resolveOwner,
+  // ownerRights) geçer; yalnız yöneticiye ait olanlar ayrıca işaretlidir.
+  fastify.addHook("preHandler", fastify.requireAuth);
 
   fastify.setErrorHandler((error, _request, reply) => {
     if (error instanceof z.ZodError) {
@@ -42,8 +54,13 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       const own = error.issues.find((issue) => !/^(Invalid|Too|Unrecognized|Expected)/.test(issue.message));
       return reply.code(400).send(own ? { error: own.message } : invalidInput(error.issues));
     }
-    if (error instanceof AppError || error instanceof AppsAgentError || error instanceof GitHubAppError) {
+    if (error instanceof AppPolicyError || error instanceof AppError || error instanceof AppsAgentError || error instanceof GitHubAppError || error instanceof RuntimeError) {
       return reply.code(error.status).send({ error: error.message });
+    }
+    if (error instanceof PublishError) return reply.code(error.status).send({ error: error.message, ...(error.code && { code: error.code }) });
+    // Veritabanındaki sahiplik koruması (app_owner_guard).
+    if ((error as { code?: string }).code === "23514" && error instanceof Error && error.message.startsWith("app_owner_guard")) {
+      return reply.code(409).send({ error: "Alan adı veya GitHub bağlantısı uygulamanın sahibine ait değil." });
     }
     if ((error as { code?: string }).code === "23505") {
       const domain = String((error as { constraint?: string }).constraint).includes("domain");
@@ -56,13 +73,31 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) throw new AppError(400, "Geçersiz uygulama.");
     const app = await getApp(fastify.pg, id);
+    // Başkasının uygulaması yokmuş gibi yanıtlanır.
+    if (!(await canManageOwner(fastify.pg, request.currentUser!, app.user_id))) throw new AppError(404, "Uygulama bulunamadı.");
     request.auditTarget = app.name;
     return app;
   };
+  /** Yöneticinin uygulamasında paket sınırı yoktur. */
+  const ownerRights = async (ownerId: number | null) => (ownerId === null ? null : appRights(fastify.pg, ownerId));
+  /** Aynı hesabın eşzamanlı istekleri paket sınırını birlikte aşamasın. */
+  const locked = async <T>(ownerId: number | null, run: () => Promise<T>): Promise<T> =>
+    ownerId === null ? run() : withAccountLock(await appLockKey(fastify.pg, ownerId), run);
 
-  fastify.get("/api/apps", async () => {
+  /** Arayüz neyi göstereceğini buradan bilir; asıl denetim her uçta yeniden yapılır. */
+  fastify.get("/api/apps/rights", async (request) => {
+    const user = request.currentUser!;
+    const module_enabled = appsModuleEnabled();
+    const { rows: servers } = await fastify.pg.query<{ id: number; name: string }>("SELECT id, name FROM managed_servers WHERE enabled ORDER BY name");
+    const all = [...(module_enabled ? [{ id: LOCAL_SERVER, name: "Bu sunucu" }] : []), ...servers];
+    if (user.role === "admin") return { admin: true, module_enabled, servers: all, rights: null };
+    const rights = await appRights(fastify.pg, user.id);
+    return { admin: false, module_enabled, servers: all.filter((server) => rights.servers.includes(server.id)), rights };
+  });
+
+  fastify.get("/api/apps", async (request) => {
     const { rows } = await fastify.pg.query(
-      `SELECT a.id, a.name, a.repo, a.branch, a.store_id, a.server_id, s.name AS server_name, d.domain_name, d.ssl_status,
+      `SELECT a.id, a.name, a.repo, a.branch, a.store_id, a.server_id, a.user_id, (SELECT username FROM users WHERE id = a.user_id) AS owner_name, s.name AS server_name, d.domain_name, d.ssl_status,
               (a.webhook_encrypted IS NOT NULL) AS auto_deploy,
               (SELECT row_to_json(r) FROM (
                  SELECT id, status, error, commit_sha, message, kind, trigger, created_at, finished_at
@@ -70,21 +105,25 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
          FROM apps a
          LEFT JOIN domains d ON d.id = a.domain_id
          LEFT JOIN managed_servers s ON s.id = a.server_id
+        WHERE ${VISIBLE_SQL("$1::text", "$2::int")}
         ORDER BY a.name`,
+      [request.currentUser!.role, request.currentUser!.id],
     );
     return { apps: rows };
   });
 
   /** Mağaza uygulamalarının yönetim ekranı ve şifreleri https ister. */
-  async function requireSecureDomain(domainId: number) {
+  async function requireSecureDomain(ownerId: number | null, domainId: number) {
+    await requireOwnersDomain(fastify.pg, ownerId, domainId);
     const { rows } = await fastify.pg.query<{ ssl_status: boolean }>("SELECT ssl_status FROM domains WHERE id = $1", [domainId]);
     if (!rows[0]) throw new AppError(404, "Alan adı bulunamadı.");
     if (!rows[0].ssl_status) throw new AppError(409, "Bu alan adının SSL sertifikası yok. Önce SSL sekmesinden sertifika alın.");
   }
 
-  fastify.get("/api/store", async () => {
+  fastify.get("/api/store", async (request) => {
     const { rows } = await fastify.pg.query<{ id: number; name: string; store_id: string }>(
-      "SELECT id, name, store_id FROM apps WHERE store_id IS NOT NULL ORDER BY name",
+      `SELECT a.id, a.name, a.store_id FROM apps a WHERE a.store_id IS NOT NULL AND ${VISIBLE_SQL("$1::text", "$2::int")} ORDER BY a.name`,
+      [request.currentUser!.role, request.currentUser!.id],
     );
     return {
       module_enabled: appsModuleEnabled(),
@@ -97,6 +136,13 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
+  /** Müşteri uygulamasının adı hesabının önekini taşır; öneki kendisi yazdıysa yinelenmez. */
+  const nameFor = (ownerId: number | null, name: string) => {
+    const full = ownerId !== null && name.startsWith(ownedName(ownerId, "")) ? name : ownedName(ownerId, name);
+    if (full.length > 31) throw new AppError(400, `Uygulama adı en çok ${31 - (full.length - name.length)} karakter olabilir.`);
+    return full;
+  };
+
   fastify.post("/api/store/:store/install", async (request, reply) => {
     const item = storeApp((request.params as { store: string }).store);
     if (!item) throw new AppError(404, "Uygulama mağazada bulunamadı.");
@@ -106,14 +152,17 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
         domain_id: z.number().int().positive(),
         memory_mb: appFields.shape.memory_mb.default(item.memory_mb),
         server_id: z.number().int().positive().nullable().default(null),
+        user_id: z.number().int().positive().nullable().default(null),
       })
       .parse(request.body);
-    request.auditTarget = `${item.name} (${body.name})`;
+    const owner = await resolveOwner(fastify.pg, request.currentUser!, body.user_id);
+    const name = nameFor(owner, body.name);
+    request.auditTarget = `${item.name} (${name})`;
+    const rights = await ownerRights(owner);
+    if (rights) checkRights(rights, { server_id: body.server_id, store: true });
     if (body.server_id) await requireEnabledServer(fastify.pg, body.server_id);
     else if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
-    await requireSecureDomain(body.domain_id);
-    const quotaError = await checkAppQuota(fastify.pg, body.domain_id, { memory_mb: body.memory_mb, cpus: 1 });
-    if (quotaError) throw new AppError(409, quotaError);
+    await requireSecureDomain(owner, body.domain_id);
     const secret = item.secret && crypto.randomBytes(18).toString("base64url");
     let env: Record<string, string> = {};
     if (item.secret && secret) {
@@ -124,11 +173,15 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
         env = { [item.secret.env]: item.secret.hashed ? await hashPassword(secret) : secret };
       }
     }
-    const { rows } = await fastify.pg.query<AppRow>(
-      `INSERT INTO apps (name, repo, branch, domain_id, port, health_path, data_path, memory_mb, cpus, env_encrypted, store_id, server_id)
-       VALUES ($1, '', '', $2, $3, $4, $5, $6, 1, $7, $8, $9) RETURNING *`,
-      [body.name, body.domain_id, item.port, item.health_path, item.data_path, body.memory_mb, seal(JSON.stringify(env)), item.id, body.server_id],
-    );
+    const { rows } = await locked(owner, async () => {
+      const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: body.domain_id }, releaseLimits({ store_id: item.id, memory_mb: body.memory_mb, cpus: 1 }));
+      if (quotaError) throw new AppError(409, quotaError);
+      return fastify.pg.query<AppRow>(
+        `INSERT INTO apps (name, repo, branch, domain_id, port, health_path, data_path, memory_mb, cpus, env_encrypted, store_id, server_id, user_id)
+         VALUES ($1, '', '', $2, $3, $4, $5, $6, 1, $7, $8, $9, $10) RETURNING *`,
+        [name, body.domain_id, item.port, item.health_path, item.data_path, body.memory_mb, seal(JSON.stringify(env)), item.id, body.server_id, owner],
+      );
+    });
     const release = await startRelease(fastify.pg, rows[0], "manual").catch(async (err: Error) => {
       await fastify.pg.query("DELETE FROM apps WHERE id = $1", [rows[0].id]);
       throw err;
@@ -169,6 +222,30 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     return { release_id: release };
   });
 
+  // Tam yedek (ayarlar ve veri): her uygulamada alınır. Arşivden yeniden kurmak yöneticinin işidir.
+  fastify.get("/api/apps/:id/archives", async (request) => ({ archives: await appArchives(fastify.pg, await appOf(request)) }));
+  fastify.post("/api/apps/:id/archives", async (request, reply) => {
+    const app = await appOf(request);
+    await requireDiskRoom(fastify.pg, app.user_id);
+    try {
+      const { stored } = await locked(app.user_id, () => createAppBackup(fastify.pg, app.name));
+      queueOffsiteSync(fastify.pg, [APP_SCOPE + app.name], fastify.log);
+      reply.code(201);
+      return { name: stored.name, size_bytes: stored.sizeBytes };
+    } catch (err) {
+      if (err instanceof BackupError) throw new AppError(err.status, err.message);
+      throw err;
+    }
+  });
+
+  /** Depoyu okumak da sunucuyu çalıştırır; yayınlama izniyle aynı kurala bağlıdır. */
+  async function requireSourceAccess(request: FastifyRequest, body: { user_id: number | null; server_id: number | null; github_app_id?: number | null }) {
+    const owner = await resolveOwner(fastify.pg, request.currentUser!, body.user_id);
+    const rights = await ownerRights(owner);
+    if (rights) checkRights(rights, { server_id: body.server_id });
+    await requireOwnersGitHub(fastify.pg, request.currentUser!, owner, body.github_app_id);
+    return owner;
+  }
   // Depo okunur, hiçbir şey kaydedilmez.
   fastify.post("/api/apps/branches", async (request) => {
     const body = z
@@ -176,24 +253,32 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
         repo: repoField,
         token: z.string().trim().max(500).nullish(),
         github_app_id: z.number().int().positive().nullable().optional(),
+        server_id: z.number().int().positive().nullable().default(null),
+        user_id: z.number().int().positive().nullable().default(null),
       })
       .parse(request.body);
+    await requireSourceAccess(request, body);
     const token = body.github_app_id ? await mintTokenForGitHubAppId(fastify.pg, body.github_app_id) : (body.token || null);
-    return callAgent("POST", "/branches", { repo: body.repo, token });
+    return callTargetAgent(fastify.pg, body.server_id, "POST", "/branches", { repo: body.repo, token });
   });
   fastify.post("/api/apps/detect", async (request) => {
-    const { repo, branch, root_dir, token, github_app_id } = sourceFields
-      .extend({ github_app_id: z.number().int().positive().nullable().optional() })
+    const body = sourceFields
+      .extend({
+        github_app_id: z.number().int().positive().nullable().optional(),
+        server_id: z.number().int().positive().nullable().default(null),
+        user_id: z.number().int().positive().nullable().default(null),
+      })
       .parse(request.body);
-    const resolved = github_app_id ? await mintTokenForGitHubAppId(fastify.pg, github_app_id) : token;
-    return callAgent("POST", "/detect", { repo, branch, root: root_dir, token: resolved }, 330_000);
+    const { repo, branch, root_dir, token, github_app_id, server_id } = body;
+    const owner = await requireSourceAccess(request, body);
+    const read = async () => {
+      const resolved = github_app_id ? await mintTokenForGitHubAppId(fastify.pg, github_app_id) : token;
+      return callTargetAgent(fastify.pg, server_id, "POST", "/detect", { repo, branch, root: root_dir, token: resolved, ...(owner !== null && { limited: true }) }, 330_000);
+    };
+    // Aynı hesap art arda depo indirterek sunucuyu dolduramasın.
+    return owner === null ? read() : withAccountLock(`detect:${owner}`, read);
   });
 
-  async function checkDomain(domainId: number | null) {
-    if (domainId === null) return;
-    const { rows } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1", [domainId]);
-    if (!rows.length) throw new AppError(404, "Alan adı bulunamadı.");
-  }
   const columns = (fields: AppFields) => [
     fields.repo, fields.branch, fields.root_dir, fields.build_command, fields.start_command, fields.port,
     fields.health_path, fields.data_path, fields.memory_mb, fields.cpus, fields.compose_service,
@@ -205,31 +290,40 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
         domain_id: z.number().int().positive().nullable().default(null),
         server_id: z.number().int().positive().nullable().default(null),
         github_app_id: z.number().int().positive().nullable().default(null),
+        user_id: z.number().int().positive().nullable().default(null),
       })
       .parse(request.body);
-    request.auditTarget = fields.name;
+    const owner = await resolveOwner(fastify.pg, request.currentUser!, fields.user_id);
+    const name = nameFor(owner, fields.name);
+    request.auditTarget = name;
+    const rights = await ownerRights(owner);
+    if (rights) checkRights(rights, { server_id: fields.server_id, compose: fields.compose_service !== null });
     if (fields.server_id) await requireEnabledServer(fastify.pg, fields.server_id);
     else if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
-    await checkDomain(fields.domain_id);
-    const quotaError = await checkAppQuota(fastify.pg, fields.domain_id, { memory_mb: fields.memory_mb, cpus: fields.cpus });
-    if (quotaError) throw new AppError(409, quotaError);
-    const { rows } = await fastify.pg.query<AppRow>(
-      `INSERT INTO apps (repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
-                         compose_service, name, domain_id, server_id, github_app_id, env_encrypted, token_encrypted)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
-      [
-        ...columns(fields),
-        fields.name,
-        fields.domain_id,
-        fields.server_id,
-        fields.github_app_id,
-        seal(JSON.stringify(mergeEnv(fields.env, {}))),
-        fields.token && seal(fields.token),
-      ],
-    );
+    await requireOwnersDomain(fastify.pg, owner, fields.domain_id);
+    await requireOwnersGitHub(fastify.pg, request.currentUser!, owner, fields.github_app_id);
+    const { rows } = await locked(owner, async () => {
+      const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: fields.domain_id }, { memory_mb: fields.memory_mb, cpus: fields.cpus });
+      if (quotaError) throw new AppError(409, quotaError);
+      return fastify.pg.query<AppRow>(
+        `INSERT INTO apps (repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
+                           compose_service, name, domain_id, server_id, github_app_id, env_encrypted, token_encrypted, user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *`,
+        [
+          ...columns(fields),
+          name,
+          fields.domain_id,
+          fields.server_id,
+          fields.github_app_id,
+          seal(JSON.stringify(mergeEnv(fields.env, {}))),
+          fields.token && seal(fields.token),
+          owner,
+        ],
+      );
+    });
     // Kayıt kalır: yayınlama başlamasa da kullanıcı ayarları düzeltip yeniden dener.
     const release = await startRelease(fastify.pg, rows[0], "manual").catch((err: Error) => {
-      if (err instanceof AppsAgentError || err instanceof AppError) return null;
+      if (err instanceof AppsAgentError || err instanceof AppError || err instanceof AppPolicyError) return null;
       throw err;
     });
     reply.code(201);
@@ -238,7 +332,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get("/api/apps/:id", async (request) => {
     const { env_encrypted, token_encrypted, webhook_encrypted, redeploy: _redeploy, ...app } = await appOf(request);
-    const [{ rows: domains }, { rows: releases }, { rows: serverRows }, running] = await Promise.all([
+    const [{ rows: ownerRows }, { rows: domains }, { rows: releases }, { rows: serverRows }, running] = await Promise.all([
+      fastify.pg.query<{ username: string }>("SELECT username FROM users WHERE id = $1", [app.user_id]),
       fastify.pg.query("SELECT domain_name, ssl_status, runtime_type FROM domains WHERE id = $1", [app.domain_id]),
       fastify.pg.query(
         `SELECT id, trigger, target_id, status, error, commit_sha, message, kind, created_at, finished_at
@@ -248,7 +343,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       app.server_id
         ? fastify.pg.query<{ name: string }>("SELECT name FROM managed_servers WHERE id = $1", [app.server_id])
         : Promise.resolve({ rows: [] as Array<{ name: string }> }),
-      callTargetAgent<Array<{ name: string; active: number; releases: number[]; version: string | null; services?: Array<{ name: string }>; has_volumes?: boolean }>>(
+      callTargetAgent<Array<{ name: string; active: number; releases: number[]; version: string | null; services?: Array<{ name: string }>; has_volumes?: boolean; halted?: string | null }>>(
         fastify.pg,
         app.server_id,
         "GET",
@@ -261,6 +356,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const store = storeApp(app.store_id);
     return {
       ...app,
+      owner_name: ownerRows[0]?.username ?? null,
+      /** Sınırı aştığı için durdurulduysa nedeni. */
+      halted: state?.halted ?? null,
       server_name: serverRows[0]?.name ?? null,
       cpus: Number(app.cpus),
       env_names: Object.keys(readEnv({ env_encrypted })).sort(),
@@ -285,7 +383,11 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const app = await appOf(request);
     if (app.store_id) {
       const { memory_mb, cpus } = appFields.pick({ memory_mb: true, cpus: true }).parse(request.body);
-      await fastify.pg.query("UPDATE apps SET memory_mb = $2, cpus = $3 WHERE id = $1", [app.id, memory_mb, cpus]);
+      await locked(app.user_id, async () => {
+        const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { ...releaseLimits({ ...app, memory_mb, cpus }), excludeAppId: app.id });
+        if (quotaError) throw new AppError(409, quotaError);
+        await fastify.pg.query("UPDATE apps SET memory_mb = $2, cpus = $3 WHERE id = $1", [app.id, memory_mb, cpus]);
+      });
       return { ok: true };
     }
     const { remove_token, github_app_id, ...body } = z
@@ -298,17 +400,55 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const fields = appFields.parse({ ...body, name: app.name });
     const token = fields.token ? seal(fields.token) : remove_token ? null : app.token_encrypted;
     const nextGithubAppId = github_app_id === undefined ? (app.github_app_id ?? null) : github_app_id;
-    const quotaError = await checkAppQuota(fastify.pg, app.domain_id, {
-      memory_mb: fields.memory_mb,
-      cpus: fields.cpus,
-      excludeAppId: app.id,
+    const rights = await ownerRights(app.user_id);
+    if (rights && fields.compose_service && !rights.compose) throw new AppPolicyError(403, "Paketinizde Docker Compose projeleri kapalı.");
+    // Bayi, müşterisinin kayıtlı erişimiyle çalışan uygulamanın öteki ayarlarını
+    // değiştirebilir; o erişimi başka bir depoya çeviremez.
+    if (nextGithubAppId !== app.github_app_id) await requireOwnersGitHub(fastify.pg, request.currentUser!, app.user_id, nextGithubAppId);
+    if (fields.repo !== app.repo && (nextGithubAppId || (token && token === app.token_encrypted))) requireOwnKeys(request.currentUser!, app.user_id);
+    await locked(app.user_id, async () => {
+      const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { memory_mb: fields.memory_mb, cpus: fields.cpus, excludeAppId: app.id });
+      if (quotaError) throw new AppError(409, quotaError);
+      await fastify.pg.query(
+        `UPDATE apps SET repo = $1, branch = $2, root_dir = $3, build_command = $4, start_command = $5, port = $6, health_path = $7,
+                data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13, github_app_id = $14 WHERE id = $15`,
+        [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, nextGithubAppId, app.id],
+      );
     });
-    if (quotaError) throw new AppError(409, quotaError);
-    await fastify.pg.query(
-      `UPDATE apps SET repo = $1, branch = $2, root_dir = $3, build_command = $4, start_command = $5, port = $6, health_path = $7,
-              data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13, github_app_id = $14 WHERE id = $15`,
-      [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, nextGithubAppId, app.id],
-    );
+    return { ok: true };
+  });
+
+  /** Uygulamayı müşteriye verir ya da yöneticiye geri alır. Yalnız yönetici; hiçbir şey kendiliğinden devredilmez. */
+  fastify.put("/api/apps/:id/owner", { preHandler: fastify.requireAdmin }, async (request) => {
+    const app = await appOf(request);
+    const { user_id } = z.object({ user_id: z.number().int().positive().nullable() }).parse(request.body);
+    const owner = await resolveOwner(fastify.pg, request.currentUser!, user_id);
+    if (owner === app.user_id) return { ok: true };
+    if (app.github_app_id) throw new AppError(409, "Uygulama eski sahibinin GitHub bağlantısını kullanıyor. Önce ayarlarından bağlantıyı kaldırın.");
+    if (app.token_encrypted) throw new AppError(409, "Uygulamada eski sahibinin GitHub anahtarı kayıtlı. Önce ayarlarından anahtarı silin.");
+    await requireOwnersDomain(fastify.pg, owner, app.domain_id).catch(() => {
+      throw new AppError(409, "Uygulamanın alan adı bu hesaba ait değil. Önce alan adını hesaba verin veya uygulamadan ayırın.");
+    });
+    const { rowCount: busy } = await fastify.pg.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
+    if (busy) throw new AppError(409, "Yayınlama sürerken uygulama devredilemez.");
+    await locked(owner, async () => {
+      if (owner !== null) {
+        const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: null }, { ...(await countedLimits(fastify.pg, app.id)), excludeAppId: app.id });
+        if (quotaError) throw new AppError(409, quotaError);
+      }
+      // Bildirim adresini eski sahibi biliyor; yenisi kendi sırrını üretir.
+      await fastify.pg.query("UPDATE apps SET user_id = $2, webhook_encrypted = NULL, redeploy = FALSE WHERE id = $1", [app.id, owner]);
+    });
+    // Yalıtım ve sınırlar yeni sahibin paketine göre bir sonraki yayında uygulanır.
+    return { ok: true };
+  });
+
+  /** Sınırı aştığı için durdurulan uygulamayı, yer açıldıysa yeniden başlatır. */
+  fastify.post("/api/apps/:id/start", async (request) => {
+    const app = await appOf(request);
+    const rights = await ownerRights(app.user_id);
+    if (rights && !rights.enabled) throw new AppPolicyError(403, rights.reason ?? "Uygulama yayınlama kapalı.");
+    await callTargetAgent(fastify.pg, app.server_id, "POST", `/apps/${app.name}/start`, rights ? { disk_mb: rights.disk_mb } : {}, 180_000);
     return { ok: true };
   });
 
@@ -345,28 +485,73 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     return callTargetAgent(fastify.pg, app.server_id, "GET", `/containers/${container}/logs?tail=500`);
   });
 
+  const domainParam = async (request: FastifyRequest) => {
+    const id = parseIdParam((request.params as { id: string }).id);
+    if (id === null) throw new AppError(400, "Geçersiz domain id.");
+    if (!(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) throw new AppError(404, "Alan adı bulunamadı.");
+    return id;
+  };
+  // Bağlamadan veya ayırmadan önce ne olacağını gösterir; hiçbir şeyi değiştirmez.
+  fastify.get("/api/domains/:id/publish-preview", async (request) => {
+    const id = await domainParam(request);
+    const preview = await publishPreview(fastify.pg, id);
+    if (!preview) throw new AppError(404, "Alan adı bulunamadı.");
+    return { preview };
+  });
+
+  // Uzak sunucudaki uygulamanın alan adı: DNS'i oraya çevirmek ayrı ve açık bir adımdır.
+  fastify.get("/api/domains/:id/node-dns", async (request) => ({ preview: await nodeDnsPreview(fastify.pg, await domainParam(request)) }));
+  fastify.post("/api/domains/:id/node-dns", async (request) => {
+    const id = await domainParam(request);
+    const { action } = z.object({ action: z.enum(["switch", "restore"]) }).parse(request.body);
+    if (action === "switch") await switchDnsToNode(fastify.pg, id);
+    else await releaseDns(fastify.pg, id, true);
+    return { preview: await nodeDnsPreview(fastify.pg, id) };
+  });
+  fastify.post("/api/domains/:id/node-certificate", async (request) => {
+    const id = await domainParam(request);
+    await retryCertificate(fastify.pg, id);
+    return { preview: await nodeDnsPreview(fastify.pg, id) };
+  });
+
+  /** Önceki yayın ayarı kayıtlı değilken yöneticinin seçtiği ayar. */
+  const restoreField = z
+    .object({ runtime_type: z.enum(["static", "php", "proxy"]), php_version: z.string().nullish(), proxy_port: z.number().int().nullish() })
+    .optional()
+    .transform((value) => value && (validateRuntimeInput(value) as RuntimeSelection));
+  // Müşteri panelin iç servislerine vekil kuramaz (routes/runtime.ts ile aynı kural).
+  const checkRestore = (request: FastifyRequest, restore: RuntimeSelection | undefined) => {
+    if (request.currentUser!.role !== "admin" && restore && isReservedPort(restore.proxy_port)) throw new AppError(403, "Bu port panel iç servisleri için ayrılmış.");
+    return restore;
+  };
+
   fastify.put("/api/apps/:id/domain", async (request) => {
     const app = await appOf(request);
-    const { domain_id } = z.object({ domain_id: z.number().int().positive().nullable() }).parse(request.body);
+    const { domain_id, restore } = z.object({ domain_id: z.number().int().positive().nullable(), restore: restoreField }).parse(request.body);
+    checkRestore(request, restore);
     if (domain_id === app.domain_id) return { ok: true };
-    if (app.store_id && domain_id !== null) await requireSecureDomain(domain_id);
-    else await checkDomain(domain_id);
+    let left: number | null = null;
+    if (app.store_id && domain_id !== null) await requireSecureDomain(app.user_id, domain_id);
+    else await requireOwnersDomain(fastify.pg, app.user_id, domain_id);
     const live = domain_id !== null && (await appIsLive(fastify.pg, app.name, app.server_id));
-    await fastify.pg.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, domain_id]);
-    try {
-      if (live) await publishDomain(fastify.pg, domain_id);
-    } catch (err) {
-      await fastify.pg.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, app.domain_id]);
-      throw err;
-    }
-    if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
+    await switchPublishing(fastify.pg, async (db, change) => {
+      // Aynı anda gelen iki değişiklikte ikincisi, birincinin bağladığı adı ayırmalı.
+      const { rows } = await db.query<{ domain_id: number | null }>("SELECT domain_id FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
+      left = rows[0]?.domain_id === domain_id ? null : (rows[0]?.domain_id ?? null);
+      await db.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, domain_id]);
+      if (live) await change.attach(domain_id);
+      if (left) await change.detach(left, restore);
+    });
+    const dnsWarning = left ? await settleDomain(fastify.pg, left, [app.server_id]) : null;
     // Mağaza uygulaması kendi adresini ortam değişkeninden bilir; yeni adla yeniden açılır.
     if (app.store_id && live) await startRelease(fastify.pg, { ...app, domain_id }, "manual");
-    return { ok: true };
+    return { ok: true, warning: dnsWarning };
   });
 
   fastify.post("/api/apps/:id/webhook", async (request) => {
     const app = await sourceAppOf(request);
+    const rights = await ownerRights(app.user_id);
+    if (rights) checkRights(rights, { server_id: app.server_id, auto_deploy: true });
     const secret = crypto.randomBytes(32).toString("hex");
     await fastify.pg.query("UPDATE apps SET webhook_encrypted = $2 WHERE id = $1", [app.id, seal(secret)]);
     // Sır yalnız bu yanıtta görünür.
@@ -380,15 +565,27 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.delete("/api/apps/:id", async (request) => {
     const app = await appOf(request);
-    const { confirm, delete_data } = z.object({ confirm: z.string(), delete_data: z.boolean().default(false) }).parse(request.body);
+    const { confirm, delete_data, restore } = z
+      .object({ confirm: z.string(), delete_data: z.boolean().default(false), restore: restoreField })
+      .parse(request.body);
+    checkRestore(request, restore);
     if (confirm !== app.name) throw new AppError(400, "Silmek için uygulamanın adını yazın.");
+    // Sahipsiz kalan veri kimsenin kotasında görünmezdi.
+    if (app.user_id !== null && request.currentUser!.role !== "admin" && !delete_data) {
+      throw new AppError(400, "Uygulama verisiyle birlikte silinir. Saklamak istediğiniz veri varsa önce yedeğini alın, sonra veriyi silmeyi onaylayın.");
+    }
     const { rowCount: busy } = await fastify.pg.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy) throw new AppError(409, "Yayınlama sürerken uygulama silinemez.");
     // Uygulama servisi yanıt vermiyorsa siteye hiç dokunulmaz.
     const state = (await callTargetAgent<Array<{ name: string; has_volumes?: boolean }>>(fastify.pg, app.server_id, "GET", "/apps")).find((item) => item.name === app.name);
     const live = state !== undefined;
     // Önce alan adı ayrılır: silinen uygulamaya giden bir site kalmasın.
-    if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
+    const { domain_id } = app;
+    if (domain_id) {
+      await switchPublishing(fastify.pg, (_db, change) => change.detach(domain_id, restore));
+      // DNS, silme bitmeden döner; son yedek uzun sürebilir. Hata olursa settleDomain aşağıda yeniden dener ve bildirir.
+      await releaseDns(fastify.pg, domain_id, true).catch(() => undefined);
+    }
     try {
       // Verisi saklanan mağaza uygulamasının önce son yedeği alınır; büyük veride uzun sürebilir.
       await callTargetAgent(fastify.pg, app.server_id, "DELETE", `/apps/${app.name}?data=${delete_data ? "delete" : "keep"}`, undefined, 1_800_000);
@@ -404,7 +601,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       for (const backup of await localTarget.list(APP_SCOPE + app.name)) await localTarget.remove(APP_SCOPE + app.name, backup.name);
     }
     await fastify.pg.query("DELETE FROM apps WHERE id = $1", [app.id]);
-    return { ok: true, data_kept: (Boolean(app.data_path) || Boolean(state?.has_volumes)) && !delete_data };
+    const warning = domain_id ? await settleDomain(fastify.pg, domain_id, [app.server_id]) : null;
+    return { ok: true, warning, data_kept: (Boolean(app.data_path) || Boolean(state?.has_volumes)) && !delete_data };
   });
 };
 
@@ -457,9 +655,9 @@ export const webhookRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!rowCount) return { ok: true, ignored: "yinelenen" };
     try {
-      const release = await startRelease(fastify.pg, app, "webhook", { commit: push.after });
+      const release = await webhookRelease(fastify.pg, app, push.after);
       reply.code(202);
-      return { ok: true, release_id: release };
+      return release === null ? { ok: true, waiting: true } : { ok: true, release_id: release };
     } catch (err) {
       if (!(err instanceof AppError) && !(err instanceof AppsAgentError)) throw err;
       // Süren yayın bitince dalın son hâli bir kez daha yayınlanır.

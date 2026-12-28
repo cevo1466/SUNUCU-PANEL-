@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { api, type AccountPlan } from "@/lib/api";
-import { formatBytes, percentOf, thresholdOf } from "@/lib/format";
+import { percentOf } from "@/lib/format";
+import { UsageDetails } from "@/components/features/UsageDetails";
 import { Meter } from "@/components/ui/Bits";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 
@@ -25,7 +26,7 @@ export function PlanUsage() {
     );
   }
   if (!data?.plan) return null;
-  const { plan, usage, disk } = data;
+  const { plan, usage } = data;
   const rows = [
     ["Domain", usage.domains, plan.max_domains],
     ["Veritabanı", usage.databases, plan.max_databases],
@@ -33,20 +34,12 @@ export function PlanUsage() {
     ["FTP hesabı", usage.ftp, plan.max_ftp_accounts],
     ["Zamanlanmış görev", usage.cron, plan.max_cron_jobs],
   ] as const;
-  const diskLimit = plan.disk_mb && plan.disk_mb * 1024 * 1024;
   return (
     <Panel>
       <PanelHead title="Paketim" note={plan.name} />
       <PanelBody>
         <div className="sp-stack">
-          {diskLimit && disk && (
-            <Meter
-              label="Disk"
-              percent={percentOf(disk.bytes, diskLimit)}
-              valueText={`${disk.complete ? "" : "En az "}${formatBytes(disk.bytes)} / ${formatBytes(diskLimit)}`}
-              threshold={thresholdOf(percentOf(disk.bytes, diskLimit))}
-            />
-          )}
+          <UsageDetails />
           {rows.map(([label, used, limit]) =>
             limit === null ? null : (
               // Sayılı haklarda dolmak hata değildir; uyarı rengi yalnız diskte.

@@ -80,12 +80,16 @@ install_packages() {
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
     engine=$(dpkg-query -W -f '${Version}' docker-ce 2>/dev/null) || err 'Docker Engine (docker-ce) paketi kurulu değil.'
     apt-get update -qq
-    if ! apt-cache madison docker-ce-rootless-extras | grep -qF " $engine "; then
+    # Boruyla grep -q kullanılmaz: ilk eşleşmede kapanan boru, pipefail altında "bulunamadı" sayılırdı.
+    if [[ "$(apt-cache madison docker-ce-rootless-extras)" != *" $engine "* ]]; then
       add_docker_repo
       apt-get update -qq
-      apt-cache madison docker-ce-rootless-extras | grep -qF " $engine " \
+      [[ "$(apt-cache madison docker-ce-rootless-extras)" == *" $engine "* ]] \
         || err "Docker $engine sürümüne uygun ek paket bulunamadı. Önce Docker'ı güncelleyin."
     fi
+    # Ubuntu 24.04+ yetkisiz kullanıcı alanını AppArmor ile kapatır; rootlesskit'in izni apparmor paketindedir.
+    [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ]] \
+      || apt-get install -y -qq --no-install-recommends apparmor >/dev/null
     apt-get install -y -qq --no-install-recommends uidmap dbus-user-session slirp4netns iptables \
       "docker-ce-rootless-extras=$engine" >/dev/null
     [[ "$(dpkg-query -W -f '${Version}' docker-ce)" == "$engine" ]] || err 'Ana Docker sürümü değişti; işlem durduruldu.'
@@ -136,6 +140,15 @@ EOF
   systemctl daemon-reload
 }
 
+# Yetkisiz Docker çekirdek modülü yükleyemez, yüklü bekler. Çoğu sunucuda ana Docker yan etki olarak yükler;
+# o kapalıysa veya sunucu yeniden başlarken geç kalırsa uygulamalar açılmazdı.
+load_firewall_module() {
+  local module=nf_tables
+  [[ "$(iptables --version 2>/dev/null)" != *legacy* ]] || module=ip_tables
+  grep -q "^$module " /proc/modules || modprobe "$module" || err "Çekirdek modülü yüklenemedi: $module. Sunucunun çekirdeği uygulamaları desteklemiyor."
+  printf '%s\n' "$module" > /etc/modules-load.d/studio-panel-apps.conf
+}
+
 start_engine() {
   local config="$APPS_HOME/.config"
   as_apps mkdir -p "$config/docker" "$config/systemd/user/docker.service.d"
@@ -154,6 +167,7 @@ EOF
 [Service]
 Environment=HOME=$APPS_HOME XDG_RUNTIME_DIR=/run/user/$APPS_UID XDG_CONFIG_HOME=$config XDG_DATA_HOME=$APPS_HOME/.local/share
 EOF
+  load_firewall_module
   loginctl enable-linger "$APPS_USER"
   systemctl start "user@$APPS_UID.service"
   wait_for 30 test -S "/run/user/$APPS_UID/bus" || err 'Uygulama kullanıcısının oturumu açılmadı.'
@@ -223,4 +237,6 @@ main() {
   require_panel
   "$command"
 }
+# Uzak sunucu kurulumu (ops/scripts/node-agent-install.sh) işlevleri kullanmak için kaynak alır.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 main "$@"; exit $?

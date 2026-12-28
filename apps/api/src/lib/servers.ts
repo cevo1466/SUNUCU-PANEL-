@@ -11,6 +11,7 @@ import { promisify } from "node:util";
 import type { Pool } from "pg";
 import type { HostMetrics, Role } from "@studio-panel/shared";
 import { z } from "zod";
+import { env, PROJECT_ROOT } from "../env.js";
 import { AppsAgentError, callAgent, downloadFromAgent, uploadToAgent } from "./apps-agent.js";
 import { secretBox } from "./secret-box.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
@@ -47,8 +48,18 @@ export interface ManagedServerRow {
   cpu_cores: number | null;
   memory_total_bytes: number | null;
   last_metrics: HostMetrics | null;
+  public_ip: string | null;
+  web_status: ServerWebStatus | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Uzak sunucudaki Nginx'in son bildirdiği durum (bkz. lib/node-publishing.ts). */
+export interface ServerWebStatus {
+  running?: boolean;
+  sites?: Array<{ domain: string; app: string; published: boolean; https: { expires_at: string } | null; certificate_error: string | null }>;
+  error: string | null;
+  checked_at: string;
 }
 
 export interface PublicManagedServer {
@@ -69,10 +80,20 @@ export interface PublicManagedServer {
   cpu_cores: number | null;
   memory_total_bytes: number | null;
   last_metrics: HostMetrics | null;
+  public_ip: string | null;
+  web_status: ServerWebStatus | null;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
 }
+
+/** Kayıtlı host bir alan adı veya özel ağ adresiyse ziyaretçinin gideceği genel adres. */
+const publicIpField = z
+  .string()
+  .trim()
+  .refine((value) => value === "" || net.isIPv4(value), "Genel adres bir IPv4 adresi olmalı.")
+  .nullish()
+  .transform((value) => value || null);
 
 export const serverCreateSchema = z.object({
   name: z.string().trim().min(2, "Sunucu adı en az 2 karakter olmalı.").max(60),
@@ -87,7 +108,8 @@ export const serverCreateSchema = z.object({
     .min(1, "Sunucu adresi (IP veya alan adı) gerekli.")
     .max(255)
     .refine((value) => isValidHost(value), "Geçerli bir IP adresi veya alan adı yazın."),
-  port: z.number().int().min(1).max(65535).default(9443),
+  port: z.number().int().min(1).max(65_534).default(9443),
+  public_ip: publicIpField,
   notes: z.string().trim().max(500).nullish().transform((v) => v || null),
 });
 
@@ -99,7 +121,8 @@ export const serverUpdateSchema = z.object({
     .min(1, "Sunucu adresi (IP veya alan adı) gerekli.")
     .max(255)
     .refine((value) => isValidHost(value), "Geçerli bir IP adresi veya alan adı yazın."),
-  port: z.number().int().min(1).max(65535),
+  port: z.number().int().min(1).max(65_534),
+  public_ip: publicIpField,
   enabled: z.boolean(),
   notes: z.string().trim().max(500).nullish().transform((v) => v || null),
 });
@@ -129,6 +152,8 @@ export function toPublicServer(row: ManagedServerRow, accessLevel: ServerAccessL
     cpu_cores: row.cpu_cores,
     memory_total_bytes: row.memory_total_bytes !== null ? Number(row.memory_total_bytes) : null,
     last_metrics: row.last_metrics,
+    public_ip: row.public_ip,
+    web_status: row.web_status,
     access_level: accessLevel,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -455,14 +480,45 @@ export async function checkServerHealth(pg: Pool, server: ManagedServerRow): Pro
  * Uzak sunucuda çalıştırılacak güvenli agent kurulum betiğini üretir.
  * Sertifikalar ve belirteç yalnızca root/sp-apps (0600) tarafından okunur.
  */
-export function buildNodeInstallScript(server: ManagedServerRow): string {
+/** Uzak sunucuya giden dosyalar. Agent tek dosyadır; o sunucuda derleme yapılmaz. */
+const NODE_FILES = [
+  ["apps/api/dist/agent/bundle.mjs", "agent.mjs"],
+  ["ops/scripts/node-agent-install.sh", "node-agent-install.sh"],
+  ["host-packages.sh", "host-packages.sh"],
+  ["apps-module.sh", "apps-module.sh"],
+] as const;
+
+async function nodeArchive(): Promise<string> {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "sp-node-"));
+  try {
+    for (const [source, name] of NODE_FILES) {
+      await fsp.copyFile(path.join(PROJECT_ROOT, source), path.join(dir, name)).catch(() => {
+        throw new AppsAgentError(500, `Kurulum dosyası panelde bulunamadı: ${source}`);
+      });
+    }
+    const { stdout } = await execFileAsync("tar", ["-C", dir, "-czf", "-", ...NODE_FILES.map(([, name]) => name)], {
+      encoding: "buffer",
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    return stdout.toString("base64").replace(/.{76}/g, "$&\n");
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Uzak sunucuda çalıştırılacak tek dosyalık kurulum. Yeniden çalıştırmak agent'ı
+ * günceller; o sunucudaki uygulamaları ve siteleri durdurmaz.
+ */
+export async function buildNodeInstallScript(server: ManagedServerRow): Promise<string> {
   const token = openSecret(server.token_encrypted);
   const agentKey = openSecret(server.agent_key_encrypted);
   return `#!/usr/bin/env bash
+# Studio Panel — Uzak sunucu kurulumu (${server.name.replace(/[^\p{L}\p{N} ._-]/gu, "")} / ${server.slug})
+# Yalnız uzak sunucuda, root olarak çalıştırılır: sudo bash bu-dosya.sh
+# Bu dosya o sunucunun gizli anahtarını içerir; kurulumdan sonra silin.
 set -euo pipefail
-# Studio Panel — Uzak Düğüm Agent Kurulumu (${server.name} / ${server.slug})
-# Bu betik yalnızca uzak sunucuda root olarak çalıştırılır.
-# Merkezi panelle bağlantı kopsa bile çalışan siteler ve uygulamalar kesintisiz devam eder.
+umask 077
 
 if [ "$(id -u)" -ne 0 ]; then
   echo "Hata: Bu betiği root (sudo) olarak çalıştırın." >&2
@@ -470,8 +526,10 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 CONF_DIR="/etc/studio-panel-agent"
+APP_DIR="/opt/studio-panel-agent"
 mkdir -p "$CONF_DIR"
 chmod 700 "$CONF_DIR"
+install -d -m 0755 "$APP_DIR"
 
 cat > "$CONF_DIR/ca.crt" <<'EOF_CA'
 ${server.ca_cert_pem.trim()}
@@ -492,17 +550,16 @@ AGENT_TLS_CA=/etc/studio-panel-agent/ca.crt
 AGENT_TLS_CERT=/etc/studio-panel-agent/agent.crt
 AGENT_TLS_KEY=/etc/studio-panel-agent/agent.key
 AGENT_AUTH_TOKEN=${token}
+AGENT_ACME_EMAIL=${/^[^\s'"$\\]+@[^\s'"$\\]+$/.test(env.OWNER_EMAIL) ? env.OWNER_EMAIL : ""}
 AGENT_ALLOW_SERVICE_RESTART=0
 EOF_ENV
 
-chmod 600 "$CONF_DIR/ca.crt" "$CONF_DIR/agent.crt" "$CONF_DIR/agent.key" "$CONF_DIR/agent.env"
-
-if [ -x /opt/studio-panel/ops/scripts/node-agent-install.sh ]; then
-  bash /opt/studio-panel/ops/scripts/node-agent-install.sh
-else
-  echo "Sertifikalar $CONF_DIR altına yazıldı."
-  echo "Agent kurulumunu tamamlamak için Studio Panel deposundaki ops/scripts/node-agent-install.sh betiğini çalıştırın."
-fi
+base64 -d <<'EOF_FILES' | tar -xzf - -C "$APP_DIR" --no-same-owner
+${(await nodeArchive()).trim()}
+EOF_FILES
+find "$APP_DIR" -maxdepth 1 -type f -exec chmod 0644 {} +
+umask 022
+exec bash "$APP_DIR/node-agent-install.sh"
 `;
 }
 

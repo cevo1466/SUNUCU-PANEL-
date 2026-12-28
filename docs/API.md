@@ -47,7 +47,7 @@ Yanıtlar JSON'dur. Hatalar `{"error":"açıklama"}` biçimindedir.
 | `/api/domains` | Domainler ve yayın durumları |
 | `/api/domains/:id/mail`, `/ftp`, `/databases`, `/dns`, `/cron`, `/backups` | Domainin kayıtları |
 | `/api/domains/:id/ssl/details` | Sertifika bilgisi |
-| `/api/apps`, `/api/apps/:id` | Uygulamalar ve sürümleri (yönetici) |
+| `/api/apps`, `/api/apps/:id` | Uygulamalar ve sürümleri; müşteri yalnız kendininkini görür |
 | `/api/customers`, `/api/plans` | Müşteriler ve paketler (yönetici) |
 | `/api/server/monitoring`, `/api/server/health` | Kaynaklar ve servisler (yönetici) |
 
@@ -145,3 +145,40 @@ Yanıtlar JSON'dur. Hatalar `{"error":"açıklama"}` biçimindedir.
 | DELETE | `/api/apps/:id/backups/:backupId` | Uygulama yedeği silindi |
 | POST | `/api/apps/:id/backups/:backupId/restore` | Uygulama yedekten geri yüklendi |
 | POST | `/api/domains/:id/wordpress` | WordPress kuruldu |
+| POST | `/api/domains/:id/redis` | Siteye Redis açıldı |
+| PUT | `/api/domains/:id/redis` | Redis bellek sınırı değiştirildi |
+| POST | `/api/domains/:id/redis/password` | Redis parolası yenilendi |
+| DELETE | `/api/domains/:id/redis` | Sitenin Redis'i kapatıldı |
+| PUT | `/api/redis/shared` | Ortak Redis ayarı değiştirildi |
+| PUT | `/api/branding` | Panel adı veya logosu değiştirildi |
+| POST | `/api/adminer/php-version` | Adminer PHP sürümü değiştirildi |
+| POST | `/api/docker/containers/:id/update` | Konteyner güncellendi |
+| POST | `/api/docker/containers/:id/rollback` | Konteyner önceki sürüme döndürüldü |
+| PUT | `/api/apps/:id/owner` | Uygulamanın sahibi değiştirildi |
+| POST | `/api/apps/:id/start` | Durdurulan uygulama yeniden başlatıldı |
+| POST | `/api/apps/:id/archives` | Uygulama arşivi alındı |
+| POST | `/api/domains/:id/node-dns` | Alan adının DNS yönü değiştirildi (uzak sunucu) |
+| POST | `/api/domains/:id/node-certificate` | Uzak sunucuda sertifika istendi |
+| POST | `/api/servers` | Uzak sunucu eklendi |
+| PUT | `/api/servers/:id` | Uzak sunucu ayarları değiştirildi |
+| DELETE | `/api/servers/:id` | Uzak sunucu silindi |
+| POST | `/api/servers/:id/rotate-token` | Uzak sunucu erişim belirteci yenilendi |
+| POST | `/api/servers/:id/services/:name/restart` | Uzak sunucu servisi yeniden başlatıldı |
+| PUT | `/api/servers/:id/permissions` | Sunucu yetkisi tanımlandı |
+| DELETE | `/api/servers/:id/permissions/:userId` | Sunucu yetkisi kaldırıldı |
+| POST | `/api/github-apps` | GitHub App bağlantısı eklendi |
+| DELETE | `/api/github-apps/:id` | GitHub App bağlantısı silindi |
+
+## v2.1.0 ile gelenler
+
+- `GET /api/account/usage`, `GET /api/customers/:id/usage`: kaynak bazında disk, dosya sayısı ve aylık trafik.
+  `disk.enforced: false` ise sınır yalnız ölçülüyordur. `?refresh=1` yeniden ölçer.
+- `GET /api/quota` (yönetici): sunucunun dosya sistemi sınırı gerçekten uygulayabiliyor mu?
+- `PUT /api/apps/:id/domain` gövdesindeki isteğe bağlı `restore`, bağlantı kalkınca domainin hangi yayın türüne
+  döneceğini seçer. Önceki ayar bilinmiyorsa seçim zorunludur (409).
+- `GET /api/domains/:id/node-dns`: uzak sunucudaki uygulama için değişecek DNS kayıtlarının önizlemesi. `POST` ile
+  `{"action":"switch"}` veya `{"action":"restore"}` uygular.
+- Uzak sunucudaki uygulamaya bağlı alan adının yayın türü `PUT /api/domains/:id/runtime` ile değişmez (409); önce
+  uygulamadan ayırın.
+- Bayi, uygulaması olan müşterisini silemez (409); önce uygulamalar silinir veya yönetici devralır.
+- `/api/apps` müşteri ve bayi anahtarlarıyla da çalışır; yalnız kendi uygulamaları döner ve paketin izinleri geçerlidir.

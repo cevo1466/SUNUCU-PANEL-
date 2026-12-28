@@ -8,6 +8,7 @@ import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStat
 import { NODE_LOG_SOURCES, readNodeInfo, readNodeLogs, readNodeMetrics, readNodeServices, restartNodeService } from "./node.js";
 import { type AppBackup, appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, containerUpdateInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
+import { type NodeWeb, siteInput, siteName } from "./web.js";
 
 interface RawContainer {
   Id: string;
@@ -60,6 +61,8 @@ export interface AgentOptions {
   authToken?: string;
   /** Tanımlıysa agent HTTPS + mTLS ile dinler. */
   https?: HttpsOptions;
+  /** Uzak sunucunun kendi web kapısı. */
+  web?: NodeWeb;
 }
 
 function tokenMatches(expected: string, header: unknown): boolean {
@@ -124,7 +127,27 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
       images: info.Images,
       cpus: info.NCPU,
       memory_bytes: info.MemTotal,
+      busy: releases.busy(),
     };
+  });
+
+  const requireWeb = () => {
+    if (!options.web) throw new DockerError(409, "Bu sunucuda alan adı yayını kurulu değil. Kurulum betiğini yeniden çalıştırın.");
+    return options.web;
+  };
+  const siteOf = (request: { params: unknown }) => siteName.parse((request.params as { domain: string }).domain);
+  app.get("/v1/web", () => requireWeb().status());
+  app.put("/v1/web/sites/:domain", async (request) => {
+    await requireWeb().publish(siteOf(request), siteInput.parse(request.body));
+    return { ok: true };
+  });
+  app.delete("/v1/web/sites/:domain", async (request) => {
+    await requireWeb().unpublish(siteOf(request));
+    return { ok: true };
+  });
+  app.post("/v1/web/sites/:domain/certificate", async (request) => {
+    await requireWeb().issueNow(siteOf(request));
+    return { ok: true };
   });
 
   app.get("/v1/containers", async () => {
@@ -469,6 +492,8 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
     }));
   });
 
+  app.get("/v1/disk", async () => releases.disk());
+
   app.get("/v1/networks", async () => {
     const networks = await docker.json<Array<{ Id: string; Name: string; Driver: string; IPAM?: { Config?: Array<{ Subnet?: string }> } }>>("GET", "/networks");
     return networks.map((network) => ({
@@ -498,6 +523,11 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
   app.delete("/v1/apps/:name", async (request) => {
     const { data } = z.object({ data: z.enum(["keep", "delete"]).default("keep") }).parse(request.query);
     await releases.remove(appName.parse((request.params as { name: string }).name), data === "delete");
+    return { ok: true };
+  });
+  app.post("/v1/apps/:name/start", async (request) => {
+    const { disk_mb } = z.object({ disk_mb: z.number().int().positive().nullable().optional() }).strict().parse(request.body ?? {});
+    await releases.restart(appName.parse((request.params as { name: string }).name), disk_mb);
     return { ok: true };
   });
   app.post("/v1/packages", async (request, reply) => {
@@ -533,7 +563,10 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
     return { ok: true };
   });
   app.post("/v1/branches", async (request) => releases.branches(branchesInput.parse(request.body)));
-  app.post("/v1/detect", async (request) => releases.inspectSource(sourceInput.strict().parse(request.body)));
+  app.post("/v1/detect", async (request) => {
+    const { limited, ...source } = sourceInput.extend({ limited: z.boolean().default(false) }).strict().parse(request.body);
+    return releases.inspectSource(source, limited);
+  });
   app.post("/v1/releases", async (request, reply) => {
     reply.code(202);
     return releases.deploy(releaseInput.parse(request.body));

@@ -7,6 +7,9 @@ export HOME=/root
 
 log() { printf '[panel] %s\n' "$*"; }
 die() { printf '[panel] HATA: %s\n' "$*" >&2; exit 1; }
+# Beklenmeyen bir hata açılışı sessizce bitirmesin: hangi komut olduğu yazılır.
+trap 'log "HATA: $LINENO. satırdaki komut $? koduyla bitti: $BASH_COMMAND" >&2' ERR
+rm -f /run/panel-boot-failed /run/panel-boot-done
 need() { [[ -n "${!1:-}" ]] || die "$1 eksik"; }
 for key in PANEL_HOSTNAME MAIL_HOSTNAME SERVER_PUBLIC_IP PANEL_OWNER_EMAIL DATABASE_URL STUDIO_PG_PASSWORD SESSION_SECRET PANEL_SHELL_USER MYSQL_ADMIN_PASSWORD; do need "$key"; done
 
@@ -205,6 +208,9 @@ EOF
   chown root:dovecot /etc/dovecot/passwd
   chmod 0640 /etc/dovecot/passwd
 fi
+# Yeri dolan kutuya gelen posta gönderene geri dönmesin; Postfix kuyruğunda
+# beklesin ve yer açılınca teslim edilsin. Eski kurulumlara da eklenir.
+grep -q '^quota_full_tempfail' /etc/dovecot/dovecot.conf || printf 'quota_full_tempfail = yes\n' >> /etc/dovecot/dovecot.conf
 
 if [[ ! -f "$STATE/opendkim/.panel-configured" ]]; then
   cat > /etc/opendkim/opendkim.conf <<'EOF'
@@ -252,45 +258,6 @@ chmod 0751 /etc/bind /etc/bind/zones
 # açılışta kayıttan yeniden kurulur.
 /opt/panel-template/ops/scripts/site-user.sh sync || die "PHP havuzları kurulamadı"
 
-if [[ ! -d "$STATE/mysql/mysql" ]]; then mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null; fi
-if ! redis-cli -h 127.0.0.1 ping 2>/dev/null | grep -q PONG; then
-  # Redis'e bütün siteler parolasız bağlanır: kendi kullanıcısıyla çalışır ve
-  # sunucuyu yöneten komutlar (CONFIG, REPLICAOF, MODULE, DEBUG...) kapalıdır.
-  cat > /etc/redis-panel.conf <<'EOF'
-daemonize yes
-bind 127.0.0.1
-maxmemory 128mb
-maxmemory-policy allkeys-lru
-dir /var/lib/redis
-user default on nopass ~* &* +@all -@admin -migrate -restore -restore-asking -swapdb
-EOF
-  chmod 0644 /etc/redis-panel.conf
-  install -d -o redis -g redis -m 0700 /var/lib/redis
-  setpriv --reuid=redis --regid=redis --clear-groups redis-server /etc/redis-panel.conf || die "Redis açılamadı"
-fi
-if ! mysqladmin ping >/dev/null 2>&1; then
-  mysqld_safe --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \
-    --skip-networking=0 --port=3306 >> "$STATE/mariadb-start.log" 2>&1 &
-  for i in {1..60}; do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done
-fi
-mysqladmin ping >/dev/null 2>&1 || die "MariaDB açılamadı"
-for i in {1..30}; do
-  if mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1 || die "MariaDB TCP 3306 açılmadı"
-mysql -uroot <<EOF
-CREATE USER IF NOT EXISTS 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
-ALTER USER 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
-GRANT ALL PRIVILEGES ON *.* TO 'panel_admin'@'localhost' WITH GRANT OPTION;
-FLUSH PRIVILEGES;
-EOF
-touch "$PANEL/ops/generated/pureftpd.passwd"
-# Listeyi panel kullanıcısı okur; root'un açtığı boş dosya (0600) FTP'nin
-# yeniden başlatılmasını engelliyordu.
-chown -h 1001:1001 "$PANEL/ops/generated/pureftpd.passwd"
-if [[ ! -f /etc/pure-ftpd/pureftpd.pdb ]]; then pure-pw mkdb /etc/pure-ftpd/pureftpd.pdb -f "$PANEL/ops/generated/pureftpd.passwd" || true; fi
-
 if [[ ! -f /etc/nginx/conf.d/studio-panel.conf ]]; then
   cat > /etc/nginx/conf.d/studio-panel.conf <<'EOF'
 server {
@@ -325,9 +292,27 @@ if ! grep -q proxy_read_timeout /etc/nginx/conf.d/studio-panel.conf; then
 fi
 
 log "İç Docker başlıyor"
+# Çökmüş ya da çalışırken kopyalanmış konteynerden kalan izler; o süreçler artık yok,
+# bağlı bir şey de kalmaz (her açılış yeni ad alanıdır).
+rm -rf /run/docker /run/docker.pid /run/containerd
 dockerd --host=unix:///var/run/docker.sock >> "$STATE/dockerd.log" 2>&1 &
 docker_pid=$!
-trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || true' EXIT TERM INT
+# Konteyner durunca veritabanları düzgün kapanır; yoksa SIGKILL yer ve sonraki
+# açılışta kurtarma yapmaları gerekir.
+shut_down() {
+  trap - EXIT TERM INT
+  log "Servisler durduruluyor"
+  kill $(pidof crond) 2>/dev/null || true
+  mysqladmin shutdown >/dev/null 2>&1 &
+  setpriv --reuid=1001 --regid=1001 --init-groups -- /usr/libexec/postgresql16/pg_ctl -D "$PANEL/packages/db/.pgdata" -m fast -t 30 -w stop >/dev/null 2>&1 &
+  postfix stop >/dev/null 2>&1 &
+  kill "$docker_pid" 2>/dev/null || true
+  local end=$((SECONDS + 40))
+  while (( SECONDS < end )) && { pidof mariadbd postgres dockerd >/dev/null; }; do sleep 0.3; done
+  exit 0
+}
+trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || true' EXIT
+trap shut_down TERM INT
 for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid" || die "İç Docker açılmadı"; sleep 1; done
 docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
 docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
@@ -399,6 +384,40 @@ if [[ -d /etc/letsencrypt/live || -d /etc/letsencrypt/custom ]]; then
   docker exec proxy-server nginx -s reload || true
 fi
 
+# Siteler panelden ve veritabanlarından önce açılır: güncelleme ve yeniden
+# başlatmada kesinti Nginx ile PHP'nin açılışı kadar sürer.
+(umask 022; /usr/sbin/php-fpm84 --fpm-config /etc/php84/php-fpm.conf) >/dev/null 2>&1 || log "UYARI: PHP açılamadı; gözetmen yeniden deneyecek"
+log "Siteler açık"
+
+# Parolasız ortak Redis yalnız onu kullanan eski kurulumlarda sürer.
+if [[ ! -d "$STATE/mysql/mysql" ]]; then install -d -m 0755 "$STATE/redis"; : > "$STATE/redis/.shared-off"; fi
+if [[ ! -d "$STATE/mysql/mysql" ]]; then mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null; fi
+# Redis yalnız önbellektir: açılamaması siteleri ve paneli durdurmaz, gözetmen
+# dakikada bir yeniden dener.
+/opt/panel-template/ops/scripts/redis-ctl.sh ensure || log "UYARI: Redis açılamadı"
+if ! mysqladmin ping >/dev/null 2>&1; then
+  mysqld_safe --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \
+    --skip-networking=0 --port=3306 >> "$STATE/mariadb-start.log" 2>&1 &
+  for i in {1..60}; do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done
+fi
+mysqladmin ping >/dev/null 2>&1 || die "MariaDB açılamadı"
+for i in {1..30}; do
+  if mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1 || die "MariaDB TCP 3306 açılmadı"
+mysql -uroot <<EOF
+CREATE USER IF NOT EXISTS 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
+ALTER USER 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
+GRANT ALL PRIVILEGES ON *.* TO 'panel_admin'@'localhost' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+EOF
+touch "$PANEL/ops/generated/pureftpd.passwd"
+# Listeyi panel kullanıcısı okur; root'un açtığı boş dosya (0600) FTP'nin
+# yeniden başlatılmasını engelliyordu.
+chown -h 1001:1001 "$PANEL/ops/generated/pureftpd.passwd"
+if [[ ! -f /etc/pure-ftpd/pureftpd.pdb ]]; then pure-pw mkdb /etc/pure-ftpd/pureftpd.pdb -f "$PANEL/ops/generated/pureftpd.passwd" || true; fi
+
 # Yukarıdaki 077 yalnız sırları yazarken gerekir. Servisler devralsaydı panelden
 # açılan klasörler 0700, dosyalar 0600 olur ve Nginx siteyi okuyamazdı (404).
 umask 022
@@ -407,7 +426,13 @@ log "PostgreSQL başlıyor ve şema kuruluyor"
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" npm run db:start
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" npm run db:migrate
 setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/service.sh install-watchdog
-setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/boot.sh
-touch "$PANEL/ops/run/.installer-ready"
+setpriv --reuid=1001 --regid=1001 --init-groups -- env HOME="/home/$PANEL_SHELL_USER" ops/scripts/boot.sh || boot_code=$?
+# Bir servisin (ör. posta) açılamaması siteleri ve veritabanlarını kapatmaz;
+# dakikalık gözetmen eksik olanı yeniden dener.
+[[ "${boot_code:-0}" == 0 ]] || log "UYARI: Bazı servisler açılamadı; gözetmen dakikada bir yeniden deneyecek (ops/watchdog.log)"
+# 3 dışındaki hatada panelin kendisi yanıt vermiyordur. Siteler açık kalır;
+# kurulum bunu "hazır" saymaz, güncelleme beklemeden eski sürüme döner.
+if [[ "${boot_code:-0}" == @(0|3) ]]; then touch "$PANEL/ops/run/.installer-ready"; else touch /run/panel-boot-failed; fi
+awk '{print $22}' /proc/1/stat > /run/panel-boot-done # bu açılışın işareti (update.sh)
 log "Panel servisleri başladı"
 wait "$docker_pid"

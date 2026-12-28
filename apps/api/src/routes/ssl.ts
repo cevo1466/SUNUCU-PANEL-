@@ -7,6 +7,7 @@ import { z } from "zod";
 import { rootArgs } from "../lib/root.js";
 import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
+import { certificateIsRemote, retryCertificate, syncDomain } from "../lib/node-publishing.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { readRuntime } from "../lib/runtime.js";
 import { parseInfo, parseResult, runSslCustom, scriptFailureReason } from "../lib/ssl-custom.js";
@@ -166,6 +167,21 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       return {
         error:
           "Bu domain ücretli (özel) sertifika kullanıyor. Let's Encrypt'e geçmek için önce özel sertifikayı kaldırın.",
+      };
+    }
+
+    // Ziyaretçi doğrudan uzak sunucuya gidiyorsa doğrulama isteği de oraya gider.
+    if (await certificateIsRemote(fastify.pg, domain.id)) {
+      await retryCertificate(fastify.pg, domain.id);
+      await syncDomain(fastify.pg, domain.domain_name);
+      const { rows } = await fastify.pg.query("SELECT id, domain_name, ssl_status, ssl_expiry FROM domains WHERE id = $1", [domain.id]);
+      return {
+        ok: true,
+        status: "issued" as const,
+        ssl: rows[0],
+        www: true,
+        webmail: "atlandi" as const,
+        log: "Sertifikayı, alan adını yayınlayan uzak sunucu aldı ve kendisi yeniler.",
       };
     }
 

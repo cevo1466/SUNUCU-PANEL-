@@ -30,6 +30,7 @@ import { zoneFilePath } from "../lib/localDns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { readRuntime, type RuntimeType } from "../lib/runtime.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
+import { redisCtl } from "../lib/redis.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
 import { env } from "../env.js";
@@ -44,6 +45,7 @@ import { domainsDiskUsage } from "../lib/disk-usage.js";
 import { initializeClaudeMemory } from "../lib/claude-mem.js";
 import { z } from "zod";
 import { invalidInput } from "../lib/validation.js";
+import { syncDomain, syncNode } from "../lib/node-publishing.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -375,6 +377,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       };
     }
 
+    const { rows: placed } = await fastify.pg.query<{ server_id: number }>("SELECT server_id FROM apps WHERE domain_id = $1 AND server_id IS NOT NULL", [id]);
     const domainRoot = domainRootPath(owned.domain_name);
     const trashRoot = path.join(VHOSTS_ROOT.resolved, ".studio-panel-trash");
     const quarantinedRoot = path.join(
@@ -445,6 +448,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       if (isIsolated(rows[0].domain_name)) {
         // Site süreçlerini durdurur ve dosyaları panele devreder; yoksa
         // aşağıdaki silme başka bir kullanıcının dosyalarında takılırdı.
+        await redisCtl(["remove", rows[0].domain_name]).catch((err: Error) => {
+          isolationErrors.push(`Redis: ${err.message}`);
+        });
         await siteUserCtl("remove", rows[0].domain_name, quarantinedRoot).catch((err: Error) => {
           isolationErrors.push(`site kullanıcısı: ${err.message}`);
         });
@@ -471,6 +477,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             : (err as Error).message;
         cleanupErrors.push(`/etc/nginx/conf.d/${rows[0].domain_name}.conf: ${message}`);
       }
+      for (const { server_id } of placed) await syncNode(fastify.pg, server_id);
       const cleanupStatus = cleanupErrors.length === 0 ? "completed" : "pending";
       if (cleanupErrors.length > 0) {
         await recordPendingCleanup(rows[0].domain_name, cleanupTargets, cleanupErrors);
@@ -588,6 +595,11 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(409);
         return { error: "Yayın zaten açık." };
       }
+      const { rows: limited } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND traffic_paused", [id]);
+      if (action === "resume" && limited[0]) {
+        reply.code(409);
+        return { error: "Aylık trafik sınırı dolduğu için yayın durduruldu. Yeni ayda veya paket yükseltilince kendiliğinden açılır." };
+      }
       if (action === "pause" && !isNginxDeployed(owned.domain_name)) {
         reply.code(409);
         return { error: "Domain şu an Nginx'te yayında değil, durdurulacak bir şey yok." };
@@ -602,6 +614,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(500);
         return { error: `İşlem uygulanamadı: ${message}` };
       }
+      await syncDomain(fastify.pg, owned.domain_name);
       return { ok: true, publish_paused: isPublishPaused(owned.domain_name) };
     });
   }

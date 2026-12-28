@@ -100,6 +100,40 @@ export interface DockerContainerInput {
 }
 export type DockerKind = "containers" | "images" | "volumes" | "networks";
 
+/** Siteye özel Redis; bkz. apps/api/src/lib/redis.ts. */
+export interface SiteRedis {
+  enabled: boolean;
+  available: boolean;
+  memory_mb: number | null;
+  max_memory_mb: number;
+  socket: string | null;
+  password: string | null;
+  rotated_at: string | null;
+  stats: {
+    used_bytes: number;
+    max_bytes: number;
+    keys: number;
+    clients: number;
+    hits: number;
+    misses: number;
+    evicted: number;
+    uptime_seconds: number;
+  } | null;
+  shared_files: string[];
+}
+export interface SharedRedis {
+  enabled: boolean;
+  running: boolean;
+  keys: number;
+  used_bytes: number;
+  clients: number;
+}
+export interface RedisOverview {
+  shared: SharedRedis;
+  legacy: Array<{ id: number; domain_name: string; files: string[]; error?: string }>;
+  sites: Array<{ id: number; domain_name: string; memory_mb: number; running: boolean; used_bytes: number; keys: number }>;
+}
+
 /** Tek bir domain dizininin diskte kapladığı alan. */
 /** null = sınırsız. */
 export interface PlanLimits {
@@ -114,8 +148,24 @@ export interface PlanLimits {
   max_memory_mb: number | null;
   max_cpus: number | null;
   max_customers: number | null;
+  redis_mb: number | null;
+  max_inodes: number | null;
+  build_minutes: number | null;
+  max_builds: number | null;
+  daily_deploys: number | null;
 }
-export type PlanInput = PlanLimits & { name: string };
+export type TrafficPolicy = "warn" | "pause";
+/** Müşterinin kendi uygulamasını yayınlaması. Hepsi kapalı gelir. */
+export interface PlanAppRights {
+  apps_enabled: boolean;
+  allow_github: boolean;
+  allow_auto_deploy: boolean;
+  allow_store: boolean;
+  allow_compose: boolean;
+  /** 0 = panelin kendi sunucusu. */
+  app_servers: number[];
+}
+export type PlanInput = PlanLimits & PlanAppRights & { name: string; traffic_policy: TrafficPolicy };
 export type HostingPlan = PlanInput & { id: number; customers: number };
 export interface PlanUsageCounts {
   domains: number;
@@ -155,6 +205,33 @@ export interface AccountPlan {
   usage: PlanUsageCounts;
   disk: { bytes: number; complete: boolean } | null;
   traffic?: CustomerDisk | null;
+}
+
+export type UsageLevel = "ok" | "warning" | "critical" | "full";
+export type UsagePart = "web" | "mail" | "mysql" | "postgres" | "apps" | "volumes" | "ftp" | "logs" | "backups";
+export interface AccountUsage {
+  /** null = henüz ölçülmedi; tek bir bölümün null olması o bölümün ölçülemediğini söyler. */
+  parts: Record<UsagePart, number | null> | null;
+  /** `enforced`: sınırı çekirdek uyguluyor. false ise yalnız ölçülür. */
+  disk: { bytes: number; complete: boolean; limit: number | null; level: UsageLevel; enforced: boolean };
+  inodes: { used: number | null; limit: number | null; level: UsageLevel; enforced: boolean };
+  traffic: { bytes: number; limit: number | null; level: UsageLevel; policy: TrafficPolicy; paused: boolean };
+  group: { bytes: number; inodes: number; traffic: number; customers: number } | null;
+  measured_at: string | null;
+  history: Array<{ day: string; bytes: number }>;
+  months: Array<{ month: string; bytes: number; requests: number }>;
+}
+
+export interface QuotaOverview {
+  status: {
+    fs: string;
+    device: string;
+    project: "off" | "accounting" | "enforced";
+    user: "off" | "accounting" | "enforced";
+    reason: "fs_unsupported" | "device_missing" | "tools_missing" | "not_enabled" | null;
+  };
+  at: string | null;
+  error: string | null;
 }
 
 export interface DomainDiskUsage {
@@ -391,6 +468,27 @@ export interface DomainRuntime {
   app_name?: string | null;
 }
 
+export interface RuntimeSelection {
+  runtime_type: "static" | "php" | "proxy";
+  php_version: string | null;
+  proxy_port: number | null;
+}
+/** Bir alan adını uygulamaya bağlamanın veya ayırmanın sonucu. */
+export interface PublishPreview {
+  domain_id: number;
+  domain_name: string;
+  document_root: string;
+  runtime_type: "static" | "php" | "proxy" | "app";
+  https: boolean;
+  isolated: boolean;
+  published: boolean;
+  paused: boolean;
+  custom_vhost: boolean;
+  previous: RuntimeSelection | null;
+  previous_unknown: boolean;
+  suggestion: (RuntimeSelection & { saved_at: string }) | null;
+}
+
 export type AppReleaseStatus = "queued" | "cloning" | "pulling" | "copying" | "building" | "starting" | "checking" | "live" | "failed";
 export interface AppRelease {
   id: number;
@@ -416,6 +514,28 @@ export interface AppSummary {
   last_release: AppRelease | null;
   server_id?: number | null;
   server_name?: string | null;
+  /** null = yöneticinin uygulaması. */
+  user_id: number | null;
+  owner_name: string | null;
+}
+/** Hesabın uygulama yayınlama hakkı. Yöneticide `rights` null'dur (sınır yok). */
+export interface AppAccess {
+  admin: boolean;
+  module_enabled: boolean;
+  servers: Array<{ id: number; name: string }>;
+  rights: {
+    enabled: boolean;
+    reason: string | null;
+    github: boolean;
+    auto_deploy: boolean;
+    store: boolean;
+    compose: boolean;
+    servers: number[];
+    build_minutes: number;
+    max_builds: number;
+    daily_deploys: number | null;
+    disk_mb: number | null;
+  } | null;
 }
 export interface AppSettings {
   repo: string;
@@ -438,6 +558,10 @@ export interface AppDetail extends AppSettings {
   server_id?: number | null;
   server_name?: string | null;
   github_app_id?: number | null;
+  user_id: number | null;
+  owner_name: string | null;
+  /** Disk sınırını aştığı için durdurulduysa nedeni. */
+  halted: string | null;
   env_names: string[];
   has_token: boolean;
   auto_deploy: boolean;
@@ -804,6 +928,10 @@ export interface PanelUpdateInfo {
       url: string | null;
     } | null;
     update_available: boolean;
+    /** Sıradaki sürüm altyapıyı da değiştiriyor: siteler kısa süre kapanır. */
+    maintenance: boolean;
+    /** Yenisi bekleyen altyapı paketleri. */
+    infra: { packages: number; command: string } | null;
     checked_at: string | null;
     check_error: string | null;
     last_update: {
@@ -961,9 +1089,29 @@ export interface ManagedServer {
   cpu_cores: number | null;
   memory_total_bytes: number | null;
   last_metrics: HostMetrics | null;
+  /** Ziyaretçinin gideceği adres; boşsa ve host bir IPv4 ise host kullanılır. */
+  public_ip: string | null;
+  web_status: {
+    running?: boolean;
+    sites?: Array<{ domain: string; app: string; published: boolean; https: { expires_at: string } | null; certificate_error: string | null }>;
+    error: string | null;
+    checked_at: string;
+  } | null;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
+}
+
+export interface NodeDnsPreview {
+  domain_name: string;
+  server_name: string;
+  address: string | null;
+  switched: boolean;
+  can_restore: boolean;
+  changes: Array<{ name: string; from: string; to: string }>;
+  managed_by: Array<"cloudflare" | "local">;
+  site: { published: boolean; https: { expires_at: string } | null; certificate_error: string | null; next_try_at: string | null } | null;
+  problem: string | null;
 }
 
 export interface LocalServerSummary {
@@ -1638,6 +1786,9 @@ export const api = {
     request<{ ok: boolean; account_kept: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
   customers: () => request<{ customers: Customer[] }>("/api/customers"),
   customersDisk: () => request<{ disk: CustomerDisk[] }>("/api/customers/disk"),
+  accountUsage: (refresh = false) => request<AccountUsage>(`/api/account/usage${refresh ? "?refresh=1" : ""}`),
+  customerUsage: (id: number, refresh = false) => request<AccountUsage>(`/api/customers/${id}/usage${refresh ? "?refresh=1" : ""}`),
+  quota: () => request<QuotaOverview>("/api/quota"),
   customersTraffic: () => request<{ traffic: CustomerDisk[] }>("/api/customers/traffic"),
   createCustomer: (input: { username: string; email: string; password?: string; plan_id: number | null; role?: "customer" | "reseller" }) =>
     request<{ id: number; email: string; password: string }>("/api/customers", { method: "POST", body: JSON.stringify(input) }),
@@ -1655,15 +1806,23 @@ export const api = {
   deletePlan: (id: number) => request<{ ok: boolean }>(`/api/plans/${id}`, { method: "DELETE" }),
   accountPlan: () => request<AccountPlan>("/api/account/plan"),
   listApps: () => request<{ apps: AppSummary[] }>("/api/apps"),
+  appAccess: () => request<AppAccess>("/api/apps/rights"),
+  appArchives: (id: number) => request<{ archives: Array<{ name: string; size_bytes: number; created_at: string }> }>(`/api/apps/${id}/archives`),
+  createAppArchive: (id: number) => request<{ name: string; size_bytes: number }>(`/api/apps/${id}/archives`, { method: "POST" }),
+  setAppOwner: (id: number, user_id: number | null) =>
+    request<{ ok: boolean }>(`/api/apps/${id}/owner`, { method: "PUT", body: JSON.stringify({ user_id }) }),
+  startApp: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/start`, { method: "POST" }),
   getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
-  appBranches: (repo: string, token: string | null, githubAppId?: number | null) =>
+  appBranches: (repo: string, token: string | null, githubAppId?: number | null, serverId?: number | null, ownerId?: number | null) =>
     request<{ branches: string[]; default_branch: string | null }>("/api/apps/branches", {
       method: "POST",
-      body: JSON.stringify({ repo, token, github_app_id: githubAppId ?? null }),
+      body: JSON.stringify({ repo, token, github_app_id: githubAppId ?? null, server_id: serverId ?? null, user_id: ownerId ?? null }),
     }),
-  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null; github_app_id?: number | null }) =>
+  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null; github_app_id?: number | null; server_id?: number | null; user_id?: number | null }) =>
     request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
-  githubApps: () => request<{ apps: GitHubAppConnection[]; setup_guide: GitHubAppSetupGuide }>("/api/github-apps"),
+  /** `ownerId`: yönetici müşteri uygulamasını düzenlerken onun bağlantılarını listeler. */
+  githubApps: (ownerId?: number | null) =>
+    request<{ apps: GitHubAppConnection[]; setup_guide: GitHubAppSetupGuide }>(`/api/github-apps${ownerId ? `?user_id=${ownerId}` : ""}`),
   createGitHubApp: (input: {
     name: string;
     app_id: string;
@@ -1705,19 +1864,28 @@ export const api = {
   appReleaseLogs: (id: number, releaseId: number) => request<{ lines: string[] }>(`/api/apps/${id}/releases/${releaseId}/logs`),
   appLogs: (id: number, service?: string) =>
     request<{ lines: string[] }>(`/api/apps/${id}/logs${service ? `?service=${encodeURIComponent(service)}` : ""}`),
-  setAppDomain: (id: number, domainId: number | null) =>
-    request<{ ok: boolean }>(`/api/apps/${id}/domain`, { method: "PUT", body: JSON.stringify({ domain_id: domainId }) }),
+  publishPreview: (domainId: number) => request<{ preview: PublishPreview }>(`/api/domains/${domainId}/publish-preview`),
+  setAppDomain: (id: number, domainId: number | null, restore: RuntimeSelection | null = null) =>
+    request<{ ok: boolean; warning: string | null }>(`/api/apps/${id}/domain`, {
+      method: "PUT",
+      body: JSON.stringify({ domain_id: domainId, ...(restore && { restore }) }),
+    }),
+  nodeDns: (domainId: number) => request<{ preview: NodeDnsPreview | null }>(`/api/domains/${domainId}/node-dns`),
+  setNodeDns: (domainId: number, action: "switch" | "restore") =>
+    request<{ preview: NodeDnsPreview | null }>(`/api/domains/${domainId}/node-dns`, { method: "POST", body: JSON.stringify({ action }) }),
+  issueNodeCertificate: (domainId: number) =>
+    request<{ preview: NodeDnsPreview | null }>(`/api/domains/${domainId}/node-certificate`, { method: "POST" }),
   enableAppWebhook: (id: number) => request<{ path: string; secret: string }>(`/api/apps/${id}/webhook`, { method: "POST" }),
   disableAppWebhook: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/webhook`, { method: "DELETE" }),
-  deleteApp: (id: number, confirm: string, deleteData: boolean) =>
-    request<{ ok: boolean; data_kept: boolean }>(`/api/apps/${id}`, {
+  deleteApp: (id: number, confirm: string, deleteData: boolean, restore: RuntimeSelection | null = null) =>
+    request<{ ok: boolean; data_kept: boolean; warning: string | null }>(`/api/apps/${id}`, {
       method: "DELETE",
-      body: JSON.stringify({ confirm, delete_data: deleteData }),
+      body: JSON.stringify({ confirm, delete_data: deleteData, ...(restore && { restore }) }),
     }),
   servers: () => request<{ local: LocalServerSummary | null; servers: ManagedServer[] }>("/api/servers"),
-  createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null }) =>
+  createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null; public_ip?: string | null }) =>
     request<{ server: ManagedServer }>("/api/servers", { method: "POST", body: JSON.stringify(input) }),
-  updateServer: (id: number, input: { name: string; host: string; port: number; enabled: boolean; notes: string | null }) =>
+  updateServer: (id: number, input: { name: string; host: string; port: number; enabled: boolean; notes: string | null; public_ip: string | null }) =>
     request<{ server: ManagedServer }>(`/api/servers/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   deleteServer: (id: number) => request<{ ok: boolean }>(`/api/servers/${id}`, { method: "DELETE" }),
   testServer: (id: number) => request<ServerTestResult>(`/api/servers/${id}/test`, { method: "POST" }),
@@ -1794,6 +1962,16 @@ export const api = {
     }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
+  getRedis: (id: number) => request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`),
+  enableRedis: (id: number, memory_mb: number) =>
+    request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`, { method: "POST", body: JSON.stringify({ memory_mb }) }),
+  setRedisMemory: (id: number, memory_mb: number) =>
+    request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`, { method: "PUT", body: JSON.stringify({ memory_mb }) }),
+  rotateRedisPassword: (id: number) => request<{ redis: SiteRedis }>(`/api/domains/${id}/redis/password`, { method: "POST" }),
+  disableRedis: (id: number) => request<{ ok: true }>(`/api/domains/${id}/redis`, { method: "DELETE" }),
+  redisOverview: () => request<RedisOverview>("/api/redis"),
+  setSharedRedis: (enabled: boolean) =>
+    request<{ shared: SharedRedis }>("/api/redis/shared", { method: "PUT", body: JSON.stringify({ enabled, confirm: true }) }),
   getIsolation: (id: number) => request<IsolationStatus>(`/api/domains/${id}/isolation`),
   setIsolation: (id: number, enabled: boolean) =>
     request<{ ok: boolean; isolated: boolean }>(`/api/domains/${id}/isolation`, {
