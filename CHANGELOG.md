@@ -23,6 +23,7 @@
 - Var olmayan adrese gelen posta artık kabul anında reddediliyor. Önceden kabul edilip gönderene iade ediliyordu; gönderen
   sahteyse sunucu üçüncü kişilere iade yollayıp kara listeye girebiliyordu.
 - Sunucuda başka bir Docker projesi varken kurulan panele ulaşılamayabiliyordu; kurulum artık panelin iç ağ aralığını ayırır.
+- Sunucu genelinde başka bir kullanıcının `XDG_RUNTIME_DIR` değeri tanımlıysa uygulama ortamı yeniden başlayınca açılmıyordu.
 
 ### Yöneticinin bilmesi gerekenler
 - Güncelleme hiçbir yeni korumayı kendiliğinden açmaz. WAF, ClamAV ve Rspamd siz kurana kadar kaynak kullanmaz.

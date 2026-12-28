@@ -169,6 +169,14 @@ EOF
 [Service]
 Environment=HOME=$APPS_HOME XDG_RUNTIME_DIR=/run/user/$APPS_UID XDG_CONFIG_HOME=$config XDG_DATA_HOME=$APPS_HOME/.local/share
 EOF
+  # Aynı ayar oturumun açılış yardımcılarına da ulaşır: yanlış klasöre bağlanmaya çalışıp birbirlerini
+  # beklerler, 90 saniye sonra oturum ve bütün uygulamalar kapalı kalırdı. Bu dosya /etc/environment'tan sonra okunur.
+  as_apps mkdir -p "$config/environment.d"
+  as_apps tee "$config/environment.d/99-studio-panel.conf" >/dev/null <<EOF
+XDG_RUNTIME_DIR=/run/user/$APPS_UID
+XDG_CONFIG_HOME=$config
+XDG_DATA_HOME=$APPS_HOME/.local/share
+EOF
   load_firewall_module
   loginctl enable-linger "$APPS_USER"
   systemctl start "user@$APPS_UID.service"

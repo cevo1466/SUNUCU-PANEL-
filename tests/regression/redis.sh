@@ -106,8 +106,11 @@ must PUT /api/redis/shared '{"enabled":true}'
 is 'eski siteler parolasız Redis ile çalışmayı sürdürebiliyor' eski "$(run_in b.test 'redis-cli -h 127.0.0.1 set e eski >/dev/null; redis-cli -h 127.0.0.1 get e')"
 put_file "$B" public/wp-config.php "<?php define('WP_REDIS_HOST','127.0.0.1'); define('WP_REDIS_PORT',6379);"
 api GET /api/redis; is 'taşınması gereken site bulunuyor' 'b.test public/wp-config.php' "$(json '.legacy[]|"\(.domain_name) \(.files|join(","))"')"
-px sh -c 'kill -9 $(awk -v u="$(id -u redis)" "/^Pid:/{p=\$2} /^Uid:/ && \$2==u {print p}" /proc/[0-9]*/status)'; sleep 1
-is 'ortak Redis düşürüldü' kapali "$(run_in b.test 'redis-cli -h 127.0.0.1 ping >/dev/null 2>&1 && echo acik || echo kapali')"
+# Gözetmen düşen Redis'i bir saniyede geri açabilir: yanıtına değil, eski sürecin gittiğine bakılır.
+shared_pids() { px sh -c 'awk -v u="$(id -u redis)" "/^Pid:/{p=\$2} /^Uid:/ && \$2==u {print p}" /proc/[0-9]*/status 2>/dev/null' | sort; }
+old="$(shared_pids)"; [[ -n "$old" ]] || fail 'ortak Redis süreci bulunamadı'
+px kill -9 $old; sleep 1
+is 'ortak Redis düşürüldü' '' "$(comm -12 <(echo "$old") <(shared_pids))"
 px sh -c '/opt/panel-template/ops/scripts/redis-ctl.sh ensure' >/dev/null 2>&1 || true
 is 'ortak Redis düşünce gözetmen geri açıyor' PONG "$(run_in b.test 'redis-cli -h 127.0.0.1 ping')"
 must PUT /api/redis/shared '{"enabled":false,"confirm":true}'; is 'yönetici onayıyla kapanıyor' false "$(json .shared.running)"

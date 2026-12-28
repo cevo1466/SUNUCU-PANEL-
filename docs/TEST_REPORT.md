@@ -2,8 +2,9 @@
 
 ## v2.2.0 (28 Aralık 2026)
 
-Sonuçlar tek bir geliştirme makinesinde (4 çekirdek, 16 GB, KVM yok), sahte verilerle alındı. **Gerçek VDS, gerçek alan adı ve
-GitHub Actions bu sürümde henüz çalışmadı.** Ölçülen süreler makineye bağlıdır.
+Sonuçlar tek bir geliştirme makinesinde (4 çekirdek, 16 GB, KVM yok), sahte verilerle alındı. **Gerçek VDS ve
+gerçek alan adı bu sürümde henüz denenmedi.** Yayınlanan kodun GitHub Actions sonuçları
+[PR 20](https://github.com/cevo1466/SUNUCU-PANEL-/pull/20) içindedir. Ölçülen süreler makineye bağlıdır.
 
 ### Kurulum
 
@@ -53,7 +54,7 @@ servisi kapanmıştı. Docker paketi makinede hazırdı ve derleme önbelleği d
 | `app-domain` | 55 / 0 | 55 / 0 |
 
 `monitoring` bu makinede v2.1.0'da da 20 / 3'tür (cgroup v1); `hosting` ve `offsite` burada tamamlanamaz (wordpress.org ve imaj erişimi).
-Bu üçü GitHub Actions'ta koşulmalıdır.
+Bu üçü GitHub Actions'ta koşulur.
 
 ### Yükseltme
 
@@ -110,12 +111,16 @@ Boştaki işlemci artışı yeni dakikalık denetimlerdendir. İstek hızlarınd
 
 ### GitHub Actions'ın bulduğu hatalar
 
-Yerel makine cgroup v1 kullandığı için görünmeyen üç hata GitHub Actions'ta (Ubuntu 24.04) ve sanal makinede ortaya çıktı, düzeltildi:
+Yerel makine cgroup v1 kullandığı için görünmeyen hatalar GitHub Actions'ta (Ubuntu 24.04) ve sanal makinede ortaya çıktı, düzeltildi:
 
 - Zararlı yazılım taraması ve spam filtresi cgroup v2 kullanan sunucuda hiç açılmıyordu; bellek sınırı artık işlem başına konuyor.
 - Sitelerin PHP `mail()` gönderim limiti, Ubuntu'nun `fs.protected_regular=2` ayarında sayım yapamıyordu.
 - Sunucuda başka bir Docker projesi varsa panelin dış ağı iç ağıyla aynı adres aralığını alabiliyor ve panele ulaşılamıyordu
   (v2.1.0'da da var). Web ve terminal kurulumu artık aralığı önceden ayırır.
+- Sunucu genelinde (`/etc/environment`) başka bir kullanıcının `XDG_RUNTIME_DIR` değeri tanımlıysa uygulama ortamı yeniden
+  başlatılınca açılmıyor, uygulamalar kapalı kalıyordu. Sanal makinede üretildi; düzeltmeden sonra aynı ayarla 6-7 saniyede açıldı.
+
+Sanal makine ayrıca tamamen yeniden başlatıldı: ortak ortam ile hesabın ayrı ortamı ve içlerindeki uygulamalar kendiliğinden geri geldi.
 
 ### Bu sürümde sınanmayanlar
 
