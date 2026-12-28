@@ -72,7 +72,15 @@ Bu makinede IPv6 olmadığı için kaynak kopyalarından `listen [::]` satırlar
 
 ### Müşteriye ayrı uygulama ortamı
 
-`apps-accounts-test.sh`: @ACC@
+`apps-accounts-test.sh`: **71 / 0**, Ubuntu 24.04 sanal makinesinde, gerçek kullanıcılar ve gerçek rootless Docker ile; bir müşterinin
+ortamı proje kotalı ext4 diskindeydi. Kapsam: açma, verili taşıma, eski kopyaya dönüş, bozuk sürümde kendiliğinden geri dönüş, iki
+müşterinin dosya, Docker, ağ ve panel yalıtımı, çekirdek disk sınırı, yeniden başlatma ve servis yenileme (168 istekte hata yok).
+
+Test iki gerçek sorun buldu: disk sınırı servisi hiç çalışmıyordu (`quota-ctl.py` modül olarak yüklenince kendi komutunu
+çalıştırıyordu) ve sınır konamayınca açma komutu anlaşılır bir hata vermiyordu. İkisi de düzeltildi.
+
+Boş bir ortam 71 MB (Docker) ve yaklaşık 30 MB (uygulama servisi) bellek kullanır. Öykünen işlemcide ortamın açılması 165-171 sn, verili
+uygulamanın taşınması 239 sn sürdü; gerçek sunucuda daha kısa olması beklenir, ölçülmedi.
 
 ### Kaynak tüketimi
 

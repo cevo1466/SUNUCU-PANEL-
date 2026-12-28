@@ -18,7 +18,7 @@ gönderilmedi, yayınlanmadı.
 | Kuyruk, limit, spam, karantina, sağlık | Bitti | Gerçek Postfix, Dovecot, Rspamd | İnternet postası, gerçek kara liste sorgusu |
 | IP ve ülke erişimi | Bitti | Gerçek Nginx ve nftables, testin kendi ülke verisi | DB-IP indirmesi |
 | Güvenlik olayları | Bitti | On bir kaynak | Gerçek Telegram hesabı |
-| Hesap başına uygulama ortamı, uygulama kotası | Bitti, varsayılan kapalı | @ACCS@ | Gerçek VDS'te taşıma |
+| Hesap başına uygulama ortamı, uygulama kotası | Bitti, varsayılan kapalı | 71 / 0, sanal makine | Gerçek VDS'te taşıma |
 | Menüler (Güvenlik Merkezi, E-posta, DNS, Sunucu) | Bitti | Panelde açık, koyu ve telefon görünümü | — |
 
 Sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md). **v2.2.0 üretime hazır ilan edilmedi.**
