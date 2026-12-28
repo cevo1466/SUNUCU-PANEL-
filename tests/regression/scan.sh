@@ -17,6 +17,7 @@ new_domain a.test; A=$DOMAIN_ID; put_file "$A" public/index.html 'A sitesi'; pub
 new_domain b.test; B=$DOMAIN_ID; put_file "$B" public/index.html 'B sitesi'; publish "$B"
 api GET $S; is 'başta kurulu değil' 'false 0' "$(json '"\(.ready) \(.reports|length)"')"
 px sh -c "mkdir -p $DB && printf '44d88612fea8a8f36de82e1278abb02f:68:Deneme.Eicar\n' > $DB/deneme.hdb"
+is 'raporları yalnız root okur' 700 "$(px stat -c %a /var/lib/panel-state/scan)"
 api GET $S; is 'imza gelince hazır' true "$(json .ready)"
 
 echo '» Tarama'

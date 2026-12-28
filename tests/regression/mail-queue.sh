@@ -30,7 +30,7 @@ send bilgi@a.test ali@kapali.test; send bilgi@a.test veli@gri.test; send satis@b
 if until_ok 60 waits '.queue=="deferred"' 3; then pass 'ulaşmayan iletiler ertelenmiş görünür'; else fail "kuyruk: $BODY"; fi
 
 echo '» Bilgiler'
-M="$(json '.messages[]|select(.recipients[0].address=="ali@kapali.test")')"
+api GET $Q; M="$(json '.messages[]|select(.recipients[0].address=="ali@kapali.test")')"
 is 'gönderici ve alıcı' 'bilgi@a.test ali@kapali.test' "$(jq -r '"\(.sender) \(.recipients[0].address)"' <<<"$M")"
 has 'son hata' 'refused' "$(jq -r '.recipients[0].reason' <<<"$M")"
 is 'boyut, sonraki deneme ve iade zamanı ölçülmüş' true "$(jq '.size>0 and .next_at>=.at and .expires_at==.at+432000' <<<"$M")"

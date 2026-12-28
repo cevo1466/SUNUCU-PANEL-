@@ -145,6 +145,13 @@ export const NAV_GROUPS: NavGroup[] = [
         adminOnly: true,
         keywords: ["kuyruk", "queue", "postfix", "gitmeyen", "ertelenen", "bekleyen", "smtp"],
       },
+      {
+        href: "/mail/limits",
+        label: "Gönderim limitleri",
+        icon: ChartBarIcon,
+        adminOnly: true,
+        keywords: ["limit", "saatlik", "günlük", "gunluk", "spam", "toplu", "smtp giris", "sasl"],
+      },
     ],
   },
   {

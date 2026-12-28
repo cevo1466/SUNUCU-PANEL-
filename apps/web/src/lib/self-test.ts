@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { panelUpdateView } from "./panel-update.js";
 import type { PanelUpdateInfo } from "./api.js";
 import { isNavItemActive } from "./nav.js";
-import { explainSmtp, filterQueue, type QueuedMessage } from "./mail-queue.js";
+import { explainSmtp, filterQueue, type QueuedMessage } from "./mail-server.js";
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { passwordProblem } from "@studio-panel/shared";
 

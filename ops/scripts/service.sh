@@ -554,11 +554,14 @@ case "$CMD" in
       | grep -v 'service-ctl.sh' \
       | grep -v 'rotate-logs.sh' \
       | grep -v 'scan-ctl.py' \
+      | grep -v 'mail-limits.py' \
       > "$TMP" || true
     echo "* * * * * $PROJECT_ROOT/ops/scripts/service.sh ensure >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
     # DNS, posta ve FTP'nin gözetmeni; yalnız müdahale ettiğinde yazar.
     echo "* * * * * sudo -n $ROOT_CTL service-ctl.sh ensure >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
     echo "*/10 * * * * sudo -n $ROOT_CTL rotate-logs.sh >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
+    # Sitelerin PHP mail() gönderimi; limitler kapalıysa hiçbir şey yapmaz.
+    echo "* * * * * sudo -n $ROOT_CTL mail-limits.py sweep >/dev/null 2>> $PROJECT_ROOT/ops/watchdog.log" >> "$TMP"
     # Zararlı yazılım taraması; panelden zamanlanmadıysa hiçbir şey yapmaz.
     echo "7 * * * * sudo -n $ROOT_CTL scan-ctl.py due >> $PROJECT_ROOT/ops/watchdog.log 2>&1" >> "$TMP"
     # Gunluk 03:17 UTC — yogun saat disi ve yuvarlak olmayan bir dakika

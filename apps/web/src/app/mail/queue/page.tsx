@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { formatBytes, formatDateTime } from "@/lib/format";
-import { explainSmtp, filterQueue, mailQueue, type QueueAction, type QueuedMessage, type QueueName } from "@/lib/mail-queue";
+import { explainSmtp, filterQueue, mailQueue, type QueueAction, type QueuedMessage, type QueueName } from "@/lib/mail-server";
 import { errorText, FormModal } from "@/components/features/docker/shared";
 import { seconds, SecurityPage, useGuard } from "@/components/features/security/shared";
 import { Badge, EmptyState, Field, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";

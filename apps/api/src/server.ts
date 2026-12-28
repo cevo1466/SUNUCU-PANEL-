@@ -29,7 +29,7 @@ import { quotaChanged, startQuotaMonitor } from "./lib/quota.js";
 import quotaRoutes from "./routes/quota.js";
 import redisRoutes from "./routes/redis.js";
 import securityRoutes from "./routes/security.js";
-import mailQueueRoutes from "./routes/mail-queue.js";
+import mailServerRoutes from "./routes/mail-server.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
@@ -198,7 +198,7 @@ export async function buildServer() {
   await fastify.register(wordpressRoutes);
   await fastify.register(panelUpdateRoutes);
   await fastify.register(securityRoutes);
-  await fastify.register(mailQueueRoutes);
+  await fastify.register(mailServerRoutes);
 
   return fastify;
 }

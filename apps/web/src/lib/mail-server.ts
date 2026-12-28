@@ -21,6 +21,31 @@ export interface MailQueue {
   messages: QueuedMessage[];
 }
 
+export interface SendLimit {
+  hour: number;
+  day: number;
+}
+export interface LimitConfig {
+  enabled: boolean;
+  own_domain: boolean;
+  account: SendLimit;
+  domain: SendLimit;
+  overrides: Record<string, SendLimit>;
+}
+export interface MailLimits {
+  config: LimitConfig;
+  /** Postfix denetimi gerçekten soruyor mu? */
+  attached: boolean;
+  accounts: Array<SendLimit & { name: string }>;
+  domains: Array<SendLimit & { name: string }>;
+  refused: Array<{ account: string; reason: string; count: number; at: number }>;
+  auth_failures: Array<{ account: string; address: string; count: number; last: string }>;
+}
+export const mailLimits = {
+  read: () => request<MailLimits>("/api/mail/limits"),
+  save: (config: LimitConfig) => request("/api/mail/limits", { method: "PUT", body: JSON.stringify(config) }),
+};
+
 export const mailQueue = {
   list: () => request<MailQueue>("/api/mail/queue"),
   log: (id: string) => request<{ lines: string[] }>(`/api/mail/queue/${id}/log`),

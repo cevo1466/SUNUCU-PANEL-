@@ -167,6 +167,7 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "PUT /api/security/waf/sites/:domain": "Sitenin WAF ayarı değiştirildi",
   "POST /api/security/waf/sites/:domain/undo": "Sitenin önceki WAF ayarına dönüldü",
   "POST /api/mail/queue/actions": "Mail kuyruğunda işlem yapıldı",
+  "PUT /api/mail/limits": "Gönderim limitleri değiştirildi",
   "POST /api/security/scan/start": "Zararlı yazılım taraması başlatıldı",
   "POST /api/security/scan/cancel": "Zararlı yazılım taraması durduruldu",
   "POST /api/security/scan/signatures": "Zararlı yazılım imzaları güncellendi",

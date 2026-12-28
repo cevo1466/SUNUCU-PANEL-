@@ -13,6 +13,8 @@ import tempfile
 from pathlib import Path
 
 DOMAIN = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+# Dizinler modül yüklenirken de açılır; çağıranın umask'ı 0 olsa bile herkese yazılır kalmasınlar.
+os.umask(0o022)
 PROXY_ENV = ("HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy")
 
 
@@ -60,7 +62,7 @@ class Lock:
     """Aynı anda tek değişiklik; ikincisi beklemez, neden yapılamadığını söyler."""
 
     def __init__(self, path: Path, busy: str):
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.path, self.busy, self.handle = path, busy, None
 
     def take(self) -> bool:
@@ -97,7 +99,6 @@ def main(doc: str, free: dict, changes: dict, lock: Lock) -> int:
     if name not in free and name not in changes:
         print(doc, file=sys.stderr)
         return 2
-    os.umask(0o022)
     try:
         if name in free:
             result = free[name](args)

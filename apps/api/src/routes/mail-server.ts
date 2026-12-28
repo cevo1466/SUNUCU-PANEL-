@@ -1,5 +1,6 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
+import { mailLimits, saveMailLimits } from "../lib/mail-limits.js";
 import { changeQueue, mailQueue, mailQueueLog } from "../lib/mail-queue.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
@@ -12,9 +13,29 @@ const actionSchema = z.object({
   password: z.string().max(256).optional(),
 });
 
-/** Kuyruk bütün müşterilerin postasını taşır; yalnız yöneticiye açıktır. */
-const mailQueueRoutes: FastifyPluginAsync = async (fastify) => {
+const sendLimit = z.object({ hour: z.number().int().min(0).max(100_000), day: z.number().int().min(0).max(100_000) });
+const limitsSchema = z.object({
+  enabled: z.boolean(),
+  own_domain: z.boolean(),
+  account: sendLimit,
+  domain: sendLimit,
+  overrides: z.record(z.string().max(320), sendLimit),
+});
+
+/** Posta sunucusunun bütünü (kuyruk, gönderim limitleri); yalnız yöneticiye açıktır. */
+const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAdmin);
+
+  /** Betiğin açıkladığı hatayı olduğu gibi iletir. */
+  async function relay(reply: FastifyReply, run: () => Promise<unknown>) {
+    try {
+      return await run();
+    } catch (err) {
+      if (!(err instanceof RootError)) throw err;
+      reply.code(409);
+      return { error: err.message };
+    }
+  }
 
   fastify.get("/api/mail/queue", async () => mailQueue());
 
@@ -37,14 +58,21 @@ const mailQueueRoutes: FastifyPluginAsync = async (fastify) => {
     request.auditTarget = `${{ retry: "yeniden deneme", hold: "bekletme", release: "bekletmeyi kaldırma", delete: "silme" }[action]}, ${items.length} ileti`;
     // Silme geri alınamaz; toplu işlem de tek tıkla bütün müşterileri etkiler.
     if ((action === "delete" || items.length > 1) && !(await confirmPassword(fastify, request, reply, password ?? ""))) return reply;
-    try {
-      return await changeQueue(action, items);
-    } catch (err) {
-      if (!(err instanceof RootError)) throw err;
-      reply.code(409);
-      return { error: err.message };
+    return relay(reply, () => changeQueue(action, items));
+  });
+
+  fastify.get("/api/mail/limits", async () => mailLimits());
+  fastify.put("/api/mail/limits", async (request, reply) => {
+    const parsed = limitsSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
     }
+    return relay(reply, async () => {
+      await saveMailLimits(parsed.data);
+      return { ok: true };
+    });
   });
 };
 
-export default mailQueueRoutes;
+export default mailServerRoutes;
