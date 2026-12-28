@@ -147,8 +147,10 @@ def main():
     check("aynı makinedeki diğer adres ve başka istemci ulaşır", reach(client, host, 80, source="203.0.113.51") and reach(other, host, 8080))
     check("engellenen paket sayılır", firewall.read_counters()["blocked_addresses"][0] > 0)
     before = firewall.read_counters()["blocked_addresses"][0]
-    apply("block_add", address="2001:db8::/64", minutes=5)
+    # İstemci ::50, sunucunun kendisi ::1 adresindedir; ikisini birden içeren aralık reddedilmelidir.
+    apply("block_add", address="2001:db8::40/122", minutes=5)
     if IPV6:
+        check("sunucunun kendi IPv6 aralığı engellenemez", refuses("sunucunun kendisine", firewall.change, firewall.config(), "block_add", {"address": "2001:db8::/64", "minutes": 5}, ADMIN))
         check("IPv6 aralığı engellenir", not reach(client, "2001:db8::1", 80))
     check("sayaç kural değişince sıfırlanmaz", firewall.read_counters()["blocked_addresses"][0] >= before)
     conf = firewall.config()

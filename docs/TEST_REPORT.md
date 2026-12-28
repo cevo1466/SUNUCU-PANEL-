@@ -23,7 +23,7 @@ servisi kapanmıştı. Docker paketi makinede hazırdı ve derleme önbelleği d
 
 | Paket | Geçen / kalan | Kapsam |
 | --- | --- | --- |
-| `tests/guard/kernel.py` | 42 / 0 | Güvenlik duvarı, gerçek nftables; geri dönüş zamanlayıcısı |
+| `tests/guard/kernel.py` | 44 / 0 | Güvenlik duvarı, gerçek nftables; geri dönüş zamanlayıcısı |
 | `tests/guard/fail2ban.py` | 26 / 0 | Gerçek Fail2ban |
 | `security` | 66 / 0 | Panel uçları, yetki, web terminali |
 | `waf` | 60 / 0 | WordPress, Laravel, Next.js, dosya yükleme ve API trafiği; bozuk kural |
