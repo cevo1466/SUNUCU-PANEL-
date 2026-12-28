@@ -12,6 +12,7 @@ import { applyPureFtpdReload, assertValidUsername, ftpHomeDir, writePureFtpdPass
 import { ensureIsolatedForPhp } from "./isolation.js";
 import { applyMailReload, assertValidLocalPart, writeDovecotUsers } from "./mail.js";
 import { applyNginxConfig } from "./nginx-apply.js";
+import { settleDomain } from "./node-publishing.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
 import { discoverPhpVersions, readRuntime, type DomainRuntime, validateRuntimeInput } from "./runtime.js";
 import { enableRedis, hasRedis, REDIS_MAX_MB, REDIS_MIN_MB } from "./redis.js";
@@ -292,6 +293,7 @@ export async function restoreSettings(
 
   let runtime: DomainRuntime;
   let keepPrevious = false;
+  let unlinked: Array<{ server_id: number | null }> = [];
   if (records.domain.runtime_type === "app") {
     // Uygulama domain yedeğinde değildir. Hâlâ bu domaine bağlıysa öyle kalır.
     const { rows } = await pg.query("SELECT 1 FROM apps WHERE domain_id = $1", [domain.id]);
@@ -307,7 +309,7 @@ export async function restoreSettings(
     }
   } else {
     runtime = validateRuntimeInput(records.domain);
-    await pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [domain.id]);
+    ({ rows: unlinked } = await pg.query<{ server_id: number | null }>("UPDATE apps SET domain_id = NULL WHERE domain_id = $1 RETURNING server_id", [domain.id]));
   }
   const wasPublished = (await readIfPresent(path.join(metaDir, "nginx.conf"))) !== null;
   const publishable = !isPublishPaused(domain.domain_name) && (isNginxDeployed(domain.domain_name) || (fresh && wasPublished));
@@ -329,6 +331,11 @@ export async function restoreSettings(
     published = true;
     return "yayın ayarı";
   });
+  // Uzak sunucudaki uygulamadan ayrıldıysa DNS bu sunucuya döner.
+  if (unlinked.length) {
+    const warning = await settleDomain(pg, domain.id, unlinked.map((app) => app.server_id));
+    if (warning) result.notes.push(warning);
+  }
 
   await step("Redis", async () => {
     if (!records.redis || (await hasRedis(pg, domain.id))) return null;

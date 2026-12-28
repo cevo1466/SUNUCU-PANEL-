@@ -48,6 +48,8 @@ fi
 # apps-module.sh ikinci bir soket açar; yolu oturumdan bağımsızdır.
 [ ! -S "$APPS_HOME/run/docker.sock" ] || socket="$APPS_HOME/run/docker.sock"
 
+# v2.1.0 öncesinin betiği yeniden çalıştırılınca bu klasörün izni bozuluyordu.
+[ ! -d "$APP_DIR/node" ] || chmod 0755 "$APP_DIR/node" "$APP_DIR/node/bin"
 node_ok() { [ -x "$1" ] && [ "$("$1" -p 'process.versions.node.split(".")[0] >= 20')" = true ]; }
 node="$(command -v node || true)"
 if ! node_ok "${node:-/yok}"; then

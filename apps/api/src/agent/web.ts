@@ -97,7 +97,9 @@ export class NodeWeb implements Gate {
     return done;
   }
 
-  async start(): Promise<void> {
+  /** `live`: yayındaki uygulamaların portları. İlk yazımdan önce bilinmezse bütün siteler kısa süre 503 verirdi. */
+  async start(live: Iterable<[string, number]> = []): Promise<void> {
+    for (const [app, port] of live) this.ports.set(app, port);
     for (const dir of ["sites", "certs", "acme/.well-known/acme-challenge", "tmp", "logs", "certbot"]) {
       await fs.mkdir(this.file(dir), { recursive: true, mode: 0o700 });
     }
@@ -284,16 +286,20 @@ export class NodeWeb implements Gate {
       // Çözümlenmeyen bir ad bütün siparişi düşürür; www olmadan da site çalışır.
       if (item === name || (await dns.lookup(item).then(() => true, () => false))) names.push(item);
     }
-    const args = [
+    const certbot = (wanted: string[]) => execFileAsync("certbot", [
       "certonly", "--non-interactive", "--agree-tos", "--webroot", "-w", this.file("acme"), "--cert-name", name, "--expand", "--force-renewal",
       "--config-dir", this.file("certbot"), "--work-dir", this.file("tmp"), "--logs-dir", this.file("logs"), "--max-log-backups", "5",
       ...(this.options.acmeServer ? ["--server", this.options.acmeServer] : []),
       ...(this.options.email ? ["-m", this.options.email, "--no-eff-email"] : ["--register-unsafely-without-email"]),
-      ...names.flatMap((item) => ["-d", item]),
-    ];
+      ...wanted.flatMap((item) => ["-d", item]),
+    ], { timeout: 300_000 });
     let failure: string | null = null;
     try {
-      await execFileAsync("certbot", args, { timeout: 300_000 });
+      // www başka bir sunucuyu gösteriyor olabilir; ana ad onun yüzünden sertifikasız kalmaz.
+      await certbot(names).catch((err: unknown) => {
+        if (names.length < 2) throw err;
+        return certbot([name]);
+      });
       const live = this.file("certbot", "live", name);
       const [fullchain, key] = await Promise.all([fs.readFile(path.join(live, "fullchain.pem"), "utf8"), fs.readFile(path.join(live, "privkey.pem"), "utf8")]);
       await this.locked(async () => {

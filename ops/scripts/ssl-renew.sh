@@ -38,6 +38,10 @@ mkdir -p "$STATE_DIR"
 # tureterek sunucudaki gercekligi gormezden geliyorduk.
 DOMAINS="$(certbot certificates 2>/dev/null | awk '/Certificate Name:/{print $3}')" \
   || fail "Sertifika listesi certbot'tan okunamadı"
+# Tek ad verilirse yalnız o yenilenir: DNS'i uzak sunucudan az önce dönmüştür,
+# önbellek hâlâ eski adresi gösterebilir.
+ONLY="${1:-}"
+[ -z "$ONLY" ] || DOMAINS="$(grep -xF -- "$ONLY" <<<"$DOMAINS" || true)"
 
 [ -n "$DOMAINS" ] || { echo "✓ Sunucuda Let's Encrypt sertifikası yok."; exit 0; }
 
@@ -52,6 +56,7 @@ fi
 # isteği buraya gelmez, sertifikayı o sunucu kendisi yeniler. Buradaki kopya
 # kullanılmadığı için süresinin dolması arıza değildir.
 served_elsewhere() {
+  [ -z "$ONLY" ] || return 1
   grep -qsF 'proxy_ssl_certificate /etc/nginx/conf.d/.node-' "/etc/nginx/conf.d/$1.conf" || return 1
   local ip here; here="$(panel_env SERVER_PUBLIC_IP)"
   ip="$(timeout 10 dig +short A "$1" 2>/dev/null | grep -E '^[0-9.]+$' || true)"

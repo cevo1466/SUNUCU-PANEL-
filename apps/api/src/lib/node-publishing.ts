@@ -152,6 +152,39 @@ const usesTransit = (domain: string, server: ManagedServerRow) => {
   }
 };
 
+/**
+ * Adresi az önce geri çevrilen alan adı, DNS önbellekleri dolana kadar uzak
+ * sunucuda da açık kalır: ziyaretçilerin bir kısmı hâlâ oraya gelir.
+ */
+const LEAVING_MS = 10 * 60_000;
+const leaving = new Map<string, number>();
+async function stillVisited(pg: Pool, domain: string, server: ManagedServerRow): Promise<boolean> {
+  if ((leaving.get(domain) ?? 0) > Date.now()) return true;
+  leaving.delete(domain);
+  const { rows } = await pg.query<{ id: number }>("SELECT id FROM domains WHERE domain_name = $1", [domain]);
+  const address = publicAddress(server);
+  return rows.length > 0 && (await addressRecords(pg, rows[0].id, domain)).some((record) => record.content === address);
+}
+
+/** Alan adı bu arada ayrıldıysa geri yüklenen kendi ayarının üstüne yazılmaz. */
+async function republishIfPlaced(pg: Pool, domainId: number, serverId: number): Promise<void> {
+  const client = await pg.connect();
+  try {
+    await client.query("BEGIN");
+    const { rowCount } = await client.query(
+      "SELECT 1 FROM domains d JOIN apps a ON a.domain_id = d.id WHERE d.id = $1 AND a.server_id = $2 AND d.runtime_type = 'app' FOR UPDATE OF d",
+      [domainId, serverId],
+    );
+    if (rowCount) await republish(client, domainId);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 const syncing = new Map<number, Promise<void>>();
 /**
  * Uzak sunucudaki siteleri panelin kaydıyla eşitler: eksik olanı ekler, artık
@@ -182,7 +215,7 @@ async function syncOnce(pg: Pool, serverId: number): Promise<void> {
   try {
     status = await callWeb<NodeWebStatus>(server, "GET", "");
     for (const site of status.sites) {
-      if (!wanted.some((item) => item.domain_name === site.domain)) await callWeb(server, "DELETE", `/sites/${site.domain}`);
+      if (!wanted.some((item) => item.domain_name === site.domain) && !(await stillVisited(pg, site.domain, server))) await callWeb(server, "DELETE", `/sites/${site.domain}`);
     }
     for (const item of wanted) {
       try {
@@ -190,7 +223,7 @@ async function syncOnce(pg: Pool, serverId: number): Promise<void> {
         // 2.0.0'da bağlanmış alan adı merkezdeki sokete bakar ve 502 verir.
         if (!isPublishPaused(item.domain_name) && !usesTransit(item.domain_name, server)) {
           await installTransitKey(server);
-          await republish(pg, item.domain_id);
+          await republishIfPlaced(pg, item.domain_id, serverId);
         }
       } catch (err) {
         problems.push(`${item.domain_name}: ${(err as Error).message}`);
@@ -357,11 +390,26 @@ export async function releaseDns(pg: Pool, domainId: number, force = false): Pro
   const stays = placement && !force ? publicAddress(placement.server) : null;
   const { rows: servers } = await pg.query<ManagedServerRow>("SELECT host, public_ip FROM managed_servers");
   const addresses = servers.map(publicAddress);
-  return writeRecords(pg, { id: domainId, name: rows[0].domain_name }, (record) =>
+  const changed = await writeRecords(pg, { id: domainId, name: rows[0].domain_name }, (record) =>
     record.previous_content !== null && record.content !== stays && addresses.includes(record.content)
       ? { content: record.previous_content, ttl: record.previous_ttl ?? record.ttl, previous_content: null, previous_ttl: null }
       : null,
   );
+  if (changed) {
+    leaving.set(rows[0].domain_name, Date.now() + LEAVING_MS);
+    await renewReturning(rows[0].domain_name).catch(() => undefined);
+  }
+  return changed;
+}
+
+/**
+ * DNS uzak sunucudayken bu sunucudaki sertifika yenilenmez; dönüşte süresi dolmuş
+ * olabilir. Ziyaretçiler dönerken yenisi alınır, olmazsa gece turu yeniden dener.
+ */
+async function renewReturning(domain: string): Promise<void> {
+  const certificate = await liveCertificate(domain);
+  if (!certificate || customCertIsLive(domain) || Date.parse(new X509Certificate(certificate.fullchain).validTo) - Date.now() > 30 * DAY) return;
+  spawn("sudo", rootArgs("ssl-renew.sh", domain), { stdio: "ignore", detached: true }).on("error", () => {}).unref();
 }
 
 /** Alan adı değişikliğinden sonra uzak sunucuları ve DNS'i yeni duruma getirir. */

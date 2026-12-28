@@ -57,7 +57,7 @@ export function NodeDns({ domainId }: { domainId: number }) {
         <Badge tone={preview.switched ? "ok" : "neutral"}>{preview.switched ? "Ziyaretçi doğrudan gidiyor" : "Bu panel üzerinden aktarılıyor"}</Badge>
       </div>
       {preview.problem && <Note tone="warn">{preview.problem}</Note>}
-      {site?.certificate_error && !site.https && (
+      {site?.certificate_error && (
         <Note tone="warn">
           Son sertifika denemesi başarısız: {site.certificate_error}
           {site.next_try_at && ` Kendiliğinden yeniden denenecek: ${formatDateTime(site.next_try_at)}.`}

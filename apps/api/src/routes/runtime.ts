@@ -57,6 +57,12 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const runtime = validateRuntimeInput(parsed.data);
+      // Bağlantı buradan koparsa DNS uzak sunucuda kalır ve site kapanırdı.
+      const { rows: remote } = await fastify.pg.query<{ name: string }>("SELECT name FROM apps WHERE domain_id = $1 AND server_id IS NOT NULL", [id]);
+      if (remote[0]) {
+        reply.code(409);
+        return { error: `Bu alan adı uzak sunucudaki ${remote[0].name} uygulamasına bağlı. Önce uygulamanın sayfasından ayırın; DNS de geri alınır.` };
+      }
       if (runtime.runtime_type === "php") await ensureIsolatedForPhp(fastify.pg, id, owned.domain_name);
       await fastify.pg.query(
         "UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3, previous_runtime = NULL WHERE id = $4",

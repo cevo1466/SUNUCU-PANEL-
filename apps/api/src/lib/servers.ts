@@ -557,7 +557,7 @@ EOF_ENV
 base64 -d <<'EOF_FILES' | tar -xzf - -C "$APP_DIR" --no-same-owner
 ${(await nodeArchive()).trim()}
 EOF_FILES
-chmod 0644 "$APP_DIR"/*
+find "$APP_DIR" -maxdepth 1 -type f -exec chmod 0644 {} +
 umask 022
 exec bash "$APP_DIR/node-agent-install.sh"
 `;

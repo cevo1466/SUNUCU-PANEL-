@@ -527,15 +527,19 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const { domain_id, restore } = z.object({ domain_id: z.number().int().positive().nullable(), restore: restoreField }).parse(request.body);
     checkRestore(request, restore);
     if (domain_id === app.domain_id) return { ok: true };
+    let left: number | null = null;
     if (app.store_id && domain_id !== null) await requireSecureDomain(app.user_id, domain_id);
     else await requireOwnersDomain(fastify.pg, app.user_id, domain_id);
     const live = domain_id !== null && (await appIsLive(fastify.pg, app.name, app.server_id));
     await switchPublishing(fastify.pg, async (db, change) => {
+      // Aynı anda gelen iki değişiklikte ikincisi, birincinin bağladığı adı ayırmalı.
+      const { rows } = await db.query<{ domain_id: number | null }>("SELECT domain_id FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
+      left = rows[0]?.domain_id === domain_id ? null : (rows[0]?.domain_id ?? null);
       await db.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, domain_id]);
       if (live) await change.attach(domain_id);
-      if (app.domain_id) await change.detach(app.domain_id, restore);
+      if (left) await change.detach(left, restore);
     });
-    const dnsWarning = app.domain_id ? await settleDomain(fastify.pg, app.domain_id, [app.server_id]) : null;
+    const dnsWarning = left ? await settleDomain(fastify.pg, left, [app.server_id]) : null;
     // Mağaza uygulaması kendi adresini ortam değişkeninden bilir; yeni adla yeniden açılır.
     if (app.store_id && live) await startRelease(fastify.pg, { ...app, domain_id }, "manual");
     return { ok: true, warning: dnsWarning };
@@ -574,7 +578,11 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const live = state !== undefined;
     // Önce alan adı ayrılır: silinen uygulamaya giden bir site kalmasın.
     const { domain_id } = app;
-    if (domain_id) await switchPublishing(fastify.pg, (_db, change) => change.detach(domain_id, restore));
+    if (domain_id) {
+      await switchPublishing(fastify.pg, (_db, change) => change.detach(domain_id, restore));
+      // DNS, silme bitmeden döner; son yedek uzun sürebilir. Hata olursa settleDomain aşağıda yeniden dener ve bildirir.
+      await releaseDns(fastify.pg, domain_id, true).catch(() => undefined);
+    }
     try {
       // Verisi saklanan mağaza uygulamasının önce son yedeği alınır; büyük veride uzun sürebilir.
       await callTargetAgent(fastify.pg, app.server_id, "DELETE", `/apps/${app.name}?data=${delete_data ? "delete" : "keep"}`, undefined, 1_800_000);

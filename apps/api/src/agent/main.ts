@@ -24,7 +24,7 @@ const web =
         acmeServer: process.env.AGENT_ACME_SERVER || undefined,
       })
     : null;
-await web?.start();
+await web?.start(await liveApps(process.env.AGENT_WORK_DIR ?? "/work"));
 const gate = web ?? new Relay(process.env.AGENT_RELAY_DIR ?? "/var/lib/apps-sockets");
 if (process.env.AGENT_RELAY_ONLY === "1") {
   // Güncelleme sırasında asıl agent yenilenirken kapıları açık tutan geçici kopya:
