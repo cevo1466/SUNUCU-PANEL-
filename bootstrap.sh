@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Kaynağı indirir ve install.sh'ı açar; seçenekler olduğu gibi iletilir:
+#   curl -fsSL …/bootstrap.sh | sudo bash -s -- --cli
 set -Eeuo pipefail
 
 [[ $EUID -eq 0 ]] || { echo 'root olarak çalıştır: sudo bash bootstrap.sh' >&2; exit 1; }
@@ -15,6 +17,7 @@ if ! command -v git >/dev/null 2>&1; then
   fi
 fi
 target=/opt/studio-panel-installer
+state=/var/lib/studio-panel-install/state.json
 # Yeni müşteri de testten geçip yayınlanmış sürümü alır. Henüz yayın yoksa main kurulur.
 use_latest_release() {
   local tag
@@ -25,17 +28,27 @@ use_latest_release() {
   git -C "$target" -c advice.detachedHead=false checkout --quiet --detach "refs/tags/$tag"
   echo "Kurulacak sürüm: $tag"
 }
+open_installer() {
+  # v2.2.0'dan eski yayınların kurulumu seçenek almaz, terminalden sorar.
+  [[ -d "$target/installer" ]] || exec bash "$target/install.sh"
+  exec bash "$target/install.sh" "$@"
+}
 if [[ -d "$target/.git" ]]; then
-  [[ ! -f "$target/.env" ]] || { echo "$target içinde kurulum ayarları var; mevcut kurulum korunuyor." >&2; exit 1; }
   [[ "$(git -C "$target" remote get-url origin)" == https://github.com/cevo1466/SUNUCU-PANEL-.git ]] \
     || { echo "$target farklı bir depoya bağlı; otomatik güncelleme durduruldu." >&2; exit 1; }
+  # Kurulu veya kurulumu başlamış panelin kaynağı burada değişmez: sürümü update.sh yükseltir.
+  if [[ -f "$target/.env" || -f "$state" ]]; then
+    [[ -d "$target/installer" ]] \
+      || { echo "$target içinde kurulum ayarları var; mevcut kurulum korunuyor. Güncellemek için: sudo bash $target/panel-updater.sh update" >&2; exit 1; }
+    open_installer "$@"
+  fi
   # Yarım kalan ilk deneme kaynağı yayın etiketinde bırakmış olabilir.
   git -C "$target" checkout --quiet main
-  git -C "$target" pull --ff-only origin main
+  git -C "$target" pull --quiet --ff-only origin main
   use_latest_release
-  exec bash "$target/install.sh"
+  open_installer "$@"
 fi
 [[ ! -e "$target" ]] || { echo "$target zaten var ama Git deposu değil; mevcut dosyalar korunuyor." >&2; exit 1; }
-git clone --depth 1 --branch main https://github.com/cevo1466/SUNUCU-PANEL-.git "$target"
+git clone --quiet --depth 1 --branch main https://github.com/cevo1466/SUNUCU-PANEL-.git "$target"
 use_latest_release
-exec bash "$target/install.sh"
+open_installer "$@"
