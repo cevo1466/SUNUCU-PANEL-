@@ -411,6 +411,9 @@ case "$CMD" in
       isolated=$((isolated + 1))
     done
     write_shared_pool
+    # Nginx'in varsayılan 1 MB sınırı telefon fotoğrafına bile yetmez. PHP'deki
+    # sınırla aynıdır; kendi sınırını yazan site ve panel etkilenmez.
+    echo 'client_max_body_size 64m;' > /etc/nginx/conf.d/upload-limit.conf
     if [ "$isolated" -gt 0 ]; then gate_all; fi
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;
