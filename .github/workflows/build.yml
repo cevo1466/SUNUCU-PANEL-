@@ -22,6 +22,9 @@ jobs:
           bash install.sh --check-os
       - name: Panel updater tests
         run: tests/panel-updater-test.sh
+      # Konteyneri değiştiren bir düzenleme, bütün kurulumlarda kesinti demektir; sessizce geçmesin.
+      - name: Infrastructure level
+        run: tests/infra-level-test.sh
       - name: Compose configuration
         run: |
           cat > "$RUNNER_TEMP/panel.env" <<'EOF'
@@ -174,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron]
+        suite: [hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -207,6 +210,63 @@ jobs:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
       - run: tests/quota-kernel-test.sh
+  # Güncelleme sürerken müşteri servisleri sürekli yoklanır ve veri yazılır.
+  live-update:
+    needs: regression-image
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: management, mode: panel, from: '' }
+          - { name: infrastructure, mode: infra, from: '' }
+          - { name: first-transition, mode: infra, from: v2.0.0 }
+    name: live-update (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - name: Previous release image
+        if: matrix.from != ''
+        run: |
+          mkdir "$RUNNER_TEMP/old"
+          git archive '${{ matrix.from }}' | tar -x -C "$RUNNER_TEMP/old"
+          docker build --build-arg PANEL_DISPLAY_NAME='Deneme Paneli' --build-arg PANEL_SHELL_USER=panelops -t panel:old "$RUNNER_TEMP/old"
+      - run: |
+          sudo IMAGE=clean-panel:test MODE='${{ matrix.mode }}' OLD_IMAGE='${{ matrix.from && 'panel:old' || 'clean-panel:test' }}' \
+            RESULTS="$PWD/live-update.tsv" tests/live-update-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-live-update-${{ matrix.name }}
+          path: live-update.tsv
+  # Uzak sunucuda yayın: ikinci sunucu kendi çekirdeği ve systemd'si olan sanal makinedir.
+  node-vm:
+    needs: regression-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: regression-image
+      - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
+      - env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          sudo IMAGE=clean-panel:test REPO="$GITHUB_REPOSITORY" BRANCH="$BRANCH" COMMIT="$COMMIT" \
+            RESULTS="$PWD/node-vm.tsv" tests/node-vm-test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-node-vm
+          path: node-vm.tsv
   # Sunucuya kullanıcı ve paket ekler; bu yüzden panel testlerinden ayrı makinede.
   apps-module:
     needs: regression-image
