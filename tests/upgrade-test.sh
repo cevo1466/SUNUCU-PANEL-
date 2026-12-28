@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Eski sürümden gerçek yükseltme: önce BİLEREK bozuk bir sürümle geri dönüşü,
-# sonra bu kaynakla başarılı güncellemeyi sınar. Yalnız sahte veri kullanır.
+# sonra yeni kaynakla başarılı güncellemeyi sınar. Yalnız sahte veri kullanır.
 #
-#   sudo tests/upgrade-test.sh <eski kaynak dizini>
+#   sudo tests/upgrade-test.sh <eski kaynak dizini> [yeni kaynak dizini]
+#
+# Yeni kaynak verilmezse bu depo kullanılır. Hangi geçişlerin deneneceğini
+# tests/release-versions.sh seçer.
 #
 # Boş bir test makinesi ister: 21, 25, 53, 80, 443 ve posta portlarını kullanır.
 set -Eeuo pipefail
 
-NEW="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OLD="$(cd "$1" && pwd)"
+NEW="$(cd "${2:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)"
 [[ $EUID -eq 0 ]] || { echo 'root gerekli' >&2; exit 1; }
 WORK="$(mktemp -d)"
 ROOT="$WORK/panel"
@@ -48,6 +51,13 @@ place() { # place <kaynak>: git pull gibi, veriye ve .env'e dokunmadan kaynağı
 panel() { docker exec "$NAME" "$@"; }
 pg() { panel su - panelops -c "PGPASSWORD=ci-only-pg-password /usr/libexec/postgresql16/psql -h 127.0.0.1 -p 5433 -U studio -d studio_panel -tAc \"$1\""; }
 my() { panel mariadb -uroot -N -e "$1"; }
+# Bir sürümde açılan PHP sitesinin kullanıcısı: ilk sürüm bütün siteleri panelin
+# ortak kullanıcısıyla (1001) çalıştırır; yalıtımı olan sürüm her siteye kendi
+# kullanıcısını açar. Beklenti sürümün kodundan gelir, sitenin yanıtından değil.
+isolates() { [[ -e "$1/ops/scripts/site-user.sh" ]]; }
+new_site_uid() { if isolates "$1"; then echo $((20000 + $2)); else echo 1001; fi; } # <kaynak> <domain id>
+# Site dosyalarının sahibi, izni ve ACL'i: yükseltme hiçbirini değiştirmemeli.
+permissions() { (cd "$ROOT/data/vhosts/eski.test" && find . -printf '%p %U:%G %m\n' | sort && getfacl -Rpn . 2>/dev/null); }
 panel_file() { [[ -e "$ROOT/data/vhosts/studio-panel/$1" ]]; }
 
 place "$OLD"
@@ -110,7 +120,9 @@ site_is() { local got; got="$(site "$1")"; [[ "$got" == "$2" ]] || fail "$3 — 
 printf 'ci-only-admin-password\n' | docker exec -i -w /var/www/vhosts/studio-panel "$NAME" node ops/scripts/seed-admin.mjs admin@example.com ci-admin >/dev/null
 api POST /api/auth/login '{"email":"admin@example.com","password":"ci-only-admin-password"}' >/dev/null || fail 'yönetici girişi'
 OLD_SITE="$(php_site eski.test '<?php file_put_contents(__DIR__."/sayac","x",FILE_APPEND); echo "eski-site ".posix_getuid_yedek(); function posix_getuid_yedek(){return trim(shell_exec("id -u"));}')"
-site_is eski.test 'eski-site 1001' 'eski sürümde PHP sitesi açılmadı'
+OLD_UID="$(new_site_uid "$OLD" "$OLD_SITE")"
+site_is eski.test "eski-site $OLD_UID" 'eski sürümde PHP sitesi açılmadı'
+permissions > "$WORK/izinler"
 migrations_before=$(pg 'SELECT count(*) FROM pgmigrations')
 image_before=$(docker image inspect "$NAME:local" --format '{{.Id}}')
 
@@ -123,6 +135,9 @@ CREATE TABLE bozuk_surum (id INT);
 DROP TABLE bozuk_surum;
 EOF
 printf '#!/bin/sh\nexit 1\n' > ops/scripts/boot.sh
+permissions_kept() {
+  permissions | diff "$WORK/izinler" - >&2 || fail "$1 site dosyalarının sahibini veya iznini değiştirdi"
+}
 old_version_works() {
   [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$image_before" ]] || fail 'eski imaj geri gelmedi'
   [[ "$(pg 'SELECT note FROM upgrade_marker')" == korunan ]] || fail 'panel verisi kayboldu'
@@ -130,7 +145,8 @@ old_version_works() {
   [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
   ! panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'bozuk sürümün dosyası kaldı'
   [[ "$(my 'SELECT a FROM musteri.t')" == 42 ]] || fail 'müşteri verisi kayboldu'
-  site_is eski.test 'eski-site 1001' 'geri dönüşten sonra PHP sitesi açılmıyor'
+  site_is eski.test "eski-site $OLD_UID" 'geri dönüşten sonra PHP sitesi açılmıyor'
+  permissions_kept 'geri dönüş'
 }
 rc=0
 bash update.sh || rc=$?
@@ -162,19 +178,34 @@ newest=$(find data/upgrade-backups -mindepth 1 -maxdepth 1 -type d | sort | tail
 gzip -dc "$newest/mysql-all.sql.gz" > "$WORK/dump.sql"
 grep -A1 'INSERT INTO `t`' "$WORK/dump.sql" | grep -c '(42)' >/dev/null || fail 'MariaDB yedeğinde müşteri verisi yok'
 [[ -f "$newest/pgdata/PG_VERSION" ]] || fail 'PostgreSQL yedeği yok'
+while read -r migration; do
+  [[ "$(pg "SELECT count(*) FROM pgmigrations WHERE name = '$migration'")" == 1 ]] || fail "migration uygulanmadı: $migration"
+done < <(cd "$NEW/packages/db/migrations" && ls ./*.sql | sed 's#^\./##; s#\.sql$##')
 pass 'güncelleme tamamlandı; veriler, ayarlar ve yedekler yerinde'
 
-site_is eski.test 'eski-site 1001' 'güncelleme mevcut PHP sitesini bozdu'
+site_is eski.test "eski-site $OLD_UID" 'güncelleme mevcut PHP sitesini bozdu'
+permissions_kept 'güncelleme'
 NEW_SITE="$(php_site yeni.test '<?php echo "yeni-site ".trim(shell_exec("id -u"));')"
-site_is yeni.test "yeni-site $((20000 + NEW_SITE))" 'yeni PHP sitesi kendi kullanıcısıyla açılmadı'
-site_is eski.test 'eski-site 1001' 'yeni izole site mevcut PHP sitesini bozdu'
-[[ "$(api GET "/api/domains/$OLD_SITE/isolation" | jq -r '"\(.isolated) \(.shared_php)"')" == 'false true' ]] || fail 'eski site panelde işaretli değil'
-pass 'mevcut PHP sitesi güncellemeden etkilenmedi; yeni site izole açıldı'
-api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":true}' >/dev/null || fail 'eski site geçirilemedi'
-site_is eski.test "eski-site $((20000 + OLD_SITE))" 'geçen eski site açılmıyor'
-api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":false}' >/dev/null || fail 'geçiş geri alınamadı'
-site_is eski.test 'eski-site 1001' 'geri alınan eski site açılmıyor'
-pass 'eski site tek adımda geçti ve geri alındı'
+site_is yeni.test "yeni-site $(new_site_uid "$NEW" "$NEW_SITE")" 'yeni PHP sitesi kendi kullanıcısıyla açılmadı'
+site_is eski.test "eski-site $OLD_UID" 'yeni site mevcut PHP sitesini bozdu'
+pass 'mevcut PHP sitesi güncellemeden etkilenmedi; yeni site açıldı'
+
+isolation() { # isolation <true|false>: siteyi geçirir ve kullanıcısını denetler
+  local uid=1001; [[ "$1" == false ]] || uid=$((20000 + OLD_SITE))
+  api POST "/api/domains/$OLD_SITE/isolation" "{\"enabled\":$1}" >/dev/null || fail "yalıtım '$1' yapılamadı"
+  site_is eski.test "eski-site $uid" "yalıtım '$1' olunca site açılmıyor"
+}
+if isolates "$NEW"; then
+  status="$(api GET "/api/domains/$OLD_SITE/isolation" | jq -r '"\(.isolated) \(.shared_php)"')"
+  if isolates "$OLD"; then
+    [[ "$status" == 'true false' ]] || fail "izole site panelde izole görünmüyor: $status"
+    isolation false; isolation true
+  else
+    [[ "$status" == 'false true' ]] || fail "eski site panelde işaretli değil: $status"
+    isolation true; isolation false
+  fi
+  pass 'eski sitenin yalıtımı tek adımda değişti ve geri alındı'
+fi
 
 grep -q 'enable --now studio-panel-update.path' "$WORK/systemctl.log" || fail 'güncelleme servisi kurulmadı'
 grep -qx 'enable studio-panel-recover.service' "$WORK/systemctl.log" || fail 'açılışta toparlanma servisi etkin değil'

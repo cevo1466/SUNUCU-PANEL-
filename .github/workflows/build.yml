@@ -231,27 +231,47 @@ jobs:
         with:
           name: results-apps-${{ matrix.test }}-${{ matrix.os }}
           path: apps.tsv
-  # Müşterideki sürümden bu koda geçiş ve bozuk sürümden geri dönüş.
+  # Yayınlanmış her sürümden bu koda geçiş, yayınlar arası geçiş ve aynı sürümün
+  # yeniden kurulması. Her geçiş bozuk sürümden geri dönüşü de sınar.
+  upgrade-pairs:
+    runs-on: ubuntu-24.04
+    outputs:
+      pairs: ${{ steps.pairs.outputs.pairs }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version selection tests
+        run: tests/release-versions-test.sh
+      - id: pairs
+        run: |
+          pairs="$(tests/release-versions.sh pairs)"
+          echo "$pairs" | jq -r '.[] | "\(.from) → \(.to)"'
+          echo "pairs=$pairs" >> "$GITHUB_OUTPUT"
+      - name: Interrupted update recovery
+        run: sudo tests/update-recovery-test.sh
   upgrade:
+    needs: upgrade-pairs
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: ${{ fromJSON(needs.upgrade-pairs.outputs.pairs) }}
+    name: upgrade (${{ matrix.pair.from }} → ${{ matrix.pair.to }})
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Previous version
-        run: |
-          # Yayın varsa müşterilerdeki kod odur; yoksa bir önceki main.
-          previous=$(git tag --list 'v[0-9]*' --sort=-v:refname | head -1)
-          if [ -z "$previous" ]; then
-            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then previous="origin/$GITHUB_BASE_REF"; else previous=HEAD^; fi
-          fi
-          echo "Eski sürüm: $previous"
-          mkdir "$RUNNER_TEMP/old"
-          git archive "$previous" | tar -x -C "$RUNNER_TEMP/old"
-      - name: Interrupted update recovery
-        run: sudo tests/update-recovery-test.sh
       - name: Upgrade and rollback
-        run: sudo tests/upgrade-test.sh "$RUNNER_TEMP/old"
+        env:
+          FROM: ${{ matrix.pair.from }}
+          TO: ${{ matrix.pair.to }}
+        run: |
+          for side in FROM TO; do
+            mkdir "$RUNNER_TEMP/$side"
+            git archive "${!side}" | tar -x -C "$RUNNER_TEMP/$side"
+          done
+          sudo tests/upgrade-test.sh "$RUNNER_TEMP/FROM" "$RUNNER_TEMP/TO"
   host-packages:
     strategy:
       fail-fast: false
