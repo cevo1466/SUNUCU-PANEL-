@@ -140,6 +140,15 @@ EOF
   systemctl daemon-reload
 }
 
+# Yetkisiz Docker çekirdek modülü yükleyemez, yüklü bekler. Çoğu sunucuda ana Docker yan etki olarak yükler;
+# o kapalıysa veya sunucu yeniden başlarken geç kalırsa uygulamalar açılmazdı.
+load_firewall_module() {
+  local module=nf_tables
+  [[ "$(iptables --version 2>/dev/null)" != *legacy* ]] || module=ip_tables
+  grep -q "^$module " /proc/modules || modprobe "$module" || err "Çekirdek modülü yüklenemedi: $module. Sunucunun çekirdeği uygulamaları desteklemiyor."
+  printf '%s\n' "$module" > /etc/modules-load.d/studio-panel-apps.conf
+}
+
 start_engine() {
   local config="$APPS_HOME/.config"
   as_apps mkdir -p "$config/docker" "$config/systemd/user/docker.service.d"
@@ -158,6 +167,7 @@ EOF
 [Service]
 Environment=HOME=$APPS_HOME XDG_RUNTIME_DIR=/run/user/$APPS_UID XDG_CONFIG_HOME=$config XDG_DATA_HOME=$APPS_HOME/.local/share
 EOF
+  load_firewall_module
   loginctl enable-linger "$APPS_USER"
   systemctl start "user@$APPS_UID.service"
   wait_for 30 test -S "/run/user/$APPS_UID/bus" || err 'Uygulama kullanıcısının oturumu açılmadı.'

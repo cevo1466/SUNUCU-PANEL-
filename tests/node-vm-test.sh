@@ -209,6 +209,7 @@ has 'panel kapalıyken site açık' next-bir "$(direct uzak.test)"
 vm systemctl reboot 2>/dev/null; sleep 5
 back() { [[ "$(direct uzak.test)" == *next-bir* && "$(direct soket.test)" == *docker-s1* ]]; }
 begin=$SECONDS; until_ok 600 back && pass 'panel kapalıyken yeniden başlayan sunucu sitelerini kendisi açtı' || fail "yeniden başlatmadan sonra: $(direct uzak.test)"
+is 'uygulamaların çekirdek modülü açılışta yükleniyor' '1 nf_tables' "$(vm 'grep -c "^nf_tables " /proc/modules; cat /etc/modules-load.d/studio-panel-apps.conf' | xargs)"
 note "yeniden başlatmadan siteler açılana kadar: $((SECONDS - begin)) sn"
 is 'kalıcı veri duruyor' onemli "$(data)"
 
