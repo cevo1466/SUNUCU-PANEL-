@@ -1,4 +1,4 @@
-FROM docker:29.8.0-dind-alpine3.24
+FROM docker:29.10.1-dind-alpine3.24
 
 # Değer değişince aşağıdaki katman yeniden kurulur; böylece her sürüm Alpine'ın
 # güncel güvenlik paketlerini alır.

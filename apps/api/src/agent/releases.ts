@@ -190,6 +190,8 @@ const HEALTH_TIMEOUT = 90_000;
 // İlk açılışta veritabanını kuran hazır uygulamalar daha geç yanıt verir.
 const PACKAGE_HEALTH_TIMEOUT = 240_000;
 const KEEP_BACKUPS = 5;
+// Açılmakta olan veritabanının kapatma komutunu kabul etmesi için.
+const DB_READY_TIMEOUT = 45_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function hostMemoryMb(): Promise<{ total: number; available: number }> {
@@ -324,33 +326,21 @@ export class Releases {
    * Ubuntu 24.04'te sunucudaki /usr/sbin/mysqld AppArmor profili rootless
    * Docker'dan gelen SIGTERM/SIGKILL sinyallerini engeller. İçten temiz kapatma
    * komutu tanımlıysa RestartPolicy geçici kapatılıp komutla durdurulur.
+   * Yeni açılan veritabanı komutu bağlantı kabul edene kadar reddeder; o süre beklenir.
    */
   private async stopContainer(container: string, database?: Database, timeoutSec = 30) {
     if (database?.container === container && database.stop) {
       const info = await this.docker.json<{ State?: { Running?: boolean } }>("GET", `/containers/${container}/json`).catch(() => null);
       if (info && !info.State?.Running) return;
       await this.docker.raw("POST", `/containers/${container}/update`, { body: { RestartPolicy: { Name: "no" } } }).catch(() => {});
-      const wait = this.docker.raw("POST", `/containers/${container}/wait`, { timeoutMs: (timeoutSec + 15) * 1000 });
+      const wait = this.docker.raw("POST", `/containers/${container}/wait`, { timeoutMs: DB_READY_TIMEOUT + (timeoutSec + 15) * 1000 });
       wait.catch(() => {});
       try {
-        const { Id } = await this.docker.json<{ Id: string }>("POST", `/containers/${container}/exec`, {
-          body: {
-            Cmd: database.stop.cmd,
-            Env: [`${database.stop.password_env}=${database.password}`],
-            AttachStdout: false,
-            AttachStderr: false,
-          },
-        });
-        await this.docker.raw("POST", `/exec/${Id}/start`, { body: { Detach: true, Tty: false }, timeoutMs: 15_000 });
-        const deadline = Date.now() + 15_000;
-        let exitCode: number | null = null;
-        while (Date.now() < deadline) {
-          const status = await this.docker.json<{ Running: boolean; ExitCode: number }>("GET", `/exec/${Id}/json`);
-          if (!status.Running) {
-            exitCode = status.ExitCode;
-            break;
-          }
-          await sleep(200);
+        const until = Date.now() + DB_READY_TIMEOUT;
+        let exitCode = await this.runStop(container, database.stop, database.password);
+        while (exitCode !== 0 && exitCode !== null && Date.now() < until) {
+          await sleep(1000);
+          exitCode = await this.runStop(container, database.stop, database.password);
         }
         if (exitCode === 0) {
           await wait;
@@ -361,6 +351,20 @@ export class Releases {
       }
     }
     await this.docker.raw("POST", `/containers/${container}/stop?t=${timeoutSec}`, { timeoutMs: (timeoutSec + 30) * 1000 });
+  }
+  /** Kapatma komutunun çıkış kodu; komut 15 saniyede bitmezse null. */
+  private async runStop(container: string, stop: NonNullable<Database["stop"]>, password: string): Promise<number | null> {
+    const { Id } = await this.docker.json<{ Id: string }>("POST", `/containers/${container}/exec`, {
+      body: { Cmd: stop.cmd, Env: [`${stop.password_env}=${password}`], AttachStdout: false, AttachStderr: false },
+    });
+    await this.docker.raw("POST", `/exec/${Id}/start`, { body: { Detach: true, Tty: false }, timeoutMs: 15_000 });
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      const status = await this.docker.json<{ Running: boolean; ExitCode: number }>("GET", `/exec/${Id}/json`);
+      if (!status.Running) return status.ExitCode;
+      await sleep(200);
+    }
+    return null;
   }
   private async startAll(app: string) {
     // Diski doldurduğu için durdurulan uygulama yedekten veya yarım işten sonra kendiliğinden açılmaz.

@@ -63,6 +63,9 @@ COPY template /opt/panel-template
 COPY stubs /usr/local/bin
 CMD ["bash", "/usr/local/bin/start-panel"]
 EOF
+# Durumlar aynı imajı paylaşırsa birinin temizliği (rmi -f), o sırada aynı imajı
+# etiketleyen diğerinin etiketini de siler.
+echo "LABEL scenario=$NAME" >> "$ROOT/Dockerfile"
 cat > "$ROOT/compose.yaml" <<'EOF'
 services:
   panel:

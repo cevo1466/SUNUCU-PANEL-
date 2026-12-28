@@ -14,7 +14,7 @@ jobs:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Shell syntax
         run: |
           for script in *.sh deploy/*.sh tests/*.sh tests/regression/*.sh; do bash -n "$script"; done
@@ -163,7 +163,7 @@ jobs:
   regression-image:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: docker build --build-arg PANEL_DISPLAY_NAME='Deneme Paneli' --build-arg PANEL_SHELL_USER=panelops -t clean-panel:test .
       - run: docker save clean-panel:test | zstd -T0 -3 -o image.tar.zst
       - uses: actions/upload-artifact@v4
@@ -180,7 +180,7 @@ jobs:
         suite: [hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: regression-image
@@ -204,7 +204,7 @@ jobs:
     needs: regression-image
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: regression-image
@@ -224,7 +224,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
@@ -251,7 +251,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: regression-image
@@ -285,7 +285,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with:
           name: regression-image
@@ -309,7 +309,7 @@ jobs:
     outputs:
       pairs: ${{ steps.pairs.outputs.pairs }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Version selection tests
@@ -330,7 +330,7 @@ jobs:
     name: upgrade (${{ matrix.pair.from }} → ${{ matrix.pair.to }})
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Upgrade and rollback
@@ -350,7 +350,7 @@ jobs:
         image: ['almalinux:9', 'almalinux:10', 'debian:12', 'debian:13']
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Detect host and install Docker packages
         run: |
           docker run --rm -i -v "$PWD:/work:ro" -w /work '${{ matrix.image }}' bash -eu <<'EOF'

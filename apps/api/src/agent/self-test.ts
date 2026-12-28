@@ -427,6 +427,50 @@ async function testBackupTransfer(): Promise<void> {
   }
 }
 
+/**
+ * Ubuntu 24.04'ün AppArmor profili MySQL'e giden sinyalleri engeller; veritabanı
+ * yalnız içeriden kapanır. Yeni açılan veritabanı bu komuta hemen yanıt vermez.
+ */
+async function testRemoveStartingDatabase(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-remove-"));
+  const containers = new Set(["web", "db"]);
+  const volumes = new Set(["sp-ghost_data.1", "sp-ghost_db.1"]);
+  let running = true;
+  let attempts = 0;
+  const raw = async (method: string, url: string) => {
+    const target = url.split(/[/?]/)[2];
+    if (url.endsWith("/exec")) attempts++;
+    // İlk iki deneme veritabanı bağlantı kabul etmeden gelir.
+    if (url.startsWith("/exec/") && url.endsWith("/start") && attempts > 2) running = false;
+    if (target === "db" && running && (url.includes("/stop") || method === "DELETE")) throw new DockerError(500, "permission denied");
+    if (method === "DELETE" && url.startsWith("/containers/")) containers.delete(target);
+    if (method === "DELETE" && url.startsWith("/volumes/")) {
+      if (target === "sp-ghost_db.1" && containers.has("db")) throw new DockerError(409, "volume is in use");
+      volumes.delete(target);
+    }
+    return Buffer.alloc(0);
+  };
+  const json = async (method: string, url: string) => {
+    await raw(method, url);
+    if (url.startsWith("/volumes")) return { Volumes: [...volumes].map((Name) => ({ Name })) };
+    if (url.startsWith("/exec/")) return { Running: false, ExitCode: running ? 1 : 0 };
+    if (url.endsWith("/exec")) return { Id: "1" };
+    return { State: { Running: running } };
+  };
+  const relay = { set: async () => {}, remove: async () => {} };
+  const database = { container: "db", image: "mysql", volume: "sp-ghost_db.1", password: "gizli-parola", stop: { cmd: ["mysqladmin", "shutdown"], password_env: "MYSQL_PWD" } };
+  const kept = { id: 1, container: "web", image: "ghost", port: 1, data: { volume: "sp-ghost_data.1", path: "/veri", version: "1", database } };
+  try {
+    await fs.writeFile(path.join(dir, "apps.json"), JSON.stringify({ ghost: { active: 1, releases: [kept] } }));
+    const releases = new Releases({ raw, json } as never, "", relay as never, dir);
+    await releases.start();
+    await releases.remove("ghost", true);
+    assert.deepEqual([[...containers], [...volumes]], [[], []], "açılmakta olan veritabanı da verisiyle kaldırılmalı");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Trafik değişirken açık bağlantı eski sürümde kalır, yeni bağlantı yenisine gider. */
 async function testRelay(): Promise<void> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-relay-"));
@@ -526,6 +570,7 @@ export async function runAgentSelfTest(): Promise<void> {
   await testBackupTransfer();
   await testBuildArguments();
   await testCertificateQueue();
+  await testRemoveStartingDatabase();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");
 }
