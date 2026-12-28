@@ -9,6 +9,7 @@ import { Badge, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { AttachWarning } from "@/components/features/apps/DomainSwitch";
 import { FormModal, ListError, usePolled } from "@/components/features/docker/shared";
 
 type Installed = { url: string; admin_user: string; admin_password: string };
@@ -246,6 +247,7 @@ function PackageForm({ item, onClose, onSecret }: { item: StoreItem; onClose: ()
     <FormModal title={`${item.name} kur`} submitLabel="Kur" onClose={onClose} onSubmit={install}>
       {item.licence_note && <Note>{item.licence_note}</Note>}
       <DomainField value={domain} onChange={setDomain} needsSsl />
+      <AttachWarning domainId={domain ? Number(domain) : null} appIsLive={false} />
       <Field label="Ad" hint="Panelde görünecek ad. Küçük harf, rakam ve - kullanılabilir.">
         <input
           className="sp-input sp-mono"

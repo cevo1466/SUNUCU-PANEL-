@@ -12,11 +12,11 @@ cat > "$WORK/pebble.json" <<'JSON'
 "profiles":{"default":{"description":"ci","validityPeriod":7776000}}}}
 JSON
 chmod 755 "$WORK"; chmod 644 "$WORK/pebble.json"
-docker run -d --name sp-pebble --network "$NET" --ip 172.30.0.20 -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_WFE_NONCEREJECT=0 \
+docker run -d --name "$NAME-pebble" --network "$NET" --ip "$LAN".20 -e PEBBLE_VA_NOSLEEP=1 -e PEBBLE_WFE_NONCEREJECT=0 \
   -v "$WORK/pebble.json:/ci/pebble.json:ro" ghcr.io/letsencrypt/pebble:2.10.3 \
   -config /ci/pebble.json -dnsserver "$IP:53" >/dev/null || die 'Pebble açılmadı'
-until_ok 30 curl -sk https://172.30.0.20:14000/dir || die 'Pebble yanıt vermiyor'
-px sh -c 'printf "server = https://172.30.0.20:14000/dir\nno-verify-ssl = true\nno-random-sleep-on-renew = true\n" > /etc/letsencrypt/cli.ini'
+until_ok 30 curl -sk https://$LAN.20:14000/dir || die 'Pebble yanıt vermiyor'
+px sh -c 'printf "server = https://'"$LAN"'.20:14000/dir\nno-verify-ssl = true\nno-random-sleep-on-renew = true\n" > /etc/letsencrypt/cli.ini'
 
 served() { openssl s_client -connect "$IP:443" -servername "$1" </dev/null 2>/dev/null | openssl x509 -noout "${@:2}" 2>/dev/null; }
 https() { curl -sSk -m 30 --resolve "$1:443:$IP" "https://$1${2:-/}" 2>&1; }
@@ -76,7 +76,7 @@ SERIAL="$(served guvenli.test -serial)" WEBMAIL_SERIAL="$(served webmail.guvenli
 move_to_new_server
 until_ok 30 api GET /api/backups/recoverable
 # Yeni sunucuda sertifika makamı ayarı da yeniden yapılır; hesabı bilerek yok.
-px sh -c 'mkdir -p /etc/letsencrypt; printf "server = https://172.30.0.20:14000/dir\nno-verify-ssl = true\nno-random-sleep-on-renew = true\n" > /etc/letsencrypt/cli.ini'
+px sh -c 'mkdir -p /etc/letsencrypt; printf "server = https://'"$LAN"'.20:14000/dir\nno-verify-ssl = true\nno-random-sleep-on-renew = true\n" > /etc/letsencrypt/cli.ini'
 for host in guvenli.test ozel.test; do
   api POST /api/backups/recover "$(jq -nc --arg d "$host" --arg n "${ARCHIVES[$host]}" '{domain_name:$d,name:$n}')"
   is "$host yedekten açıldı" '201 0' "$CODE $(json '.settings.failed|length')"; note "$(json '.settings|tojson')"

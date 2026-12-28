@@ -182,12 +182,18 @@ export function customCertIsLive(domainName: string): boolean {
   }
 }
 
-export async function renderVhostConfig(
+interface RenderOptions {
+  forceHttp?: boolean;
+  certificate?: "live" | "custom";
+}
+
+/** Vhost metnini üretir, hiçbir yere yazmaz. */
+export async function buildVhostConfig(
   domainName: string,
   documentRoot: string,
   runtime: DomainRuntime = STATIC_RUNTIME,
-  options: { forceHttp?: boolean; certificate?: "live" | "custom" } = {},
-): Promise<{ path: string; content: string; https: boolean }> {
+  options: RenderOptions = {},
+): Promise<{ content: string; https: boolean }> {
   assertValidDomainName(domainName);
 
   const template = await fs.readFile(TEMPLATE_PATH, "utf8");
@@ -227,7 +233,16 @@ export async function renderVhostConfig(
       `${customCertDir(domainName)}/`,
     );
   }
+  return { content, https };
+}
 
+export async function renderVhostConfig(
+  domainName: string,
+  documentRoot: string,
+  runtime: DomainRuntime = STATIC_RUNTIME,
+  options: RenderOptions = {},
+): Promise<{ path: string; content: string; https: boolean }> {
+  const { content, https } = await buildVhostConfig(domainName, documentRoot, runtime, options);
   const outPath = domainConfPath(domainName);
   await fs.mkdir(GENERATED_DIR, { recursive: true });
   await fs.writeFile(outPath, content, "utf8");

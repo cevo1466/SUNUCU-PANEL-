@@ -391,6 +391,27 @@ export interface DomainRuntime {
   app_name?: string | null;
 }
 
+export interface RuntimeSelection {
+  runtime_type: "static" | "php" | "proxy";
+  php_version: string | null;
+  proxy_port: number | null;
+}
+/** Bir alan adını uygulamaya bağlamanın veya ayırmanın sonucu. */
+export interface PublishPreview {
+  domain_id: number;
+  domain_name: string;
+  document_root: string;
+  runtime_type: "static" | "php" | "proxy" | "app";
+  https: boolean;
+  isolated: boolean;
+  published: boolean;
+  paused: boolean;
+  custom_vhost: boolean;
+  previous: RuntimeSelection | null;
+  previous_unknown: boolean;
+  suggestion: (RuntimeSelection & { saved_at: string }) | null;
+}
+
 export type AppReleaseStatus = "queued" | "cloning" | "pulling" | "copying" | "building" | "starting" | "checking" | "live" | "failed";
 export interface AppRelease {
   id: number;
@@ -1705,14 +1726,18 @@ export const api = {
   appReleaseLogs: (id: number, releaseId: number) => request<{ lines: string[] }>(`/api/apps/${id}/releases/${releaseId}/logs`),
   appLogs: (id: number, service?: string) =>
     request<{ lines: string[] }>(`/api/apps/${id}/logs${service ? `?service=${encodeURIComponent(service)}` : ""}`),
-  setAppDomain: (id: number, domainId: number | null) =>
-    request<{ ok: boolean }>(`/api/apps/${id}/domain`, { method: "PUT", body: JSON.stringify({ domain_id: domainId }) }),
+  publishPreview: (domainId: number) => request<{ preview: PublishPreview }>(`/api/domains/${domainId}/publish-preview`),
+  setAppDomain: (id: number, domainId: number | null, restore: RuntimeSelection | null = null) =>
+    request<{ ok: boolean }>(`/api/apps/${id}/domain`, {
+      method: "PUT",
+      body: JSON.stringify({ domain_id: domainId, ...(restore && { restore }) }),
+    }),
   enableAppWebhook: (id: number) => request<{ path: string; secret: string }>(`/api/apps/${id}/webhook`, { method: "POST" }),
   disableAppWebhook: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/webhook`, { method: "DELETE" }),
-  deleteApp: (id: number, confirm: string, deleteData: boolean) =>
+  deleteApp: (id: number, confirm: string, deleteData: boolean, restore: RuntimeSelection | null = null) =>
     request<{ ok: boolean; data_kept: boolean }>(`/api/apps/${id}`, {
       method: "DELETE",
-      body: JSON.stringify({ confirm, delete_data: deleteData }),
+      body: JSON.stringify({ confirm, delete_data: deleteData, ...(restore && { restore }) }),
     }),
   servers: () => request<{ local: LocalServerSummary | null; servers: ManagedServer[] }>("/api/servers"),
   createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null }) =>

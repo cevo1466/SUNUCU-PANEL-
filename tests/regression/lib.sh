@@ -8,9 +8,11 @@ set -Euo pipefail
 
 IMAGE="${IMAGE:-clean-panel:test}"
 NAME="${NAME:-panel-regression}"
-NET=sp-regression
-SUBNET=172.30.0.0/24
-IP=172.30.0.10
+NET="${NET:-sp-regression}"
+SUBNET="${SUBNET:-172.30.0.0/24}"
+IP="${IP:-172.30.0.10}"
+# Testin yardımcı konteynerleri aynı ağdadır; paketler ayrı ağlarda aynı anda çalışabilir.
+LAN="${IP%.*}"
 PANEL=/var/www/vhosts/studio-panel
 PANEL_USER=panelops
 ADMIN_EMAIL=admin@example.com
@@ -33,7 +35,7 @@ finish() {
     echo '--- posta günlüğü'
     docker exec -u 0 "$NAME" sh -c 'f="$(find /var/log /var/lib/panel-state -name system.log 2>/dev/null | head -1)"; grep -aE "fatal|panic|warning|error|reload|terminat" "$f" | grep -aE "postfix|dovecot|opendkim" | tail -n 60' 2>&1 || true
   fi
-  docker rm -f "$NAME" sp-pebble sp-s3 >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-pebble" "$NAME-s3" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   sudo rm -rf "$WORK"
   printf '\n%s: %d geçti, %d kaldı\n' "$SUITE" "$PASS" "$FAIL"

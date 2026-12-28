@@ -34,6 +34,10 @@ const recordsSchema = z.object({
     runtime_type: z.string(),
     php_version: z.string().nullish(),
     proxy_port: z.number().nullish(),
+    previous_runtime: z
+      .object({ runtime_type: z.string(), php_version: z.string().nullish(), proxy_port: z.number().nullish() })
+      .nullish()
+      .catch(null),
     dns_provider: dnsProviderSchema.catch("none"),
     mail_quota_default_mb: quota.nullish(),
   }),
@@ -283,11 +287,20 @@ export async function restoreSettings(
   });
 
   let runtime: DomainRuntime;
+  let keepPrevious = false;
   if (records.domain.runtime_type === "app") {
     // Uygulama domain yedeğinde değildir. Hâlâ bu domaine bağlıysa öyle kalır.
     const { rows } = await pg.query("SELECT 1 FROM apps WHERE domain_id = $1", [domain.id]);
-    runtime = rows.length ? await readRuntime(pg, domain.id) : validateRuntimeInput({ runtime_type: "static" });
-    if (!rows.length) result.notes.push("Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için site dosyalarıyla açıldı.");
+    const previous = records.domain.previous_runtime;
+    keepPrevious = rows.length > 0;
+    runtime = keepPrevious ? await readRuntime(pg, domain.id) : validateRuntimeInput(previous ?? { runtime_type: "static" });
+    if (!keepPrevious) {
+      result.notes.push(
+        previous
+          ? "Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için uygulamadan önceki yayın ayarıyla açıldı."
+          : "Bu site bir uygulamaya bağlıydı. Uygulama yedekte olmadığı için site dosyalarıyla açıldı.",
+      );
+    }
   } else {
     runtime = validateRuntimeInput(records.domain);
     await pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [domain.id]);
@@ -299,11 +312,12 @@ export async function restoreSettings(
     if (runtime.runtime_type === "php" && !(await discoverPhpVersions()).includes(runtime.php_version!)) {
       throw new Error(`bu sunucuda PHP ${runtime.php_version} yok; site sürümü elle seçilmeli`);
     }
-    await pg.query("UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3 WHERE id = $4", [
+    await pg.query("UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3, previous_runtime = CASE WHEN $5 THEN previous_runtime END WHERE id = $4", [
       runtime.runtime_type,
       runtime.php_version,
       runtime.proxy_port,
       domain.id,
+      keepPrevious,
     ]);
     if (runtime.runtime_type === "php") await ensureIsolatedForPhp(pg, domain.id, domain.domain_name);
     if (!publishable) return null;

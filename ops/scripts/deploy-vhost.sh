@@ -43,8 +43,10 @@ DEST_HTPASSWD="/etc/nginx/conf.d/.htpasswd-${DOMAIN}"
 panel_has "$SRC_CONF" || fail "Üretilmiş config bulunamadı: $SRC_CONF (önce POST /api/domains/:id/nginx-config çağrılmalı)"
 
 echo "» $SRC_CONF -> $DEST_CONF kopyalanıyor (önce .bak yedeği alınıyor)..."
+HAD_CONF=0
 if [ -f "$DEST_CONF" ]; then
   cp "$DEST_CONF" "${DEST_CONF}.bak.$(date +%s)"
+  HAD_CONF=1
 fi
 NEW_CONF="$(mktemp)"
 HTPASSWD_BAK="$(mktemp)"
@@ -65,12 +67,13 @@ else
   rm -f "$DEST_HTPASSWD"
 fi
 
-echo "» proxy-server container'ında nginx -t doğrulanıyor..."
-if ! docker exec proxy-server nginx -t 2>&1; then
-  echo "✗ nginx -t BAŞARISIZ — $DEST_CONF geri alınıyor, reload YAPILMIYOR." >&2
-  LAST_BAK="$(ls -t "${DEST_CONF}".bak.* 2>/dev/null | head -1 || true)"
-  if [ -n "$LAST_BAK" ]; then
-    cp "$LAST_BAK" "$DEST_CONF"
+# Yeni ayar reddedilirse veya devreye alınamazsa dosyalar eski hâline döner;
+# panel "uygulanamadı" derken Nginx'te yeni ayar kalmaz.
+restore_previous() {
+  local last_bak
+  last_bak="$(ls -t "${DEST_CONF}".bak.* 2>/dev/null | head -1 || true)"
+  if [ "$HAD_CONF" -eq 1 ] && [ -n "$last_bak" ]; then
+    cp "$last_bak" "$DEST_CONF"
   else
     rm -f "$DEST_CONF"
   fi
@@ -79,10 +82,21 @@ if ! docker exec proxy-server nginx -t 2>&1; then
   else
     rm -f "$DEST_HTPASSWD"
   fi
+}
+
+echo "» proxy-server container'ında nginx -t doğrulanıyor..."
+if ! docker exec proxy-server nginx -t 2>&1; then
+  echo "✗ nginx -t BAŞARISIZ — $DEST_CONF geri alınıyor, reload YAPILMIYOR." >&2
+  restore_previous
   exit 1
 fi
 
 echo "» proxy-server container'ında nginx -s reload..."
-"$SCRIPT_DIR/nginx-reload.sh"
+if ! "$SCRIPT_DIR/nginx-reload.sh"; then
+  echo "✗ Nginx yeniden yüklenemedi — $DEST_CONF geri alınıyor." >&2
+  restore_previous
+  "$SCRIPT_DIR/nginx-reload.sh" || true
+  exit 1
+fi
 
 echo "✓ $DOMAIN için vhost proxy-server'da devreye alındı."

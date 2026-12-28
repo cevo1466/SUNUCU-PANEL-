@@ -8,6 +8,7 @@ import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { AttachWarning } from "@/components/features/apps/DomainSwitch";
 import { emptyForm, EnvFields, RuntimeFields, SourceFields, toInput, type AppFormState } from "@/components/features/apps/AppFields";
 import { errorText } from "@/components/features/docker/shared";
 
@@ -27,7 +28,6 @@ export default function NewAppPage() {
     api.listDomains().then((result) => setDomains(result.domains), () => undefined);
     api.servers().then((result) => setServers(result.servers.filter((server) => server.enabled)), () => undefined);
   }, []);
-  const chosen = domains.find((domain) => String(domain.id) === domainId);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -94,12 +94,7 @@ export default function NewAppPage() {
                   </select>
                 </Field>
               )}
-              {chosen?.nginx_deployed && (
-                <Note tone="warn">
-                  {chosen.domain_name} şu an yayında. Uygulama sağlıklı açılınca bu adres sitenin yerine uygulamayı gösterir. Sitenin
-                  dosyaları silinmez.
-                </Note>
-              )}
+              <AttachWarning domainId={domainId ? Number(domainId) : null} appIsLive={false} />
             </div>
           </PanelBody>
         </Panel>

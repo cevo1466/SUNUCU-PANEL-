@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { secretBox } from "./secret-box.js";
 
 const execFileAsync = promisify(execFile);
@@ -18,15 +18,17 @@ export interface DomainRuntime {
   basic_auth_line?: string | null;
 }
 
-/** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain statik siteye döner. */
-export async function readRuntime(pg: Pool, domainId: number): Promise<DomainRuntime> {
-  const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null }>(
-    `SELECT d.runtime_type, d.php_version, d.proxy_port, a.name AS app_name, a.env_encrypted AS app_env_encrypted
+/** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain önceki ayarına, o da bilinmiyorsa statik siteye döner. */
+export async function readRuntime(pg: Pick<Pool | PoolClient, "query">, domainId: number): Promise<DomainRuntime> {
+  const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null; previous_runtime?: DomainRuntime | null }>(
+    `SELECT d.runtime_type, d.php_version, d.proxy_port, d.previous_runtime, a.name AS app_name, a.env_encrypted AS app_env_encrypted
        FROM domains d LEFT JOIN apps a ON a.domain_id = d.id WHERE d.id = $1`,
     [domainId],
   );
   const runtime = rows[0];
   if (!runtime || (runtime.runtime_type === "app" && !runtime.app_name)) {
+    const previous = runtime?.previous_runtime;
+    if (previous) return { runtime_type: previous.runtime_type, php_version: previous.php_version, proxy_port: previous.proxy_port };
     return { runtime_type: "static", php_version: null, proxy_port: null };
   }
   let basicAuthLine: string | null = null;
@@ -109,6 +111,11 @@ export function validateRuntimeInput(input: {
     return { runtime_type: "static", php_version: null, proxy_port: null };
   }
   throw new RuntimeError('runtime_type "static", "php" veya "proxy" olmalı.', 400);
+}
+
+/** Panelin kendi servislerinin kapıları: müşteri bunlara vekil siteler kuramaz. */
+export function isReservedPort(port: number | null | undefined): boolean {
+  return typeof port === "number" && (port < 1024 || [3000, 3001, 3306, 5432, 5433, 6379, 8098, 9000].includes(port));
 }
 
 /** ops/nginx/templates/vhost.conf.tmpl içindeki {{LOCATION_BLOCK}} yer

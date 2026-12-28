@@ -276,7 +276,7 @@ export async function createDomainSnapshot(
     // sifirlamak demektir. Duz parola YOK, yalnizca dogrulanabilir hash.
     const domainRow = await pg.query(
       `SELECT domain_name, directory_path, ssl_status, ssl_expiry, ssl_type, ssl_issuer, runtime_type, php_version,
-              proxy_port, dns_provider, mail_quota_default_mb, created_at
+              proxy_port, previous_runtime, dns_provider, mail_quota_default_mb, created_at
          FROM domains WHERE domain_name = $1`,
       [domainName],
     );

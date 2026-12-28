@@ -11,9 +11,7 @@ import {
   getApp,
   mergeEnv,
   open,
-  publishDomain,
   readEnv,
-  releaseDomain,
   repoField,
   seal,
   sourceFields,
@@ -27,6 +25,8 @@ import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "../lib/github-app.js";
 import { callTargetAgent, requireEnabledServer } from "../lib/servers.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
+import { publishDomain, PublishError, publishPreview, type RuntimeSelection, switchPublishing } from "../lib/publishing.js";
+import { RuntimeError, validateRuntimeInput } from "../lib/runtime.js";
 import { hashPassword } from "../lib/password.js";
 import { sha512Crypt } from "../lib/crypt.js";
 import { checkAppQuota, planned } from "../lib/plans.js";
@@ -42,9 +42,10 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       const own = error.issues.find((issue) => !/^(Invalid|Too|Unrecognized|Expected)/.test(issue.message));
       return reply.code(400).send(own ? { error: own.message } : invalidInput(error.issues));
     }
-    if (error instanceof AppError || error instanceof AppsAgentError || error instanceof GitHubAppError) {
+    if (error instanceof AppError || error instanceof AppsAgentError || error instanceof GitHubAppError || error instanceof RuntimeError) {
       return reply.code(error.status).send({ error: error.message });
     }
+    if (error instanceof PublishError) return reply.code(error.status).send({ error: error.message, ...(error.code && { code: error.code }) });
     if ((error as { code?: string }).code === "23505") {
       const domain = String((error as { constraint?: string }).constraint).includes("domain");
       return reply.code(409).send({ error: domain ? "Bu alan adı başka bir uygulamaya bağlı." : "Bu adda bir uygulama var." });
@@ -345,21 +346,32 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     return callTargetAgent(fastify.pg, app.server_id, "GET", `/containers/${container}/logs?tail=500`);
   });
 
+  // Bağlamadan veya ayırmadan önce ne olacağını gösterir; hiçbir şeyi değiştirmez.
+  fastify.get("/api/domains/:id/publish-preview", async (request) => {
+    const id = parseIdParam((request.params as { id: string }).id);
+    const preview = id === null ? null : await publishPreview(fastify.pg, id);
+    if (!preview) throw new AppError(404, "Alan adı bulunamadı.");
+    return { preview };
+  });
+
+  /** Önceki yayın ayarı kayıtlı değilken yöneticinin seçtiği ayar. */
+  const restoreField = z
+    .object({ runtime_type: z.enum(["static", "php", "proxy"]), php_version: z.string().nullish(), proxy_port: z.number().int().nullish() })
+    .optional()
+    .transform((value) => value && (validateRuntimeInput(value) as RuntimeSelection));
+
   fastify.put("/api/apps/:id/domain", async (request) => {
     const app = await appOf(request);
-    const { domain_id } = z.object({ domain_id: z.number().int().positive().nullable() }).parse(request.body);
+    const { domain_id, restore } = z.object({ domain_id: z.number().int().positive().nullable(), restore: restoreField }).parse(request.body);
     if (domain_id === app.domain_id) return { ok: true };
     if (app.store_id && domain_id !== null) await requireSecureDomain(domain_id);
     else await checkDomain(domain_id);
     const live = domain_id !== null && (await appIsLive(fastify.pg, app.name, app.server_id));
-    await fastify.pg.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, domain_id]);
-    try {
-      if (live) await publishDomain(fastify.pg, domain_id);
-    } catch (err) {
-      await fastify.pg.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, app.domain_id]);
-      throw err;
-    }
-    if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
+    await switchPublishing(fastify.pg, async (db, change) => {
+      await db.query("UPDATE apps SET domain_id = $2 WHERE id = $1", [app.id, domain_id]);
+      if (live) await change.attach(domain_id);
+      if (app.domain_id) await change.detach(app.domain_id, restore);
+    });
     // Mağaza uygulaması kendi adresini ortam değişkeninden bilir; yeni adla yeniden açılır.
     if (app.store_id && live) await startRelease(fastify.pg, { ...app, domain_id }, "manual");
     return { ok: true };
@@ -380,7 +392,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.delete("/api/apps/:id", async (request) => {
     const app = await appOf(request);
-    const { confirm, delete_data } = z.object({ confirm: z.string(), delete_data: z.boolean().default(false) }).parse(request.body);
+    const { confirm, delete_data, restore } = z
+      .object({ confirm: z.string(), delete_data: z.boolean().default(false), restore: restoreField })
+      .parse(request.body);
     if (confirm !== app.name) throw new AppError(400, "Silmek için uygulamanın adını yazın.");
     const { rowCount: busy } = await fastify.pg.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy) throw new AppError(409, "Yayınlama sürerken uygulama silinemez.");
@@ -388,7 +402,8 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const state = (await callTargetAgent<Array<{ name: string; has_volumes?: boolean }>>(fastify.pg, app.server_id, "GET", "/apps")).find((item) => item.name === app.name);
     const live = state !== undefined;
     // Önce alan adı ayrılır: silinen uygulamaya giden bir site kalmasın.
-    if (app.domain_id) await releaseDomain(fastify.pg, app.domain_id);
+    const { domain_id } = app;
+    if (domain_id) await switchPublishing(fastify.pg, (_db, change) => change.detach(domain_id, restore));
     try {
       // Verisi saklanan mağaza uygulamasının önce son yedeği alınır; büyük veride uzun sürebilir.
       await callTargetAgent(fastify.pg, app.server_id, "DELETE", `/apps/${app.name}?data=${delete_data ? "delete" : "keep"}`, undefined, 1_800_000);

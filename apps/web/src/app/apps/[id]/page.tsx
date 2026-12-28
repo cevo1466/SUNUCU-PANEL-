@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, type AppBackup, type AppDetail, type AppRelease, type Domain } from "@/lib/api";
+import { api, ApiError, type AppBackup, type AppDetail, type AppRelease, type Domain, type RuntimeSelection } from "@/lib/api";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
@@ -15,6 +15,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/components/features/apps/AppFields";
+import { AttachWarning, DetachPreview } from "@/components/features/apps/DomainSwitch";
 import { isUnfinished, KIND_LABELS, ReleaseBadge, TRIGGER_LABELS } from "@/components/features/apps/shared";
 import { errorText, ListError, useAction, usePolled } from "@/components/features/docker/shared";
 
@@ -400,6 +401,7 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
   const toast = useToast();
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [choice, setChoice] = useState(app.domain_id ? String(app.domain_id) : "");
+  const [restore, setRestore] = useState<RuntimeSelection | null>(null);
   const [saving, setSaving] = useState(false);
   const [hook, setHook] = useState<{ url: string; secret: string } | null>(null);
   const [turnOff, setTurnOff] = useState(false);
@@ -411,7 +413,7 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
   async function save() {
     setSaving(true);
     await act(
-      () => api.setAppDomain(app.id, choice ? Number(choice) : null),
+      () => api.setAppDomain(app.id, choice ? Number(choice) : null, restore),
       choice ? "Alan adı bağlandı" : "Alan adı ayrıldı",
       "Alan adı değiştirilemedi",
       chosen?.domain_name ?? app.domain?.domain_name ?? app.name,
@@ -448,10 +450,11 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
                 ))}
               </select>
             </Field>
-            {chosen && chosen.id !== app.domain_id && chosen.nginx_deployed && (
-              <Note tone="warn">
-                {chosen.domain_name} şu an yayında. Kaydettiğinizde sitenin yerine uygulama görünür. Sitenin dosyaları silinmez.
-              </Note>
+            {choice !== String(app.domain_id ?? "") && (
+              <>
+                <AttachWarning domainId={choice ? Number(choice) : null} appIsLive={Boolean(app.active_release)} />
+                <DetachPreview domainId={app.domain_id} value={restore} onChange={setRestore} />
+              </>
             )}
             {app.domain && app.active_release === 0 && <Note>Alan adı, ilk başarılı yayından sonra uygulamayı gösterecek.</Note>}
             {app.domain && app.active_release !== 0 && app.domain.runtime_type !== "app" && (
@@ -608,9 +611,10 @@ function RemoveApp({ app }: { app: AppDetail }) {
   const toast = useToast();
   const [removing, setRemoving] = useState(false);
   const [deleteData, setDeleteData] = useState(false);
+  const [restore, setRestore] = useState<RuntimeSelection | null>(null);
   async function remove() {
     try {
-      const { data_kept } = await api.deleteApp(app.id, app.name, deleteData);
+      const { data_kept } = await api.deleteApp(app.id, app.name, deleteData, restore);
       toast.ok(
         "Uygulama silindi",
         !data_kept
@@ -632,7 +636,7 @@ function RemoveApp({ app }: { app: AppDetail }) {
         <PanelBody>
           <div className="sp-stack">
             <p className="sp-hint">
-              Uygulama ve bütün sürümleri sunucudan kaldırılır, alan adı kendi dosyalarına döner.{" "}
+              Uygulama ve bütün sürümleri sunucudan kaldırılır, alan adı uygulamadan önceki ayarına döner.{" "}
               {app.store ? "Verisinin son bir yedeği saklanır." : "GitHub deposuna dokunulmaz."}
             </p>
             <div>
@@ -654,6 +658,7 @@ function RemoveApp({ app }: { app: AppDetail }) {
         description={
           <div className="sp-stack">
             <p>Uygulama hemen kapanır ve geri alınamaz.</p>
+            <DetachPreview domainId={app.domain_id} value={restore} onChange={setRestore} />
             {app.has_data && (
               <label className="sp-row">
                 <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} />

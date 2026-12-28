@@ -2,10 +2,8 @@ import crypto from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
-import { isPublishPaused } from "./domain.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "./github-app.js";
-import { applyNginxConfig } from "./nginx-apply.js";
-import { renderVhostConfig } from "./nginxTemplate.js";
+import { publishDomain } from "./publishing.js";
 import { readRuntime } from "./runtime.js";
 import { secretBox } from "./secret-box.js";
 import { callTargetAgent } from "./servers.js";
@@ -229,48 +227,6 @@ export async function startRelease(
 }
 
 export const dataVolume = (appName: string): string => `${appName}-veri`;
-
-/** Alan adının Nginx ayarını veritabanındaki çalışma tipine göre yeniden yazar. */
-export async function republish(pg: Pool, domainId: number): Promise<void> {
-  const { rows } = await pg.query<{ domain_name: string; directory_path: string }>(
-    "SELECT domain_name, directory_path FROM domains WHERE id = $1",
-    [domainId],
-  );
-  if (!rows[0]) return;
-  await renderVhostConfig(rows[0].domain_name, rows[0].directory_path, await readRuntime(pg, domainId));
-  const { applied, error } = await applyNginxConfig(rows[0].domain_name);
-  if (!applied) throw new AppError(500, `Alan adının Nginx ayarı uygulanamadı: ${error}`);
-}
-
-/**
- * Alan adını uygulamaya çevirir. Uygulama yayında değilken çağrılmaz: site o
- * ana kadar eski içeriğini göstermeye devam eder. Nginx ayarı kabul edilmezse
- * çalışma tipi de eski hâline döner.
- */
-export async function publishDomain(pg: Pool, domainId: number): Promise<void> {
-  const { rows } = await pg.query<{ domain_name: string; runtime_type: string; php_version: string | null; proxy_port: number | null }>(
-    "SELECT domain_name, runtime_type, php_version, proxy_port FROM domains WHERE id = $1",
-    [domainId],
-  );
-  const before = rows[0];
-  if (!before) return;
-  if (isPublishPaused(before.domain_name)) throw new AppError(409, "Alan adının yayını durdurulmuş. Önce yayını devam ettirin.");
-  const save = (runtime: string, php: string | null, port: number | null) =>
-    pg.query("UPDATE domains SET runtime_type = $2, php_version = $3, proxy_port = $4 WHERE id = $1", [domainId, runtime, php, port]);
-  await save("app", null, null);
-  try {
-    await republish(pg, domainId);
-  } catch (err) {
-    await save(before.runtime_type, before.php_version, before.proxy_port);
-    throw err;
-  }
-}
-
-/** Alan adını uygulamadan ayırır; site kendi klasöründeki dosyalara döner. */
-export async function releaseDomain(pg: Pool, domainId: number): Promise<void> {
-  const { rowCount } = await pg.query("UPDATE domains SET runtime_type = 'static' WHERE id = $1 AND runtime_type = 'app'", [domainId]);
-  if (rowCount) await republish(pg, domainId);
-}
 
 export async function appIsLive(pg: Pool, name: string, serverId?: number | null): Promise<boolean> {
   const running = await callTargetAgent<Array<{ name: string }>>(pg, serverId, "GET", "/apps");

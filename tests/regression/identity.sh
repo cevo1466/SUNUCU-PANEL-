@@ -118,7 +118,7 @@ api GET '/api/audit?kind=change'
 is 'dosya işlemi hedefiyle kayıtlı' 'bir.test ok' "$(json '[.events[]|select(.label=="Dosya veya klasör oluşturuldu")][0]|"\(.target) \(.outcome)"')"
 is 'tamamlanmayan silme işlemi kayıtlı' error "$(json '[.events[]|select(.label=="Domain silindi")][0].outcome')"
 is 'müşterinin reddedilen isteği kayıtlı' denied "$(json '[.events[]|select(.actor=="musteri@example.com")][0].outcome')"
-is 'gerçek istemci adresi kayıtlı' 172.30.0.1 "$(json '.events[0].ip')"
+is 'gerçek istemci adresi kayıtlı' "$LAN.1" "$(json '.events[0].ip')"
 api GET '/api/audit?kind=auth'
 is 'hatalı girişler kayıtlı' true "$(json '[.events[]|select(.label=="Hatalı parola")]|length>0')"
 LOGGED="$(px sh -c "set -a; . $PANEL/.env.loopkit; psql \"\$DATABASE_URL\" -Atc 'SELECT * FROM audit_events'")"

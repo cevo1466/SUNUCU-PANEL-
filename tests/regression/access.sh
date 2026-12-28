@@ -80,7 +80,7 @@ api_as "$CJ" POST /api/auth/logout
 api_as "$CJ" GET /api/domains; is 'çıkış oturumu gerçekten kapatıyor' 401 "$CODE"
 
 echo '» Deneme sınırı'
-attacker() { docker run --rm --network "$NET" --ip 172.30.0.66 --entrypoint sh "$IMAGE" -c "$1"; }
+attacker() { docker run --rm --network "$NET" --ip "$LAN".66 --entrypoint sh "$IMAGE" -c "$1"; }
 last="$(attacker "for i in \$(seq 1 25); do curl -s -o /dev/null -w '%{http_code}\n' -H 'Content-Type: application/json' -H \"X-Forwarded-For: 198.51.100.\$i\" -H \"X-Real-IP: 198.51.100.\$i\" -d \"{\\\"email\\\":\\\"k\$i@example.com\\\",\\\"password\\\":\\\"x\\\"}\" http://$IP/api/auth/login; done" | tail -1)"
 is 'aynı adresten parola denemesi durduruluyor (sahte başlıkla da)' 429 "$last"
 login "$WORK/ikimusteri.jar" ikimusteri@example.com "$TEST_PASSWORD"
