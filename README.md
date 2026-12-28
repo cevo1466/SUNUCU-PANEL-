@@ -41,7 +41,7 @@ Güncelle butonu olmayan eski kurulumlarda bir kez şu komutu çalıştır; sonr
 sudo bash -c 'cd /opt/studio-panel-installer && git pull --ff-only origin main && bash update.sh'
 ```
 
-Güncelleme önce yeni Docker imajını oluşturur; bu sırada her şey çalışır. Ardından veritabanlarını yedekler, paneli, siteleri ve postayı birkaç dakika durdurup yeni sürümü açar. `.env.loopkit`, üretilmiş ayarlar, site yedekleri ve günlükler korunur. Yeni sürüm sağlıklı açılmazsa eski imaja ve kaynak koda dönülür; sürüm veritabanı şemasını değiştirdiyse PostgreSQL de güncelleme öncesi kopyasına döner. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
+Panel güncellemesi yeni sürümü çalışan panelin yanında açar, verilerin kopyasıyla dener ve istekleri ona aktarır; siteler, posta, DNS, FTP ve veritabanları çalışmaya devam eder. Yeni sürüm denemeyi geçemezse eski panel hizmeti sürdürür. Veritabanları her güncellemeden önce yedeklenir, ama hiçbir geri dönüş müşteri verisini eski yedekle değiştirmez. **v2.0.0'dan ilk geçişte** ve Nginx, PHP, veritabanı gibi altyapı paketleri yenilenirken siteler kısa süre kapanır; panel bunu baştan söyler ([geçiş rehberi](docs/MIGRATION_V2_TO_V2_1.md), [güncelleme türleri](docs/UPGRADE_AND_ROLLBACK.md)). Altyapı güvenlik düzeltmeleri için ayda bir bakım saatinde `sudo bash update.sh --infra` çalıştırın. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
 
 ### Yeni sürüm yayınlama
 
@@ -117,4 +117,6 @@ Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` d
 - [Yol haritası](docs/ROADMAP.md) ve [uygulama durumu](docs/IMPLEMENTATION_STATUS.md)
 - [Güvenlik](docs/SECURITY.md)
 - [Test raporu](docs/TEST_REPORT.md)
-- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md)
+- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md) ve [değişiklikler](CHANGELOG.md)
+- [Disk kotası](docs/QUOTA_MANAGEMENT.md), [müşteri yalıtımı](docs/TENANT_ISOLATION.md), [uzak sunucuda yayın](docs/MULTI_SERVER_DEPLOYMENT.md)
+- [Felaketten kurtarma](docs/DISASTER_RECOVERY.md) ve [API](docs/API.md)

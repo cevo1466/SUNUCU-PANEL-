@@ -13,6 +13,12 @@
   ön kontrol yapar, siteyi sınar ve sorun çıkarsa geri alır. Dosya sayısına bağlı kısa bir kesinti olur.
 - Root gerektiren yeni bir işlem yalnız `ops/scripts/root.sh` listesine eklenir ve girdisini kendisi doğrular.
 
+## Redis
+Her site kendi Redis sürecini, Linux kullanıcısını ve parolasını alır. Unix soketine yalnız o sitenin kullanıcısı
+girebilir, TCP portu açılmaz. Yönetim komutları kapalıdır, bellek pakete bağlıdır. Tek Redis üzerinde ACL yerine
+bu yol seçildi: ACL'de bellek ve tahliye ortaktır; WordPress eklentilerinin çoğu `SCAN` ve `FLUSHDB` ister, bunlar
+anahtar kalıbıyla sınırlanamaz.
+
 ## Sırlar
 - Uygulamaların ortam değişkenleri, depo anahtarı ve webhook sırrı veritabanında şifrelidir; tarayıcıya gönderilmez.
 - Uygulama yedekleri sunucuda şifresiz durur (yalnız `sp-apps` ve panel okur); panel arşivindeki kopya ortam
@@ -28,12 +34,17 @@
 
 ## Kalan riskler
 - Panel konteyneri ayrıcalıklıdır; bu yüzden uygulamalar içinde değil, ayrı ve yetkisiz bir Docker'da çalışır.
-- Uygulamalar modülünü yalnız yönetici kullanır. Mağazadan kurulan n8n ve Uptime Kuma'da ilk açan kişi yönetici
+- Müşteriler uygulama yayınlayabilir, ama yalnız yönetici paketten açarsa. Bütün uygulamalar aynı yetkisiz Docker'ı ve
+  çekirdeği paylaşır; güvenmediğiniz müşteriye ayrı uzak sunucu verin ([TENANT_ISOLATION.md](TENANT_ISOLATION.md)).
+- Mağazadan kurulan n8n ve Uptime Kuma'da ilk açan kişi yönetici
   olur: kurulum biter bitmez hesabı oluşturun.
 - Mağaza sürümleri sabittir; güvenlik güncellemesi panel güncellemesiyle listelenir ve düğmeyle uygulanır.
   WordPress ise kendi yönetim sayfasından güncellenir.
-- Redis yalnız konteynerin içinden erişilir ve yönetim komutları kapalıdır. Ama siteler arasında ortaktır ve
-  parolasızdır: bir site diğerinin önbelleğini okuyup silebilir. Redis'te sır veya oturum saklamayın.
+- v2.0.0'dan yükseltilen kurulumda, yönetici kapatana kadar eski ortak Redis de çalışır: parolasızdır, bir site diğerinin
+  önbelleğini okuyup silebilir. Siteleri kendi Redis'lerine geçirip ortak Redis'i kapatın.
+- Disk sınırını yalnız proje kotası açık dosya sistemi gerçekten uygular; diğerlerinde panel "Yalnız ölçülüyor" yazar.
+- Nginx, PHP, posta ve veritabanı paketlerinin güvenlik düzeltmeleri panel güncellemesiyle **gelmez**. Ayda bir
+  `sudo bash update.sh --infra` çalıştırın.
 - v1.0.0'a elle dönülürse iki adımlı giriş denetlenmez.
 
 Açık bildirimi: ayrıntıları herkese açık bir konu olarak yazmayın, proje sahibine özelden iletin.

@@ -35,7 +35,9 @@ bakım getirirdi. Bağımsız Nginx + geçiş süresince karşılıklı TLS ikis
    adresi elle girin.
 5. DNS B'ye dönünce sertifikayı B kendisi alır ve yeniler.
 
-**Geri almak:** aynı kutudan DNS'i geri çevirin. Uygulamanın alan adını ayırırsanız önce DNS, sonra önceki yayın ayarı geri gelir.
+**Geri almak:** aynı kutudan DNS'i geri çevirin. Uygulamanın alan adını ayırırsanız
+önceki yayın ayarı ve DNS birlikte geri gelir; B, DNS önbellekleri dolana kadar siteyi 10 dakika daha sunar. Uygulamayı
+**silerseniz** B hemen kapatır: ziyaretçi kaybetmemek için önce ayırın, sonra silin.
 
 v2.0.0'da eklenmiş uzak sunucularda alan adı yayını için kurulum betiğini **bir kez yeniden çalıştırın**. Çalışan
 uygulamalar durmaz.

@@ -1,8 +1,52 @@
 # Uygulama durumu
 
-Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dokunulmadı.
+Son güncelleme: 28 Aralık 2026. Dal: `claude/confident-newton-83cbty` (v2.1.0 hazırlığı). `main` dalına dokunulmadı,
+sürüm yayınlanmadı.
 
-## Biten
+## v2.1.0
+
+| Problem | Kod | Nerede doğrulandı | Doğrulanmayan |
+| --- | --- | --- | --- |
+| 1 Yükseltme testi | Bitti | Yerel: bütün sürüm çiftleri | GitHub Actions koşusu |
+| 2 Alan adı ayarı | Bitti | Yerel: `app-domain` (gerçek WordPress dahil) | Gerçek Docker'lı agent ile (`apps-accept`, CI) |
+| 3 Redis | Bitti | Yerel: `redis` | — |
+| 4 Kota | Bitti | Yerel: `quota`, ayrı çekirdekli sanal makinede `quota-kernel-test.sh` | XFS (yalnız ext4 denendi) |
+| 5 Uzak yayın | Bitti | Yerel: kendi çekirdeği olan sanal makine (`node-vm-test.sh`) | İki gerçek VDS |
+| 6 Müşteri uygulamaları | Bitti, varsayılan kapalı | Yerel: `tenants`, `node-vm-test.sh` | Gerçek GitHub App |
+| 7 Kesintisiz güncelleme | Bitti | Yerel: `live-update-test.sh`, `update-recovery-test.sh` | Rootless uygulama çalışırken (`apps-update-test.sh`, systemd ister, CI) |
+
+Sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md). **v2.1.0 üretime hazır ilan edilmedi**; önce aşağıdaki liste.
+
+Sıradaki somut iş: dalı push edip CI sonuçlarını okumak (proje sahibinin onayını bekliyor).
+
+### Yayından önce
+
+1. Dal push edilip CI'ın tamamı yeşil olmalı. systemd ve rootless Docker isteyen `apps-*` testleri yalnız orada koşar. CI
+   yalnız `main`, `gelistirme/**` ve PR'larda çalışır.
+2. İki gerçek VDS'te bir deneme alan adıyla [MULTI_SERVER_DEPLOYMENT.md](MULTI_SERVER_DEPLOYMENT.md) adımları.
+3. v2.0.0 kurulu bir deneme sunucusunda [MIGRATION_V2_TO_V2_1.md](MIGRATION_V2_TO_V2_1.md) adımları.
+
+### Gerçek entegrasyonların durumu
+
+Hiçbiri gerçek hesapla denenmedi; hepsi proje sahibinin hesabını ve onayını ister.
+
+| Entegrasyon | Şu an neyle sınanıyor |
+| --- | --- |
+| GitHub App, özel depo | Üretilmiş anahtar ve taklit yanıt; açık depo gerçek |
+| GitHub bildirimi, otomatik yayın | Testin doğru imzayla ürettiği bildirim |
+| Let's Encrypt staging | Gerçek certbot, yerel ACME sunucusu (Pebble) |
+| Cloudflare | Taklit başlıklar; API çağrısı yok |
+| Dış posta | İki yerel alan adı arasında gerçek SMTP/IMAP |
+| Dış S3 deposu | Yerel S3 sunucusu (versitygw), gerçek şifreleme ve geri yükleme |
+| İki bağımsız sunucu | Aynı makinede konteyner + sanal makine |
+
+### Bilinen riskler
+
+- Nginx yenilenirken, o anda açılmış ama henüz istek göndermemiş bir HTTP/2 bağlantısı kapanabilir (CI'da 875 istekte bir,
+  `curl (16)`). Tarayıcılar yeniden dener. v2.0.0'da da vardır; Nginx'in kendi davranışıdır.
+- Yalıtımın sınırları: [TENANT_ISOLATION.md](TENANT_ISOLATION.md#bilinen-sınırlar).
+
+## v2.0.0'a kadar biten
 
 **Aşama 0:** `tests/regression/` paketleri; her biri boş bir panel konteyneri açıp dışarıdan bağlanır.
 
@@ -60,12 +104,6 @@ Son güncelleme: 27 Aralık 2026. Dal: `gelistirme/platform`. `main` dalına dok
   uygulama/bellek/işlemci/müşteri kotaları, API anahtarları (docs/API.md), panel adı ve logosu tamamlandı;
   `regression (plans)` **54/0** geçti (`c96fc1f`, CI işi `161343100779`).
 - Posta: hesap değişikliği artık Dovecot'u yeniden yüklemez; aynı saniyede art arda parola değişikliği dahil `mail` paketi 22/0 geçti (`3827246`).
-
-## Sıradaki iş
-
-1. RustFS (`apps-catalog-test.sh`) dahil son 35 işlik CI koşusunun tamamen yeşil olduğunu doğrula.
-2. Proje sahibi kendi GitHub hesabında App oluşturduğunda gerçek özel depo + canlı webhook testi (opsiyonel canlı doğrulama).
-3. Kullanıcı onayıyla `gelistirme/platform` → `main` PR açılması.
 
 ## Bilinen eksikler
 

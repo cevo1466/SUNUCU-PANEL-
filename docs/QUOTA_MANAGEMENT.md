@@ -7,7 +7,7 @@
 - Panel diski biçimlendirmez, bölümlemez ve yeniden bağlamaz. Kotayı açmak sunucu yöneticisinin işidir; adımlar aşağıdadır.
 - Kota dolunca hiçbir dosya silinmez. Yeni yazma "disk kotası aşıldı" hatası alır.
 
-Durum: **Sunucu → Disk kotası** veya `GET /api/quota`.
+Durum: **Sunucu sağlığı → Disk kotası** veya `GET /api/quota`.
 
 ## Neden proje kotası?
 

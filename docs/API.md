@@ -178,4 +178,7 @@ Yanıtlar JSON'dur. Hatalar `{"error":"açıklama"}` biçimindedir.
   döneceğini seçer. Önceki ayar bilinmiyorsa seçim zorunludur (409).
 - `GET /api/domains/:id/node-dns`: uzak sunucudaki uygulama için değişecek DNS kayıtlarının önizlemesi. `POST` ile
   `{"action":"switch"}` veya `{"action":"restore"}` uygular.
+- Uzak sunucudaki uygulamaya bağlı alan adının yayın türü `PUT /api/domains/:id/runtime` ile değişmez (409); önce
+  uygulamadan ayırın.
+- Bayi, uygulaması olan müşterisini silemez (409); önce uygulamalar silinir veya yönetici devralır.
 - `/api/apps` müşteri ve bayi anahtarlarıyla da çalışır; yalnız kendi uygulamaları döner ve paketin izinleri geçerlidir.
