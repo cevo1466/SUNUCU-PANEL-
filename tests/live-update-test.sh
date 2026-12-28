@@ -12,13 +12,16 @@
 IP="${IP:-172.30.8.10}" SUBNET="${SUBNET:-172.30.8.0/24}" NET="${NET:-sp-live-update}" NAME="${NAME:-panel-live-update}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/regression/lib.sh"
+export COMPOSE_PROJECT_NAME="$NAME" # yan yana koşan testler birbirinin konteynerini değiştirmesin
 export no_proxy="${no_proxy:+$no_proxy,}$IP,.test"
 SUITE="live-update-${MODE:=panel}"
 SRC="$(dirname "$HERE")" ROOT="$WORK/kur" OLD_IMAGE="${OLD_IMAGE:-$IMAGE}"
 DATA="$ROOT/data"; mkdir -p "$ROOT" "$WORK/bin"
 printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/systemctl"; chmod +x "$WORK/bin/systemctl"
-stop_all() { local status=$?; touch "$WORK/dur"; docker rmi -f "$NAME:local" "$NAME:previous" "$NAME:infra-previous" >/dev/null 2>&1; (exit "$status"); finish; }
+stop_all() { local status=$?; touch "$WORK/dur"; docker rmi -f "$NAME:local" "$NAME:previous" "$NAME:infra-previous" "$NAME:taban" >/dev/null 2>&1; (exit "$status"); finish; }
 trap stop_all EXIT
+# update.sh iki sürüm öncesinin imajını siler; ikinci adı olan taban silinmez.
+docker tag "$IMAGE" "$NAME:taban"
 cp "$SRC"/{compose.yaml,update.sh,panel-updater.sh,host-packages.sh,apps-module.sh} "$ROOT/"
 # Makinenin portları yerine test ağındaki adres kullanılır; paketler yan yana koşabilir.
 cat > "$ROOT/compose.override.yaml" <<Y
@@ -186,7 +189,11 @@ fi
 
 if [[ "$MODE" == infra ]]; then
   echo '» Altyapı güncellemesi (konteyner yeniden kurulur)'
-  version alti; probe_start altyapi; begin=$SECONDS; rc=0; update --infra || rc=$?; note "güncelleme süresi: $((SECONDS - begin)) sn"
+  # Gerçek kullanım: önce yan yana güncelleme görmüş konteyner, sonra bütün dosyaları yeni olan bir sürüm.
+  if [[ "$OLD_IMAGE" == "$IMAGE" ]]; then
+    version once; rc=0; update || rc=$?; is 'altyapıdan önce yan yana güncelleme tamamlandı' '0 once once' "$rc $(running_version)"
+  fi
+  version alti 'RUN find /opt/panel-template /opt/panel-releases -type f -exec touch {} +'; probe_start altyapi; begin=$SECONDS; rc=0; update --infra || rc=$?; note "güncelleme süresi: $((SECONDS - begin)) sn"
   until_ok 60 curl -sf "ftp://$IP/" --user "probeftp:$TEST_PASSWORD"; proxy_app; probe_stop 8
   is 'altyapı güncellemesi tamamlandı' 0 "$rc"; (( rc == 0 )) || tail -40 "$WORK/guncelleme.log"
   is 'yeni sürüm çalışıyor' 'alti alti' "$(running_version)"; data_kept 'altyapı güncellemesi'
@@ -200,6 +207,7 @@ RUN printf '#!/bin/sh\\nexit 1\\n' > /opt/panel-template/ops/scripts/boot.sh"
   probe_start altyapi-geri; begin=$SECONDS; rc=0; update --infra || rc=$?; note "başarısız güncelleme ve geri dönüş: $((SECONDS - begin)) sn"
   until_ok 60 curl -sf "ftp://$IP/" --user "probeftp:$TEST_PASSWORD"; proxy_app; probe_stop 8
   is 'eski sürüme dönüldü' '1 alti alti' "$rc $(running_version)"; (( rc == 1 )) || tail -40 "$WORK/guncelleme.log"
+  has 'bozuk sürüm gerçekten denendi' 'Yeni sürüm açılıyor' "$(cat "$WORK/guncelleme.log")"
   data_kept 'altyapı geri dönüşü'
 
   if [[ "$OLD_IMAGE" == "$IMAGE" ]]; then
@@ -209,6 +217,7 @@ RUN printf '#!/bin/sh\\nexit 1\\n' > /opt/panel-template/ops/scripts/boot.sh"
     version bozuk2 "RUN printf '#!/bin/sh\\nexit 1\\n' > /opt/panel-template/ops/scripts/boot.sh"
     rc=0; update --infra || rc=$?; is 'güncellemeden önce çalışan konteynerin kopyasına dönüldü' '1 yan yan' "$rc $(running_version)"
     has 'neden yazıyor' 'Önceki imaj açılmadı' "$(cat "$WORK/guncelleme.log")"
+    is 'kopya siteler açıkken alındı' 'acik' "$(awk '/yedekleniyor; siteler açık/ {a = NR} /Panel kısa süre durduruluyor/ {b = NR} END {print a && b && a < b ? "acik" : "kapali"}' "$WORK/guncelleme.log")"
     until_ok 90 panel_ready || fail 'panel geri dönüşten sonra açılmadı'; proxy_app; data_kept 'kopyaya dönüş'
   fi
 fi

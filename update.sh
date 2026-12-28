@@ -80,6 +80,20 @@ in_panel_files() {
     "$image" -Eeuo pipefail -c "cd /var/www/vhosts/studio-panel; $1"
 }
 
+# Yeni sürümün dosyalarını panelin klasörüne koyar; veri ve ayar dizinlerine dokunmaz.
+copy_files='
+  copy() {
+    rsync -a -8 --chown=1001:1001 \
+      --exclude=/.env.loopkit \
+      --exclude=/packages/db/.pgdata/ \
+      --exclude=/ops/generated/ \
+      --exclude=/ops/backups/ \
+      --exclude=/ops/run/ \
+      --exclude="*.log" \
+      "$@" /opt/panel-template/ ./
+  }
+'
+
 # Sürüm klasörleri v2.1.0 ile geldi; önceki imajlarda düzey 0'dır.
 image_level() { docker run --rm --entrypoint sh "$1" -c 'head -n1 /etc/panel-infra-level 2>/dev/null || echo 0'; }
 panel_exec() { docker exec "$container_name" "$@"; }
@@ -153,7 +167,8 @@ restore_previous() {
 keep_container() {
   docker rmi "$container_name:infra-previous" >/dev/null 2>&1 || true
   [[ "$(docker inspect -f '{{.Image}}' "$container_name")" != "$(docker image inspect -f '{{.Id}}' "$container_name:previous")" ]] || return 0
-  docker commit "$container_name" "$container_name:infra-previous" >/dev/null || printf 'UYARI: Çalışan konteynerin kopyası alınamadı.\n' >&2
+  # Veriler konteynerin dışında durduğu için kopya, siteler durdurulmadan alınabilir.
+  docker commit --pause=false "$container_name" "$container_name:infra-previous" >/dev/null || printf 'UYARI: Çalışan konteynerin kopyası alınamadı.\n' >&2
 }
 previous_healthy() {
   ! panel_healthy || return 0
@@ -409,22 +424,11 @@ if (( in_place )); then
 fi
 
 (( new_level == running_level )) || say "Bu sürüm altyapıyı da değiştiriyor (düzey $running_level → $new_level); siteler kısa süre kapanacak"
-say "Panel kısa süre durduruluyor; veri dizinleri korunarak kaynak kodu güncelleniyor"
-mark switching
-stop_panel
+# Uzun süren hazırlık siteler açıkken yapılır: çalışan konteynerin kopyası ve
+# değişecek dosyaların yedeği. Yedek diske inince "ready" yazılır.
+say "Geri dönüş için çalışan sürüm yedekleniyor; siteler açık"
 keep_container
-# Önce değişecek her şey yedeklenir ve diske iner ("ready"), sonra kopyalanır.
-in_panel_files '
-  copy() {
-    rsync -a -8 --chown=1001:1001 \
-      --exclude=/.env.loopkit \
-      --exclude=/packages/db/.pgdata/ \
-      --exclude=/ops/generated/ \
-      --exclude=/ops/backups/ \
-      --exclude=/ops/run/ \
-      --exclude="*.log" \
-      "$@" /opt/panel-template/ ./
-  }
+in_panel_files "$copy_files"'
   copy --dry-run --out-format="%i %n" > /upgrade-backup/changes
   sed -nE "s/^[>c][fL]\\++ //p" /upgrade-backup/changes > /upgrade-backup/added
   sed -nE "/^[>c][fL]\\++ /d; s/^[>c][fL][^ ]* //p" /upgrade-backup/changes > /upgrade-backup/changed
@@ -433,6 +437,11 @@ in_panel_files '
   sync
   touch /upgrade-backup/ready
   sync
+'
+say "Panel kısa süre durduruluyor; veri dizinleri korunarak kaynak kodu güncelleniyor"
+mark switching
+stop_panel
+in_panel_files "$copy_files"'
   copy
   sync
 '

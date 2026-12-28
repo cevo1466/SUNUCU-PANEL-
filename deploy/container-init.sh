@@ -292,6 +292,9 @@ if ! grep -q proxy_read_timeout /etc/nginx/conf.d/studio-panel.conf; then
 fi
 
 log "İç Docker başlıyor"
+# Çökmüş ya da çalışırken kopyalanmış konteynerden kalan izler; o süreçler artık yok,
+# bağlı bir şey de kalmaz (her açılış yeni ad alanıdır).
+rm -rf /run/docker /run/docker.pid /run/containerd
 dockerd --host=unix:///var/run/docker.sock >> "$STATE/dockerd.log" 2>&1 &
 docker_pid=$!
 # Konteyner durunca veritabanları düzgün kapanır; yoksa SIGKILL yer ve sonraki
