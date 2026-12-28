@@ -1,6 +1,6 @@
 # Test raporu
 
-## v2.2.0 (28 Aralık 2026, yerel; yayınlanmadı)
+## v2.2.0 (28 Aralık 2026)
 
 Sonuçlar tek bir geliştirme makinesinde (4 çekirdek, 16 GB, KVM yok), sahte verilerle alındı. **Gerçek VDS, gerçek alan adı ve
 GitHub Actions bu sürümde henüz çalışmadı.** Ölçülen süreler makineye bağlıdır.

@@ -1,6 +1,6 @@
 # Değişiklikler
 
-## v2.2.0 (hazırlanıyor, yayınlanmadı)
+## v2.2.0
 
 ### Yenilikler
 - Kurulum tarayıcıdan yapılıyor: Linux ve Windows için tek komutlu başlatıcı, gereksinim ölçümü, DNS denetimi, canlı

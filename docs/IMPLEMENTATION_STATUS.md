@@ -1,7 +1,6 @@
 # Uygulama durumu
 
-Son güncelleme: 28 Aralık 2026. Dal: `gelistirme/v2.2.0-security-installer`, `main`'in v2.1.0 hâlinden açıldı. GitHub'a
-gönderilmedi, yayınlanmadı.
+Son güncelleme: 29 Aralık 2026. v2.2.0, `main`'in v2.1.0 hâlinden geliştirildi.
 
 ## v2.2.0
 
