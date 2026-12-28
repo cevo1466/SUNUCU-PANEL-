@@ -150,7 +150,12 @@ for _ in {1..30}; do limits; (( $(runtime "$ali" .disk.limit_mb) <= 6120 )) && b
 limit="$(runtime "$ali" .disk.limit_mb)"; (( limit <= 6120 )) && pass "paket küçülünce sınır küçülüyor ($limit MB)" || fail "paket küçülünce sınır küçülüyor — $limit"
 
 echo '» Yeniden başlatma, güncelleme ve kapatma'
-uid="$(id -u "sp-apps-h$ali")"; systemctl restart "user@$uid.service"; docker restart "$NAME-apps-h$ali" >/dev/null
+uid="$(id -u "sp-apps-h$ali")"; systemctl restart "user@$uid.service" || {
+  systemctl status --no-pager -l "user@$uid.service" 2>&1 | head -60; systemctl list-jobs --no-pager
+  journalctl --no-pager -b -n 120 -o short-precise -u "user@$uid.service" -u "user-runtime-dir@$uid.service" -u systemd-logind
+  runuser -u "sp-apps-h$ali" -- env XDG_RUNTIME_DIR="/run/user/$uid" systemctl --user list-jobs --no-pager
+}
+docker restart "$NAME-apps-h$ali" >/dev/null
 until_ok 120 sh -c "curl -fsS -m 5 -H 'Host: defter.test' http://$IP/ | grep docker-bir" && pass 'ortam yeniden başlayınca uygulama geri geliyor' || fail 'ortam yeniden başlayınca uygulama geri geliyor'
 before="$(docker inspect -f '{{.Id}}' "$NAME-apps-h$ali")"; accounts refresh >/dev/null 2>&1
 is 'aynı sürümde servis yenilenmiyor' "$before" "$(docker inspect -f '{{.Id}}' "$NAME-apps-h$ali")"

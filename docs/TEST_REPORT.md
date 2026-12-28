@@ -94,7 +94,19 @@ uygulamanın taşınması 239 sn sürdü; gerçek sunucuda daha kısa olması be
 | ClamAV | Yalnız tarama sırasında; 1.600 MB boş bellek yoksa başlamaz |
 | Ülke kuralı | Nginx yenilemesi 0,9 sn (TR), 4,5 sn (US); ülke verisi 15 MB disk |
 
-Yeni modüllerin hiçbiri açılmadan panelin boştaki tüketimi: @IDLE@
+v2.1.0 ile karşılaştırma (`tests/regression/load.sh`, yeni modüller kapalı, iki tur, ters sırayla; düşen istek yok):
+
+| Ölçüm | v2.1.0 | v2.2.0 |
+| --- | --- | --- |
+| İki siteli panel boşta, işlemci | %0,8-1,0 | %1,2 |
+| İki siteli panel boşta, bellek | 547-802 MB | 559-560 MB |
+| Statik site, istek/sn | 7.450-7.588 | 7.614-7.694 |
+| PHP, istek/sn | 6.463-6.811 | 6.393-6.496 |
+| PHP + MariaDB, istek/sn | 4.882-5.318 | 4.598-4.940 |
+| Panel giriş sayfası, istek/sn | 227-256 | 194-230 |
+| Panel API, istek/sn | 1.393-1.608 | 1.393-1.520 |
+
+Boştaki işlemci artışı yeni dakikalık denetimlerdendir. İstek hızlarındaki fark iki tur arasındaki oynama kadardır.
 
 ### GitHub Actions'ın bulduğu hatalar
 
