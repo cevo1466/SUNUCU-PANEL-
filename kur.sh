@@ -84,7 +84,7 @@ options=(-p "$port" -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o Connec
 if [[ "$user" == root ]]; then options+=(-T); else options+=(-tt); fi
 
 connect() {
-  rm -f "$work"/*
+  rm -f "$work/ready" "$work/closed"
   ssh "${options[@]}" "$user@$target" "$command" | while IFS= read -r line; do
     line="${line%$'\r'}"
     if [[ "$line" =~ ^STUDIO-PANEL-READY\ port=([0-9]+)\ code=([A-Z0-9-]+)$ ]]; then

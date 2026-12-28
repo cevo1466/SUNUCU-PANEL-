@@ -42,7 +42,7 @@ open_installer() {
   exec bash "$target/install.sh" "$@"
 }
 if [[ -d "$target/.git" ]]; then
-  [[ "$(git -C "$target" remote get-url origin)" == https://github.com/cevo1466/SUNUCU-PANEL-.git ]] \
+  [[ "$(git -C "$target" config --get remote.origin.url)" == https://github.com/cevo1466/SUNUCU-PANEL-.git ]] \
     || { echo "$target farklı bir depoya bağlı; otomatik güncelleme durduruldu." >&2; exit 1; }
   # Kurulu veya kurulumu başlamış panelin kaynağı burada değişmez: sürümü update.sh yükseltir.
   if [[ -f "$target/.env" || -f "$state" ]]; then

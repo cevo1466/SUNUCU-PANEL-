@@ -18,8 +18,29 @@ jobs:
       - name: Shell syntax
         run: |
           for script in *.sh deploy/*.sh tests/*.sh tests/regression/*.sh; do bash -n "$script"; done
-          for script in ops/scripts/*.sh; do bash -n "$script"; done
+          for script in ops/scripts/*.sh tests/installer/*.sh; do bash -n "$script"; done
           bash install.sh --check-os
+      # Web süreci yetkisini bırakabildiği için root ile de denenir.
+      - name: Installer rules, sessions and privileges
+        run: |
+          python3 tests/installer/unit.py
+          sudo python3 tests/installer/unit.py
+          tests/installer/launcher.sh
+      - name: Installer wizard in a browser
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null && npm install --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+          SHOTS="$RUNNER_TEMP/sihirbaz" NODE_PATH="$RUNNER_TEMP/pw/node_modules" node "$GITHUB_WORKSPACE/tests/installer/wizard.cjs"
+      - name: Keep wizard screenshots
+        if: always() && matrix.os == 'ubuntu-24.04'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sihirbaz-ekranlari
+          path: ${{ runner.temp }}/sihirbaz
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Panel updater tests
         run: tests/panel-updater-test.sh
       # Konteyneri değiştiren bir düzenleme, bütün kurulumlarda kesinti demektir; sessizce geçmesin.
