@@ -66,8 +66,8 @@ if module disable >/dev/null 2>&1; then fail 'ayrı ortam açıkken modül kapan
 echo '» Yeni uygulama hesabın ortamında kuruluyor'
 request "$WORK/veli.jar" POST /api/apps "$(settings gunluk null '{"SURUM":"veli","GIZLI":"ci-only-veli-gizlisi"}' '{"data_path":"/veri"}')"; is 'müşteri uygulama açıyor' 201 "$CODE"; GUNLUK="$(json .id)"
 expect 'veli uygulaması yayında' live "$GUNLUK"
-is 'kaydı velinin ortamında' "$veli" "$(app "$GUNLUK" .runtime)"
-[[ -n "$(container_of gunluk account_docker "$veli")" && -z "$(container_of gunluk apps_docker)" ]] && pass 'yalnız velinin Dockerında çalışıyor' || fail 'yalnız velinin Dockerında çalışıyor'
+is 'kaydı velinin ortamında' "$veli" "$(app "$GUNLUK" .runtime)"; GUNLUK_NAME="$(app "$GUNLUK" .name)" # müşterinin uygulama adı ön ek alır
+[[ -n "$(container_of "$GUNLUK_NAME" account_docker "$veli")" && -z "$(container_of "$GUNLUK_NAME" apps_docker)" ]] && pass 'yalnız velinin Dockerında çalışıyor' || fail 'yalnız velinin Dockerında çalışıyor'
 
 echo '» Taşıma'
 request "$WORK/ali.jar" POST "/api/apps/$DEFTER/move" '{"to":"account"}'; is 'müşteri kendisi taşıyamıyor' 403 "$CODE"
@@ -91,17 +91,21 @@ denied 'velinin kullanıcısı alinin Dockerına bağlanamıyor' as_veli curl -f
 denied 'velinin kullanıcısı ortak Dockera bağlanamıyor' as_veli curl -fsS -m 5 --unix-socket /var/lib/sp-apps/run/docker.sock http://docker/version
 denied 'velinin kullanıcısı alinin uygulama kapısına bağlanamıyor' as_veli curl -fsS -m 5 --unix-socket "$ROOT/data/vhosts/_apps/h$ali/defter.sock" http://defter.test/
 denied 'velinin kullanıcısı alinin uygulama servisine bağlanamıyor' as_veli curl -fsS -m 5 --unix-socket "$ROOT/data/state/apps/h$ali/agent.sock" http://agent/v1/info
-theirs="$(container_of gunluk account_docker "$veli")"
+theirs="$(container_of "$GUNLUK_NAME" account_docker "$veli")"
 address="$(account_docker "$ali" inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$new")"
 port="$(account_docker "$ali" inspect "$new" | jq -r '[.[0].HostConfig.PortBindings[][]][0].HostPort')"
-connect() { account_docker "$1" exec "$2" node -e "require('net').connect($4,'$3').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),4000)"; echo $?; }
-is 'kontrol: alinin uygulaması kendi adresinde yanıt veriyor' 0 "$(connect "$ali" "$new" "$address" 8080)"
+# İki ortamın iç ağları aynı adres aralığını kullanabilir: aynı adreste velinin kendi konteyneri
+# durabilir. Bu yüzden bağlantının açılmasına değil, kimin yanıt verdiğine bakılır.
+ask() { account_docker "$1" exec "$2" node -e "fetch('http://$3:$4/',{signal:AbortSignal.timeout(8000)}).then(r=>r.text()).then(t=>console.log('yanit '+t)).catch(e=>console.log('ulasilamadi '+(e.cause?.code||e.name)))" 2>&1; }
+closed() { case "$2" in *docker-bir*) fail "$1 — ${2:0:200}" ;; 'yanit '*|'ulasilamadi '*) pass "$1" ;; *) fail "$1 — deneme çalışmadı: ${2:0:200}" ;; esac; }
+has 'kontrol: alinin uygulaması kendi adresinde yanıt veriyor' docker-bir "$(ask "$ali" "$new" "$address" 8080)"
+has 'kontrol: velinin uygulaması istek atabiliyor' docker-veli "$(ask "$veli" "$theirs" 127.0.0.1 8080)"
 ports() { account_docker "$1" ps -aq | xargs -r docker -H "unix://$(home "$1")/run/docker.sock" inspect | jq -r '[.[].HostConfig.PortBindings // {} | .[][].HostPort | tonumber] | "\(min) \(max)"'; }
 range_ok() { local base=$((20000 + ($(id -u "sp-apps-h$1") - 64100) * 80)) low high; read -r low high < <(ports "$1"); (( low >= base && high < base + 80 )); }
 range_ok "$ali" && range_ok "$veli" && pass 'her ortam kendi port aralığını kullanıyor' || fail "her ortam kendi port aralığını kullanıyor — $(ports "$ali") / $(ports "$veli")"
 is 'kontrol: sunucudan alinin portu açık' 0 "$(curl -s -m 5 -o /dev/null "http://127.0.0.1:$port/"; echo $?)"
-is 'velinin uygulaması alinin ağına ulaşamıyor' 1 "$(connect "$veli" "$theirs" "$address" 8080)"
-is 'velinin uygulaması alinin portuna sunucu üzerinden ulaşamıyor' 1 "$(connect "$veli" "$theirs" 10.0.2.2 "$port")"
+closed 'velinin uygulaması alinin ağına ulaşamıyor' "$(ask "$veli" "$theirs" "$address" 8080)"
+closed 'velinin uygulaması alinin portuna sunucu üzerinden ulaşamıyor' "$(ask "$veli" "$theirs" 10.0.2.2 "$port")"
 [[ "$(account_docker "$veli" ps -a; account_docker "$veli" volume ls; account_docker "$veli" images; account_docker "$veli" network ls)" != *defter* ]] && pass 'velinin Dockerında alinin izi yok' || fail 'velinin Dockerında alinin izi yok'
 request "$WORK/veli.jar" GET "/api/apps/$DEFTER"; is 'veli panelden alinin uygulamasını göremiyor' 404 "$CODE"
 is 'derleme önbellekleri ayrı' 1 "$(account_docker "$ali" ps -a --format '{{.Names}}' | grep -c buildx_buildkit)"
@@ -129,7 +133,7 @@ is 'yarım kopya temizlendi' '' "$(apps_docker ps -a --format '{{.Names}}' | gre
 
 echo '» Disk sınırı'
 limit_is() { [[ "$(runtime "$ali" .disk.limit_mb)" == "$1" ]]; }
-limits() { systemctl start studio-panel-apps-limits.service; }
+limits() { systemctl start studio-panel-apps-limits.service || { journalctl -u studio-panel-apps-limits -n 5 --no-pager; fail 'disk sınırı servisi çalışmadı'; exit 1; }; }
 until_ok 180 sh -c "grep -q '\"$ali\"' '$ROOT/data/state/apps-accounts/wanted/limits.json'" || fail 'panel sınırları yazmadı'
 limits; is 'proje kotalı diskte sınırı çekirdek uyguluyor' enforced "$(runtime "$ali" .disk.quota)"
 is 'kotasız diskte yalnız ölçüldüğü yazıyor' off "$(runtime "$veli" .disk.quota)"
@@ -157,7 +161,7 @@ touch "$WORK/dur"; wait
 [[ "$before" != "$(docker inspect -f '{{.Id}}' "$NAME-apps-h$ali")" ]] && pass 'yeni sürümde servis yenileniyor' || fail 'yeni sürümde servis yenileniyor'
 is 'yenileme sırasında hatalı yanıt yok' 0 "$(grep -vc '^200$' "$WORK/yoklama" || true)"; note "yoklama: $(wc -l < "$WORK/yoklama") istek"
 denied 'uygulaması olan ortam kapanmıyor' accounts disable "$ali"
-must DELETE "/api/apps/$GUNLUK" '{"confirm":"gunluk","delete_data":true}'
+must DELETE "/api/apps/$GUNLUK" "{\"confirm\":\"$GUNLUK_NAME\",\"delete_data\":true}"
 is 'silinen uygulamadan iz kalmadı' '' "$(account_docker "$veli" ps -a --format '{{.Names}}' | grep gunluk; account_docker "$veli" volume ls -q | grep gunluk)"
 accounts disable "$veli" >/dev/null 2>&1; is 'boş ortam kapandı' off "$(runtime "$veli" .state)"
 [[ -d "$(home "$veli")" ]] && pass 'dosyaları silinmedi' || fail 'dosyaları silinmedi'
