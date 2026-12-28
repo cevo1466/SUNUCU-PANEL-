@@ -25,7 +25,7 @@ cat > "$WORK/bin/docker" <<EOF
 #!/usr/bin/env bash
 "$(command -v docker)" "\$@"
 status=\$?
-if [[ -e "$WORK/crash" && "\$*" == *'/opt/panel-template/ ./'* ]]; then rm "$WORK/crash"; kill -9 0; fi
+if [[ -e "$WORK/crash" && "\$*" == *\$'\n  copy\n  sync'* ]]; then rm "$WORK/crash"; kill -9 0; fi
 exit "\$status"
 EOF
 chmod +x "$WORK/bin/docker"

@@ -132,6 +132,8 @@ healthy() {
   for _ in {1..20}; do if docker exec "$NAME" curl >/dev/null 2>&1; then return 0; fi; sleep 0.5; done
   return 1
 }
+# Dosyaları gerçekten değiştiren komut; hazırlıktaki deneme kopyası (copy --dry-run) değil.
+COPYING=$'after:\n  copy\n  sync'
 crash_during_update() { # crash_during_update <kesilme noktası>
   printf '%s' "$1" > "$WORK/crash"
   (cd "$ROOT" && setsid --wait bash update.sh) >> "$WORK/log" 2>&1 && fail "güncelleme '$1' noktasında kesilmedi" || true
@@ -164,16 +166,19 @@ back_to_old() { # back_to_old <kesilme noktası> <açıklama>
 scenario_derleme() {
   back_to_old 'after:compose --env-file .env build' 'imaj derlendikten sonra kesilme'
 }
+scenario_hazirlik() {
+  back_to_old 'after:/upgrade-backup/changes' 'yedek alındıktan sonra, panel durmadan kesilme'
+}
 scenario_durdurma() {
   back_to_old 'after:stop panel' 'panel durdurulduktan sonra kesilme'
 }
 scenario_kopya() {
-  back_to_old 'after:/opt/panel-template/ ./' 'dosyalar kopyalandıktan sonra kesilme'
+  back_to_old "$COPYING" 'dosyalar kopyalandıktan sonra kesilme'
 }
 # Kopyanın ortası: yeni kod gelmiş, veritabanı ve kalan dosyalar eski.
 scenario_yarim_kopya() {
   install_old; source_version v1.1.0
-  crash_during_update 'after:/opt/panel-template/ ./'
+  crash_during_update "$COPYING"
   echo v1.0.0 > "$APP/image-version"
   rc=0; recover || rc=$?
   [[ $rc == 1 ]] || fail "yarım kopya: çıkış kodu $rc"
@@ -183,7 +188,7 @@ scenario_yarim_kopya() {
 # Toparlanmanın kendisi de kesilebilir.
 scenario_kesilen_toparlanma() {
   install_old; source_version v1.1.0
-  crash_during_update 'after:/opt/panel-template/ ./'
+  crash_during_update "$COPYING"
   printf 'after:overwritten/ ./' > "$WORK/crash"
   (cd "$ROOT" && setsid --wait bash update.sh --recover) >> "$WORK/log" 2>&1 && fail 'toparlanma kesilmedi' || true
   rc=0; recover || rc=$?
@@ -236,7 +241,7 @@ scenario_kayit_yazilamiyor() {
 # Elle yeniden çalıştırma: önce toparlanır, sonra baştan günceller.
 scenario_elle_yeniden() {
   install_old; source_version v1.1.0
-  crash_during_update 'after:/opt/panel-template/ ./'
+  crash_during_update "$COPYING"
   (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 || fail 'kesilen güncelleme yeniden çalıştırılamadı'
   expect_version v1.1.0 'elle yeniden çalıştırma'
   pass 'kesilen güncelleme elle yeniden çalıştırılabiliyor'
