@@ -3,15 +3,6 @@
 source "$(dirname "$0")/lib.sh"
 start_panel
 
-# Kodu panelin kendi koduyla değil, bağımsız bir uygulamayla (openssl) üretir.
-totp() { # totp <base32 anahtar> [dilim farkı]
-  local key hash offset
-  key="$(base32 -d <<<"$1" | od -An -tx1 | tr -d ' \n')"
-  hash="$(printf '%016x' $(($(date +%s) / 30 + ${2:-0})) | xxd -r -p | openssl dgst -sha1 -mac HMAC -macopt "hexkey:$key" | awk '{print $NF}')"
-  offset=$((16#${hash:39:1} * 2))
-  printf '%06d' $(((16#${hash:offset:8} & 0x7fffffff) % 1000000))
-}
-next_step() { sleep $((31 - $(date +%s) % 30)); }
 verify() { api_as "$1" POST /api/auth/login/verify "$(jq -nc --arg c "$2" --arg k "$3" '{challenge:$c,code:$k}')"; }
 code_of() { api_as "$1" GET /api/auth/me; printf '%s' "$CODE"; }
 

@@ -120,6 +120,17 @@ export type SecurityOverview =
       job: GuardJob;
     };
 
+export interface TerminalStatus {
+  /** Yalnız sunucuda root ile açılır. */
+  enabled: boolean;
+  active: boolean;
+  user: string;
+  lifetime: number;
+  idle: number;
+  two_factor: boolean;
+  secure: boolean;
+}
+
 export interface SshStatus {
   running: boolean;
   settings: Record<string, string | null>;
@@ -243,6 +254,12 @@ export const security = {
   addKey: (input: { user: string; key: string; label?: string; password: string }) => send("ssh/keys", input),
   removeKey: (input: { user: string; fingerprint: string; password: string }) => send("ssh/keys/remove", input),
   closeSession: (id: string) => send("ssh/sessions/close", { id }),
+  terminal: () => request<TerminalStatus>("/api/security/terminal"),
+  startTerminal: (input: { password: string; code: string; cols: number; rows: number }) => send<{ id: string; seconds_left: number }>("terminal/start", input),
+  readTerminal: (id: string, after: number, signal: AbortSignal) => request<{ data: string; next: number; closed: boolean; seconds_left: number }>(`/api/security/terminal/output?id=${id}&after=${after}`, { signal }),
+  writeTerminal: (id: string, data: string) => send("terminal/input", { id, data }),
+  resizeTerminal: (id: string, cols: number, rows: number) => send("terminal/resize", { id, cols, rows }),
+  stopTerminal: () => send("terminal/stop", {}),
 };
 
 const inRange = (port: string, value: number) => {

@@ -4,6 +4,7 @@
 #   security-module.sh enable [--fail2ban]  servisi kurar ve açar
 #   security-module.sh disable              kuralları ve servisi kaldırır; ayarlar kalır
 #   security-module.sh refresh              kuruluysa yeni sürümün koduna geçirir
+#   security-module.sh terminal on|off      web terminalini açar veya kapatır (kapalı gelir)
 #   security-module.sh status               durumu yazar
 #
 # Sunucuda (konteynerin dışında) root ile çalışır ve tekrar çalıştırılabilir.
@@ -23,9 +24,9 @@ say() { printf '\n» %s\n' "$*"; }
 guard() { STUDIO_GUARD_PANEL_STATE="$ROOT/data/state" python3 -IB "$LIB/guard/run.py" "$@"; }
 installed() { [[ -f "$UNIT_FILE" ]]; }
 
-command="${1:-}" fail2ban="${2:-}"
-[[ "$command" =~ ^(enable|disable|refresh|status)$ && ( -z "$fail2ban" || ( "$command" == enable && "$fail2ban" == --fail2ban ) ) ]] \
-  || err 'Kullanım: security-module.sh enable [--fail2ban] | disable | refresh | status'
+command="${1:-}" option="${2:-}"
+[[ "$command $option" =~ ^(enable\ (--fail2ban)?|disable\ |refresh\ |status\ |terminal\ (on|off))$ ]] \
+  || err 'Kullanım: security-module.sh enable [--fail2ban] | disable | refresh | terminal on|off | status'
 [[ $EUID -eq 0 ]] || err "root ile çalıştırın: sudo bash security-module.sh $command"
 [[ -f "$ROOT/.env" ]] || err 'Kurulu panel bulunamadı.'
 
@@ -82,7 +83,7 @@ case "$command" in
     write_unit
     systemctl enable --quiet "$UNIT"
     systemctl restart "$UNIT" || err "Servis açılmadı. Günlük: journalctl -u $UNIT"
-    if [[ -n "$fail2ban" ]]; then
+    if [[ -n "$option" ]]; then
       say 'Fail2ban kuruluyor'
       guard fail2ban || err 'Fail2ban açılamadı; Güvenlik Merkezi onsuz çalışıyor.'
     fi
@@ -105,6 +106,15 @@ case "$command" in
     systemctl daemon-reload
     rm -rf "$LIB"
     say 'Kaldırıldı. Ayarlar /var/lib/studio-panel-guard altında duruyor.'
+    ;;
+  terminal)
+    installed || err 'Önce güvenlik servisini açın: sudo bash security-module.sh enable'
+    guard "terminal-$option"
+    if [[ "$option" == on ]]; then
+      say 'Web terminali açık. Panelde Sunucu > Web terminali sayfasından, parola ve iki adımlı doğrulama koduyla kullanılır.'
+    else
+      say 'Web terminali kapalı; açık oturum varsa birkaç saniyede kapanır.'
+    fi
     ;;
   status)
     if installed; then systemctl is-active "$UNIT" || true; guard status; else echo 'kurulu değil'; fi

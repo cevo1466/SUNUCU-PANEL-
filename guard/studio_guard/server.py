@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 
-from . import addresses, fail2ban, firewall, jobs, logins, ssh
+from . import addresses, fail2ban, firewall, jobs, logins, ssh, terminal
 from .core import PANEL_UID, SOCKET, STATE, GuardError, private_dir
 
 MAX_REQUEST = 2 * 1024 * 1024
@@ -65,6 +65,12 @@ OPERATIONS = {
     "ssh.key_add": lambda args, actor: ssh.key_add(str(args.get("user")), args.get("key"), args.get("label")),
     "ssh.key_remove": lambda args, actor: ssh.key_remove(str(args.get("user")), str(args.get("fingerprint"))),
     "ssh.session_close": lambda args, actor: ssh.session_close(str(args.get("id"))),
+    "terminal.status": terminal.status,
+    "terminal.start": terminal.start,
+    "terminal.read": terminal.read,
+    "terminal.write": terminal.write,
+    "terminal.resize": terminal.resize,
+    "terminal.stop": terminal.stop,
 }
 
 
@@ -126,7 +132,7 @@ def serve() -> int:
     notify()
     watcher = logins.Watcher()
     while True:
-        for work in (firewall.tick, watcher.scan):
+        for work in (firewall.tick, watcher.scan, terminal.tick):
             try:
                 work()
             except Exception:  # noqa: BLE001 - tek turun hatası servisi durdurmasın

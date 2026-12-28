@@ -9,12 +9,17 @@ command -v nft >/dev/null && command -v fail2ban-server >/dev/null || die 'nftab
 start_panel
 
 guard_start() {
+  # Web terminalinin kabuğu burada ayrı birim yerine yetkisiz bir hesapla açılır; hesabın kendisi ve sınırlar sanal makinede denenir.
+  mkdir -p "$WORK/guard/bin"
+  printf '%s\n' '#!/bin/bash' 'exec setpriv --reuid=65534 --regid=65534 --clear-groups env -i HOME=/tmp TERM=xterm PATH=/usr/bin:/bin /bin/bash --norc' >"$WORK/guard/bin/systemd-run"
+  printf '%s\n' '#!/bin/sh' 'exit 0' >"$WORK/guard/bin/systemctl"; chmod 755 "$WORK"/guard/bin/*
   sudo unshare -n -m bash -c '
     ip link set lo up; ip addr add 203.0.113.20/24 dev lo; mkdir -p "$1/f2b" "$1/lib"
     cp -an /etc/fail2ban/. "$1/f2b/"; rm -f "$1"/f2b/jail.d/*
     mount --bind "$1/f2b" /etc/fail2ban; mount --bind "$1/lib" /var/lib/fail2ban; mount -t tmpfs tmpfs /run; mkdir -p /run/fail2ban
     python3 -c "import socket,time; s=socket.create_server((\"0.0.0.0\",6390)); time.sleep(9999)" &
     fail2ban-server -xf start >"$1/f2b.log" 2>&1 &
+    export PATH="$1/bin:$PATH"
     STUDIO_GUARD_STATE="$1/state" STUDIO_GUARD_PANEL_STATE="$2" exec python3 -IB "$3/guard/run.py" serve
   ' _ "$WORK/guard" "$DATA/state" "$ROOT" >"$WORK/guard.log" 2>&1 &
   until_ok 20 px test -S /var/lib/panel-state/guard/guard.sock
@@ -89,3 +94,38 @@ echo '» SSH'
 api GET $G/ssh; is 'SSH bilgisi okunur' 200 "$CODE"
 api POST $G/ssh/keys '{"user":"root","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA","password":"yanlis"}'; is 'yanlış parolayla anahtar eklenemez' 403 "$CODE"
 api POST $G/ssh/keys "{\"user\":\"daemon\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"password\":\"$ADMIN_PASSWORD\"}"; is 'sistem hesabına anahtar eklenemez' 400 "$CODE"
+
+echo '» Web terminali'
+T=$G/terminal
+# curl, çerezi Host başlığına göre seçer; tünelden gelen istekte elle eklenir.
+tunnel() { request /dev/null "$1" "$2" -H "Cookie: studio_session=$(awk '$6=="studio_session"{print $7}' "$JAR")" -H 'Host: localhost' -H 'Content-Type: application/json' --data-binary "$3"; }
+start() { tunnel POST $T/start "{\"password\":\"$1\",\"code\":\"$2\",\"cols\":90,\"rows\":30}"; }
+switch() { sudo python3 -c 'import json,sys; json.dump({"enabled":sys.argv[2]=="on"}, open(sys.argv[1],"w"))' "$WORK/guard/state/terminal.json" "$1"; }
+api_as "$AJ" GET $T; is 'müşteri terminal sayfasını okuyamaz' 403 "$CODE"
+api_as "$AJ" POST $T/start "{\"password\":\"$TEST_PASSWORD\",\"code\":\"123456\",\"cols\":90,\"rows\":30}"; is 'müşteri terminal açamaz' 403 "$CODE"
+api GET $T; is 'kapalı gelir, iki adımlı doğrulama yok, bağlantı şifresiz' 'false false false' "$(json '"\(.enabled) \(.two_factor) \(.secure)"')"
+must POST /api/account/two-factor/setup "{\"password\":\"$ADMIN_PASSWORD\"}"; SECRET="$(json .secret)"
+must POST /api/account/two-factor/enable "{\"code\":\"$(totp "$SECRET")\"}"; next_step
+start "$ADMIN_PASSWORD" "$(totp "$SECRET")"; is 'kapalıyken doğru parola ve kodla da açılmaz' 409 "$CODE"
+switch on; next_step
+api POST $T/start "{\"password\":\"$ADMIN_PASSWORD\",\"code\":\"$(totp "$SECRET")\",\"cols\":90,\"rows\":30}"; is 'şifresiz bağlantıda açılmaz' 403 "$CODE"
+start yanlis "$(totp "$SECRET")"; is 'yanlış parolayla açılmaz' 403 "$CODE"
+start "$ADMIN_PASSWORD" 000000; is 'yanlış kodla açılmaz' 403 "$CODE"
+CODE_NOW="$(totp "$SECRET")"; start "$ADMIN_PASSWORD" "$CODE_NOW"; is 'parola ve kodla açılır' 200 "$CODE"; ID="$(json .id)"
+start "$ADMIN_PASSWORD" "$CODE_NOW"; is 'aynı kod ikinci kez kullanılamaz' 403 "$CODE"
+AFTER=0 OUT=''
+type_in() { api POST $T/input "{\"id\":\"$ID\",\"data\":\"$(printf '%s\n' "$1" | base64 -w0)\"}"; }
+shows() { api GET "$T/output?id=$ID&after=$AFTER"; [[ "$CODE" == 200 ]] || return 1; AFTER="$(json .next)"; OUT+="$(json .data | base64 -d | tr -d '\0')"; [[ "$OUT" == *"$1"* ]]; }
+type_in 'echo "kim=$(id -u) boyut=$(stty size)"'; is 'yazılan kabuğa gider' 200 "$CODE"
+ok 'kabuk yetkisiz hesapla ve istenen boyutta açılır' until_ok 10 shows 'kim=65534 boyut=30 90'
+api POST $T/resize "{\"id\":\"$ID\",\"cols\":120,\"rows\":40}"; type_in 'echo "yeni=$(stty size)"'; ok 'pencere boyutu değişir' until_ok 10 shows 'yeni=40 120'
+type_in "printf 'türkçe-%s\\n' ğüşiöç"; ok 'Türkçe karakterler bozulmaz' until_ok 10 shows 'türkçe-ğüşiöç'
+api GET "$T/output?id=$(printf '0%.0s' {1..32})&after=0"; is 'başka kimlikle okunamaz' 404 "$CODE"
+api_as "$AJ" GET "$T/output?id=$ID&after=0"; is 'müşteri çıktıyı okuyamaz' 403 "$CODE"
+next_step; start "$ADMIN_PASSWORD" "$(totp "$SECRET")"; is 'ikinci oturum açılamaz' 409 "$CODE"
+type_in 'sleep 987654'; api POST $T/stop '{}'; is 'oturum kapatılır' 200 "$CODE"
+stopped() { ! pgrep -f '[s]leep 987654' >/dev/null; }; ok 'kabuktaki süreç de kapanır' until_ok 10 stopped
+api GET "$T/output?id=$ID&after=0"; is 'kapanan oturum okunamaz' 404 "$CODE"
+next_step; start "$ADMIN_PASSWORD" "$(totp "$SECRET")"; ID="$(json .id)"; switch off
+closed() { api GET "$T/output?id=$ID&after=0"; [[ "$CODE" == 404 ]]; }; ok 'sunucuda kapatılınca açık oturum da düşer' until_ok 15 closed
+api GET "/api/audit?kind=change"; has 'açılış işlem geçmişinde' 'Web terminali açıldı' "$BODY"; hasnt 'yazılanlar geçmişe düşmez' 'terminal/input' "$BODY"

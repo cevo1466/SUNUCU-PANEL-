@@ -3,13 +3,13 @@ import argparse
 import json
 import os
 
-from . import fail2ban, firewall, server
+from . import fail2ban, firewall, server, terminal
 from .core import GuardError
 
 
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(prog="guard/run.py")
-    parser.add_argument("command", choices=("serve", "rollback", "status", "off", "fail2ban"))
+    parser.add_argument("command", choices=("serve", "rollback", "status", "off", "fail2ban", "terminal-on", "terminal-off"))
     parser.add_argument("token", nargs="?")
     options = parser.parse_args(argv)
     if os.geteuid() != 0:
@@ -23,7 +23,10 @@ def main(argv: list) -> int:
         elif options.command == "fail2ban":
             fail2ban.install()
             print("fail2ban açık")
+        elif options.command in ("terminal-on", "terminal-off"):
+            terminal.switch(options.command == "terminal-on")
         elif options.command == "off":
+            terminal.switch(False)
             firewall.rollback()
             firewall.apply("disable", {}, {"name": "Sunucu", "ip": ""})
             fail2ban.uninstall_files()

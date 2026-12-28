@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { recordAuth } from "../lib/audit.js";
 import { askGuard, guardActor, GuardError } from "../lib/guard.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
@@ -15,6 +16,7 @@ import {
   startScan,
   startSignatureUpdate,
 } from "../lib/scan.js";
+import { secondFactorLimited, verifyTotp } from "../lib/two-factor.js";
 import { invalidInput } from "../lib/validation.js";
 import { removeWaf, saveWafSite, startWafInstall, undoWafSite, wafStatus } from "../lib/waf.js";
 
@@ -72,6 +74,9 @@ const wafSiteSchema = z.object({
 const entryId = z.string().regex(/^[0-9a-f]{16}$/, "Geçersiz kayıt.");
 const scanSchema = z.object({ domain: z.string().max(253).nullable(), path: z.string().max(1000).optional() });
 const scheduleSchema = z.object({ every: z.enum(["off", "daily", "weekly"]), hour: z.number().int().min(0).max(23) });
+const terminalId = z.string().regex(/^[0-9a-f]{32}$/);
+const size = z.number().int().min(5).max(400);
+const terminalSchema = z.object({ password, code: z.string().trim().regex(/^\d{6}$/, "Uygulamadaki 6 haneli kodu yazın."), cols: size, rows: size });
 const quarantineSchema = z.object({ report: entryId, index: z.number().int().min(0) });
 
 /** Güvenlik Merkezi. Sunucunun bütününü etkilediği için yalnız yöneticiye açıktır. */
@@ -239,6 +244,43 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
       request.auditTarget = await restoreFile(input.id);
     }),
   );
+  /** Tuş vuruşları yalnız şifreli yolda gider: HTTPS veya SSH tüneli (tarayıcı kendi makinesine bağlanır). */
+  function safeTransport(request: FastifyRequest): boolean {
+    if (String(request.headers["x-forwarded-proto"] ?? "").split(",")[0].trim() === "https") return true;
+    return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(request.headers.host ?? "");
+  }
+  fastify.get("/api/security/terminal", async (request, reply) =>
+    relay(reply, async () => {
+      const { rows } = await fastify.pg.query("SELECT totp_enabled_at FROM users WHERE id = $1", [request.currentUser!.id]);
+      return { ...((await ask(request, "terminal.status")) as object), two_factor: rows[0]?.totp_enabled_at != null, secure: safeTransport(request) };
+    }),
+  );
+  fastify.post("/api/security/terminal/start", async (request, reply) =>
+    handle(request, reply, terminalSchema, async ({ password: typed, code, cols, rows }) => {
+      if (!safeTransport(request)) throw new GuardError("Web terminali yalnız HTTPS veya SSH tüneliyle açılır.", 403);
+      if (!(await passwordOk(request, reply, typed))) return undefined;
+      const userId = request.currentUser!.id;
+      if (secondFactorLimited(userId)) throw new GuardError("Çok fazla deneme. On dakika sonra yeniden deneyin.", 429);
+      // Kod istenmeyen hesap terminal açamaz: çalınan tek bir parola sunucuda kabuk vermesin.
+      if (!(await verifyTotp(fastify.pg, userId, code))) {
+        await recordAuth(fastify, request, "login.failed", { outcome: "denied" });
+        throw new GuardError("Doğrulama kodu hatalı veya daha önce kullanılmış. Yeni kodu bekleyin.", 403);
+      }
+      return ask(request, "terminal.start", { cols, rows });
+    }),
+  );
+  fastify.get("/api/security/terminal/output", async (request, reply) => {
+    const { id: session, after } = request.query as { id?: string; after?: string };
+    return relay(reply, () => ask(request, "terminal.read", { id: session, after }));
+  });
+  fastify.post("/api/security/terminal/input", async (request, reply) =>
+    handle(request, reply, z.object({ id: terminalId, data: z.base64().max(200_000) }), (input) => ask(request, "terminal.write", input)),
+  );
+  fastify.post("/api/security/terminal/resize", async (request, reply) =>
+    handle(request, reply, z.object({ id: terminalId, cols: size, rows: size }), (input) => ask(request, "terminal.resize", input)),
+  );
+  fastify.post("/api/security/terminal/stop", async (request, reply) => handle(request, reply, anything, () => ask(request, "terminal.stop")));
+
   fastify.post("/api/security/scan/purge", async (request, reply) =>
     handle(request, reply, z.object({ id: entryId, password }), async (input) => {
       if (await passwordOk(request, reply, input.password)) request.auditTarget = await purgeFile(input.id);
