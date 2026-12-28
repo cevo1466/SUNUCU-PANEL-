@@ -167,6 +167,46 @@ export interface WafStatus {
   events: WafEvent[];
 }
 
+export interface ScanSchedule {
+  every: "off" | "daily" | "weekly";
+  hour: number;
+}
+/** Zamanlar saniye cinsindendir. */
+export interface ScanReport {
+  id: string;
+  at: number;
+  seconds: number;
+  target: string;
+  path: string;
+  scanned: number;
+  unchecked: number;
+  warning: string;
+  findings: number;
+}
+export interface ScanFinding {
+  domain: string;
+  path: string;
+  signature: string;
+  quarantined?: string;
+}
+export interface QuarantinedFile {
+  id: string;
+  at: number;
+  domain: string;
+  path: string;
+  signature: string;
+  size: number;
+}
+export interface ScanStatus {
+  ready: boolean;
+  signatures_at: number | null;
+  memory: { available_mb: number; needed_mb: number };
+  job: { state: "running" | "done" | "failed"; kind: "scan" | "update"; step: string; error: string; target: string } | null;
+  schedule: ScanSchedule;
+  reports: ScanReport[];
+  quarantine: QuarantinedFile[];
+}
+
 const send = <T>(path: string, body: unknown = {}, method = "POST") =>
   request<T>(`/api/security/${path}`, { method, body: JSON.stringify(body) });
 
@@ -189,6 +229,16 @@ export const security = {
   removeWaf: (password: string) => send("waf/remove", { password }),
   saveWafSite: (domain: string, input: { mode: WafMode; exceptions: WafException[] }) => send(`waf/sites/${encodeURIComponent(domain)}`, input, "PUT"),
   undoWafSite: (domain: string) => send(`waf/sites/${encodeURIComponent(domain)}/undo`),
+  scan: () => request<ScanStatus>("/api/security/scan"),
+  scanReport: (id: string) => request<Omit<ScanReport, "findings"> & { findings: ScanFinding[] }>(`/api/security/scan/reports/${id}`),
+  startScan: (domain: string | null, path = "") => send("scan/start", { domain, path }),
+  cancelScan: () => send("scan/cancel"),
+  updateSignatures: () => send("scan/signatures"),
+  saveScanSchedule: (input: ScanSchedule) => send("scan/schedule", input, "PUT"),
+  removeScanner: () => send("scan/remove"),
+  quarantine: (report: string, index: number) => send("scan/quarantine", { report, index }),
+  restoreFile: (id: string) => send("scan/restore", { id }),
+  purgeFile: (id: string, password: string) => send("scan/purge", { id, password }),
   ssh: () => request<SshStatus>("/api/security/ssh"),
   addKey: (input: { user: string; key: string; label?: string; password: string }) => send("ssh/keys", input),
   removeKey: (input: { user: string; fingerprint: string; password: string }) => send("ssh/keys/remove", input),

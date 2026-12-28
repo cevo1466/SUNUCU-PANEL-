@@ -88,18 +88,19 @@ class Lock:
         return False
 
 
-def main(doc: str, read_only: dict, changes: dict, lock: Lock) -> int:
+def main(doc: str, free: dict, changes: dict, lock: Lock) -> int:
+    """`changes` içindekiler kilit altında, tek tek çalışır."""
     if os.geteuid() != 0:
         print("HATA: Bu betik root gerektirir.", file=sys.stderr)
         return 1
     name, args = (sys.argv[1] if len(sys.argv) > 1 else ""), sys.argv[2:]
-    if name not in read_only and name not in changes:
+    if name not in free and name not in changes:
         print(doc, file=sys.stderr)
         return 2
     os.umask(0o022)
     try:
-        if name in read_only:
-            result = read_only[name](args)
+        if name in free:
+            result = free[name](args)
         else:
             with lock:
                 result = changes[name](args)
@@ -107,5 +108,5 @@ def main(doc: str, read_only: dict, changes: dict, lock: Lock) -> int:
         print(f"HATA: {error}", file=sys.stderr)
         return 1
     if result is not None:
-        print(json.dumps(result, ensure_ascii=False))
+        print(json.dumps(result))
     return 0

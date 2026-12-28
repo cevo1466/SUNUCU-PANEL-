@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { panelUpdateView } from "./panel-update.js";
 import type { PanelUpdateInfo } from "./api.js";
 import { isNavItemActive } from "./nav.js";
+import { explainSmtp, filterQueue, type QueuedMessage } from "./mail-queue.js";
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { passwordProblem } from "@studio-panel/shared";
 
@@ -243,6 +244,25 @@ test("alt sayfada yalnız kendi menü öğesi işaretlenir", () => {
   assert.equal(isNavItemActive("/security/ssh", "/security/ssh"), true);
   assert.equal(isNavItemActive("/security", "/security"), true);
   assert.equal(isNavItemActive("/domains", "/domains/12"), true);
+  assert.equal(isNavItemActive("/mail", "/mail/queue"), false);
+});
+test("SMTP yanıtı en kesin nedenle açıklanır", () => {
+  assert.match(explainSmtp("host mx.a.test said: 550 5.1.1 <x@a.test>: User unknown") ?? "", /Alıcı adresi yok/);
+  assert.match(explainSmtp("host mx.a.test said: 554 5.7.1 Service unavailable; blocked using zen.spamhaus.org") ?? "", /kara liste/);
+  assert.match(explainSmtp("host mx.a.test said: 451 4.7.1 Greylisting in action") ?? "", /gri liste/);
+  assert.match(explainSmtp("connect to mx.a.test[192.0.2.1]:25: Connection timed out") ?? "", /25 numaralı/);
+  assert.match(explainSmtp("host mx.a.test said: 554 Transaction failed") ?? "", /kalıcı/);
+  assert.equal(explainSmtp("mail for a.test loops back"), null);
+  assert.equal(explainSmtp(""), null);
+});
+test("kuyruk araması adres ve hata metnine bakar", () => {
+  const message = (id: string, queue: QueuedMessage["queue"], address: string, reason = ""): QueuedMessage => ({
+    id, queue, at: 1, size: 1, sender: "bilgi@a.test", recipients: [{ address, reason }], recipient_count: 1, attempts: 0, next_at: null, expires_at: null,
+  });
+  const all = [message("AAAAAA", "deferred", "ali@b.test", "Connection refused"), message("BBBBBB", "hold", "veli@c.test")];
+  assert.deepEqual(filterQueue(all, "all", "REFUSED").map((item) => item.id), ["AAAAAA"]);
+  assert.deepEqual(filterQueue(all, "hold", "").map((item) => item.id), ["BBBBBB"]);
+  assert.deepEqual(filterQueue(all, "hold", "ali@").map((item) => item.id), []);
 });
 
 if (failures > 0) {

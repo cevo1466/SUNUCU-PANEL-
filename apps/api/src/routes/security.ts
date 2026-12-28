@@ -3,6 +3,18 @@ import { z } from "zod";
 import { askGuard, guardActor, GuardError } from "../lib/guard.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
+import {
+  cancelScan,
+  purgeFile,
+  quarantineFile,
+  removeScanner,
+  restoreFile,
+  saveScanSchedule,
+  scanReport,
+  scanStatus,
+  startScan,
+  startSignatureUpdate,
+} from "../lib/scan.js";
 import { invalidInput } from "../lib/validation.js";
 import { removeWaf, saveWafSite, startWafInstall, undoWafSite, wafStatus } from "../lib/waf.js";
 
@@ -56,6 +68,11 @@ const wafSiteSchema = z.object({
   mode: z.enum(["off", "monitor", "block"]),
   exceptions: z.array(z.object({ rule: z.string().max(10), path: z.string().max(201) })).max(50),
 });
+
+const entryId = z.string().regex(/^[0-9a-f]{16}$/, "Geçersiz kayıt.");
+const scanSchema = z.object({ domain: z.string().max(253).nullable(), path: z.string().max(1000).optional() });
+const scheduleSchema = z.object({ every: z.enum(["off", "daily", "weekly"]), hour: z.number().int().min(0).max(23) });
+const quarantineSchema = z.object({ report: entryId, index: z.number().int().min(0) });
 
 /** Güvenlik Merkezi. Sunucunun bütününü etkilediği için yalnız yöneticiye açıktır. */
 const securityRoutes: FastifyPluginAsync = async (fastify) => {
@@ -174,22 +191,57 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
     }),
   );
   /** Yalnız paneldeki bir alan adı; adı veritabanındaki yazımıyla döner. */
-  const site = async (request: FastifyRequest<{ Params: { domain: string } }>, reply: FastifyReply) => {
-    const { rows } = await fastify.pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE lower(domain_name) = lower($1)", [request.params.domain]);
+  const site = async (request: FastifyRequest, reply: FastifyReply, name: string) => {
+    const { rows } = await fastify.pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE lower(domain_name) = lower($1)", [name]);
     if (!rows[0]) reply.code(404).send({ error: "Alan adı bulunamadı." });
     request.auditTarget = rows[0]?.domain_name ?? null;
     return rows[0]?.domain_name;
   };
   fastify.put<{ Params: { domain: string } }>("/api/security/waf/sites/:domain", async (request, reply) =>
     handle(request, reply, wafSiteSchema, async (input) => {
-      const domain = await site(request, reply);
+      const domain = await site(request, reply, request.params.domain);
       if (domain) await saveWafSite(domain, input.mode, input.exceptions);
     }),
   );
   fastify.post<{ Params: { domain: string } }>("/api/security/waf/sites/:domain/undo", async (request, reply) =>
     handle(request, reply, anything, async () => {
-      const domain = await site(request, reply);
+      const domain = await site(request, reply, request.params.domain);
       if (domain) await undoWafSite(domain);
+    }),
+  );
+
+  fastify.get("/api/security/scan", async (_request, reply) => relay(reply, scanStatus));
+  fastify.get<{ Params: { id: string } }>("/api/security/scan/reports/:id", async (request, reply) => relay(reply, () => scanReport(request.params.id)));
+  fastify.post("/api/security/scan/start", async (request, reply) =>
+    handle(request, reply, scanSchema, async ({ domain, path }) => {
+      const name = domain === null ? null : await site(request, reply, domain);
+      if (name === undefined) return;
+      startScan({ domain: name, path: path ?? "" }, (err) => request.log.warn({ err }, "Tarama tamamlanamadı"));
+      reply.code(202);
+    }),
+  );
+  fastify.post("/api/security/scan/cancel", async (request, reply) => handle(request, reply, anything, async () => void (await cancelScan())));
+  fastify.post("/api/security/scan/signatures", async (request, reply) =>
+    handle(request, reply, anything, async () => {
+      startSignatureUpdate((err) => request.log.warn({ err }, "İmzalar güncellenemedi"));
+      reply.code(202);
+    }),
+  );
+  fastify.put("/api/security/scan/schedule", async (request, reply) =>
+    handle(request, reply, scheduleSchema, async ({ every, hour }) => void (await saveScanSchedule(every, hour))),
+  );
+  fastify.post("/api/security/scan/remove", async (request, reply) => handle(request, reply, anything, async () => void (await removeScanner())));
+  fastify.post("/api/security/scan/quarantine", async (request, reply) =>
+    handle(request, reply, quarantineSchema, async ({ report, index }) => void (await quarantineFile(report, index))),
+  );
+  fastify.post("/api/security/scan/restore", async (request, reply) =>
+    handle(request, reply, z.object({ id: entryId }), async (input) => {
+      request.auditTarget = await restoreFile(input.id);
+    }),
+  );
+  fastify.post("/api/security/scan/purge", async (request, reply) =>
+    handle(request, reply, z.object({ id: entryId, password }), async (input) => {
+      if (await passwordOk(request, reply, input.password)) request.auditTarget = await purgeFile(input.id);
     }),
   );
 };

@@ -7,6 +7,7 @@ import {
   ClipboardDocumentListIcon,
   CodeBracketSquareIcon,
   BugAntIcon,
+  DocumentMagnifyingGlassIcon,
   CommandLineIcon,
   Cog6ToothIcon,
   CloudIcon,
@@ -15,6 +16,7 @@ import {
   EnvelopeIcon,
   FireIcon,
   FolderIcon,
+  InboxStackIcon,
   GlobeAltIcon,
   LockClosedIcon,
   MapPinIcon,
@@ -108,12 +110,6 @@ export const NAV_GROUPS: NavGroup[] = [
         keywords: ["veritabani", "veritabanı", "database", "db", "postgres", "postgresql", "mysql", "mariadb", "sql"],
       },
       {
-        href: "/mail",
-        label: "E-postalar",
-        icon: EnvelopeIcon,
-        keywords: ["eposta", "e-posta", "email", "mail", "posta", "kutu", "webmail", "imap", "smtp"],
-      },
-      {
         href: "/dns",
         label: "DNS kayıtları",
         icon: CloudIcon,
@@ -130,6 +126,24 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "Yedekler",
         icon: ArchiveBoxIcon,
         keywords: ["yedek", "backup", "tar", "arsiv", "arşiv", "indir"],
+      },
+    ],
+  },
+  {
+    title: "E-posta",
+    items: [
+      {
+        href: "/mail",
+        label: "E-postalar",
+        icon: EnvelopeIcon,
+        keywords: ["eposta", "e-posta", "email", "mail", "posta", "kutu", "webmail", "imap", "smtp"],
+      },
+      {
+        href: "/mail/queue",
+        label: "Mail kuyruğu",
+        icon: InboxStackIcon,
+        adminOnly: true,
+        keywords: ["kuyruk", "queue", "postfix", "gitmeyen", "ertelenen", "bekleyen", "smtp"],
       },
     ],
   },
@@ -196,6 +210,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: BugAntIcon,
         adminOnly: true,
         keywords: ["waf", "modsecurity", "owasp", "crs", "sql", "xss", "saldiri", "saldırı", "kural", "istisna"],
+      },
+      {
+        href: "/security/malware",
+        label: "Zararlı yazılım",
+        icon: DocumentMagnifyingGlassIcon,
+        adminOnly: true,
+        keywords: ["malware", "virus", "virüs", "clamav", "tarama", "karantina", "antivirus"],
       },
       {
         href: "/security/addresses",

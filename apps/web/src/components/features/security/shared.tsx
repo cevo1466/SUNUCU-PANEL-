@@ -49,21 +49,23 @@ export function useGuard<T>(read: () => Promise<T>, everyMs = 15_000) {
   return { data, error, absent, reload };
 }
 
-/** Güvenlik sayfalarının ortak kabuğu: yetki, kurulu değil ve okunamadı durumları. */
+/** Sunucu genelindeki (yalnız yöneticinin gördüğü) sayfaların ortak kabuğu: yetki, kurulu değil ve okunamadı durumları. */
 export function SecurityPage<T>({
   title,
+  section = "Güvenlik Merkezi",
   guard,
   actions,
   children,
 }: {
   title: string;
+  section?: string;
   guard: { data: T | null; error: string | null; absent: boolean };
   actions?: ReactNode;
   children: (data: T) => ReactNode;
 }) {
   return (
     <AppShell>
-      <PageHeader title={title} breadcrumb="Güvenlik Merkezi" actions={guard.data && !guard.absent ? actions : undefined} />
+      <PageHeader title={title} breadcrumb={section} actions={guard.data && !guard.absent ? actions : undefined} />
       <Guarded guard={guard}>{children}</Guarded>
     </AppShell>
   );
