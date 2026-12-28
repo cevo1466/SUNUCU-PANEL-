@@ -15,6 +15,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/components/features/apps/AppFields";
+import { Environment } from "@/components/features/apps/Environment";
 import { NodeDns } from "@/components/features/apps/NodeDns";
 import { AttachWarning, DetachPreview } from "@/components/features/apps/DomainSwitch";
 import { isUnfinished, KIND_LABELS, ReleaseBadge, TRIGGER_LABELS } from "@/components/features/apps/shared";
@@ -437,6 +438,7 @@ function StoreSettings({ app, reload, admin }: { app: AppDetail; reload: () => P
         </PanelBody>
       </Panel>
       {admin && <Owner app={app} reload={reload} />}
+      {admin && <Environment app={app} reload={reload} />}
       <RemoveApp app={app} admin={admin} />
     </div>
   );
@@ -682,6 +684,7 @@ function Settings({ app, reload, admin, compose }: { app: AppDetail; reload: () 
         <span className="sp-hint">Değişiklikler bir sonraki yayında geçerli olur.</span>
       </div>
       {admin && <Owner app={app} reload={reload} />}
+      {admin && <Environment app={app} reload={reload} />}
       <RemoveApp app={app} admin={admin} />
     </div>
   );

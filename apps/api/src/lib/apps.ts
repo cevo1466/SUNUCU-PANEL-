@@ -2,12 +2,13 @@ import crypto from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { type AgentPolicy, AppPolicyError, authorizeRelease, releaseLimits, requireDiskRoom } from "./app-access.js";
+import { cancelMove, finishMove, isMoving } from "./app-move.js";
 import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "./github-app.js";
 import { publishDomain } from "./publishing.js";
 import { readRuntime } from "./runtime.js";
 import { secretBox } from "./secret-box.js";
-import { callTargetAgent } from "./servers.js";
+import { type AgentTarget, callTargetAgent } from "./servers.js";
 import { storeApp } from "./store.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 
@@ -89,6 +90,13 @@ export interface AppRow {
   store_id: string | null;
   /** NULL = yerel sunucu; doluysa uzak managed_servers.id. */
   server_id?: number | null;
+  /** Bu sunucuda uygulamanın çalıştığı hesap ortamı; NULL = ortak ortam. */
+  runtime: number | null;
+  /** Kapalı bekleyen eski kopyanın yeri (bkz. lib/app-move.ts). */
+  moved_from: number | null;
+  move_pending: boolean;
+  /** Veritabanının server_id ve runtime'dan ürettiği yer (lib/servers.ts AgentTarget). */
+  agent_target: AgentTarget;
   /** Doluysa kısa ömürlü GitHub App kurulum belirteci kullanılır. */
   github_app_id?: number | null;
   /** Yedekten açılan uygulamanın henüz yüklenmemiş verisi. */
@@ -139,7 +147,8 @@ export async function startRelease(
   let policy: AgentPolicy | null;
   try {
     await client.query("BEGIN");
-    await client.query("SELECT 1 FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
+    const { rows: current } = await client.query<{ move_pending: boolean }>("SELECT move_pending FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
+    if (current[0]?.move_pending && !isMoving(app.id)) throw new AppPolicyError(409, "Uygulama başka çalışma ortamına taşınıyor. Bitince yeniden deneyin.", true);
     const { rows: busy } = await client.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy.length) throw new AppError(409, "Bu uygulamanın süren bir yayınlaması var. Bitince yeniden deneyin.");
     let limits = releaseLimits(app);
@@ -172,14 +181,14 @@ export async function startRelease(
 
   try {
     if (target) {
-      await callTargetAgent(pg, app.server_id, "POST", "/rollback", { id, app: app.name, target });
+      await callTargetAgent(pg, app.agent_target, "POST", "/rollback", { id, app: app.name, target });
     } else {
       const { rows } = await pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE id = $1", [app.domain_id]);
       const host = rows[0]?.domain_name ?? "localhost";
       if (app.store_id) {
         const item = storeApp(app.store_id);
         if (!item) throw new AppError(409, "Bu uygulama artık mağazada yok; çalışan sürüm değişmedi.");
-        await callTargetAgent(pg, app.server_id, "POST", "/packages", {
+        await callTargetAgent(pg, app.agent_target, "POST", "/packages", {
           id,
           app: app.name,
           image: item.image,
@@ -205,7 +214,7 @@ export async function startRelease(
           throw new AppError(err instanceof GitHubAppError ? err.status : 502, (err as Error).message);
         }
       }
-      await callTargetAgent(pg, app.server_id, "POST", "/releases", {
+      await callTargetAgent(pg, app.agent_target, "POST", "/releases", {
         id,
         app: app.name,
         repo: app.repo,
@@ -239,8 +248,8 @@ export async function startRelease(
 
 export const dataVolume = (appName: string): string => `${appName}-veri`;
 
-export async function appIsLive(pg: Pool, name: string, serverId?: number | null): Promise<boolean> {
-  const running = await callTargetAgent<Array<{ name: string }>>(pg, serverId, "GET", "/apps");
+export async function appIsLive(pg: Pool, name: string, target: AgentTarget): Promise<boolean> {
+  const running = await callTargetAgent<Array<{ name: string }>>(pg, target, "GET", "/apps");
   return running.some((app) => app.name === name);
 }
 
@@ -258,17 +267,17 @@ export async function syncReleases(pg: Pool, onError: (err: unknown) => void): P
   if (syncing) return;
   syncing = true;
   try {
-    const { rows } = await pg.query<{ id: number; app_id: number; server_id: number | null; age: number }>(
-      `SELECT r.id, r.app_id, a.server_id, EXTRACT(EPOCH FROM NOW() - r.created_at)::int AS age
+    const { rows } = await pg.query<{ id: number; app_id: number; agent_target: AgentTarget; age: number }>(
+      `SELECT r.id, r.app_id, a.agent_target, EXTRACT(EPOCH FROM NOW() - r.created_at)::int AS age
          FROM app_releases r JOIN apps a ON a.id = r.app_id
         WHERE r.${UNFINISHED}
         ORDER BY r.id`,
     );
     for (const row of rows) {
-      if (!row.server_id && !appsModuleEnabled()) continue;
+      if (!row.agent_target && !appsModuleEnabled()) continue;
       let release: AgentRelease;
       try {
-        release = await callTargetAgent<AgentRelease>(pg, row.server_id, "GET", `/releases/${row.id}`, undefined, 10_000);
+        release = await callTargetAgent<AgentRelease>(pg, row.agent_target, "GET", `/releases/${row.id}`, undefined, 10_000);
       } catch (err) {
         // Agent kapalıysa beklenir. Kaydı hiç almadıysa yayınlama sürmüyordur.
         if (!(err instanceof AppsAgentError) || err.status !== 404 || row.age < 60) continue;
@@ -285,7 +294,13 @@ async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, rel
   const app = await getApp(pg, row.app_id);
   const finished = release.status === "live" || release.status === "failed";
   let error = release.error;
-  if (release.status === "live" && app.domain_id) {
+  if (finished && app.move_pending) {
+    if (release.status === "failed") await cancelMove(pg, app);
+    else {
+      error = await finishMove(pg, app);
+      if (error) release = { ...release, status: "failed" };
+    }
+  } else if (release.status === "live" && app.domain_id) {
     const runtime = await readRuntime(pg, app.domain_id);
     if (runtime.runtime_type !== "app") {
       await publishDomain(pg, app.domain_id).catch((err: Error) => {
@@ -307,7 +322,7 @@ async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, rel
   if (release.status === "live" && app.restore_backup) {
     await pg.query("UPDATE apps SET restore_backup = NULL WHERE id = $1", [app.id]);
     // Mağaza uygulamasında kopya, Yedekler sekmesinde geri dönülebilir olarak kalır.
-    if (!app.store_id) await callTargetAgent(pg, app.server_id, "DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
+    if (!app.store_id) await callTargetAgent(pg, app.agent_target, "DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
     app.restore_backup = null;
   }
   if (app.redeploy) await webhookRelease(pg, app);
@@ -341,6 +356,11 @@ async function startWaiting(pg: Pool, onError: (err: unknown) => void): Promise<
         AND NOT EXISTS (SELECT 1 FROM app_releases r WHERE r.app_id = a.id AND r.${UNFINISHED}) ORDER BY a.id LIMIT 20`,
   );
   for (const app of rows) await webhookRelease(pg, app).catch(onError);
+  // Panel taşımanın ortasında yeniden başladıysa kopyalama yarım kalmıştır; eski kopya açılır.
+  const { rows: stuck } = await pg.query<AppRow>(
+    `SELECT a.* FROM apps a WHERE a.move_pending AND NOT EXISTS (SELECT 1 FROM app_releases r WHERE r.app_id = a.id AND r.${UNFINISHED})`,
+  );
+  for (const app of stuck) if (!isMoving(app.id)) await cancelMove(pg, app).catch(onError);
 }
 
 export function startReleaseSync(pg: Pool, onError: (err: unknown) => void): void {

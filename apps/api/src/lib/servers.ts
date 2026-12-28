@@ -341,25 +341,30 @@ export async function requireEnabledServer(pg: Pool, serverId: number): Promise<
 }
 
 /**
- * Tek yönlendirici: serverId null ise yerel Unix soketine, doluysa uzak sunucunun
- * mTLS HTTPS agent'ına gider. Tek sunuculu kurulumların davranışı birebir korunur.
+ * Uygulamanın çalıştığı yer (apps.agent_target): null bu sunucunun ortak ortamı,
+ * artı sayı uzak sunucu, eksi sayı bu sunucuda o hesabın kendi ortamı.
  */
+export type AgentTarget = number | null | undefined;
+const localAccount = (target: AgentTarget) => (target ? -target : null);
+const isRemote = (target: AgentTarget): target is number => !!target && target > 0;
+
+/** Tek yönlendirici: yerel ortama Unix soketinden, uzak sunucuya mTLS HTTPS ile gider. */
 export async function callTargetAgent<T>(
   pg: Pool,
-  serverId: number | null | undefined,
+  target: AgentTarget,
   method: string,
   reqPath: string,
   body?: unknown,
   timeoutMs = 70_000,
 ): Promise<T> {
-  if (!serverId) return callAgent<T>(method, reqPath, body, timeoutMs);
-  const server = await requireEnabledServer(pg, serverId);
+  if (!isRemote(target)) return callAgent<T>(localAccount(target), method, reqPath, body, timeoutMs);
+  const server = await requireEnabledServer(pg, target);
   return callRemoteAgent<T>(server, method, reqPath, body, timeoutMs);
 }
 
-export async function downloadFromTargetAgent(pg: Pool, serverId: number | null | undefined, reqPath: string, file: string): Promise<void> {
-  if (!serverId) return downloadFromAgent(reqPath, file);
-  const server = await requireEnabledServer(pg, serverId);
+export async function downloadFromTargetAgent(pg: Pool, target: AgentTarget, reqPath: string, file: string): Promise<void> {
+  if (!isRemote(target)) return downloadFromAgent(localAccount(target), reqPath, file);
+  const server = await requireEnabledServer(pg, target);
   const response = await transferRemote(server, "GET", reqPath);
   if (response.statusCode !== 200) await readHttpsJson(response);
   await pipeline(response, fs.createWriteStream(file, { mode: 0o600 })).catch((err: Error) => {
@@ -367,9 +372,9 @@ export async function downloadFromTargetAgent(pg: Pool, serverId: number | null 
   });
 }
 
-export async function uploadToTargetAgent(pg: Pool, serverId: number | null | undefined, reqPath: string, file: string): Promise<void> {
-  if (!serverId) return uploadToAgent(reqPath, file);
-  const server = await requireEnabledServer(pg, serverId);
+export async function uploadToTargetAgent(pg: Pool, target: AgentTarget, reqPath: string, file: string): Promise<void> {
+  if (!isRemote(target)) return uploadToAgent(localAccount(target), reqPath, file);
+  const server = await requireEnabledServer(pg, target);
   await readHttpsJson(await transferRemote(server, "PUT", reqPath, file));
 }
 

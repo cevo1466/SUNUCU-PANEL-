@@ -27,13 +27,26 @@ Durum: **Sunucu sağlığı → Disk kotası** veya `GET /api/quota`.
 | Site dosyaları (FTP ile yüklenenler dahil) | evet | evet |
 | Posta kutuları | evet | evet |
 | MariaDB ve PostgreSQL veritabanları | evet | **hayır**: ölçülür, kalan disk payından düşülür |
-| Uygulama verisi ve sürümleri | evet | **hayır**: ölçülür, kalan disk payından düşülür |
+| Uygulamalar, ortak ortamda | evet | **hayır**: ölçülür, kalan disk payından düşülür |
+| Uygulamalar, müşterinin ayrı ortamında | evet | evet: aşağıya bakın |
 | Günlükler | gösterilir, sayılmaz | hayır (boyutları ayrıca sınırlıdır) |
 | Yedekler | gösterilir, sayılmaz | hayır |
 
 FTP dosyaları site dosyalarının içindedir; iki kez toplanmaz. Çekirdek sınırı = paketin diski − (veritabanları + uygulamalar). Veritabanını çekirdek seviyesinde durdurmak tabloyu bozabileceği için bilerek yapılmaz: veritabanı büyüdükçe dosyalara kalan yer azalır.
 
 Root olarak çalışan işlemler (yedekten geri yükleme gibi) çekirdek kotasına takılmaz.
+
+### Ayrı uygulama ortamının sınırı
+
+[Ayrı ortamı](TENANT_ISOLATION.md#müşteriye-ayrı-uygulama-ortamı) olan müşteride imajlar, veri alanları, günlükler ve
+derleme önbelleği tek klasördedir (`/var/lib/sp-apps-h<hesap no>`). Klasörün dosya sisteminde proje kotası açıksa sınırı
+çekirdek uygular:
+
+    ortamın sınırı = paketin diski − (dosyalar + posta + veritabanları) + 5 GB derleme payı
+
+Pay, imaj ve önbellek paketin sayılan kullanımına girmeden derleme yapılabilsin diyedir. Sınırı sunucuda beş dakikada bir
+çalışan `studio-panel-apps-limits` zamanlayıcısı koyar. Kota kapalıysa **Çalışma ortamları** sayfasında "Yalnız ölçülüyor"
+yazar ve ortak ortamdaki kural geçerlidir: hesap sınırı aşınca en büyük uygulama durdurulur, veri silinmez.
 
 ## Seviyeler
 
@@ -62,6 +75,13 @@ Komutlardaki `/opt/studio-panel` yerine panelin kurulu olduğu klasörü yazın.
 
 ```bash
 findmnt -no SOURCE,FSTYPE,OPTIONS --target /opt/studio-panel/data
+```
+
+Ubuntu'nun bulut imajlarında kota modülü ayrı pakettedir. `modprobe quota_v2` "not found" derse önce paketi kurun; yoksa
+disk `prjquota` ile bağlanmaz:
+
+```bash
+apt-get install linux-modules-extra-$(uname -r)
 ```
 
 ### XFS
@@ -112,5 +132,6 @@ Kesinti: panelin durup yeniden açılması ve varsa sunucunun yeniden başlatıl
 | --- | --- |
 | `tests/regression/quota.sh` | Ölçüm, seviyeler, bayi toplamı, trafik ve politika, yetki sınırları (çekirdek kotası kapalı makinede) |
 | `tests/quota-kernel-test.sh` | Proje kotası açık gerçek bir ext4 diskte tam panel: FTP, PHP ve postanın sınırda durması, dosyaların korunması. Ayrı çekirdekli sanal makinede çalışır |
+| `tests/apps-accounts-test.sh` | Ayrı uygulama ortamının kotası: sınırın üstüne yazmanın durması, paket küçülünce sınırın küçülmesi, kotasız diskte "Yalnız ölçülüyor" |
 
 XFS için çekirdek davranışı aynı araçla elle doğrulandı; tam panel testi ext4 üzerindedir.

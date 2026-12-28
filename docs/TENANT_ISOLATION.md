@@ -54,16 +54,57 @@ kalır.
 
 Paketten izin kaldırılınca çalışan uygulama silinmez; müşteri yeni yayın yapamaz ve otomatik yayın durur.
 
+## Müşteriye ayrı uygulama ortamı
+
+Bütün uygulamalar varsayılan olarak ortak ortamda, tek bir yetkisiz kullanıcının Docker'ında çalışır. Ayrı ortamı olan
+müşterinin uygulamaları ise kendi Linux kullanıcısında ve kendi Docker'ındadır.
+
+| | Ortak ortam | Ayrı ortam |
+| --- | --- | --- |
+| Linux kullanıcısı | `sp-apps` | `sp-apps-h<hesap no>`, kendi numara aralığıyla |
+| Docker, imajlar, derleme önbelleği, ağlar | ortak | yalnız bu müşterinin |
+| Kaynak kodu, ortam değişkenleri, günlükler, veri alanları | aynı kullanıcıda | başka müşterinin kullanıcısı okuyamaz |
+| Uygulama servisi | `<panel>-apps` | `<panel>-apps-h<hesap no>` |
+| Disk sınırı | ölçülür, aşan uygulama durdurulur | proje kotası açıksa çekirdek uygular |
+
+### Açmak
+
+Ortam yeni bir Linux kullanıcısı kurduğu için panelden değil, sunucuda root ile açılır. Hesap numarası panelde
+**Uygulamalar → Çalışma ortamları** sayfasındadır.
+
+```bash
+sudo bash /opt/studio-panel-installer/apps-accounts.sh enable <hesap no>
+```
+
+Komut paneli, siteleri ve ortak uygulamaları durdurmaz. Müşterinin **yeni** uygulamaları bundan sonra kendi ortamında
+kurulur. Var olan hiçbir uygulama kendiliğinden taşınmaz.
+
+### Var olan uygulamayı taşımak
+
+Uygulama sayfası → **Ayarlar → Çalışma ortamı → Ayrı ortama taşı**. Yalnız yönetici yapabilir.
+
+1. Kalıcı verisi olan uygulama kapanır ve verisi yeni ortama kopyalanır. Verisi olmayan uygulama açık kalır.
+2. Uygulama yeni ortamda yeniden yayınlanır. Sağlık kontrolünü geçince ziyaretçiler ona çevrilir.
+3. Geçemezse eski kopya kendiliğinden geri açılır, yarım kopya silinir.
+4. Eski kopya silinmez; kapalı bekler ve diskte yer tutar. **Eski kopyaya dön** ile geri dönülür, **Eski kopyayı sil**
+   ile kalıcı olarak kaldırılır. Taşımadan sonra yazılan veri eski kopyada yoktur.
+
+### Kapatmak
+
+`apps-accounts.sh disable <hesap no>` yalnız içinde uygulama kalmamış ortamı kapatır ve dosyalarını silmez. v2.1.0'a
+dönmeden önce uygulamaları ortak ortama taşıyın: eski sürüm ayrı ortamları tanımaz.
+
 ## Bilinen sınırlar
 
 Bunlar kabul edilmiş risklerdir; güvenmediğiniz müşteriye yetki vermeden önce okuyun.
 
-- **Ortak çekirdek.** Bütün uygulamalar aynı sunucuda aynı yetkisiz kullanıcının Docker'ında çalışır. Konteynerden kaçan bir
-  saldırgan root olmaz ve panelin verisine ulaşamaz, ama aynı Docker'daki diğer uygulamaları görebilir. En güçlü
-  ayrım için müşteriye **ayrı bir uzak sunucu** verin ve pakette yalnız onu seçin.
-- **Uygulama diski ölçülür, çekirdek durdurmaz.** Hesap sınırı aşınca o hesabın en büyük uygulaması durdurulur; veri silinmez.
+- **Ortak ortam.** Ortak ortamdaki uygulamalar aynı yetkisiz kullanıcının Docker'ında çalışır. Konteynerden kaçan bir
+  saldırgan root olmaz ve panelin verisine ulaşamaz, ama aynı Docker'daki diğer uygulamaları görebilir. Ayrı ortam bunu
+  engeller; çekirdek yine ortaktır. En güçlü ayrım için müşteriye **ayrı bir uzak sunucu** verin ve pakette yalnız onu
+  seçin.
+- **Ortak ortamda uygulama diski ölçülür, çekirdek durdurmaz.** Hesap sınırı aşınca o hesabın en büyük uygulaması durdurulur; veri silinmez.
   Ölçüm aralıklı olduğu için kısa süreli aşım mümkündür.
-- **Tek derleme sırası.** Sunucuda aynı anda bir derleme çalışır; bir müşterinin uzun derlemesi diğerini bekletir. Süre
+- **Tek derleme sırası.** Her ortamda aynı anda bir derleme çalışır; bir müşterinin uzun derlemesi diğerini bekletir. Süre
   sınırı bunu en çok pakette yazan dakikayla sınırlar.
 - **Dışa açık servisler.** Uygulamalar internete çıkabildiği için sunucunun genel adresinden herkese açık servislere
   (web, posta) dışarıdan bir ziyaretçi gibi ulaşabilir.

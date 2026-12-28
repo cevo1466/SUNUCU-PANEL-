@@ -14,6 +14,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 APPS_USER=sp-apps
 APPS_HOME=/var/lib/sp-apps
+# Konteyner içindeki kullanıcıların sunucudaki numaraları buradan başlar.
+APPS_SUBID=700000000
 PANEL_GID=1001
 NGINX_GID=101
 # Uygulamaların kendi ağları. Bunun dışındaki özel ağlar kapalıdır.
@@ -119,9 +121,9 @@ create_user() {
   APPS_GID=$(id -g "$APPS_USER")
   for file in /etc/subuid /etc/subgid; do
     touch "$file"
-    grep -q "^$APPS_USER:700000000:65536$" "$file" && continue
+    grep -q "^$APPS_USER:$APPS_SUBID:65536$" "$file" && continue
     sed -i "/^$APPS_USER:/d" "$file"
-    printf '%s:700000000:65536\n' "$APPS_USER" >> "$file"
+    printf '%s:%s:65536\n' "$APPS_USER" "$APPS_SUBID" >> "$file"
   done
   install -d -m 0700 -o "$APPS_UID" -g "$APPS_GID" "$APPS_HOME" "$APPS_HOME/run" "$APPS_HOME/agent"
 }
@@ -213,6 +215,7 @@ enable() {
 }
 
 disable() {
+  [[ -z "$(docker ps -q --filter "name=^$container-apps-h")" ]] || err 'Hesapların ayrı ortamları açık. Önce onları kapatın: sudo bash apps-accounts.sh status'
   if grep -q '^COMPOSE_PROFILES=apps$' "$ROOT/.env"; then
     compose rm -sf app-agent
     set_env COMPOSE_PROFILES

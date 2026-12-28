@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
+import fs from "node:fs/promises";
 import { promisify } from "node:util";
 import type { Pool } from "pg";
-import { AppsAgentError } from "./apps-agent.js";
+import { accountRuntimes, AppsAgentError } from "./apps-agent.js";
 import { databaseSizes } from "./database-sizes.js";
 import { isNginxDeployed, isPublishPaused } from "./domain.js";
 import { rootArgs } from "./root.js";
-import { callTargetAgent } from "./servers.js";
+import { type AgentTarget, callTargetAgent } from "./servers.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 import { syncDomain } from "./node-publishing.js";
 
@@ -180,16 +181,16 @@ type AgentDisk = Record<string, { images: number; volumes: number; backups: numb
 
 /** Ajan başına uygulamaların diski; ulaşılamayan sunucu null döner. */
 async function appsDisk(pg: Pool): Promise<Map<number, { images: number; volumes: number; backups: number } | null>> {
-  const { rows } = await pg.query<{ id: number; name: string; server_id: number | null; user_id: number | null }>(
-    "SELECT a.id, a.name, a.server_id, COALESCE(a.user_id, d.user_id) AS user_id FROM apps a LEFT JOIN domains d ON d.id = a.domain_id",
+  const { rows } = await pg.query<{ id: number; name: string; agent_target: AgentTarget; user_id: number | null }>(
+    "SELECT a.id, a.name, a.agent_target, COALESCE(a.user_id, d.user_id) AS user_id FROM apps a LEFT JOIN domains d ON d.id = a.domain_id",
   );
   const result = new Map<number, { images: number; volumes: number; backups: number } | null>();
-  for (const serverId of new Set(rows.map((row) => row.server_id))) {
-    const disk = await callTargetAgent<AgentDisk>(pg, serverId, "GET", "/disk", undefined, 60_000).catch((err: unknown) => {
+  for (const target of new Set(rows.map((row) => row.agent_target))) {
+    const disk = await callTargetAgent<AgentDisk>(pg, target, "GET", "/disk", undefined, 60_000).catch((err: unknown) => {
       if (err instanceof AppsAgentError || err instanceof Error) return null;
       throw err;
     });
-    for (const row of rows.filter((item) => item.server_id === serverId && item.user_id !== null)) {
+    for (const row of rows.filter((item) => item.agent_target === target && item.user_id !== null)) {
       const current = result.has(row.user_id!) ? result.get(row.user_id!)! : { images: 0, volumes: 0, backups: 0 };
       const own = disk && (disk[row.name] ?? { images: 0, volumes: 0, backups: 0 });
       result.set(
@@ -399,6 +400,50 @@ async function applyLimits(pg: Pool, all: Account[], latest: Map<number, Latest>
   }
 }
 
+// --- Ayrı uygulama ortamı ------------------------------------------------------
+
+/** apps-accounts.sh açar; status.json'ı sunucudaki root yazar (ops/scripts/apps-quota.py). */
+const ACCOUNTS_DIR = "/var/lib/panel-state/apps-accounts";
+/**
+ * Ortamın klasöründe uygulamanın verisinden başka ortak imaj katmanları, derleme
+ * önbelleği (2 GB) ve süren derleme (3 GB) da durur. Çekirdek sınırı bu payı
+ * paketin üstüne ekler; paketin kendi sınırını agent ölçerek uygular.
+ */
+const BUILD_AREA_MB = 5 * 1024;
+
+export interface RuntimeDisk {
+  /** off: dosya sistemi desteklemiyor, yalnız ölçülür. null: henüz denetlenmedi. */
+  quota: "enforced" | "off" | "error" | null;
+  limit_mb: number | null;
+  bytes: number | null;
+  error: string | null;
+}
+export async function runtimeDisks(): Promise<Map<number, RuntimeDisk>> {
+  try {
+    const { accounts: rows } = JSON.parse(await fs.readFile(`${ACCOUNTS_DIR}/status.json`, "utf8")) as { accounts: Record<string, RuntimeDisk> };
+    return new Map(Object.entries(rows).map(([id, row]) => [Number(id), row]));
+  } catch {
+    return new Map();
+  }
+}
+
+/** Paketten dosya, posta ve veritabanından kalan yer, uygulama ortamının sınırıdır. */
+export function runtimeLimitMb(diskMb: number, parts: Parts | undefined): number {
+  const other = parts ? (parts.web ?? 0) + (parts.mail ?? 0) + (parts.mysql ?? 0) + (parts.postgres ?? 0) : 0;
+  return Math.max(0, diskMb - Math.ceil(other / MB)) + BUILD_AREA_MB;
+}
+
+async function writeRuntimeLimits(all: Account[], latest: Map<number, Latest>): Promise<void> {
+  const open = new Set(accountRuntimes());
+  if (!open.size) return;
+  const limits = Object.fromEntries(
+    all.filter((account) => open.has(account.id) && account.plan?.disk_mb).map((account) => [account.id, runtimeLimitMb(account.plan!.disk_mb!, latest.get(account.id)?.parts)]),
+  );
+  const target = `${ACCOUNTS_DIR}/wanted/limits.json`;
+  await fs.writeFile(`${target}.new`, JSON.stringify(limits), { mode: 0o640 });
+  await fs.rename(`${target}.new`, target);
+}
+
 // --- Uyarı ve trafik politikası ----------------------------------------------
 
 const SUBJECT = { disk: "Disk", inodes: "Dosya sayısı", traffic: "Aylık trafik" } as const;
@@ -500,7 +545,9 @@ async function round(pg: Pool, onError: (err: unknown) => void): Promise<void> {
     await pg.query("DELETE FROM account_usage WHERE day < CURRENT_DATE - $1::int", [HISTORY_DAYS]).catch(onError);
   }
   const all = await accounts(pg);
-  await applyLimits(pg, all, await latestUsage(pg)).catch(onError);
+  const latest = await latestUsage(pg);
+  await applyLimits(pg, all, latest).catch(onError);
+  await writeRuntimeLimits(all, latest).catch(onError);
   await evaluate(pg, all, onError);
 }
 

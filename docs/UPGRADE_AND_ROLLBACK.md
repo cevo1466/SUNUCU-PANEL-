@@ -25,7 +25,8 @@ aynıysa yönetim güncellemesi yapar. Farklıysa altyapıyı da yeniler; panel 
    (en çok 2 dakika).
 6. Asıl süreçler yeni sürümle açılır, sağlık denetiminden geçer, yönlendirme kalkar.
 7. Uygulama servisi (agent) yalnız kodu değiştiyse yenilenir; bu sırada uygulamaların kapılarını geçici bir kopya
-   açık tutar.
+   açık tutar. Müşterilerin ayrı uygulama ortamları da aynı yolla, sırayla yenilenir.
+8. Kuruluysa güvenlik servisi yeni koda geçer; güvenlik duvarı kuralları ve engeller yerinde kalır.
 
 5. veya 6. adımda sorun çıkarsa eski sürüm aynı yolla geri gelir.
 
@@ -68,6 +69,11 @@ kaldığını söyler.
 Altyapı güncellemesinden (`--infra`) hemen önce çalışan konteynerin bir kopyası `<konteyner>:infra-previous` olarak
 saklanır. Önceki imaj açılmazsa bu kopyaya dönülür; güncelleme başarıyla bitince silinir.
 Kopya ve dosya yedeği siteler açıkken alınır; kesinti yalnız dosyalar kopyalanıp konteyner yeniden açılırken sürer.
+
+## v2.2.0'dan v2.1.0'a elle dönmek
+
+Önce DNSSEC, ikincil DNS, ayrı uygulama ortamları ve güvenlik servisi kapatılır:
+[MIGRATION_V2_1_TO_V2_2.md](MIGRATION_V2_1_TO_V2_2.md#geri-donus).
 
 ## v2.1.0'dan v2.0.0'a elle dönmek
 

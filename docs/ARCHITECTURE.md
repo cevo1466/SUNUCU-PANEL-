@@ -81,9 +81,12 @@ hiçbir servisi çalışmaz ve klasik hosting ondan bağımsızdır. Ortak PHP h
   ve veritabanı birlikte kopyalanır, bozulursa birlikte eski hâline döner.
 - **Yalıtım:** Uygulamalar panel konteynerinde değil, sunucudaki yetkisiz `sp-apps` kullanıcısının rootless
   Docker'ında çalışır. Panel sistem konteynerleri başka bir Docker'dadır; bu modülden görülmez ve silinemez.
+- **Müşteriye ayrı ortam** (`apps-accounts.sh`): aynı kurulum, hesap başına ayrı kullanıcı, Docker, agent ve port aralığıyla
+  tekrarlanır. Panel hedefi `apps.agent_target` sütunundan seçer: boş ortak ortam, artı sayı uzak sunucu, eksi sayı
+  hesabın ortamı. Taşıma `lib/app-move.ts` içindedir. Ayrıntı: [TENANT_ISOLATION.md](TENANT_ISOLATION.md).
 - **Agent** (`apps/api/src/agent/`): ayrı, ayrıcalıksız konteyner. Panel onunla Unix soketinden, yalnız tanımlı
   işlemlerle konuşur; ham Docker API'si geçirilmez.
-- **Trafik:** Nginx → `/var/www/vhosts/_apps/<ad>.sock` → agent → `127.0.0.1:28000-28999`. 80/443 üzerinde ikinci
+- **Trafik:** Nginx → `/var/www/vhosts/_apps/<ad>.sock` → agent → `127.0.0.1:28000-28999` (ayrı ortamlarda 20000-27999). 80/443 üzerinde ikinci
   bir vekil yoktur; alan adı ve SSL mevcut sistemle yönetilir (`runtime_type = 'app'`).
 - **Yayınlama:** kaynak → derleme → yeni konteyner → sağlık kontrolü → trafik geçişi. Sağlık kontrolü geçene kadar eski
   sürüm yayındadır. Aynı anda tek derleme çalışır; belleği, işlemcisi ve süresi sınırlıdır.

@@ -15,6 +15,8 @@ export interface DomainRuntime {
   proxy_port: number | null;
   /** runtime_type "app": siteyi sunan uygulamanın adı. */
   app_name?: string | null;
+  /** runtime_type "app": uygulama hesabın kendi ortamındaysa hesap numarası. */
+  app_account?: number | null;
   /** runtime_type "app": Nginx auth_basic_user_file satırı (kullanıcı:$6$...). */
   basic_auth_line?: string | null;
   /** Uygulama uzak sunucudaysa Nginx'in karşılıklı TLS ile bağlandığı yer. */
@@ -25,6 +27,7 @@ export interface DomainRuntime {
 export async function readRuntime(pg: Pick<Pool | PoolClient, "query">, domainId: number): Promise<DomainRuntime> {
   const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null; previous_runtime?: DomainRuntime | null }>(
     `SELECT d.runtime_type, d.php_version, d.proxy_port, d.previous_runtime, a.name AS app_name, a.env_encrypted AS app_env_encrypted,
+            CASE WHEN a.move_pending THEN NULLIF(-a.moved_from, 0) ELSE a.runtime END AS app_account,
             CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id', s.id, 'host', s.host, 'port', s.port) END AS node
        FROM domains d LEFT JOIN apps a ON a.domain_id = d.id LEFT JOIN managed_servers s ON s.id = a.server_id WHERE d.id = $1`,
     [domainId],
@@ -51,6 +54,7 @@ export async function readRuntime(pg: Pick<Pool | PoolClient, "query">, domainId
     php_version: runtime.php_version,
     proxy_port: runtime.proxy_port,
     ...(runtime.app_name !== undefined && { app_name: runtime.app_name }),
+    ...(runtime.app_account && { app_account: runtime.app_account }),
     ...(basicAuthLine && { basic_auth_line: basicAuthLine }),
     ...(runtime.node && { node: runtime.node }),
   };
@@ -239,7 +243,7 @@ function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | 
     }
     const target =
       runtime.runtime_type === "app"
-        ? `unix:/var/www/vhosts/_apps/${runtime.app_name}.sock`
+        ? `unix:/var/www/vhosts/_apps/${runtime.app_account ? `h${runtime.app_account}/` : ""}${runtime.app_name}.sock`
         : `${NGINX_UPSTREAM_HOST}:${runtime.proxy_port}`;
     const authLines =
       runtime.runtime_type === "app" && runtime.basic_auth_line && domainName && /^[A-Za-z0-9.-]+$/.test(domainName)

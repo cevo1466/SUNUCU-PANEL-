@@ -34,6 +34,7 @@ import {
   ServerStackIcon,
   ShieldCheckIcon,
   ShoppingBagIcon,
+  Square3Stack3DIcon,
   Squares2X2Icon,
   UserGroupIcon,
 } from "@heroicons/react/24/outline";
@@ -252,6 +253,14 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CodeBracketSquareIcon,
         appsModule: true,
         keywords: ["github", "app", "depo", "repo", "webhook", "ozel", "özel"],
+      },
+      {
+        href: "/apps/environments",
+        label: "Çalışma ortamları",
+        icon: Square3Stack3DIcon,
+        adminOnly: true,
+        appsModule: true,
+        keywords: ["ortam", "izolasyon", "yalitim", "yalıtım", "musteri", "müşteri", "rootless", "disk", "kota"],
       },
       {
         href: "/docker",

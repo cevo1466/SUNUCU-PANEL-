@@ -291,6 +291,7 @@ complete() {
   fi
   # Güvenlik Merkezi açıksa servisi de bu sürüme geçer; açık değilse bir şey yapmaz.
   bash "$ROOT/security-module.sh" refresh || printf 'UYARI: Güvenlik servisi yenilenemedi; eskisi çalışıyor. "sudo bash security-module.sh enable" ile yenileyin.\n' >&2
+  bash "$ROOT/apps-accounts.sh" refresh || printf 'UYARI: Ayrı uygulama ortamlarının servisi yenilenemedi; eskisi çalışıyor. "sudo bash apps-accounts.sh refresh" ile yeniden deneyin.\n' >&2
   say "Panel güncellendi. Önceki kaynak dosyaları ve veritabanı yedekleri: $backup_dir"
 }
 

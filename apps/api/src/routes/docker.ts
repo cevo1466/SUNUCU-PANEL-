@@ -30,6 +30,9 @@ const dockerRoutes: FastifyPluginAsync = async (fastify) => {
       }
       return { ok: true, serverId: null };
     }
+    // "-12": bu sunucuda 12 numaralı hesabın kendi çalışma ortamı.
+    const account = /^-([1-9]\d{0,8})$/.exec(raw);
+    if (account && request.currentUser!.role === "admin") return { ok: true, serverId: -Number(account[1]) };
     const serverId = parseIdParam(raw);
     if (serverId === null) {
       reply.code(400).send({ error: "Geçersiz sunucu kimliği." });

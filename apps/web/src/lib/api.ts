@@ -502,6 +502,15 @@ export interface AppRelease {
   created_at: string;
   finished_at: string | null;
 }
+export interface AccountRuntime {
+  id: number;
+  username: string;
+  disk_mb: number | null;
+  apps: number;
+  isolated: number;
+  state: "on" | "off" | "unreachable";
+  disk: { quota: "enforced" | "off" | "error" | null; limit_mb: number | null; bytes: number | null; error: string | null } | null;
+}
 export interface AppSummary {
   id: number;
   name: string;
@@ -514,6 +523,7 @@ export interface AppSummary {
   last_release: AppRelease | null;
   server_id?: number | null;
   server_name?: string | null;
+  runtime: number | null;
   /** null = yöneticinin uygulaması. */
   user_id: number | null;
   owner_name: string | null;
@@ -559,6 +569,11 @@ export interface AppDetail extends AppSettings {
   server_name?: string | null;
   github_app_id?: number | null;
   user_id: number | null;
+  /** Uygulama hesabın kendi ortamındaysa hesap numarası. */
+  runtime: number | null;
+  /** Taşımadan kalan kapalı eski kopya: 0 ortak ortamda, eksi sayı hesap ortamında. */
+  moved_from: number | null;
+  move_pending: boolean;
   owner_name: string | null;
   /** Disk sınırını aştığı için durdurulduysa nedeni. */
   halted: string | null;
@@ -1811,6 +1826,12 @@ export const api = {
   createAppArchive: (id: number) => request<{ name: string; size_bytes: number }>(`/api/apps/${id}/archives`, { method: "POST" }),
   setAppOwner: (id: number, user_id: number | null) =>
     request<{ ok: boolean }>(`/api/apps/${id}/owner`, { method: "PUT", body: JSON.stringify({ user_id }) }),
+  accountRuntimes: () => request<{ module_enabled: boolean; accounts: AccountRuntime[] }>("/api/apps/runtimes"),
+  moveApp: (id: number, to: "account" | "shared") =>
+    request<{ release_id: number }>(`/api/apps/${id}/move`, { method: "POST", body: JSON.stringify({ to }) }),
+  undoAppMove: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/move/undo`, { method: "POST" }),
+  dropOldAppCopy: (id: number, confirm: string) =>
+    request<{ ok: boolean }>(`/api/apps/${id}/move/old`, { method: "DELETE", body: JSON.stringify({ confirm }) }),
   startApp: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/start`, { method: "POST" }),
   getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
   appBranches: (repo: string, token: string | null, githubAppId?: number | null, serverId?: number | null, ownerId?: number | null) =>

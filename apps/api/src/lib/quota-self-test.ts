@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { planSchema } from "./plans.js";
-import { countedTotal, currentMonth, fileLimits, groupOf, levelOf, nextLevel } from "./quota.js";
+import { countedTotal, currentMonth, fileLimits, groupOf, levelOf, nextLevel, runtimeLimitMb } from "./quota.js";
 
 const MB = 1024 * 1024;
 
@@ -14,6 +14,9 @@ export function runQuotaSelfTest(): void {
 
   // Yedek ve günlük pakete sayılmaz; ölçülemeyen bölüm toplamı eksik işaretler.
   assert.deepEqual(countedTotal({ web: 1, mail: 2, mysql: 4, postgres: 8, apps: 16, volumes: 32 }), { bytes: 63, complete: true });
+  const used = { web: 1024 ** 3, mail: 0, mysql: null, postgres: 1, apps: 9e9, volumes: 9e9, ftp: 0, logs: 0, backups: 0 };
+  assert.equal(runtimeLimitMb(10_240, used), 10_240 - 1025 + 5120, "ortamın sınırı, dosyalardan ve veritabanından kalan yer ile derleme payıdır");
+  assert.equal(runtimeLimitMb(500, used), 5120, "dolu hesapta yalnız derleme payı kalır");
   assert.deepEqual(countedTotal({ web: 1, mail: 2, mysql: null, postgres: 8, apps: 0, volumes: 0 }), { bytes: 11, complete: false });
 
   const plan = (disk_mb: number | null, max_inodes: number | null = null) => ({ name: "p", disk_mb, max_inodes, traffic_gb: null, traffic_policy: "warn" as const });
