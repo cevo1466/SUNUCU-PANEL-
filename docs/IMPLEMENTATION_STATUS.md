@@ -1,7 +1,40 @@
 # Uygulama durumu
 
-Son güncelleme: 28 Aralık 2026. Dal: `gelistirme/v2.1.0-stability` (`main`'in 2a405e9 hâli içine alındı). `main` dalına dokunulmadı,
-sürüm yayınlanmadı.
+Son güncelleme: 29 Aralık 2026. v2.2.0, `main`'in v2.1.0 hâlinden geliştirildi.
+
+## v2.2.0
+
+| Bölüm | Kod | Yerelde doğrulandı | Doğrulanmayan |
+| --- | --- | --- | --- |
+| Web kurulumu, motor, oturum güvenliği | Bitti | Tarayıcı testleri; temiz Ubuntu 24.04 sanal makinesinde baştan sona kurulum | Gerçek VDS; Ubuntu 24.04 dışındaki sistemler |
+| Başlatıcılar (`kur.sh`, `kur.ps1`) | Bitti | Linux'ta gerçek SSH ile; PowerShell 7.6 ile | Linux Mint masaüstü, Windows 10/11 |
+| Terminal kurulumu | Bitti | Dört seçenek uçtan uca, adımlar taklit | Sunucuda gerçek adımlarla |
+| Güvenlik duvarı, Fail2ban | Bitti | Gerçek nftables ve Fail2ban, ayrı ağ alanında | firewalld çalışan AlmaLinux/Rocky |
+| WAF | Bitti | Gerçek ModSecurity ve OWASP CRS 4 | — |
+| Zararlı yazılım taraması | Bitti | Gerçek ClamAV, testin kendi imzası | Resmî imzaların indirilmesi |
+| SSH ekranı, web terminali | Bitti | Terminalin yetkileri sanal makinede | — |
+| DNSSEC, ikincil DNS, geçmiş, şablon | Bitti | İki BIND sunucusu ve yerel üst bölge | Alan adı firmasında DS |
+| Kuyruk, limit, spam, karantina, sağlık | Bitti | Gerçek Postfix, Dovecot, Rspamd | İnternet postası, gerçek kara liste sorgusu |
+| IP ve ülke erişimi | Bitti | Gerçek Nginx ve nftables, testin kendi ülke verisi | DB-IP indirmesi |
+| Güvenlik olayları | Bitti | On bir kaynak | Gerçek Telegram hesabı |
+| Hesap başına uygulama ortamı, uygulama kotası | Bitti, varsayılan kapalı | 71 / 0, sanal makine | Gerçek VDS'te taşıma |
+| Menüler (Güvenlik Merkezi, E-posta, DNS, Sunucu) | Bitti | Panelde açık, koyu ve telefon görünümü | — |
+
+Sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md). **v2.2.0 üretime hazır ilan edilmedi.**
+
+### Yayından önce
+
+1. Dal GitHub'a gönderilip bütün CI işleri yeşil olmalı (`hosting`, `offsite`, `monitoring` ve uygulama testleri yalnız orada tam koşar).
+2. Boş bir VDS'te başlatıcıyla kurulum; gerçek alan adı, Let's Encrypt ve internet postası.
+3. v2.1.0 kurulu bir deneme sunucusunda [MIGRATION_V2_1_TO_V2_2.md](MIGRATION_V2_1_TO_V2_2.md) adımları.
+
+### Bilinen sınırlar
+
+- Bağımsız kapatılamayan servisler (Nginx, PHP, veritabanları, DNS, posta, FTP) sihirbazda seçenek olarak gösterilmez.
+- Güvenlik ayarları ve DNSSEC anahtarları panel yedeğine girmez ([DISASTER_RECOVERY.md](DISASTER_RECOVERY.md)).
+- Ülke kuralı IPv6 ziyaretçide çalışmaz: IPv6 bağlantı panele Docker'ın iç adresiyle ulaşır.
+- Uygulama ortamı kotası proje kotası olan ext4 veya XFS ister; Ubuntu bulut çekirdeğinde ek paket gerekir
+  ([QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md)). Kota yoksa panel "Yalnız ölçülüyor" yazar.
 
 ## v2.1.0
 
@@ -19,7 +52,7 @@ Sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md). **v2.1.0 üretime ha
 
 CI'ın tamamı yeşil (`0a69a64`, 51 / 51). Sıradaki somut iş: aşağıdaki 2. ve 3. madde.
 
-### Yayından önce
+### v2.1.0 yayından önce
 
 1. Yayınlanacak commit'te CI'ın tamamı yeşil olmalı. systemd ve rootless Docker isteyen `apps-*` testleri yalnız orada koşar. CI
    yalnız `main`, `gelistirme/**` ve PR'larda çalışır.

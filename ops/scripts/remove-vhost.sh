@@ -26,10 +26,15 @@ NAMED_CONF_LOCAL=/etc/bind/named.conf.local
 if grep -qsF "zone \"${DOMAIN}\" {" "$NAMED_CONF_LOCAL"; then
   sed -i "/^zone \"${DOMAIN//./\\.}\" {\$/,/^};\$/d" "$NAMED_CONF_LOCAL"
   rm -f "/etc/bind/zones/${DOMAIN}.zone" "/etc/bind/zones/${DOMAIN}.zone".bak.*
+  # DNSSEC anahtarları kalır: alan adı geri eklenirse üst bölgedeki DS geçerliliğini korur.
+  rm -f "/etc/bind/signed/${DOMAIN}.zone"*
   # BIND kapalıysa bir sonraki açılışında bölge zaten okunmaz.
   rndc reconfig || echo "UYARI: BIND yenilenemedi" >&2
+  "$SCRIPT_DIR/zone-ctl.py" sync || echo "UYARI: ikincil DNS listesi yenilenemedi" >&2
 fi
 
+"$SCRIPT_DIR/waf-ctl.py" forget "$DOMAIN" >/dev/null || echo "UYARI: WAF ayarı kaldırılamadı" >&2
+"$SCRIPT_DIR/access-ctl.py" forget "$DOMAIN" >/dev/null || echo "UYARI: erişim kuralı kaldırılamadı" >&2
 "$SCRIPT_DIR/nginx-reload.sh"
 # Aynı adı sonradan ekleyen başka bir müşteri eski ziyaretçi kaydını görmesin.
 docker exec proxy-server sh -c 'rm -f "/var/log/nginx/$1.access.log"* "/var/log/nginx/$1.error.log"*' sh "$DOMAIN"

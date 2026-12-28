@@ -17,6 +17,8 @@ docker exec proxy-server sh -c '
   [ "$moved" = 0 ] || nginx -s reopen
 ' sh "${SITE_LOG_MAX:-20971520}"
 
+"$(dirname "${BASH_SOURCE[0]}")/waf-ctl.py" trim >/dev/null || true
+
 # Bu dosyaları yazan süreçler açık tutar: taşınmaz, kopyalanıp boşaltılır.
 for file in "$STATE/dockerd.log" "$STATE/mariadb-start.log" /var/log/php84/error.log; do
   if [ -f "$file" ] && [ "$(stat -c %s "$file")" -gt 10485760 ]; then

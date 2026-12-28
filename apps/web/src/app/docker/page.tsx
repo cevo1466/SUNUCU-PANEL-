@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ArrowPathIcon, CubeIcon, LockClosedIcon } from "@heroicons/react/24/outline";
-import { api, ApiError, type DockerStatus, type ManagedServer } from "@/lib/api";
+import { api, ApiError, type AccountRuntime, type DockerStatus, type ManagedServer } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/Panel";
@@ -27,12 +27,17 @@ export default function DockerPage() {
   const [denied, setDenied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<View>("containers");
+  const [accounts, setAccounts] = useState<AccountRuntime[]>([]);
   const [servers, setServers] = useState<ManagedServer[]>([]);
   const [serverId, setServerId] = useState<number | null>(null);
 
   useEffect(() => {
     api.servers().then(
       (res) => setServers(res.servers.filter((server) => server.enabled)),
+      () => undefined,
+    );
+    api.accountRuntimes().then(
+      (res) => setAccounts(res.accounts.filter((account) => account.state !== "off")),
       () => undefined,
     );
   }, []);
@@ -60,7 +65,7 @@ export default function DockerPage() {
   const problem = error ?? status?.error ?? null;
   const serverKey = serverId === null ? "local" : String(serverId);
   const serverSelector =
-    servers.length > 0 ? (
+    servers.length + accounts.length > 0 ? (
       <select
         className="sp-input"
         aria-label="Hedef sunucu"
@@ -68,6 +73,11 @@ export default function DockerPage() {
         onChange={(event) => setServerId(event.target.value ? Number(event.target.value) : null)}
       >
         <option value="">Bu sunucu (yerel)</option>
+        {accounts.map((account) => (
+          <option key={account.id} value={-account.id}>
+            Bu sunucu, {account.username} ortamı
+          </option>
+        ))}
         {servers.map((server) => (
           <option key={server.id} value={server.id}>
             {server.name} ({server.host})

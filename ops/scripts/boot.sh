@@ -146,6 +146,10 @@ else
   fail=1
 fi
 
+# Nginx konteyneri yenilendiyse WAF modülü geri eklenir. Derleme gerekebilir ve
+# siteler onsuz da açıktır; açılış bunu beklemez.
+sudo -n "$ROOT_CTL" waf-ctl.py ensure </dev/null >>"$PROJECT_ROOT/ops/watchdog.log" 2>&1 &
+
 # 4) Dis kapidan dogrulama.
 #
 # 3000/3001 ayakta ama nginx yanlis upstream'e bakiyorsa panel yine bozuktur;

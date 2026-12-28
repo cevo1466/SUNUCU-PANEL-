@@ -1,18 +1,54 @@
-# Temiz sunucu paneli kurulumu
+# Studio Panel
 
-Bu depo, mevcut sunucudaki Studio Panel kaynak kodunu ve servislerini **müşteri verisi olmadan** yeni bir Linux VDS'ye kurar. Kurulum canlı sunucunun dosyalarını, veritabanlarını, posta kutularını, sertifikalarını ve anahtarlarını taşımaz.
+Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten hosting paneli. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
 
-## Tek komut
+![Kurulum sihirbazı, ilerleme ekranı](docs/images/kurulum-ilerleme.webp)
 
-Desteklenen temiz x86_64 Linux VDS'de sudo yetkili bir hesapla (`root` iseniz `sudo` önekini çıkarın):
+## Kurulum
+
+Temiz bir VDS'nin IP adresi ve SSH erişimi (root veya sudo yetkili kullanıcı) yeterlidir. Desteklenen sistemler [aşağıda](#ön-koşullar). Komutlardan **birini** seçin:
+
+**Linux Mint, Ubuntu masaüstü (kendi bilgisayarınızda):**
 
 ```bash
-sudo bash -c 'set -euo pipefail; if ! command -v curl >/dev/null; then if command -v apt-get >/dev/null; then apt-get update -qq && apt-get install -y -qq curl ca-certificates; elif command -v dnf >/dev/null; then dnf install -y curl ca-certificates; else echo "curl kurulamadı: apt-get veya dnf gerekli" >&2; exit 1; fi; fi; curl -fsSL https://raw.githubusercontent.com/cevo1466/SUNUCU-PANEL-/main/bootstrap.sh | bash'
+bash <(curl -fsSL https://raw.githubusercontent.com/cevo1466/SUNUCU-PANEL-/main/kur.sh)
 ```
 
-Komut panelin görünen adını, Docker konteyner adını, `su -` ile kullanılacak hesabı, **ana alan adını**, yetkili DNS adını, yönetici e-postasını ve yönetici parolasını sorar. Örneğin `ornek.com` girildiğinde panel adresi `panel.ornek.com`, posta sunucusu `mail.ornek.com` olur. Henüz alan adın yoksa `yok` yaz (varsayılan); DNS alan adı soruları atlanır ve panel `http://<sunucu-ip>` üzerinden açılır. Yönetici girişi için erişebildiğin gerçek bir e-posta adresi seç. Sonunda `docker exec -it <seçilen-konteyner> sh` ve içeride `su - <seçilen-kullanıcı>` çalışır.
+**Windows 10/11, PowerShell (kendi bilgisayarınızda):**
 
-Alan adı olmadan e-posta teslimatı ve güvenilir SSL sertifikası kullanılamaz. IP üzerinden HTTP girişinde parola ve oturum trafiği şifrelenmez; alan adı ve HTTPS hazır olana kadar güvenli erişim için kendi bilgisayarında `ssh -L 8080:127.0.0.1:80 <kullanıcı>@<sunucu-ip>` tüneli açıp `http://localhost:8080` kullan. Alan adı satın alıp `panel.` ve `mail.` A kayıtlarını sunucu IP'sine yönlendirdikten sonra mevcut kurulumu ve verileri silmeden şu komutla ekle:
+```powershell
+irm https://raw.githubusercontent.com/cevo1466/SUNUCU-PANEL-/main/kur.ps1 | iex
+```
+
+**Sunucuya SSH ile bağlandıysanız (sunucuda; `root` iseniz `sudo` yazmayın):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/cevo1466/SUNUCU-PANEL-/main/bootstrap.sh | sudo bash
+```
+
+İlk iki komut sunucu adresini sorar, sisteminizin kendi `ssh` istemcisiyle bağlanır ve sihirbazı tarayıcıda açar. SSH parolanızı yalnız `ssh` sorar. Üçüncü komut, kendi bilgisayarınızda çalıştıracağınız tünel komutunu, yerel adresi ve 15 dakika geçerli kodu ekrana yazar. Sihirbaz internete açılmaz.
+
+> Linux başlatıcısı ve sunucu komutu temiz bir Ubuntu 24.04 sanal makinesinde uçtan uca denendi. Windows başlatıcısı PowerShell 7.6 ile Linux'ta denendi; gerçek Windows 10/11 ve Linux Mint masaüstünde henüz denenmedi. Ayrıntı: [test raporu](docs/TEST_REPORT.md).
+
+### Adım adım
+
+| | |
+| --- | --- |
+| **1. Sunucu ölçülür.** İşletim sistemi, bellek, disk, portlar ve ağ sunucudan okunur. Uygun olmayan bir şey varsa nedeni yazar. | ![Sistem gereksinimleri](docs/images/kurulum-gereksinimler.webp) |
+| **2. Alan adı ve DNS.** Eklemeniz gereken kayıtlar kopyalanabilir tabloda durur. Alan adınız yoksa sonra ekleyebilirsiniz. | ![Alan adı ve DNS](docs/images/kurulum-dns.webp) |
+| **3. Yönetici hesabı ve profil.** İki adımlı giriş kurulumda açılabilir. | ![Kurulum profili](docs/images/kurulum-profil.webp) |
+| **4. Özet.** **Kurulumu başlat**'a basana kadar sunucuda hiçbir şey değişmez. | ![Kurulum özeti](docs/images/kurulum-ozet.webp) |
+| **5. Panele git.** HTTPS henüz hazır değilse panel SSH tünelinden açılır, parolanız açık ağdan geçmez. | ![Kurulum tamamlandı](docs/images/kurulum-tamam.webp) |
+
+Koyu tema ve telefon görünümü de vardır: [koyu](docs/images/kurulum-koyu.webp), [telefon](docs/images/kurulum-mobil.webp).
+
+Tarayıcı kapanırsa veya bağlantı koparsa kurulum sunucuda sürer; aynı komut kaldığı yeri açar. Ayrıntılar: [tarayıcıdan kurulum](docs/WEB_INSTALLER.md), [terminalden ve etkileşimsiz kurulum](docs/CLI_INSTALLER.md).
+
+Sunucuda `curl` yoksa önce kurun: `sudo apt-get install -y curl` (AlmaLinux, Rocky: `sudo dnf install -y curl`).
+
+### Alan adını sonradan eklemek
+
+Alan adı olmadan e-posta teslimatı ve güvenilir SSL sertifikası kullanılamaz. O zamana kadar panele `ssh -L 8485:127.0.0.1:80 <kullanıcı>@<sunucu-ip>` tüneliyle `http://127.0.0.1:8485` adresinden girin. `panel.` ve `mail.` A kayıtlarını sunucuya yönlendirdikten sonra mevcut kurulumu ve verileri silmeden:
 
 ```bash
 sudo bash /opt/studio-panel-installer/configure-domain.sh
@@ -26,11 +62,11 @@ sudo bash /opt/studio-panel-installer/configure-panel-host.sh
 
 Panel adresi, **Domainler** ekranındaki web sitelerinden ayrıdır. O ad için ayrı bir web sitesi Nginx'te yayındaysa adres çakışır; betik bunu bildirir ve site dosyalarını silmez.
 
-Kurulum sorularından çıkıldıysa ve `.env` henüz oluşmadıysa aynı GitHub komutu mevcut klonu güncelleyip kurulum sorularını yeniden açar. `.env` oluştuysa mevcut kurulumun durumunu incele; dizini silme.
+## Güncelleme
 
 Mevcut kurulumu, domainleri ve veritabanını koruyarak yeni panel sürümüne geçirmek için:
 
-1. Panelde yönetici hesabıyla **Sunucu sağlığı** ekranını aç.
+1. Panelde yönetici hesabıyla **Sunucu → Güncellemeler** sayfasını aç (v2.1.0 ve öncesinde **Sunucu sağlığı**).
 2. **Panel sürümü** kutusunda yeni sürüm görünüyorsa **Güncelle**'ye bas.
 
 Aynı işi sunucudan yapmak için: `sudo bash /opt/studio-panel-installer/panel-updater.sh update`
@@ -51,7 +87,7 @@ Panel güncellemesi yeni sürümü çalışan panelin yanında açar, verilerin 
 
 Yayınlanan sürüm müşteri sunucularında root yetkisiyle çalışır. Bu yüzden GitHub hesabında iki adımlı doğrulamayı açık tut ve depoya yazma yetkisini sınırlı ver.
 
-Depo özel tutulursa anonim `curl` komutu çalışmaz. Bu durumda önce yeni VDS'ye GitHub erişimi tanımlayıp depoyu klonlamak, ardından `sudo bash install.sh` çalıştırmak gerekir.
+Depo özel tutulursa yukarıdaki kurulum komutları çalışmaz. Bu durumda yeni VDS'ye GitHub erişimi tanımlayıp depoyu `/opt/studio-panel-installer` altına klonlayın, ardından orada `sudo bash install.sh` çalıştırın.
 
 ## Ön koşullar
 
@@ -74,6 +110,19 @@ Dosya yöneticisinde `.zip`, `.tar.gz` ve `.tgz` arşivleri yüklenip bulundukla
 Cloudflare DNS aktarımı mevcut panel kaynak koduyla birlikte gelir. Yeni sunucuda `/opt/studio-panel-installer/.env` dosyasına `CLOUDFLARE_API_TOKEN` eklendikten sonra kurulum dizininde `docker compose --env-file .env up -d` çalıştırılır. Canlı sunucudaki token ve DNS kayıtları pakete alınmaz; Cloudflare hesabında ilgili zone ve uygun DNS yetkileri gereklidir.
 
 HetrixTools izleme için aynı `.env` dosyasına kendi hesabının `HETRIX_API_KEY` anahtarı; Telegram bildirimleri için `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` eklenir. Ardından `sudo docker compose --env-file .env up -d` komutu konteyneri yeni ayarlarla açar. Anahtarlar Git deposuna yazılmaz. Panel özetindeki CPU, bellek ve disk kartları doğrudan bu VDS'yi ölçer; HetrixTools sonuçları yalnız anahtar bağlandıktan sonra ayrı bir kartta görünür.
+
+## Güvenlik Merkezi
+
+Aşağıdakiler isteğe bağlıdır ve hiçbiri kendiliğinden açılmaz. Güvenlik duvarı ve Fail2ban sunucuda bir kez `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` ister; ötekiler panelden açılır.
+
+| Bölüm | Ne yapar | Önce bilin |
+| --- | --- | --- |
+| Güvenlik duvarı | Adres engelleme, izin listesi, port kuralları, ülke kuralları | Riskli değişiklik 2 dakikada onaylanmazsa geri alınır |
+| Fail2ban | SSH, posta, FTP, panel ve WordPress'te parola denemelerini engeller | Vekil adresleri engellenmez |
+| WAF | ModSecurity ve OWASP kuralları, site bazında | Önce izleme kipinde açılır |
+| Zararlı yazılım | ClamAV taraması ve karantina | Tarama sırasında 1,6 GB boş bellek ister; dosya silmez |
+| Web terminali | Yetkisiz hesapla kısa oturum | Yalnız sunucudan açılabilir |
+| Güvenlik olayları | Bütün modüllerin olayları tek listede | Telegram eşiği seçilir |
 
 ## Ücretli SSL sertifikası (CSR / CRT / CA paketi)
 
@@ -113,10 +162,11 @@ Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` d
 
 ## Belgeler
 
+- [Tarayıcıdan kurulum](docs/WEB_INSTALLER.md) ve [terminalden kurulum](docs/CLI_INSTALLER.md)
 - [Mimari](docs/ARCHITECTURE.md)
 - [Yol haritası](docs/ROADMAP.md) ve [uygulama durumu](docs/IMPLEMENTATION_STATUS.md)
-- [Güvenlik](docs/SECURITY.md)
+- [Güvenlik](docs/SECURITY.md): [güvenlik duvarı](docs/FIREWALL.md), [Fail2ban](docs/FAIL2BAN.md), [WAF ve zararlı yazılım taraması](docs/WAF.md), [e-posta koruması](docs/MAIL_SECURITY.md), [DNSSEC ve ikincil DNS](docs/DNSSEC.md)
 - [Test raporu](docs/TEST_REPORT.md)
-- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md) ve [değişiklikler](CHANGELOG.md)
+- [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.1.0'dan](docs/MIGRATION_V2_1_TO_V2_2.md) ve [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md), [değişiklikler](CHANGELOG.md)
 - [Disk kotası](docs/QUOTA_MANAGEMENT.md), [müşteri yalıtımı](docs/TENANT_ISOLATION.md), [uzak sunucuda yayın](docs/MULTI_SERVER_DEPLOYMENT.md)
 - [Felaketten kurtarma](docs/DISASTER_RECOVERY.md) ve [API](docs/API.md)

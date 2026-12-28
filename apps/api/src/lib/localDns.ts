@@ -2,11 +2,12 @@ import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import { assertValidDomainName, GENERATED_DIR } from "./domain.js";
+import type { DnsRecordType } from "@studio-panel/shared";
 import { splitTxtValue } from "./dkim.js";
 import { env } from "../env.js";
 
 export interface ZoneRecord {
-  record_type: "A" | "CNAME" | "TXT" | "MX" | "SRV";
+  record_type: DnsRecordType;
   name: string;
   content: string;
   ttl: number;
@@ -37,7 +38,7 @@ export function isZoneDeployed(domainName: string): boolean {
   return fsSync.existsSync(deployedZonePath(domainName));
 }
 
-function zoneName(recordName: string, domain: string): string {
+export function zoneName(recordName: string, domain: string): string {
   const trimmed = recordName.trim();
   if (trimmed === "" || trimmed === "@" || trimmed === domain) return "@";
   return trimmed.endsWith(`.${domain}`) ? trimmed.slice(0, -(domain.length + 1)) : trimmed;
@@ -58,21 +59,20 @@ function fqdn(value: string): string {
 export function renderZoneFile(
   domainName: string,
   records: ZoneRecord[],
+  /** Panelden eklenen ikincil sunucuların adları. */
+  secondaries: string[] = [],
 ): { content: string; warnings: string[] } {
   assertValidDomainName(domainName);
   const warnings: string[] = [];
 
   const primaryNs = env.DNS_PRIMARY_NS ?? `ns1.${domainName}`;
   if (!env.DNS_PRIMARY_NS) warnings.push("DNS_PRIMARY_NS tanımlı değil — placeholder kullanıldı.");
-  const secondaryNs = env.DNS_SECONDARY_NS;
+  const secondaryNs = new Set([env.DNS_SECONDARY_NS, ...secondaries].filter((name): name is string => Boolean(name) && name !== primaryNs));
   const hostmaster = (env.DNS_HOSTMASTER_EMAIL ?? `hostmaster@${domainName}`).replace("@", ".");
   // Standart DNS zone seri kuralı: YYYYMMDDNN (10 hane, artan). Bu fonksiyon
-  // SAF ve durumsuz olduğu için gerçek bir "günün kaçıncı revizyonu" sayacı
-  // tutulamıyor — YYYYMMDDHH (saat çözünürlüğü) kullanılır: aynı 10 hane
-  // uzunluğunda, okunur ve gün içinde kendiliğinden artar. Tek sınırı: aynı
-  // saat içinde ikinci bir render birebir aynı seri üretir (BIND bunu
-  // "değişiklik yok" sayar, bir sonraki saate kadar yayılmaz) — tek yetkili
-  // kullanım için kabul edilebilir bir ödünleşim.
+  // SAF ve durumsuz olduğu için YYYYMMDDHH (saat çözünürlüğü) üretir. Aynı
+  // saat içindeki ikinci değişiklikte numarayı deploy-zone.sh yayındakinin
+  // üstüne çıkarır; ikincil sunucular yeni içeriği yalnız öyle alır.
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, "0");
   const serial = Number(
@@ -91,7 +91,7 @@ export function renderZoneFile(
     "",
   );
   lines.push(`    IN  NS  ${fqdn(primaryNs)}`);
-  if (secondaryNs) lines.push(`    IN  NS  ${fqdn(secondaryNs)}`);
+  for (const name of secondaryNs) lines.push(`    IN  NS  ${fqdn(name)}`);
   lines.push("");
 
   for (const record of records) {
@@ -102,7 +102,7 @@ export function renderZoneFile(
     } else if (record.record_type === "SRV") {
       // BIND SRV syntax: priority weight port target.
       value = `${record.priority ?? 0} ${record.weight ?? 0} ${record.port ?? 0} ${fqdn(record.content)}`;
-    } else if (record.record_type === "CNAME") {
+    } else if (record.record_type === "CNAME" || record.record_type === "NS") {
       value = fqdn(record.content);
     } else if (record.record_type === "TXT") {
       // DKIM public key gibi 255 bayttan uzun TXT değerleri BIND'de birden
@@ -119,8 +119,18 @@ export function renderZoneFile(
   return { content: lines.join("\n") + "\n", warnings };
 }
 
+/** İkincil sunucuların adları; ops/scripts/zone-ctl.py yazar, ikincil yoksa dosya da yoktur. */
+export async function secondaryNames(): Promise<string[]> {
+  try {
+    return JSON.parse(await fs.readFile("/var/lib/panel-state/dns-secondaries.json", "utf8")) as string[];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
+}
+
 export async function writeZoneFile(domainName: string, records: ZoneRecord[]) {
-  const { content, warnings } = renderZoneFile(domainName, records);
+  const { content, warnings } = renderZoneFile(domainName, records, await secondaryNames());
   await fs.mkdir(ZONES_DIR, { recursive: true });
   const outPath = zoneFilePath(domainName);
   await fs.writeFile(outPath, content, "utf8");

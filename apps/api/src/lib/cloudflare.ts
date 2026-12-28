@@ -35,6 +35,7 @@ export interface CloudflareDnsRecord {
   content: string;
   ttl: number;
   proxied?: boolean;
+  priority?: number;
 }
 
 export interface DnsRecordInput {
@@ -48,7 +49,8 @@ export interface DnsRecordInput {
   priority?: number;
   // SRV: Cloudflare "content" değil "data" objesi bekler; "name" burada
   // "_service._proto.name" formunda gönderilir (zaten çağıran taraf hesaplar).
-  data?: {
+  // CAA da "data" ile gider.
+  data?: { flags: number; tag: string; value: string } | {
     service?: string;
     proto?: string;
     name?: string;

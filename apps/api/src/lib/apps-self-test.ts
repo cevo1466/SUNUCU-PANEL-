@@ -39,6 +39,7 @@ export function runAppsSelfTest(): void {
   const app = { runtime_type: "app" as const, php_version: null, proxy_port: null };
   assert.match(buildLocationBlock({ ...app, app_name: "magaza" }), /proxy_pass http:\/\/unix:\/var\/www\/vhosts\/_apps\/magaza\.sock;/);
   assert.throws(() => buildLocationBlock({ ...app, app_name: "x; }" }), /geçersiz/);
+  assert.match(buildLocationBlock({ ...app, app_name: "magaza", app_account: 12 }), /_apps\/h12\/magaza\.sock;/);
   const promBlock = buildLocationBlock({ ...app, app_name: "prometheus", basic_auth_line: "admin:$6$salt$hash" }, null, "prom.test");
   assert.match(promBlock, /auth_basic "Korumalı alan";/);
   assert.match(promBlock, /auth_basic_user_file \/etc\/nginx\/conf\.d\/\.htpasswd-prom\.test;/);

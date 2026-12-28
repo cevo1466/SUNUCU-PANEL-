@@ -76,6 +76,7 @@ export default function AppsPage() {
                               <strong>{app.name}</strong>
                             </Link>
                             {app.server_name && <Badge tone="info">{app.server_name}</Badge>}
+                            {data.admin && app.runtime !== null && <Badge tone="info">Ayrı ortam</Badge>}
                             {data.admin && app.owner_name && <Badge>{app.owner_name}</Badge>}
                           </div>
                           <div className="sp-hint sp-mono" style={{ overflowWrap: "anywhere" }}>

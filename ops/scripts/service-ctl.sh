@@ -20,6 +20,15 @@ ensure_syslog() {
   install -d -m 700 "$LOG_DIR"
   # 5 MB'lık en çok üç dosya: günlükler diski dolduramaz.
   (umask 077; syslogd -O "$LOG_DIR/system.log" -s 5120 -b 2 9>&-)
+  # Site kullanıcıları günlüğe uydurma satır yazıp başkasının adresini Fail2ban'a
+  # engelletemesin: günlüğü yalnız root ve servis hesapları kullanır.
+  local tries=0
+  until [ -S /dev/log ] && [ "$(stat -c %a /dev/log)" = 666 ]; do
+    tries=$((tries + 1)); [ "$tries" -le 30 ] || { echo "! günlük soketi açılmadı" >&2; return 0; }
+    sleep 0.1
+  done
+  chmod 0600 /dev/log
+  setfacl -m u:postfix:rw,u:dovecot:rw,u:dovenull:rw,u:opendkim:rw,u:named:rw /dev/log
 }
 
 case "${1:-}" in

@@ -171,6 +171,8 @@ interface AppState {
   releases: Kept[];
   /** Yalnız Compose projesinde: web dışındaki servisler, başlatma sırasıyla. */
   services?: Record<string, Side>;
+  /** Uygulama başka çalışma ortamına taşındı; bu kopya silinene veya geri dönülene kadar kapalı durur. */
+  parked?: true;
 }
 
 /** Kullanıcıya gösterilecek, beklenen hata. */
@@ -368,13 +370,27 @@ export class Releases {
   }
   private async startAll(app: string) {
     // Diski doldurduğu için durdurulan uygulama yedekten veya yarım işten sonra kendiliğinden açılmaz.
-    if (this.policies[app]?.halted) return;
+    if (this.policies[app]?.halted || this.state[app]?.parked) return;
     const database = this.activeDatabase(app);
     for (const container of this.running(app)) await this.startContainer(container, database);
   }
   private async stopAll(app: string) {
     const database = this.activeDatabase(app);
     for (const container of this.running(app).reverse()) await this.stopContainer(container, database, 30);
+  }
+
+  /** Uygulamayı kapatır ve kapalı tutar (`parked`) ya da yeniden açar. Veri ve sürümler yerinde kalır. */
+  async park(app: string, parked: boolean): Promise<void> {
+    const state = this.state[app];
+    if (!state) throw new DockerError(404, "Uygulama bu ortamda yayında değil.");
+    if ([...this.jobs.values()].some((job) => job.app === app && job.status !== "live" && job.status !== "failed")) {
+      throw new DockerError(409, "Yayınlama sürerken uygulama taşınamaz.");
+    }
+    if (parked) state.parked = true;
+    else delete state.parked;
+    await this.write("apps.json", this.state);
+    if (parked) await this.stopAll(app);
+    else await this.startAll(app);
   }
 
   /** Sırayla yazar: bir uygulama silinirken diğeri yayınlanabilir, ikisi de aynı dosyayı değiştirir. */
@@ -1279,11 +1295,16 @@ export class Releases {
     if (created.code !== 0) throw new ReleaseError(`Derleyici hazırlanamadı: ${created.output.trim().split("\n").pop()?.slice(0, 200)}`);
   }
 
+  /**
+   * Hesapların ayrı ortamları aynı sunucunun portlarını paylaşır ve birbirinin
+   * duran sürümlerini göremez; her ortam kendi aralığından alır (AGENT_PORTS).
+   */
   private async freePort(): Promise<number> {
+    const [first, count] = (process.env.AGENT_PORTS ?? "28000 1000").split(" ").map(Number);
     const kept = new Set(Object.values(this.state).flatMap((app) => app.releases.map((release) => release.port)));
     // 32768 ve üstünü Linux giden bağlantılara dağıtır; duran bir sürümün portu
     // orada olsaydı geri dönüşte başkasının elinde olabilirdi.
-    for (let port = 28_000; port < 29_000; port++) {
+    for (let port = first; port < first + count; port++) {
       if (kept.has(port)) continue;
       const free = await new Promise<boolean>((resolve) => {
         const probe = net.createServer();

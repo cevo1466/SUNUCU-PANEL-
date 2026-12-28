@@ -18,6 +18,8 @@ import filesRoutes from "./routes/files.js";
 import backupsRoutes from "./routes/backups.js";
 import offsiteRoutes from "./routes/offsite.js";
 import dnsRoutes from "./routes/dns.js";
+import dnsChangeRoutes from "./routes/dns-changes.js";
+import dnsServerRoutes from "./routes/dns-server.js";
 import sslRoutes from "./routes/ssl.js";
 import ftpRoutes from "./routes/ftp.js";
 import mailRoutes from "./routes/mail.js";
@@ -28,6 +30,8 @@ import isolationRoutes from "./routes/isolation.js";
 import { quotaChanged, startQuotaMonitor } from "./lib/quota.js";
 import quotaRoutes from "./routes/quota.js";
 import redisRoutes from "./routes/redis.js";
+import securityRoutes from "./routes/security.js";
+import mailServerRoutes from "./routes/mail-server.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
@@ -36,6 +40,7 @@ import serversRoutes from "./routes/servers.js";
 import githubAppsRoutes from "./routes/github-apps.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
+import { startSecurityEvents } from "./lib/security-events.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startReleaseSync } from "./lib/apps.js";
 import { startCronScheduler } from "./lib/cron.js";
@@ -177,6 +182,8 @@ export async function buildServer() {
   await fastify.register(backupsRoutes);
   await fastify.register(offsiteRoutes);
   await fastify.register(dnsRoutes);
+  await fastify.register(dnsChangeRoutes);
+  await fastify.register(dnsServerRoutes);
   await fastify.register(sslRoutes);
   await fastify.register(ftpRoutes);
   await fastify.register(mailRoutes);
@@ -195,6 +202,8 @@ export async function buildServer() {
   await fastify.register(webhookRoutes);
   await fastify.register(wordpressRoutes);
   await fastify.register(panelUpdateRoutes);
+  await fastify.register(securityRoutes);
+  await fastify.register(mailServerRoutes);
 
   return fastify;
 }
@@ -235,6 +244,7 @@ async function main() {
   startMetricsRecorder(fastify.pg, (err) => fastify.log.warn({ err }, "kaynak ölçümü kaydedilemedi"));
   startAlertMonitor(fastify.pg);
   startAuditRetention(fastify);
+  startSecurityEvents(fastify.pg, (err) => fastify.log.warn({ err }, "güvenlik olayı kaynağı okunamadı"));
   startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
   startServerHealthMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu sağlık kontrolü hatası"));
   startNodeSync(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu yayınları eşitlenemedi"));

@@ -214,7 +214,9 @@ done
 release v2.0.0
 printf '#!/bin/sh\ncat "%s/release.json"\n' "$WORK" > "$WORK/bin/curl"
 sed -e "s#^target=.*#target=$WORK/installer#" -e "s#https://github.com/cevo1466/SUNUCU-PANEL-.git#file://$WORK/first#" \
-  -e '/EUID/d' "$SOURCE/bootstrap.sh" > "$WORK/bootstrap.sh"
+  -e '/EUID/,/^fi$/d' "$SOURCE/bootstrap.sh" > "$WORK/bootstrap.sh"
+# Yetki denetiminden bir parça kalırsa betik kendini sudo ile sonsuza kadar yeniden açar.
+! grep -q 'exec sudo' "$WORK/bootstrap.sh" || fail 'yetki denetimi testten çıkarılamadı'
 [[ "$(bash "$WORK/bootstrap.sh" 2>/dev/null | tail -1)" == yayin ]] || fail 'ilk kurulum yayınlanan sürümü almalı'
 echo daha-yeni > "$WORK/first/content"; git -C "$WORK/first" commit -qam daha-yeni
 [[ "$(bash "$WORK/bootstrap.sh" 2>/dev/null | tail -1)" == yayin ]] || fail 'yarım bırakılan kurulum yeniden başlatılamadı'

@@ -1,5 +1,135 @@
 # Test raporu
 
+## v2.2.0 (28 Aralık 2026)
+
+Sonuçlar tek bir geliştirme makinesinde (4 çekirdek, 16 GB, KVM yok), sahte verilerle alındı. **Gerçek VDS ve
+gerçek alan adı bu sürümde henüz denenmedi.** Yayınlanan kodun GitHub Actions sonuçları
+[PR 20](https://github.com/cevo1466/SUNUCU-PANEL-/pull/20) içindedir. Ölçülen süreler makineye bağlıdır.
+
+### Kurulum
+
+| Test | Geçen / kalan | Kapsam |
+| --- | --- | --- |
+| `tests/installer/unit.py` | 40 / 0 | Doğrulama kuralları, oturum, tek kullanımlık kod, yetki ayrımı, sır temizleme |
+| `tests/installer/wizard.cjs` | 41 / 0 | Gerçek tarayıcıda on adım; 1920x1080, 1440x900, 1366x768, 1024x768, 390x844; açık ve koyu tema; yenileme, hata, yeniden deneme |
+| `tests/installer/terminal.py` | 6 / 0 | `--check`, `--cli`, `--unattended`, `--resume`; Ctrl+C, unutulan parola, bozuk dosya |
+| `tests/installer/launcher.sh` | 24 / 0 | `kur.sh` ve `kur.ps1` (PowerShell 7.6, Linux) |
+
+Bu testlerde kurulum adımları sunucuya dokunmaz. Adımların gerçeği ayrıca **temiz Ubuntu 24.04 sanal makinesinde**
+(4 GB RAM, öykünen işlemci) denendi: başlatıcı → SSH → sihirbaz → kurulum → panel. 19 adım 15 dakika 42 saniyede bitti. Ardından
+iki adımlı doğrulamayla giriş, PHP 8.4 sitesi, posta hesabı, yerel DNS bölgesi ve Güvenlik Merkezi denendi; geçici kurulum
+servisi kapanmıştı. Docker paketi makinede hazırdı ve derleme önbelleği dışarıdan verildi; gerçek sunucuda süre farklı olur.
+
+### Güvenlik, DNS ve posta
+
+| Paket | Geçen / kalan | Kapsam |
+| --- | --- | --- |
+| `tests/guard/kernel.py` | 44 / 0 | Güvenlik duvarı, gerçek nftables; geri dönüş zamanlayıcısı |
+| `tests/guard/fail2ban.py` | 26 / 0 | Gerçek Fail2ban |
+| `security` | 66 / 0 | Panel uçları, yetki, web terminali |
+| `waf` | 60 / 0 | WordPress, Laravel, Next.js, dosya yükleme ve API trafiği; bozuk kural |
+| `scan` | 42 / 0 | ClamAV, karantina ve geri yükleme; imzalar testin kendi dosyasıdır |
+| `access-rules` | 37 / 0 | Site, panel, FTP ve posta; ülke verisi testin kendi dosyasıdır |
+| `security-events` | 29 / 0 | On bir kaynak, gruplama, bildirim eşiği |
+| `dns-advanced` | 73 / 0 | DNSSEC, ikincil sunucuya gerçek aktarım, geçmiş, geri alma |
+| `mail-queue`, `mail-limits`, `spam` | 26, 30, 36 / 0 | Gerçek Postfix ve Rspamd |
+
+### Önceki özellikler
+
+| Paket | v2.1.0 | v2.2.0 |
+| --- | --- | --- |
+| `tenants` | 107 / 0 | 107 / 0 |
+| `isolation` | 79 / 0 | 79 / 0 |
+| `persistence` | 18 / 0 | 18 / 0 |
+| `plans` | 54 / 0 | 54 / 0 |
+| `ssl` | 28 / 0 | 28 / 0 |
+| `quota` | 43 / 0 | 43 / 0 |
+| `backup` | 60 / 0 | 60 / 0 |
+| `identity` | 68 / 0 | 68 / 0 |
+| `access` | 37 / 0 | 37 / 0 |
+| `services` | 45 / 0 | 45 / 0 |
+| `redis` | 72 / 0 | 72 / 0 |
+| `mail` | 22 / 0 | 25 / 0 |
+| `cron` | 40 / 0 | 40 / 0 |
+| `app-domain` | 55 / 0 | 55 / 0 |
+
+`monitoring` bu makinede v2.1.0'da da 20 / 3'tür (cgroup v1); `hosting` ve `offsite` burada tamamlanamaz (wordpress.org ve imaj erişimi).
+Bu üçü GitHub Actions'ta koşulur.
+
+### Yükseltme
+
+`upgrade-test.sh`: bozuk sürüm ve geri dönüş, dosyalar değişirken kapanma, ardından gerçek güncelleme; veriler, ayarlar, yedekler ve
+mevcut PHP sitesi denetlenir.
+
+| Geçiş | Sonuç |
+| --- | --- |
+| v2.1.0 → v2.2.0 | geçti |
+| v2.0.1 → v2.2.0 | geçti |
+| v2.0.0 → v2.2.0 | geçti |
+| v1.0.0 → v2.2.0 | geçti |
+| v2.2.0 → v2.2.0 (aynı sürüm) | geçti |
+
+Bu makinede IPv6 olmadığı için kaynak kopyalarından `listen [::]` satırları çıkarıldı.
+
+### Müşteriye ayrı uygulama ortamı
+
+`apps-accounts-test.sh`: **71 / 0**, Ubuntu 24.04 sanal makinesinde, gerçek kullanıcılar ve gerçek rootless Docker ile; bir müşterinin
+ortamı proje kotalı ext4 diskindeydi. Kapsam: açma, verili taşıma, eski kopyaya dönüş, bozuk sürümde kendiliğinden geri dönüş, iki
+müşterinin dosya, Docker, ağ ve panel yalıtımı, çekirdek disk sınırı, yeniden başlatma ve servis yenileme (168 istekte hata yok).
+
+Test iki gerçek sorun buldu: disk sınırı servisi hiç çalışmıyordu (`quota-ctl.py` modül olarak yüklenince kendi komutunu
+çalıştırıyordu) ve sınır konamayınca açma komutu anlaşılır bir hata vermiyordu. İkisi de düzeltildi.
+
+Boş bir ortam 71 MB (Docker) ve yaklaşık 30 MB (uygulama servisi) bellek kullanır. Öykünen işlemcide ortamın açılması 165-171 sn, verili
+uygulamanın taşınması 239 sn sürdü; gerçek sunucuda daha kısa olması beklenir, ölçülmedi.
+
+### Kaynak tüketimi
+
+| Modül | Ölçüm |
+| --- | --- |
+| Kurulum servisi (web + yardımcı) | 22 + 22 MB; kurulum bitince kapanır |
+| Güvenlik servisi | 11 MB; boşta öykünen makinede bile %1'in altında işlemci |
+| Fail2ban | 25 MB |
+| WAF | İstek başına yaklaşık 2 ms, 10 MB; 50 sitede 11 MB |
+| Rspamd | Boşta 145 MB, en çok 357 MB |
+| ClamAV | Yalnız tarama sırasında; 1.600 MB boş bellek yoksa başlamaz |
+| Ülke kuralı | Nginx yenilemesi 0,9 sn (TR), 4,5 sn (US); ülke verisi 15 MB disk |
+
+v2.1.0 ile karşılaştırma (`tests/regression/load.sh`, yeni modüller kapalı, iki tur, ters sırayla; düşen istek yok):
+
+| Ölçüm | v2.1.0 | v2.2.0 |
+| --- | --- | --- |
+| İki siteli panel boşta, işlemci | %0,8-1,0 | %1,2 |
+| İki siteli panel boşta, bellek | 547-802 MB | 559-560 MB |
+| Statik site, istek/sn | 7.450-7.588 | 7.614-7.694 |
+| PHP, istek/sn | 6.463-6.811 | 6.393-6.496 |
+| PHP + MariaDB, istek/sn | 4.882-5.318 | 4.598-4.940 |
+| Panel giriş sayfası, istek/sn | 227-256 | 194-230 |
+| Panel API, istek/sn | 1.393-1.608 | 1.393-1.520 |
+
+Boştaki işlemci artışı yeni dakikalık denetimlerdendir. İstek hızlarındaki fark iki tur arasındaki oynama kadardır.
+
+### GitHub Actions'ın bulduğu hatalar
+
+Yerel makine cgroup v1 kullandığı için görünmeyen hatalar GitHub Actions'ta (Ubuntu 24.04) ve sanal makinede ortaya çıktı, düzeltildi:
+
+- Zararlı yazılım taraması ve spam filtresi cgroup v2 kullanan sunucuda hiç açılmıyordu; bellek sınırı artık işlem başına konuyor.
+- Sitelerin PHP `mail()` gönderim limiti, Ubuntu'nun `fs.protected_regular=2` ayarında sayım yapamıyordu.
+- Sunucuda başka bir Docker projesi varsa panelin dış ağı iç ağıyla aynı adres aralığını alabiliyor ve panele ulaşılamıyordu
+  (v2.1.0'da da var). Web ve terminal kurulumu artık aralığı önceden ayırır.
+- Sunucu genelinde (`/etc/environment`) başka bir kullanıcının `XDG_RUNTIME_DIR` değeri tanımlıysa uygulama ortamı yeniden
+  başlatılınca açılmıyor, uygulamalar kapalı kalıyordu. Sanal makinede üretildi; düzeltmeden sonra aynı ayarla 6-7 saniyede açıldı.
+
+Sanal makine ayrıca tamamen yeniden başlatıldı: ortak ortam ile hesabın ayrı ortamı ve içlerindeki uygulamalar kendiliğinden geri geldi.
+
+### Bu sürümde sınanmayanlar
+
+- Gerçek Windows 10/11, Linux Mint masaüstü ve gerçek VDS.
+- Debian, AlmaLinux ve Rocky üzerinde web kurulumu ve güvenlik servisi (paket adları kodda var, yalnız Ubuntu 24.04 denendi).
+- Gerçek Let's Encrypt sertifikası, alan adı firmasında DS kaydı, internet postası, gerçek kara liste sorgusu.
+- ClamAV imzalarının ve DB-IP verisinin gerçek ağdan indirilmesi (bu makineye kapalı).
+- XFS üzerinde uygulama ortamı kotası.
+
 ## v2.1.0 (28 Aralık 2026, yerel)
 
 Aşağıdaki sonuçlar **tek bir geliştirme makinesinde** (4 çekirdek, 16 GB, Docker 29, KVM yok) ve sahte verilerle alındı.

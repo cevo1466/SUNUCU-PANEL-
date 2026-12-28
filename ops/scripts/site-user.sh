@@ -146,6 +146,8 @@ php_admin_value[open_basedir] = $VHOSTS/$1/:$tmp/
 php_admin_value[sys_temp_dir] = $tmp
 php_admin_value[upload_tmp_dir] = $tmp
 php_admin_value[session.save_path] = $tmp
+php_value[upload_max_filesize] = 64M
+php_value[post_max_size] = 64M
 POOL
 }
 
@@ -177,6 +179,8 @@ pm.start_servers = 1
 pm.min_spare_servers = 1
 pm.max_spare_servers = 2
 pm.max_requests = 500
+php_value[upload_max_filesize] = 64M
+php_value[post_max_size] = 64M
 POOL
 }
 
@@ -407,6 +411,9 @@ case "$CMD" in
       isolated=$((isolated + 1))
     done
     write_shared_pool
+    # Nginx'in varsayılan 1 MB sınırı telefon fotoğrafına bile yetmez. PHP'deki
+    # sınırla aynıdır; kendi sınırını yazan site ve panel etkilenmez.
+    echo 'client_max_body_size 64m;' > /etc/nginx/conf.d/upload-limit.conf
     if [ "$isolated" -gt 0 ]; then gate_all; fi
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;

@@ -13,6 +13,29 @@
   ön kontrol yapar, siteyi sınar ve sorun çıkarsa geri alır. Dosya sayısına bağlı kısa bir kesinti olur.
 - Root gerektiren yeni bir işlem yalnız `ops/scripts/root.sh` listesine eklenir ve girdisini kendisi doğrular.
 
+## Güvenlik Merkezi
+- Sunucu tarafındaki işler (güvenlik duvarı, Fail2ban, SSH) panel konteynerinde değil, sunucudaki ayrı bir serviste
+  (`studio-panel-guard`) çalışır. Panel ona Unix soketinden yalnız tanımlı işlemleri iletir; servis her değeri kendisi
+  yeniden denetler. Ele geçirilen panel komut çalıştıramaz, SSH veya panel portunu kapatamaz.
+- Güvenlik ayarını değiştiren işlemler yönetici parolasını yeniden ister ve İşlem geçmişi'ne yazılır.
+- Ayrıntılar: [FIREWALL.md](FIREWALL.md), [FAIL2BAN.md](FAIL2BAN.md), [WAF.md](WAF.md) (zararlı yazılım taraması dahil),
+  [MAIL_SECURITY.md](MAIL_SECURITY.md), [DNSSEC.md](DNSSEC.md).
+
+## Web terminali
+- Kapalı gelir ve yalnız sunucuda root ile açılır (`security-module.sh terminal on`). Ele geçirilmiş bir panel bunu
+  kendine açamaz.
+- Yalnız yönetici kullanır; her oturumda parola ve iki adımlı doğrulama kodu sorulur. İki adımlı giriş açık değilse
+  terminal açılmaz.
+- Oturum en çok 15 dakika sürer, 5 dakika boş durursa kapanır. Aynı anda tek oturum olur.
+- Kabuk, yetkisiz `studio-terminal` hesabıyla çalışır: sudo yetkisi, Docker erişimi ve parolası yoktur, sır dosyalarını
+  okuyamaz. Root işi için `su -` ile root parolasını siz yazarsınız.
+- Bayiler ve müşteriler terminali göremez.
+
+## Güvenlik olayları
+**Güvenlik → Güvenlik olayları** girişler, engeller, WAF, tarama, SSH, spam, gönderim limiti, disk, SSL, DNS ve servis
+kesintilerini tek listede toplar. Yinelenenler tek satırda sayılır; durum düzelince olay kendiliğinden kapanır. Telegram
+bağlıysa seçtiğiniz düzey ve üstündeki olaylar oraya da gider; kapatılabilir.
+
 ## Redis
 Her site kendi Redis sürecini, Linux kullanıcısını ve parolasını alır. Unix soketine yalnız o sitenin kullanıcısı
 girebilir, TCP portu açılmaz. Yönetim komutları kapalıdır, bellek pakete bağlıdır. Tek Redis üzerinde ACL yerine
@@ -34,7 +57,7 @@ anahtar kalıbıyla sınırlanamaz.
 
 ## Kalan riskler
 - Panel konteyneri ayrıcalıklıdır; bu yüzden uygulamalar içinde değil, ayrı ve yetkisiz bir Docker'da çalışır.
-- Müşteriler uygulama yayınlayabilir, ama yalnız yönetici paketten açarsa. Bütün uygulamalar aynı yetkisiz Docker'ı ve
+- Müşteriler uygulama yayınlayabilir, ama yalnız yönetici paketten açarsa. Ayrı ortam açılmadıkça bütün uygulamalar aynı yetkisiz Docker'ı ve
   çekirdeği paylaşır; güvenmediğiniz müşteriye ayrı uzak sunucu verin ([TENANT_ISOLATION.md](TENANT_ISOLATION.md)).
 - Mağazadan kurulan n8n ve Uptime Kuma'da ilk açan kişi yönetici
   olur: kurulum biter bitmez hesabı oluşturun.

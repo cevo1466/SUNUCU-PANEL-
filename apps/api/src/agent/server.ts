@@ -530,6 +530,12 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
     await releases.restart(appName.parse((request.params as { name: string }).name), disk_mb);
     return { ok: true };
   });
+  for (const action of ["park", "unpark"] as const) {
+    app.post(`/v1/apps/:name/${action}`, async (request) => {
+      await releases.park(appName.parse((request.params as { name: string }).name), action === "park");
+      return { ok: true };
+    });
+  }
   app.post("/v1/packages", async (request, reply) => {
     reply.code(202);
     return releases.deployPackage(packageInput.parse(request.body));

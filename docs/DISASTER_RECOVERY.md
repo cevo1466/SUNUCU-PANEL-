@@ -18,8 +18,15 @@
 7. Uygulama varsa modülü açın (`apps-module.sh enable`), sonra Yedekler → Uygulama yedekleri → Yeniden aç.
 8. Disk kotası kullanıyorsanız yeni diskte yeniden açın ([QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md)).
 
-Geri gelmeyenler: API anahtarları, dış depo bilgileri, GitHub App bağlantıları. Redis önbelleği de yedeğe
-girmez; siteler onu yeniden doldurur, parolaları panelden yeniden alınır.
+Geri gelmeyenler: API anahtarları, dış depo bilgileri, GitHub App bağlantıları, güvenlik ve posta koruma ayarları
+(güvenlik duvarı kuralları, Fail2ban, WAF, erişim kuralları, spam ve gönderim limitleri), DNS şablonları ve müşterilerin
+ayrı uygulama ortamları. Bunları yeni sunucuda yeniden açın; güvenlik duvarı kurallarını **Güvenlik Merkezi → Güvenlik duvarı →
+Kuralları indir** ile önceden saklayabilirsiniz.
+
+**DNSSEC açık alan adları:** imza anahtarları yedekte yoktur. Yeni sunucuyu açmadan önce alan adı firmasındaki DS kaydını
+silin ve TTL süresi kadar bekleyin; yoksa alan adı doğrulama yapan çözücülerde açılmaz.
+
+Redis önbelleği de yedeğe girmez; siteler onu yeniden doldurur, parolaları panelden yeniden alınır.
 
 ## Merkezi panel kaybolur, uzak sunucu ayaktaysa
 

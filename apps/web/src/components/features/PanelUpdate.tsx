@@ -29,7 +29,7 @@ export function PanelUpdateNotice() {
       .then((info) => {
         if (!cancelled && info.status?.update_available) setVersion(info.status.latest?.version ?? null);
       })
-      // Özet sayfası bu bilgi olmadan da çalışır; hata Sunucu sayfasında görünür.
+      // Özet sayfası bu bilgi olmadan da çalışır; hata Güncellemeler sayfasında görünür.
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -40,14 +40,14 @@ export function PanelUpdateNotice() {
   return (
     <Note>
       <strong>Yeni panel sürümü var: {version}.</strong>{" "}
-      <Link className="sp-link" href="/server">
+      <Link className="sp-link" href="/server/updates">
         İncele ve güncelle
       </Link>
     </Note>
   );
 }
 
-/** Sunucu sayfasındaki sürüm kutusu ve Güncelle butonu. Yalnız yönetici görür. */
+/** Güncellemeler sayfasındaki sürüm kutusu ve Güncelle butonu. Yalnız yönetici görür. */
 export function PanelUpdate() {
   const { user } = useShell();
   if (user?.role !== "admin") return null;

@@ -1,6 +1,37 @@
 # Değişiklikler
 
-## v2.1.0 (hazırlanıyor, yayınlanmadı)
+## v2.2.0
+
+### Yenilikler
+- Kurulum tarayıcıdan yapılıyor: Linux ve Windows için tek komutlu başlatıcı, gereksinim ölçümü, DNS denetimi, canlı
+  ilerleme, yarım kalan kurulumdan devam. Terminal (`--cli`), denetim (`--check`) ve etkileşimsiz (`--unattended`)
+  kurulum aynı motoru kullanıyor.
+- Güvenlik Merkezi: güvenlik duvarı (onaylanmazsa kendiliğinden geri dönen değişiklikler), Fail2ban, IP engelleme, SSH
+  anahtarları ve oturumları, WAF (ModSecurity ve OWASP CRS), zararlı yazılım taraması ve karantina (ClamAV).
+- E-posta: mail kuyruğu, hesap ve alan adı başına gönderim limiti, spam filtresi ve karantina (Rspamd), teslimat
+  günlükleri, DNS, PTR, sertifika ve kara liste denetimi.
+- DNS: DNSSEC (imzalama, DS kaydı ve üst kayıt otoritesinin denetimi), ikincil DNS ve güvenli zone aktarımı, şablonlar,
+  toplu düzenleme, içe ve dışa aktarma, kayıt geçmişi ve geri alma, sunucular arası tutarlılık denetimi.
+- Erişim kuralları: siteye, panele, FTP'ye ve e-postaya IP ve ülke bazlı kısıtlama. Ülke verisi: DB-IP (CC BY 4.0).
+- Web terminali: varsayılan kapalı, yalnız yönetici, parola yeniden sorulur; root yetkisi ve Docker soketi yoktur.
+- Güvenlik olayları: giriş, engelleme, WAF, tarama, SSH, spam, disk, SSL, DNS ve servis olayları tek listede.
+- Müşteriye ayrı uygulama ortamı: kendi Linux kullanıcısı, Docker'ı, derleme önbelleği ve proje kotası açıksa çekirdeğin
+  uyguladığı disk sınırı. Uygulamalar panelden taşınır ve geri alınabilir.
+
+### Düzeltilenler
+- Nginx, sitelere 1 MB'tan büyük dosya yüklenmesini engelliyordu (WordPress medya yüklemeleri dahil). Sınır artık 64 MB.
+- Var olmayan adrese gelen posta artık kabul anında reddediliyor. Önceden kabul edilip gönderene iade ediliyordu; gönderen
+  sahteyse sunucu üçüncü kişilere iade yollayıp kara listeye girebiliyordu.
+- Sunucuda başka bir Docker projesi varken kurulan panele ulaşılamayabiliyordu; kurulum artık panelin iç ağ aralığını ayırır.
+- Sunucu genelinde başka bir kullanıcının `XDG_RUNTIME_DIR` değeri tanımlıysa uygulama ortamı yeniden başlayınca açılmıyordu.
+
+### Yöneticinin bilmesi gerekenler
+- Güncelleme hiçbir yeni korumayı kendiliğinden açmaz. WAF, ClamAV ve Rspamd siz kurana kadar kaynak kullanmaz.
+- Ayrı uygulama ortamı hesap hesap, sunucuda açılır; hiçbir uygulama kendiliğinden taşınmaz.
+- Güvenlik duvarı, Fail2ban ve SSH ekranları için eski kurulumlarda bir kez
+  `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` gerekir.
+
+## v2.1.0
 
 Geçiş adımları: [docs/MIGRATION_V2_TO_V2_1.md](docs/MIGRATION_V2_TO_V2_1.md)
 

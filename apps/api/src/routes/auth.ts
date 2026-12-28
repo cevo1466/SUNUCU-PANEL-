@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import type { Role } from "@studio-panel/shared";
 import { z } from "zod";
+import { panelLoginAllowed } from "../lib/access.js";
 import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
 import { registerInputSchema, loginInputSchema, secondFactorCodeSchema } from "@studio-panel/shared";
@@ -14,6 +15,7 @@ import {
   takeChallenge,
   verifySecondFactor,
 } from "../lib/two-factor.js";
+import { reportFailedLogin } from "../lib/guard.js";
 import { recordAuth } from "../lib/audit.js";
 import { env } from "../env.js";
 import { invalidInput } from "../lib/validation.js";
@@ -137,15 +139,26 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const passwordOk = await verifyPassword(password, user?.password_hash ?? (await absentUserHash));
     if (!user || !passwordOk) {
       await recordAuth(fastify, request, "login.failed", { actor: email, userId: user?.id, outcome: "denied" });
+      reportFailedLogin(request);
       reply.code(401);
       return { error: "E-posta veya parola hatalı." };
     }
+    if (!(await allowedHere(request, reply, user))) return reply;
     if (user.totp_enabled_at) {
       return { two_factor_required: true, challenge: createChallenge(user.id) };
     }
     await recordAuth(fastify, request, "login.ok", { actor: user.email, userId: user.id });
     return openSession(request, reply, user);
   });
+
+  /** IP ve ülke kuralı parola doğrulandıktan sonra denetlenir; yabancı biri kuralın varlığını öğrenemez. */
+  async function allowedHere(request: FastifyRequest, reply: FastifyReply, user: { id: number; email: string }): Promise<boolean> {
+    const ip = clientIp(request);
+    if (await panelLoginAllowed(ip)) return true;
+    await recordAuth(fastify, request, "login.refused", { actor: user.email, userId: user.id, outcome: "denied" });
+    reply.code(403).send({ error: `Bu adresten (${ip}) panele giriş kapalı. Sunucu yöneticinize başvurun.` });
+    return false;
+  }
 
   // İkinci adım: parola doğrulanmış, oturum henüz açılmamıştır.
   fastify.post("/api/auth/login/verify", async (request, reply) => {
@@ -173,10 +186,12 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const method = await verifySecondFactor(fastify.pg, userId, code);
     if (!method) {
       await recordAuth(fastify, request, "login.code_failed", { actor: user.email, userId, outcome: "denied" });
+      reportFailedLogin(request);
       reply.code(401);
       return { error: "Kod geçersiz veya daha önce kullanılmış." };
     }
     dropChallenge(challenge);
+    if (!(await allowedHere(request, reply, user))) return reply;
     await recordAuth(fastify, request, method === "recovery" ? "login.recovery" : "login.ok", {
       actor: user.email,
       userId,

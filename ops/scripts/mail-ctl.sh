@@ -89,6 +89,25 @@ sync_vmailbox_domains() {
   postmap lmdb:/etc/postfix/vmailbox_domains
 }
 
+# Postfix var olmayan adresi SMTP sırasında reddetsin. Liste yokken iletiyi kabul edip
+# sonradan iade ediyordu; gönderen sahteyse iade üçüncü bir kişiye gider (backscatter)
+# ve sunucu kara listeye girer.
+RECIPIENTS=/etc/postfix/vmailbox_users
+recipients_enabled() { [ "$(postconf -h virtual_mailbox_maps)" = "lmdb:$RECIPIENTS" ]; }
+sync_recipients() {
+  [ -f /etc/dovecot/passwd ] || return 0
+  awk -F: '$1 ~ /@/ { print $1 " OK" }' /etc/dovecot/passwd > "$RECIPIENTS.new"
+  chmod 0644 "$RECIPIENTS.new"
+  mv -f "$RECIPIENTS.new" "$RECIPIENTS"
+  postmap "lmdb:$RECIPIENTS"
+  # Yöneticinin kendi haritası varsa ona dokunulmaz.
+  if [ -z "$(postconf -h virtual_mailbox_maps)" ]; then
+    # Dovecot ad+etiket@alanadı adresini zaten teslim eder; Postfix de aynı ayracı bilmeli.
+    [ -n "$(postconf -h recipient_delimiter)" ] || postconf -e 'recipient_delimiter = +'
+    postconf -e "virtual_mailbox_maps = lmdb:$RECIPIENTS"
+  fi
+}
+
 # DKIM anahtarlarını sadece GERÇEK mail hesabı olan domainler için taşır —
 # self-test'in ürettiği onlarca test.invalid anahtarı OpenDKIM'e hiç girmez
 # (bkz. ops/generated/dkim/, doğal olarak vmailbox_domains'te yer almazlar).
@@ -177,6 +196,7 @@ case "${1:-}" in
   reload)
     sync_dovecot_passwd
     sync_vmailbox_domains
+    sync_recipients
     sync_opendkim_keys
     start_opendkim; start_dovecot; start_postfix
     postfix reload
@@ -190,6 +210,7 @@ case "${1:-}" in
   start)
     sync_dovecot_passwd
     sync_vmailbox_domains
+    sync_recipients
     sync_opendkim_keys
     start_opendkim
     start_dovecot
@@ -209,6 +230,11 @@ case "${1:-}" in
     echo "✓ $2 yeniden başlatıldı."
     ;;
   ensure)
+    # Konteyner yeniden açılmadan güncellenen kurulumlarda liste ilk kez burada kurulur.
+    if [ -z "$(postconf -h virtual_mailbox_maps)" ]; then
+      sync_recipients
+      if postfix_running && recipients_enabled; then postfix reload; fi
+    fi
     opendkim_running || { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] opendkim çalışmıyor, başlatılıyor"; start_opendkim; }
     dovecot_running  || { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] dovecot çalışmıyor, başlatılıyor"; start_dovecot; }
     postfix_running  || { echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] postfix çalışmıyor, başlatılıyor"; start_postfix; }
