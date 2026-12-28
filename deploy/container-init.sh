@@ -205,6 +205,9 @@ EOF
   chown root:dovecot /etc/dovecot/passwd
   chmod 0640 /etc/dovecot/passwd
 fi
+# Yeri dolan kutuya gelen posta gönderene geri dönmesin; Postfix kuyruğunda
+# beklesin ve yer açılınca teslim edilsin. Eski kurulumlara da eklenir.
+grep -q '^quota_full_tempfail' /etc/dovecot/dovecot.conf || printf 'quota_full_tempfail = yes\n' >> /etc/dovecot/dovecot.conf
 
 if [[ ! -f "$STATE/opendkim/.panel-configured" ]]; then
   cat > /etc/opendkim/opendkim.conf <<'EOF'

@@ -149,8 +149,10 @@ export interface PlanLimits {
   max_cpus: number | null;
   max_customers: number | null;
   redis_mb: number | null;
+  max_inodes: number | null;
 }
-export type PlanInput = PlanLimits & { name: string };
+export type TrafficPolicy = "warn" | "pause";
+export type PlanInput = PlanLimits & { name: string; traffic_policy: TrafficPolicy };
 export type HostingPlan = PlanInput & { id: number; customers: number };
 export interface PlanUsageCounts {
   domains: number;
@@ -190,6 +192,33 @@ export interface AccountPlan {
   usage: PlanUsageCounts;
   disk: { bytes: number; complete: boolean } | null;
   traffic?: CustomerDisk | null;
+}
+
+export type UsageLevel = "ok" | "warning" | "critical" | "full";
+export type UsagePart = "web" | "mail" | "mysql" | "postgres" | "apps" | "volumes" | "ftp" | "logs" | "backups";
+export interface AccountUsage {
+  /** null = henüz ölçülmedi; tek bir bölümün null olması o bölümün ölçülemediğini söyler. */
+  parts: Record<UsagePart, number | null> | null;
+  /** `enforced`: sınırı çekirdek uyguluyor. false ise yalnız ölçülür. */
+  disk: { bytes: number; complete: boolean; limit: number | null; level: UsageLevel; enforced: boolean };
+  inodes: { used: number | null; limit: number | null; level: UsageLevel; enforced: boolean };
+  traffic: { bytes: number; limit: number | null; level: UsageLevel; policy: TrafficPolicy; paused: boolean };
+  group: { bytes: number; inodes: number; traffic: number; customers: number } | null;
+  measured_at: string | null;
+  history: Array<{ day: string; bytes: number }>;
+  months: Array<{ month: string; bytes: number; requests: number }>;
+}
+
+export interface QuotaOverview {
+  status: {
+    fs: string;
+    device: string;
+    project: "off" | "accounting" | "enforced";
+    user: "off" | "accounting" | "enforced";
+    reason: "fs_unsupported" | "device_missing" | "tools_missing" | "not_enabled" | null;
+  };
+  at: string | null;
+  error: string | null;
 }
 
 export interface DomainDiskUsage {
@@ -1694,6 +1723,9 @@ export const api = {
     request<{ ok: boolean; account_kept: boolean }>(`/api/domains/${id}/customer-account`, { method: "DELETE" }),
   customers: () => request<{ customers: Customer[] }>("/api/customers"),
   customersDisk: () => request<{ disk: CustomerDisk[] }>("/api/customers/disk"),
+  accountUsage: (refresh = false) => request<AccountUsage>(`/api/account/usage${refresh ? "?refresh=1" : ""}`),
+  customerUsage: (id: number, refresh = false) => request<AccountUsage>(`/api/customers/${id}/usage${refresh ? "?refresh=1" : ""}`),
+  quota: () => request<QuotaOverview>("/api/quota"),
   customersTraffic: () => request<{ traffic: CustomerDisk[] }>("/api/customers/traffic"),
   createCustomer: (input: { username: string; email: string; password?: string; plan_id: number | null; role?: "customer" | "reseller" }) =>
     request<{ id: number; email: string; password: string }>("/api/customers", { method: "POST", body: JSON.stringify(input) }),

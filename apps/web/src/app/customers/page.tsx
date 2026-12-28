@@ -7,6 +7,7 @@ import { api, ApiError, type Customer, type CustomerDisk, type Domain, type Host
 import { formatBytes } from "@/lib/format";
 import { PLAN_FIELDS, planSummary } from "@/lib/plans";
 import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { UsageDetails } from "@/components/features/UsageDetails";
 import { FormModal, ListError, useAction, usePolled } from "@/components/features/docker/shared";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -374,6 +375,8 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
     Object.fromEntries(PLAN_FIELDS.map(({ key }) => [key, plan?.[key] != null ? String(plan[key]) : ""])) as Record<keyof PlanLimits, string>,
   );
 
+  const [policy, setPolicy] = useState(plan?.traffic_policy ?? "warn");
+
   async function save() {
     if (!name.trim()) throw new Error("Pakete bir ad verin.");
     const limits = {} as PlanLimits;
@@ -397,7 +400,7 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
         limits[key] = Number(text);
       }
     }
-    const input = { name: name.trim(), ...limits };
+    const input = { name: name.trim(), traffic_policy: policy, ...limits };
     await (plan ? api.updatePlan(plan.id, input) : api.createPlan(input));
     await onSaved();
   }
@@ -419,6 +422,12 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
           />
         </Field>
       ))}
+      <Field label="Trafik dolunca" hint="Durdurulan siteler yeni ayda veya paket yükseltilince kendiliğinden açılır.">
+        <select className="sp-select" value={policy} onChange={(event) => setPolicy(event.target.value as typeof policy)}>
+          <option value="warn">Yalnız uyar</option>
+          <option value="pause">Siteleri ay sonuna dek durdur</option>
+        </select>
+      </Field>
     </FormModal>
   );
 }
@@ -434,6 +443,7 @@ function ManageCustomer({
   reload: () => Promise<void>;
   onClose: () => void;
 }) {
+  const [showUsage, setShowUsage] = useState(false);
   const [free, setFree] = useState<Domain[] | null>(null);
   const [chosen, setChosen] = useState("");
   const [busy, setBusy] = useState(false);
@@ -482,6 +492,10 @@ function ManageCustomer({
         <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <PlanSelect plans={plans} value={customer.plan_id} onChange={(id) => run(() => api.setCustomerPlan(customer.id, id))} />
         </fieldset>
+        <Button aria-expanded={showUsage} onClick={() => setShowUsage((open) => !open)}>
+          {showUsage ? "Kullanımı gizle" : "Kullanımı göster"}
+        </Button>
+        {showUsage && <UsageDetails customerId={customer.id} />}
         {customer.domains.length > 0 && (
           <div className="sp-table-wrap">
             <table className="sp-table">

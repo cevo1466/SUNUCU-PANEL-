@@ -12,7 +12,7 @@ RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
     php84-mysqli php84-openssl php84-pdo php84-pdo_mysql php84-pdo_pgsql \
     php84-pecl-redis php84-pgsql php84-phar php84-session php84-simplexml php84-sodium \
     php84-tokenizer php84-xml php84-xmlreader php84-xmlwriter php84-zip \
-    postfix postgresql16 postgresql16-client pure-ftpd redis rsync sudo \
+    postfix postgresql16 postgresql16-client pure-ftpd quota-tools redis rsync sudo \
     tzdata unzip util-linux
 RUN if ! command -v php >/dev/null 2>&1; then ln -s /usr/bin/php84 /usr/bin/php; fi
 

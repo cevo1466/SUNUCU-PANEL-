@@ -224,7 +224,7 @@ function DashboardView() {
           </Panel>
 
           <div className="sp-stack">
-            {user?.role === "customer" && <PlanUsage />}
+            {(user?.role === "customer" || user?.role === "reseller") && <PlanUsage />}
             <Panel>
               <PanelHead title="Kurulum durumu" />
               <PanelBody flush>

@@ -370,6 +370,25 @@ export class Releases {
     }));
   }
 
+  /** Uygulama başına imaj, kalıcı veri ve yedek alanı (bayt). Ortak imaj katmanı kimseye yazılmaz. */
+  async disk(): Promise<Record<string, { images: number; volumes: number; backups: number }>> {
+    const usage = await this.docker.json<{
+      Images: Array<{ RepoTags: string[] | null; Size: number; SharedSize: number }> | null;
+      Volumes: Array<{ Name: string; UsageData?: { Size: number } | null }> | null;
+    }>("GET", "/system/df?type=image&type=volume", { timeoutMs: 55_000 });
+    const result: Record<string, { images: number; volumes: number; backups: number }> = {};
+    for (const app of Object.keys(this.state)) {
+      const images = (usage.Images ?? []).filter((image) => image.RepoTags?.some((tag) => tag.startsWith(`sp-app/${app}:`)));
+      const volumes = (usage.Volumes ?? []).filter(({ Name }) => Name.startsWith(volumePrefix(app)) || Name === dataVolume(app));
+      result[app] = {
+        images: images.reduce((sum, image) => sum + Math.max(0, image.Size - Math.max(0, image.SharedSize)), 0),
+        volumes: volumes.reduce((sum, volume) => sum + Math.max(0, volume.UsageData?.Size ?? 0), 0),
+        backups: (await this.backups(app)).reduce((sum, backup) => sum + backup.size_bytes, 0),
+      };
+    }
+    return result;
+  }
+
   /** İşler tek tek yapılır: iki build aynı anda sunucuyu yavaşlatmasın. */
   private async enqueue(id: number, app: string, run: (release: Release, log: Log) => Promise<void>, mask = masker([])) {
     if (this.jobs.has(id)) throw new DockerError(409, "Bu yayınlama zaten kayıtlı.");

@@ -16,8 +16,9 @@ export const PLAN_FIELDS: Array<{
     label: "Disk (MB)",
     unit: "",
     min: 1,
-    hint: "Site dosyaları, posta kutuları ve veritabanları. Dolunca panelden yükleme durur; sitenin kendi yazdığı dosyalar ve gelen posta durdurulmaz.",
+    hint: "Site dosyaları, posta, veritabanları ve uygulamalar. Dolunca panelden yükleme durur; FTP, PHP ve gelen postanın da durması için sunucuda disk kotası açık olmalıdır (Sunucu sayfası). Hiçbir dosya silinmez.",
   },
+  { key: "max_inodes", label: "Dosya sayısı", unit: "dosya", min: 1000, hint: "Dosya ve klasör sayısı. Sunucuda disk kotası açık değilse yalnız ölçülür ve uyarılır." },
   {
     key: "traffic_gb",
     label: "Aylık trafik (GB)",

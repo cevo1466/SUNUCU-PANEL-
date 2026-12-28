@@ -592,6 +592,11 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(409);
         return { error: "Yayın zaten açık." };
       }
+      const { rows: limited } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND traffic_paused", [id]);
+      if (action === "resume" && limited[0]) {
+        reply.code(409);
+        return { error: "Aylık trafik sınırı dolduğu için yayın durduruldu. Yeni ayda veya paket yükseltilince kendiliğinden açılır." };
+      }
       if (action === "pause" && !isNginxDeployed(owned.domain_name)) {
         reply.code(409);
         return { error: "Domain şu an Nginx'te yayında değil, durdurulacak bir şey yok." };

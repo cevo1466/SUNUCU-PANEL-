@@ -25,6 +25,8 @@ import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
 import isolationRoutes from "./routes/isolation.js";
+import { quotaChanged, startQuotaMonitor } from "./lib/quota.js";
+import quotaRoutes from "./routes/quota.js";
 import redisRoutes from "./routes/redis.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
@@ -94,6 +96,12 @@ export async function buildServer() {
     );
   });
 
+  // Sınırı veya bir hesabın domainlerini değiştiren işlem çekirdek kotasını da günceller.
+  fastify.addHook("onResponse", async (request, reply) => {
+    if (request.method === "GET" || reply.statusCode >= 400) return;
+    const url = request.routeOptions.url ?? "";
+    if (/^\/api\/(plans|customers)(\/|$)/.test(url) || /^\/api\/domains(\/:id)?$/.test(url) || /customer-account|restore|isolation/.test(url)) quotaChanged();
+  });
   // Otomatik günlük kapalı olduğu için sunucu hatalarını burada yakalıyoruz.
   // 4xx yazılmaz: geçersiz girdi ve 401 normal işleyişin parçası, hata değil.
   fastify.addHook("onResponse", async (request, reply) => {
@@ -177,6 +185,7 @@ export async function buildServer() {
   await fastify.register(runtimeRoutes);
   await fastify.register(isolationRoutes);
   await fastify.register(redisRoutes);
+  await fastify.register(quotaRoutes);
   await fastify.register(adminerRoutes);
   await fastify.register(dockerRoutes);
   await fastify.register(serversRoutes);
@@ -218,6 +227,7 @@ async function main() {
   // çıkış yapamazdı (gerçekten yaşandı — self-test "geçti" yazıp sonsuza
   // kadar asılı kaldı, bkz. Oturum notu).
   startCronScheduler(fastify.pg, (err) => fastify.log.error({ err }, "zamanlanmış görev çalıştırılamadı"));
+  startQuotaMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "kota turu tamamlanamadı"));
   startMetricsRecorder(fastify.pg, (err) => fastify.log.warn({ err }, "kaynak ölçümü kaydedilemedi"));
   startAlertMonitor(fastify.pg);
   startAuditRetention(fastify);

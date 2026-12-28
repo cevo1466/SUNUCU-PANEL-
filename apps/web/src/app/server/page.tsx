@@ -18,6 +18,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { LogView } from "@/components/ui/LogView";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
+import { QuotaOverview } from "@/components/features/QuotaOverview";
 import { RedisOverview } from "@/components/features/RedisOverview";
 import { PanelUpdate } from "@/components/features/PanelUpdate";
 
@@ -516,6 +517,7 @@ export default function ServerPage() {
           <>
             <ServicesPanel health={health} onLog={showLog} onChanged={load} />
             <CertificatesPanel health={health} />
+            <QuotaOverview />
             <RedisOverview />
             <JobsPanel health={health} onLog={showLog} />
           </>

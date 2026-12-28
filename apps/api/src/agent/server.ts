@@ -469,6 +469,8 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
     }));
   });
 
+  app.get("/v1/disk", async () => releases.disk());
+
   app.get("/v1/networks", async () => {
     const networks = await docker.json<Array<{ Id: string; Name: string; Driver: string; IPAM?: { Config?: Array<{ Subnet?: string }> } }>>("GET", "/networks");
     return networks.map((network) => ({

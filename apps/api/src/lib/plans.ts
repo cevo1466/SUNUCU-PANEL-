@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
-import { withAccountLock, withMysql } from "./databases.js";
+import { databaseSizes } from "./database-sizes.js";
+import { withAccountLock } from "./databases.js";
 import { domainsDiskUsage } from "./disk-usage.js";
-import { rootArgs } from "./root.js";
-
-const execFileAsync = promisify(execFile);
+import { collectTraffic, currentMonth } from "./quota.js";
 
 const count = (min: number) => z.number().int().min(min).max(100_000).nullable();
 const optionalInt = (min: number, max = 100_000) =>
@@ -35,6 +32,10 @@ export const planSchema = z.object({
   max_customers: optionalInt(0, 10_000),
   /** Hesabın bütün Redis'lerinin toplam belleği; 0 = Redis kapalı. */
   redis_mb: optionalInt(0, 1_000_000),
+  /** Dosya ve klasör sayısı; çekirdek kotası açıksa zorunlu, değilse ölçülür. */
+  max_inodes: optionalInt(1_000, 1_000_000_000),
+  /** Aylık trafik dolunca: yalnız uyar ya da ay sonuna dek siteyi durdur. */
+  traffic_policy: z.enum(["warn", "pause"]).default("warn"),
 });
 export type PlanInput = z.infer<typeof planSchema>;
 export const PLAN_COLUMNS = Object.keys(planSchema.shape) as Array<keyof PlanInput>;
@@ -103,26 +104,6 @@ export function planned(fastify: FastifyInstance, resource: Counted, handler: Ro
   };
 }
 
-/** Veritabanlarının diskteki boyutu. Okunamayan motor null döner. */
-async function databaseSizes(pg: Pool): Promise<{ postgres: Map<string, number> | null; mysql: Map<string, number> | null }> {
-  const [postgres, mysql] = await Promise.all([
-    pg
-      .query<{ name: string; bytes: string }>(
-        `SELECT datname AS name, pg_database_size(oid) AS bytes FROM pg_database
-          WHERE datname IN (SELECT db_name FROM panel_databases WHERE engine = 'postgres')`,
-      )
-      .then(({ rows }) => new Map(rows.map((row) => [row.name, Number(row.bytes)])))
-      .catch(() => null),
-    withMysql(async (conn) => {
-      const [rows] = (await conn.query(
-        "SELECT table_schema AS name, SUM(data_length + index_length) AS bytes FROM information_schema.tables GROUP BY table_schema",
-      )) as [Array<{ name: string; bytes: string | number | null }>];
-      return new Map(rows.map((row) => [row.name, Number(row.bytes ?? 0)]));
-    }).catch(() => null),
-  ]);
-  return { postgres, mysql };
-}
-
 export interface DiskTotal {
   /** Ölçülebilenlerin toplamı: siteler, posta kutuları ve veritabanları. */
   bytes: number;
@@ -156,60 +137,55 @@ export async function accountsDisk(pg: Pool, userIds: number[], refresh = false)
   return totals;
 }
 
+/** Hesabın kendi paketi ve bağlı olduğu bayinin paketi; bayi sınırı müşterileriyle ortaktır. */
+async function diskScopes(pg: Pool, userId: number): Promise<Array<{ name: string; disk_mb: number; ids: number[]; reseller: boolean }>> {
+  const { rows } = await pg.query<{ name: string; disk_mb: number; ids: number[]; reseller: boolean }>(
+    `SELECT p.name, p.disk_mb, owner.id <> $1 AS reseller,
+            ARRAY(SELECT x.id FROM users x WHERE x.id = owner.id OR x.reseller_id = owner.id) AS ids
+       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) JOIN hosting_plans p ON p.id = owner.plan_id
+      WHERE me.id = $1 AND p.disk_mb IS NOT NULL ORDER BY reseller`,
+    [userId],
+  );
+  return rows;
+}
+
 /**
- * Panelden gelen dosyayı disk sınırına göre reddeder. Sitenin kendi kodunun,
- * FTP'nin ve gelen postanın yazdığı burada durdurulamaz; ölçüme girer.
+ * Panelden gelen dosyayı disk sınırına göre baştan reddeder. Sitenin kendi
+ * kodunu, FTP'yi ve gelen postayı ancak çekirdek kotası durdurur (lib/quota.ts).
  */
 export function diskGuard(fastify: FastifyInstance) {
   return async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
     const user = request.currentUser;
     if (!user || user.role === "admin") return;
-    const { plan } = await accountPlan(fastify.pg, user.id);
-    if (!plan?.disk_mb) return;
-    const limit = plan.disk_mb * 1024 * 1024;
     const incoming = Number(request.headers["content-length"] ?? 0) || 0;
-    const over = async (refresh: boolean) =>
-      (await accountsDisk(fastify.pg, [user.id], refresh)).get(user.id)!.bytes + incoming > limit;
-    // Ölçüm iki dakika saklanır: yer açan müşteri eski değere takılmasın.
-    if ((await over(false)) && (await over(true))) {
+    for (const scope of await diskScopes(fastify.pg, user.id)) {
+      const limit = scope.disk_mb * 1024 * 1024;
+      const over = async (refresh: boolean) =>
+        [...(await accountsDisk(fastify.pg, scope.ids, refresh)).values()].reduce((sum, item) => sum + item.bytes, incoming) > limit;
+      // Ölçüm iki dakika saklanır: yer açan müşteri eski değere takılmasın.
+      if (!(await over(false)) || !(await over(true))) continue;
       // Yükleme gövdesi okunmadan 409 dönüldüğünde ters vekil akışın bitmesini bekleyip
       // 504'e düşmesin diye kalan gövde tüketilir ve bağlantı kapatılır.
       request.raw.resume();
       reply.header("connection", "close");
       return reply.code(409).send({
-        error: `${plan.name} paketinin ${plan.disk_mb} MB disk sınırı bu işlem için yetmiyor. Yer açın veya hosting sağlayıcınızla görüşün.`,
+        error: scope.reseller
+          ? "Hosting sağlayıcınızın disk alanı doldu. Sağlayıcınızla görüşün."
+          : `${scope.name} paketinin ${scope.disk_mb} MB disk sınırı bu işlem için yetmiyor. Yer açın veya hosting sağlayıcınızla görüşün.`,
       });
     }
   };
 }
 
-/** Hesapların aylık Nginx erişim trafiğini bayt cinsinden ölçer; ölçülemeyen complete=false döner. */
+/** Hesapların bu ayki web trafiği. Günlük okunamadıysa son bilinen değer complete=false ile döner. */
 export async function accountsTraffic(pg: Pool, userIds: number[]): Promise<Map<number, DiskTotal>> {
-  const totals = new Map<number, DiskTotal>(userIds.map((id) => [id, { bytes: 0, complete: true }]));
-  if (!userIds.length) return totals;
-  const { rows } = await pg.query<{ user_id: number; domain_name: string }>(
-    "SELECT user_id, domain_name FROM domains WHERE user_id = ANY($1) ORDER BY domain_name",
-    [userIds],
+  const complete = await collectTraffic(pg).then(() => true, () => false);
+  const totals = new Map<number, DiskTotal>(userIds.map((id) => [id, { bytes: 0, complete }]));
+  const { rows } = await pg.query<{ user_id: number; bytes: string }>(
+    "SELECT user_id, SUM(bytes) AS bytes FROM domain_traffic WHERE month = $2 AND user_id = ANY($1) GROUP BY user_id",
+    [userIds, currentMonth()],
   );
-  if (!rows.length) return totals;
-  const uniqueDomains = [...new Set(rows.map((row) => row.domain_name))];
-  try {
-    const { stdout } = await execFileAsync("sudo", rootArgs("domain-traffic", ...uniqueDomains), { timeout: 15_000 });
-    const byDomain = new Map<string, number>();
-    for (const line of stdout.split("\n")) {
-      const [domain, raw] = line.trim().split("\t");
-      const bytes = Number(raw);
-      if (domain && Number.isFinite(bytes) && bytes >= 0) byDomain.set(domain, bytes);
-    }
-    for (const row of rows) {
-      const entry = totals.get(row.user_id)!;
-      const measured = byDomain.get(row.domain_name);
-      if (measured === undefined) entry.complete = false;
-      else entry.bytes += measured;
-    }
-  } catch {
-    for (const entry of totals.values()) entry.complete = false;
-  }
+  for (const row of rows) totals.get(row.user_id)!.bytes = Number(row.bytes);
   return totals;
 }
 
