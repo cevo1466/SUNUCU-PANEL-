@@ -20,7 +20,7 @@ curl -X POST https://panel.ornek.com/api/domains \
 
 - Anahtar, sahibinin yetkisiyle çalışır: müşteri anahtarı yalnız o müşterinin domainlerini görür.
 - "Yalnız okuma" anahtarı yalnız GET isteği yapabilir.
-- Hesap güvenliği, panel güncellemesi, dış depo, panel ayar yedeği ve Adminer anahtarla kullanılamaz.
+- Hesap güvenliği, Güvenlik Merkezi, panel güncellemesi, dış depo, panel ayar yedeği ve Adminer anahtarla kullanılamaz.
 - Bir anahtar dakikada en çok 120 istek yapabilir. Bir hesapta en çok 20 anahtar olabilir.
 - Hesabın parolasını değiştirmek anahtarı silmez. Yönetici müşterinin parolasını yenilerse müşterinin bütün
   anahtarları silinir.
@@ -168,6 +168,34 @@ Yanıtlar JSON'dur. Hatalar `{"error":"açıklama"}` biçimindedir.
 | DELETE | `/api/servers/:id/permissions/:userId` | Sunucu yetkisi kaldırıldı |
 | POST | `/api/github-apps` | GitHub App bağlantısı eklendi |
 | DELETE | `/api/github-apps/:id` | GitHub App bağlantısı silindi |
+| POST | `/api/apps/:id/move` | Uygulama başka çalışma ortamına taşınıyor |
+| POST | `/api/apps/:id/move/undo` | Uygulamanın eski kopyasına dönüldü |
+| DELETE | `/api/apps/:id/move/old` | Uygulamanın eski kopyası silindi |
+| POST | `/api/domains/:id/dns/changes` | DNS kayıtları toplu değiştirildi |
+| POST | `/api/dns/templates` | DNS şablonu kaydedildi |
+| DELETE | `/api/dns/templates/:id` | DNS şablonu silindi |
+| POST | `/api/dns-server/zones/:id/dnssec` | DNSSEC ayarı değiştirildi |
+| PUT | `/api/dns-server/secondaries` | İkincil DNS sunucuları değiştirildi |
+| POST | `/api/dns-server/pairing` | İkincil DNS eşleştirme kodu görüntülendi |
+| POST | `/api/dns-server/join` | Sunucu ikincil DNS olarak bağlandı |
+| POST | `/api/dns-server/leave` | İkincil DNS bağlantısı kaldırıldı |
+| POST | `/api/dns-server/republish` | Yayındaki DNS bölgeleri yeniden yazıldı |
+| POST | `/api/mail/queue/actions` | Mail kuyruğunda işlem yapıldı |
+| PUT | `/api/mail/limits` | Gönderim limitleri değiştirildi |
+| POST | `/api/mail/spam/install` | Spam filtresi kuruldu |
+| PUT | `/api/mail/spam` | Spam filtresi ayarı değiştirildi |
+| POST | `/api/mail/spam/remove` | Spam filtresi kaldırıldı |
+
+## v2.2.0 ile gelenler
+
+- Güvenlik Merkezi uçları (`/api/security/...`) API anahtarına kapalıdır; yalnız panel oturumuyla çalışır.
+- `POST /api/domains/:id/dns/changes/preview`: toplu DNS değişikliğinin önizlemesi, hiçbir şey yazmaz. `POST .../changes`
+  uygular; `GET .../dns/history` geçmişi, `GET .../dns/export` bölge dosyasını verir.
+- `GET /api/dns-server`, `GET /api/mail/queue`, `/api/mail/deliveries`, `/api/mail/health`, `/api/mail/limits` ve
+  `/api/mail/spam` yalnız yöneticiye açıktır.
+- `GET /api/apps/runtimes` (yönetici): hesapların ayrı uygulama ortamları, durumları ve disk sınırları.
+- `POST /api/apps/:id/move` gövdesi `{"to":"account"}` veya `{"to":"shared"}`. `POST .../move/undo` eski kopyaya döner,
+  `DELETE .../move/old` gövdesindeki `{"confirm":"<uygulama adı>"}` ile eski kopyayı siler.
 
 ## v2.1.0 ile gelenler
 

@@ -24,7 +24,7 @@ container_of() { "${@:2}" ps -q --filter "name=^sp-$1-"; }
 start_with_admin
 module enable >/dev/null 2>&1 || { module enable; exit 1; }
 plan() { jq -nc --argjson disk "$1" '{name:"Uygulama",max_domains:null,disk_mb:$disk,max_databases:null,max_mail_accounts:null,max_ftp_accounts:null,max_cron_jobs:null,
-  max_apps:5,max_memory_mb:1024,max_cpus:3,apps_enabled:true,allow_github:true,app_servers:[],build_minutes:20}'; }
+  max_apps:5,max_memory_mb:1024,max_cpus:3,apps_enabled:true,allow_github:true,app_servers:[0],build_minutes:20}'; }
 must POST /api/plans "$(plan 3000)"; PLAN="$(json .plan.id)"
 for who in ali veli; do
   must POST /api/customers "{\"username\":\"$who\",\"email\":\"$who@example.com\",\"password\":\"$PW\",\"plan_id\":$PLAN}"; declare "$who=$(json .id)"

@@ -1,5 +1,88 @@
 # Test raporu
 
+## v2.2.0 (28 Aralık 2026, yerel; yayınlanmadı)
+
+Sonuçlar tek bir geliştirme makinesinde (4 çekirdek, 16 GB, KVM yok), sahte verilerle alındı. **Gerçek VDS, gerçek alan adı ve
+GitHub Actions bu sürümde henüz çalışmadı.** Ölçülen süreler makineye bağlıdır.
+
+### Kurulum
+
+| Test | Geçen / kalan | Kapsam |
+| --- | --- | --- |
+| `tests/installer/unit.py` | 39 / 0 | Doğrulama kuralları, oturum, tek kullanımlık kod, yetki ayrımı, sır temizleme |
+| `tests/installer/wizard.cjs` | 41 / 0 | Gerçek tarayıcıda on adım; 1920x1080, 1440x900, 1366x768, 1024x768, 390x844; açık ve koyu tema; yenileme, hata, yeniden deneme |
+| `tests/installer/terminal.py` | 6 / 0 | `--check`, `--cli`, `--unattended`, `--resume`; Ctrl+C, unutulan parola, bozuk dosya |
+| `tests/installer/launcher.sh` | 24 / 0 | `kur.sh` ve `kur.ps1` (PowerShell 7.6, Linux) |
+
+Bu testlerde kurulum adımları sunucuya dokunmaz. Adımların gerçeği ayrıca **temiz Ubuntu 24.04 sanal makinesinde**
+(4 GB RAM, öykünen işlemci) denendi: başlatıcı → SSH → sihirbaz → kurulum → panel. 19 adım 15 dakika 42 saniyede bitti. Ardından
+iki adımlı doğrulamayla giriş, PHP 8.4 sitesi, posta hesabı, yerel DNS bölgesi ve Güvenlik Merkezi denendi; geçici kurulum
+servisi kapanmıştı. Docker paketi makinede hazırdı ve derleme önbelleği dışarıdan verildi; gerçek sunucuda süre farklı olur.
+
+### Güvenlik, DNS ve posta
+
+| Paket | Geçen / kalan | Kapsam |
+| --- | --- | --- |
+| `tests/guard/kernel.py` | 42 / 0 | Güvenlik duvarı, gerçek nftables; geri dönüş zamanlayıcısı |
+| `tests/guard/fail2ban.py` | 26 / 0 | Gerçek Fail2ban |
+| `security` | 66 / 0 | Panel uçları, yetki, web terminali |
+| `waf` | 60 / 0 | WordPress, Laravel, Next.js, dosya yükleme ve API trafiği; bozuk kural |
+| `scan` | 42 / 0 | ClamAV, karantina ve geri yükleme; imzalar testin kendi dosyasıdır |
+| `access-rules` | 37 / 0 | Site, panel, FTP ve posta; ülke verisi testin kendi dosyasıdır |
+| `security-events` | @EVENTS@ | On bir kaynak, gruplama, bildirim eşiği |
+| `dns-advanced` | 73 / 0 | DNSSEC, ikincil sunucuya gerçek aktarım, geçmiş, geri alma |
+| `mail-queue`, `mail-limits`, `spam` | 26, 30, 36 / 0 | Gerçek Postfix ve Rspamd |
+
+### Önceki özellikler
+
+| Paket | v2.1.0 | v2.2.0 |
+| --- | --- | --- |
+@REG@
+
+`monitoring` bu makinede v2.1.0'da da 20 / 3'tür (cgroup v1); `hosting` ve `offsite` burada tamamlanamaz (wordpress.org ve imaj erişimi).
+Bu üçü GitHub Actions'ta koşulmalıdır.
+
+### Yükseltme
+
+`upgrade-test.sh`: bozuk sürüm ve geri dönüş, dosyalar değişirken kapanma, ardından gerçek güncelleme; veriler, ayarlar, yedekler ve
+mevcut PHP sitesi denetlenir.
+
+| Geçiş | Sonuç |
+| --- | --- |
+| v2.1.0 → v2.2.0 | geçti |
+| v2.0.1 → v2.2.0 | geçti |
+| v2.0.0 → v2.2.0 | geçti |
+| v1.0.0 → v2.2.0 | @V1@ |
+| v2.2.0 → v2.2.0 (aynı sürüm) | @SAME@ |
+
+Bu makinede IPv6 olmadığı için kaynak kopyalarından `listen [::]` satırları çıkarıldı.
+
+### Müşteriye ayrı uygulama ortamı
+
+`apps-accounts-test.sh`: @ACC@
+
+### Kaynak tüketimi
+
+| Modül | Ölçüm |
+| --- | --- |
+| Kurulum servisi (web + yardımcı) | 22 + 22 MB; kurulum bitince kapanır |
+| Güvenlik servisi | 11 MB; boşta öykünen makinede bile %1'in altında işlemci |
+| Fail2ban | 25 MB |
+| WAF | İstek başına yaklaşık 2 ms, 10 MB; 50 sitede 11 MB |
+| Rspamd | Boşta 145 MB, en çok 357 MB |
+| ClamAV | Yalnız tarama sırasında; 1.600 MB boş bellek yoksa başlamaz |
+| Ülke kuralı | Nginx yenilemesi 0,9 sn (TR), 4,5 sn (US); ülke verisi 15 MB disk |
+
+Yeni modüllerin hiçbiri açılmadan panelin boştaki tüketimi: @IDLE@
+
+### Bu sürümde sınanmayanlar
+
+- Gerçek Windows 10/11, Linux Mint masaüstü ve gerçek VDS.
+- Debian, AlmaLinux ve Rocky üzerinde web kurulumu ve güvenlik servisi (paket adları kodda var, yalnız Ubuntu 24.04 denendi).
+- Gerçek Let's Encrypt sertifikası, alan adı firmasında DS kaydı, internet postası, gerçek kara liste sorgusu.
+- ClamAV imzalarının ve DB-IP verisinin gerçek ağdan indirilmesi (bu makineye kapalı).
+- XFS üzerinde uygulama ortamı kotası.
+
 ## v2.1.0 (28 Aralık 2026, yerel)
 
 Aşağıdaki sonuçlar **tek bir geliştirme makinesinde** (4 çekirdek, 16 GB, Docker 29, KVM yok) ve sahte verilerle alındı.
