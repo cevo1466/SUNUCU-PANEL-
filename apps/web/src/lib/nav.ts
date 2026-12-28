@@ -25,6 +25,7 @@ import {
   GlobeAltIcon,
   KeyIcon,
   LockClosedIcon,
+  BellAlertIcon,
   GlobeEuropeAfricaIcon,
   MapPinIcon,
   NoSymbolIcon,
@@ -271,6 +272,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ShieldCheckIcon,
         adminOnly: true,
         keywords: ["guvenlik", "güvenlik", "merkez", "koruma", "saldiri", "saldırı"],
+      },
+      {
+        href: "/security/events",
+        label: "Güvenlik olayları",
+        icon: BellAlertIcon,
+        adminOnly: true,
+        keywords: ["olay", "alarm", "uyari", "uyarı", "bildirim", "saldiri", "saldırı", "telegram"],
       },
       {
         href: "/security/firewall",

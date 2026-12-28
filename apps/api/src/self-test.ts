@@ -23,6 +23,7 @@ import { runPublishingSelfTest } from "./lib/publishing-self-test.js";
 import { runRedisSelfTest } from "./lib/redis-self-test.js";
 import { runMailHealthSelfTest } from "./lib/mail-health-self-test.js";
 import { runDnsPlanSelfTest } from "./lib/dns-plan-self-test.js";
+import { runSecuritySignalsSelfTest } from "./lib/security-signals-self-test.js";
 import { runWafSelfTest } from "./lib/waf-self-test.js";
 import { runCronSelfTest } from "./lib/cron-self-test.js";
 import { runMonitoringSelfTest } from "./lib/monitoring-self-test.js";
@@ -239,6 +240,7 @@ async function main() {
     runPublishingSelfTest();
     runRedisSelfTest();
     runWafSelfTest();
+    runSecuritySignalsSelfTest();
     await runMailHealthSelfTest();
     runDnsPlanSelfTest();
     runCronSelfTest();

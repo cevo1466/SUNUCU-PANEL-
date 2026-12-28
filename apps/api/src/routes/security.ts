@@ -16,6 +16,7 @@ import {
   startScan,
   startSignatureUpdate,
 } from "../lib/scan.js";
+import { changeSecurityEvent, collectSecurityEvents, listSecurityEvents, saveNotifyLevel } from "../lib/security-events.js";
 import { secondFactorLimited, verifyTotp } from "../lib/two-factor.js";
 import { accessStats, accessStatus, prepareCountries, setPanelAccess, setSiteAccess, testAccess, updateCountries } from "../lib/access.js";
 import { clientIp } from "../lib/client-ip.js";
@@ -275,6 +276,23 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
     }),
   );
   fastify.post("/api/security/access/update", async (request, reply) => handle(request, reply, anything, updateCountries));
+
+  fastify.get("/api/security/events", async () => listSecurityEvents(fastify.pg));
+  fastify.post("/api/security/events/refresh", async (request, reply) =>
+    handle(request, reply, anything, () => collectSecurityEvents(fastify.pg, (err) => request.log.warn({ err }, "güvenlik olayı kaynağı okunamadı"), true)),
+  );
+  fastify.post("/api/security/events/change", async (request, reply) =>
+    handle(request, reply, z.object({ id: z.number().int().positive(), action: z.enum(["seen", "close"]) }), async (input) => {
+      const detail = await changeSecurityEvent(fastify.pg, input.id, input.action, request.currentUser!.email);
+      if (!detail) throw new GuardError("Olay kapanmış veya hâlâ sürüyor. Sayfayı yenileyin.", 409);
+      request.auditTarget = detail.slice(0, 200);
+    }),
+  );
+  fastify.put("/api/security/events/settings", async (request, reply) =>
+    handle(request, reply, z.object({ notify_level: z.number().int().min(0).max(4).nullable() }), async (input) => {
+      await saveNotifyLevel(fastify.pg, input.notify_level);
+    }),
+  );
 
   /** Tuş vuruşları yalnız şifreli yolda gider: HTTPS veya SSH tüneli (tarayıcı kendi makinesine bağlanır). */
   function safeTransport(request: FastifyRequest): boolean {

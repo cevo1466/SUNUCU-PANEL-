@@ -140,6 +140,34 @@ export interface AccessStats {
   top: Array<{ domain: string; ip: string; count: number; country: string }>;
 }
 
+export interface SecurityEvent {
+  id: number;
+  label: string;
+  /** 0 bilgilendirme, 1 düşük, 2 orta, 3 yüksek, 4 kritik */
+  level: 0 | 1 | 2 | 3 | 4;
+  /** Süren durum: elle kapatılamaz, nedeni giderilince kapanır. */
+  ongoing: boolean;
+  domain: string | null;
+  subject: string | null;
+  detail: string;
+  impact: string;
+  advice: string;
+  href: string;
+  count: number;
+  first_at: string;
+  last_at: string;
+  seen_at: string | null;
+  closed_at: string | null;
+  history: Array<{ at: string; actor: string; text: string }>;
+}
+export interface SecurityEvents {
+  events: SecurityEvent[];
+  failed: Array<{ label: string; error: string }>;
+  checked_at: string | null;
+  notify_level: number | null;
+  telegram: boolean;
+}
+
 export interface TerminalStatus {
   /** Yalnız sunucuda root ile açılır. */
   enabled: boolean;
@@ -274,6 +302,10 @@ export const security = {
   addKey: (input: { user: string; key: string; label?: string; password: string }) => send("ssh/keys", input),
   removeKey: (input: { user: string; fingerprint: string; password: string }) => send("ssh/keys/remove", input),
   closeSession: (id: string) => send("ssh/sessions/close", { id }),
+  events: () => request<SecurityEvents>("/api/security/events"),
+  refreshEvents: () => send("events/refresh"),
+  changeEvent: (id: number, action: "seen" | "close") => send("events/change", { id, action }),
+  saveNotifyLevel: (notify_level: number | null) => send("events/settings", { notify_level }, "PUT"),
   access: () => request<AccessStatus>("/api/security/access"),
   accessStats: () => request<AccessStats>("/api/security/access/stats"),
   testAccess: (policy: AccessPolicy, ip: string) => send<{ allowed: boolean; country: string }>("access/test", { policy, ip }),

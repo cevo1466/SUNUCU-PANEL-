@@ -40,6 +40,7 @@ import serversRoutes from "./routes/servers.js";
 import githubAppsRoutes from "./routes/github-apps.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
+import { startSecurityEvents } from "./lib/security-events.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startReleaseSync } from "./lib/apps.js";
 import { startCronScheduler } from "./lib/cron.js";
@@ -243,6 +244,7 @@ async function main() {
   startMetricsRecorder(fastify.pg, (err) => fastify.log.warn({ err }, "kaynak ölçümü kaydedilemedi"));
   startAlertMonitor(fastify.pg);
   startAuditRetention(fastify);
+  startSecurityEvents(fastify.pg, (err) => fastify.log.warn({ err }, "güvenlik olayı kaynağı okunamadı"));
   startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
   startServerHealthMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu sağlık kontrolü hatası"));
   startNodeSync(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu yayınları eşitlenemedi"));
