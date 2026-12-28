@@ -1,6 +1,6 @@
-# v2.0.0'dan v2.1.0'a geçiş
+# v2.0.x'ten v2.1.0'a geçiş
 
-**İlk geçiş siteleri ve postayı kısa süre kapatır.** v2.0.0'ın konteyneri yan yana geçişi tanımaz; bu yüzden bir kez
+**İlk geçiş siteleri ve postayı kısa süre kapatır.** v2.0.0 ve v2.0.1'in konteyneri yan yana geçişi tanımaz; bu yüzden bir kez
 yeniden kurulur. Sonraki panel güncellemeleri siteleri kapatmaz. Ölçülen süre [TEST_REPORT.md](TEST_REPORT.md) içindedir;
 sunucunuzun hızına göre değişir. Bakım saati olarak **10 dakika** ayırın.
 

@@ -101,7 +101,7 @@ denemiyordu. Geri dönüş kopyaları siteler kapalıyken alınıyordu; artık s
 
 Birleştirilmiş kod (`main`'in Docker 29.10.1 tabanıyla) ve düzeltmeler yerelde yeniden koşuldu: bütün regresyon paketleri
 yukarıdaki sonuçlarla aynı, yönetim güncellemesi 45 / 0 (14.075 yoklamada 0 hata), `--infra` 26 / 0, ilk geçiş 17 / 0,
-kesilme testi 12 / 0, `node-vm` 82 / 0; v2.0.0, v1.0.0 ve aynı sürümden yükseltme geçti.
+kesilme testi 12 / 0, `node-vm` 82 / 0; v2.0.1, v2.0.0, v1.0.0 ve aynı sürümden yükseltme geçti.
 
 ### Uzak sunucu ve müşteri yalıtımı
 

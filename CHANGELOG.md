@@ -11,7 +11,6 @@ Geçiş adımları: [docs/MIGRATION_V2_TO_V2_1.md](docs/MIGRATION_V2_TO_V2_1.md)
 - Uzak sunucu kurulum betiği temiz bir sunucuda çalışıyor; uygulamaların ihtiyaç duyduğu çekirdek modülünü kendisi yükleyip
   açılışa ekliyor.
 - Altyapı güncellemesi, geri dönüş için gereken kopyaları siteler açıkken alıyor; siteler daha kısa kapanıyor.
-- Yeni açılan MySQL uygulaması hemen kaldırılabiliyor.
 - Uzak uygulamaların dal listesi, algılaması ve yedekleri o sunucudan okunuyor; yedek kalıcı veriyi de içeriyor.
 - DNS, posta veya FTP'den birinin açılamaması konteyneri yeniden başlatma döngüsüne sokmuyor.
 - Konteyner dururken veritabanları ve posta düzgün kapanıyor.
@@ -29,9 +28,12 @@ Geçiş adımları: [docs/MIGRATION_V2_TO_V2_1.md](docs/MIGRATION_V2_TO_V2_1.md)
 
 ### Yöneticinin bilmesi gerekenler
 - Altyapı paketlerinin güvenlik düzeltmeleri artık ayrı kuruluyor: ayda bir `sudo bash update.sh --infra`.
-- Konteynerin tabanı Docker 29.10.1'e, bağımlılıklar güncel sürümlerine alındı.
 - Eski ortak Redis, siz kapatana kadar çalışmaya devam ediyor.
 - Disk kotasını çekirdekte uygulatmak için dosya sisteminde proje kotasını sizin açmanız gerekiyor.
+
+## v2.0.1
+
+Yeni açılan MySQL uygulaması kaldırılabiliyor; Docker 29.10.1 ve güncel bağımlılıklar.
 
 ## v2.0.0
 
