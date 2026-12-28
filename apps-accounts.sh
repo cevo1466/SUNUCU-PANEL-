@@ -89,7 +89,7 @@ WantedBy=timers.target
 EOF
   systemctl daemon-reload
   systemctl enable --now "$LIMITS.timer" >/dev/null 2>&1
-  systemctl start "$LIMITS.service"
+  systemctl start "$LIMITS.service" || err "Disk sınırı konamadı: journalctl -u $LIMITS"
 }
 
 enable_account() {

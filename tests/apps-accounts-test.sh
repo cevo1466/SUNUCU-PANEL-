@@ -5,8 +5,11 @@
 #
 #   sudo CI=true IMAGE=clean-panel:test REPO=sahip/depo COMMIT=<sha> BRANCH=<dal> tests/apps-accounts-test.sh
 SUITE=hesap-ortami
+# Kota servisi PrivateTmp ile çalışır ve /tmp altını görmez; panel gerçek kurulumdaki gibi /opt altında durur.
+export TMPDIR=/opt
 # shellcheck source=tests/apps-panel-lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/apps-panel-lib.sh"
+unset TMPDIR
 : "${REPO:?}" "${COMMIT:?}" "${BRANCH:?}"
 mkdir -p "$ROOT/ops/scripts"
 cp "$SRC/apps-accounts.sh" "$ROOT/"; cp "$SRC"/ops/scripts/{apps-quota,quota-ctl}.py "$ROOT/ops/scripts/"

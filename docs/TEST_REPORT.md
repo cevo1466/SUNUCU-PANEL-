@@ -29,7 +29,7 @@ servisi kapanmıştı. Docker paketi makinede hazırdı ve derleme önbelleği d
 | `waf` | 60 / 0 | WordPress, Laravel, Next.js, dosya yükleme ve API trafiği; bozuk kural |
 | `scan` | 42 / 0 | ClamAV, karantina ve geri yükleme; imzalar testin kendi dosyasıdır |
 | `access-rules` | 37 / 0 | Site, panel, FTP ve posta; ülke verisi testin kendi dosyasıdır |
-| `security-events` | @EVENTS@ | On bir kaynak, gruplama, bildirim eşiği |
+| `security-events` | 29 / 0 | On bir kaynak, gruplama, bildirim eşiği |
 | `dns-advanced` | 73 / 0 | DNSSEC, ikincil sunucuya gerçek aktarım, geçmiş, geri alma |
 | `mail-queue`, `mail-limits`, `spam` | 26, 30, 36 / 0 | Gerçek Postfix ve Rspamd |
 
@@ -37,7 +37,20 @@ servisi kapanmıştı. Docker paketi makinede hazırdı ve derleme önbelleği d
 
 | Paket | v2.1.0 | v2.2.0 |
 | --- | --- | --- |
-@REG@
+| `tenants` | 107 / 0 | 107 / 0 |
+| `isolation` | 79 / 0 | 79 / 0 |
+| `persistence` | 18 / 0 | 18 / 0 |
+| `plans` | 54 / 0 | 54 / 0 |
+| `ssl` | 28 / 0 | 28 / 0 |
+| `quota` | 43 / 0 | 43 / 0 |
+| `backup` | 60 / 0 | 60 / 0 |
+| `identity` | 68 / 0 | 68 / 0 |
+| `access` | 37 / 0 | 37 / 0 |
+| `services` | 45 / 0 | 45 / 0 |
+| `redis` | 72 / 0 | 72 / 0 |
+| `mail` | 22 / 0 | 25 / 0 |
+| `cron` | 40 / 0 | 40 / 0 |
+| `app-domain` | 55 / 0 | 55 / 0 |
 
 `monitoring` bu makinede v2.1.0'da da 20 / 3'tür (cgroup v1); `hosting` ve `offsite` burada tamamlanamaz (wordpress.org ve imaj erişimi).
 Bu üçü GitHub Actions'ta koşulmalıdır.
@@ -52,8 +65,8 @@ mevcut PHP sitesi denetlenir.
 | v2.1.0 → v2.2.0 | geçti |
 | v2.0.1 → v2.2.0 | geçti |
 | v2.0.0 → v2.2.0 | geçti |
-| v1.0.0 → v2.2.0 | @V1@ |
-| v2.2.0 → v2.2.0 (aynı sürüm) | @SAME@ |
+| v1.0.0 → v2.2.0 | geçti |
+| v2.2.0 → v2.2.0 (aynı sürüm) | geçti |
 
 Bu makinede IPv6 olmadığı için kaynak kopyalarından `listen [::]` satırları çıkarıldı.
 
