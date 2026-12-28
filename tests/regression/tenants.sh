@@ -118,6 +118,14 @@ for id in "$GH_ADMIN" "$GH_CEM"; do
   api_as "$B" GET "/api/github-apps/$id/repositories"; is "başkasının depoları listelenemiyor (#$id)" 404 "$CODE"
 done
 api_as "$A" POST /api/github-apps "$(jq -nc --arg k "$(openssl genrsa 2048 2>/dev/null)" '{name:"kapali",app_id:"3",installation_id:"3",private_key:$k}')"; is 'paketi kapalı müşteri bağlantı ekleyemiyor' 403 "$CODE"
+api_as "$J1" GET "/api/github-apps?user_id=$CEM"; is 'bayi müşterisinin bağlantısını görmüyor' 0 "$(json '.apps|length')"
+api_as "$J1" POST /api/apps "$(app sizma null "{\"user_id\":$CEM,\"github_app_id\":$GH_CEM}")"; is 'bayi müşterisinin bağlantısıyla uygulama açamıyor' 403 "$CODE"
+api_as "$J1" POST /api/apps/branches "{\"repo\":\"ornek/depo\",\"user_id\":$CEM,\"github_app_id\":$GH_CEM}"; is 'bayi müşterisinin bağlantısıyla depo okuyamıyor' 403 "$CODE"
+source_of() { app x null "$1" | jq -c 'del(.name,.domain_id)'; }
+api_as "$C" PUT "/api/apps/$CAPP" "$(source_of "{\"github_app_id\":$GH_CEM}")"; is 'müşteri kendi bağlantısını seçebiliyor' 200 "$CODE"
+api_as "$J1" PUT "/api/apps/$CAPP" "$(source_of "{\"github_app_id\":$GH_CEM,\"repo\":\"ornek/gizli\"}")"; is 'bayi o bağlantıyı başka depoya çeviremiyor' 403 "$CODE"
+api_as "$J1" PUT "/api/apps/$CAPP" "$(source_of "{\"github_app_id\":$GH_CEM,\"health_path\":\"/\"}")"; is 'bayi öteki ayarları değiştirebiliyor' 200 "$CODE"
+api_as "$C" PUT "/api/apps/$CAPP" "$(source_of '{"github_app_id":null}')"; is 'müşteri bağlantıyı kaldırabiliyor' 200 "$CODE"
 # Uygulama katmanı atlansa bile veritabanı kabul etmez.
 has 'veritabanı başkasının alan adını reddediyor' app_owner_guard "$(pg "UPDATE apps SET domain_id = $AD WHERE id = $APP" 2>&1)"
 has 'veritabanı başkasının GitHub bağlantısını reddediyor' app_owner_guard "$(pg "UPDATE apps SET github_app_id = $GH_ADMIN WHERE id = $APP" 2>&1)"
@@ -160,6 +168,31 @@ api_as "$B" POST "/api/apps/$APP/rollback" "{\"release_id\":$first}"; is 'hak bi
 api_as "$C" POST /api/apps "$(app iki null '{"memory_mb":512}')"; is 'müşterinin hakkı yetse de bayinin toplamı aşılamıyor' 409 "$CODE"
 has 'neden: bayinin paketi' 'Hosting sağlayıcınızın' "$BODY"
 api_as "$D" POST /api/apps "$(app deneme)"; is 'bayisi kapalıysa müşterisi de yayınlayamıyor' 403 "$CODE"
+
+echo '» Sınırların etrafından dolaşma'
+must POST /api/plans "$(plan Olcu "$(jq -c '. + {max_apps:3,daily_deploys:null}' <<< "$open_plan")")"; MEASURED="$(json .plan.id)"
+account efe "$MEASURED"; E="$WORK/efe.jar"
+api_as "$E" POST /api/apps "$(app ilk null '{"memory_mb":800}')"; is 'büyük uygulama yayında' 201 "$CODE"; EAPP="$(json .id)"; until_ok 30 settled "$EAPP"
+BIG="$(pg "SELECT MAX(id) FROM app_releases WHERE app_id = $EAPP")"
+api_as "$E" PUT "/api/apps/$EAPP" "$(source_of '{"memory_mb":64}')"; is 'ayarı küçültülebiliyor' 200 "$CODE"
+api_as "$E" POST /api/apps "$(app iki null '{"memory_mb":800}')"; is 'yeniden yayınlanmadan küçültmek yer açmıyor' 409 "$CODE"
+api_as "$E" POST "/api/apps/$EAPP/deploy"; until_ok 30 settled "$EAPP"
+api_as "$E" POST /api/apps "$(app iki null '{"memory_mb":800}')"; is 'küçük hâli yayınlanınca yer açılıyor' 201 "$CODE"; EAPP2="$(json .id)"; until_ok 30 settled "$EAPP2"
+api_as "$E" POST "/api/apps/$EAPP/rollback" "{\"release_id\":$BIG}"; is 'eski büyük sürüme dönmek paketi aşamıyor' 409 "$CODE"
+has 'nedeni yazıyor' 'daha yüksek sınırla' "$BODY"
+api_as "$E" DELETE "/api/apps/$EAPP2" "{\"confirm\":\"m$ACCOUNT_ID-iki\",\"delete_data\":true}"
+api_as "$E" POST "/api/apps/$EAPP/rollback" "{\"release_id\":$BIG}"; is 'yer varsa dönülebiliyor' 202 "$CODE"; until_ok 30 settled "$EAPP"
+must POST /api/plans "$(plan 'Bayi dar' "$(jq -c '. + {max_apps:9,max_customers:5,daily_deploys:1}' <<< "$open_plan")")"
+account bayiuc "$(json .plan.id)" reseller; J3="$WORK/bayiuc.jar"
+account fadil "$MEASURED" customer "$J3"; FADIL=$ACCOUNT_ID
+account gul "$MEASURED" customer "$J3"; G="$WORK/gul.jar"
+api_as "$WORK/fadil.jar" POST /api/apps "$(app bir)"; is 'bayinin günlük hakkı içinde yayın' '201 true' "$CODE $(json '.release_id != null')"; FAPP="$(json .id)"; until_ok 30 settled "$FAPP"
+api_as "$G" POST /api/apps "$(app bir)"; is 'bayinin hakkı müşterileri arasında ortak' '201 null' "$CODE $(json .release_id)"; GAPP="$(json .id)"
+api_as "$J3" DELETE "/api/customers/$FADIL"; is 'bayi uygulaması olan müşteriyi silemiyor' 409 "$CODE"
+is 'uygulama sahibinde kaldı' "$FADIL" "$(pg "SELECT user_id FROM apps WHERE id = $FAPP")"
+api_as "$J3" DELETE "/api/apps/$FAPP" "{\"confirm\":\"m$FADIL-bir\",\"delete_data\":true}"; is 'bayi müşterisinin uygulamasını silebiliyor' 200 "$CODE"
+api_as "$J3" DELETE "/api/customers/$FADIL"; is 'sonra hesabı silebiliyor' 200 "$CODE"
+api_as "$G" POST "/api/apps/$GAPP/deploy"; is 'hesap silmek günlük hakkı tazelemiyor' 429 "$CODE"
 
 echo '» Paket sonradan kapatılınca'
 must PUT "/api/plans/$OPEN" "$(plan Acik)"

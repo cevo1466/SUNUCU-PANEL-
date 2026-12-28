@@ -48,6 +48,8 @@ const githubAppsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/github-apps", async (request) => {
     // Yönetici, müşteri uygulamasını düzenlerken onun bağlantılarının adını görebilir (anahtarı hiçbir zaman).
     const { user_id } = z.object({ user_id: z.coerce.number().int().positive().optional() }).parse(request.query);
+    // Bayi, müşterisinin uygulama formunu açabilir ama bağlantılarını ne görür ne kullanır.
+    if (user_id && request.currentUser!.role !== "admin" && user_id !== request.currentUser!.id) return { apps: [], setup_guide: null };
     const owner = user_id ? await resolveOwner(fastify.pg, request.currentUser!, user_id) : ownerOf(request);
     const { rows } = await fastify.pg.query<GitHubAppRow>("SELECT * FROM github_apps WHERE user_id IS NOT DISTINCT FROM $1::int ORDER BY name", [owner]);
     return {

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
-import { type AgentPolicy, AppPolicyError, authorizeRelease, requireDiskRoom } from "./app-access.js";
+import { type AgentPolicy, AppPolicyError, authorizeRelease, releaseLimits, requireDiskRoom } from "./app-access.js";
 import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "./github-app.js";
 import { publishDomain } from "./publishing.js";
@@ -142,20 +142,23 @@ export async function startRelease(
     await client.query("SELECT 1 FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
     const { rows: busy } = await client.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy.length) throw new AppError(409, "Bu uygulamanın süren bir yayınlaması var. Bitince yeniden deneyin.");
-    policy = await authorizeRelease(client, app, trigger);
+    let limits = releaseLimits(app);
     let releaseEnv: string | null = app.env_encrypted;
     let releaseCommit: string | null = commit ?? null;
     if (target) {
-      const { rows: prev } = await client.query<{ env_encrypted: string | null; commit_sha: string | null }>(
-        "SELECT env_encrypted, commit_sha FROM app_releases WHERE id = $1 AND app_id = $2",
+      const { rows: prev } = await client.query<{ env_encrypted: string | null; commit_sha: string | null; memory_mb: number | null; cpus: string | null }>(
+        "SELECT env_encrypted, commit_sha, memory_mb, cpus FROM app_releases WHERE id = $1 AND app_id = $2",
         [target, app.id],
       );
       releaseEnv = prev[0]?.env_encrypted ?? null;
       releaseCommit = releaseCommit ?? prev[0]?.commit_sha ?? null;
+      // Konteyner kurulduğu günkü sınırla geri açılır.
+      limits = { memory_mb: prev[0]?.memory_mb ?? limits.memory_mb, cpus: Number(prev[0]?.cpus ?? limits.cpus) };
     }
+    policy = await authorizeRelease(client, app, trigger, limits);
     const { rows } = await client.query<{ id: number }>(
-      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha, env_encrypted) VALUES ($1, $2, $3, $4, $5) RETURNING id",
-      [app.id, trigger, target ?? null, releaseCommit, releaseEnv],
+      "INSERT INTO app_releases (app_id, trigger, target_id, commit_sha, env_encrypted, memory_mb, cpus) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+      [app.id, trigger, target ?? null, releaseCommit, releaseEnv, limits.memory_mb, limits.cpus],
     );
     id = rows[0].id;
     await client.query("UPDATE apps SET redeploy = FALSE WHERE id = $1", [app.id]);

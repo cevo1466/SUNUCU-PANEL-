@@ -9,7 +9,7 @@ Hangi sınırı ne uygular, nerede sınanır ve nerede biter?
 | Domain, posta, veritabanı | hepsi | kendi müşterileri | kendisi |
 | Uygulamalar | hepsi | kendisi ve müşterileri | kendisi |
 | Uygulama sahibi değiştirme, sunucu ekleme, paket açma | evet | hayır | hayır |
-| GitHub bağlantısı | hepsi | yalnız kendi eklediği | yalnız kendi eklediği |
+| GitHub bağlantısı | hepsi | yalnız kendi eklediği; müşterisininkini göremez, onunla yeni depo okuyamaz | yalnız kendi eklediği |
 | Sistem konteynerleri, Docker ekranı, sunucu dosyaları | evet | hayır | hayır |
 
 Bayi, kendi paketinde olmayan izni müşterisine veremez: geçerli yetki, müşterinin paketi ile bayinin paketinin
@@ -27,6 +27,16 @@ Bayi, kendi paketinde olmayan izni müşterisine veremez: geçerli yetki, müşt
 | Uygulama derlemesi | Hesap başına ayrı BuildKit konteyneri ve önbelleği; Docker soketi ve sunucu klasörü verilmez | `node-vm-test.sh` |
 | Uygulama çalışması | Rootless Docker, uygulama başına ayrı ağ; özel ağlar, panel ve bulut üstveri adresi kapalı | `apps-deploy-test.sh`, `node-vm-test.sh` |
 
+Sayım kuralları:
+
+- Bir uygulamanın belleği, ayarındaki değer ile **çalışan sürümünkinin büyüğüdür**. Ayarı küçültmek, yeniden
+  yayınlanana kadar yer açmaz; eski ve büyük bir sürüme dönmek de paketi aşamaz.
+- Compose projesinde uygulamanın sınırı **bütün servislerin toplamıdır**. Dosyada kendi sınırı yazan servis onu alır,
+  kalanı ötekiler eşit bölüşür. (Yöneticinin kendi projelerinde sınır eskisi gibi servis başınadır.)
+- Mağaza uygulamasının yanındaki veritabanı da sayılır.
+- Bayinin günlük yayın ve eş zamanlı derleme sınırı bütün müşterilerinin toplamıdır.
+- Bayi, uygulaması olan müşteriyi silemez; önce uygulamalar silinir. Yönetici silerse uygulamalar kendisine geçer.
+
 Tetikleyici son savunmadır: panel kodunda bir hata olsa bile veritabanı, bir müşterinin uygulamasını başka hesabın alan
 adına veya GitHub bağlantısına bağlayan kaydı reddeder.
 
@@ -36,7 +46,7 @@ Varsayılan olarak **kapalıdır**. Yükseltme hiçbir müşteriye kendiliğinde
 kalır.
 
 1. Uygulamalar modülünü açın (`sudo bash apps-module.sh enable`).
-2. **Müşteriler → Hosting paketleri**: "Uygulama yayınlama"yı açın; uygulama sayısı, CPU, RAM, disk, derleme süresi, eş zamanlı
+2. **Müşteriler ve paketler → Hosting paketleri**: "Uygulama yayınlama"yı açın; uygulama sayısı, CPU, RAM, disk, derleme süresi, eş zamanlı
    derleme ve günlük yayın sınırlarını girin.
 3. GitHub, otomatik yayın, mağaza ve Compose izinlerini ayrı ayrı seçin.
 4. İzin verilen sunucuları seçin. Hiçbiri seçilmezse müşteri uygulama kuramaz.

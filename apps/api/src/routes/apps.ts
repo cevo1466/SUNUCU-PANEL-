@@ -21,7 +21,7 @@ import {
   webhookRelease,
 } from "../lib/apps.js";
 import {
-  AppPolicyError, appLockKey, appRights, canManageOwner, checkAppQuota, checkRights, LOCAL_SERVER, ownedName, requireDiskRoom, requireOwnersDomain, requireOwnersGitHub,
+  AppPolicyError, appLockKey, appRights, canManageOwner, checkAppQuota, checkRights, countedLimits, LOCAL_SERVER, ownedName, releaseLimits, requireDiskRoom, requireOwnKeys, requireOwnersDomain, requireOwnersGitHub,
   resolveOwner, VISIBLE_SQL,
 } from "../lib/app-access.js";
 import { AppsAgentError, appsModuleEnabled, callAgent } from "../lib/apps-agent.js";
@@ -174,7 +174,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       }
     }
     const { rows } = await locked(owner, async () => {
-      const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: body.domain_id }, { memory_mb: body.memory_mb, cpus: 1 });
+      const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: body.domain_id }, releaseLimits({ store_id: item.id, memory_mb: body.memory_mb, cpus: 1 }));
       if (quotaError) throw new AppError(409, quotaError);
       return fastify.pg.query<AppRow>(
         `INSERT INTO apps (name, repo, branch, domain_id, port, health_path, data_path, memory_mb, cpus, env_encrypted, store_id, server_id, user_id)
@@ -243,7 +243,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const owner = await resolveOwner(fastify.pg, request.currentUser!, body.user_id);
     const rights = await ownerRights(owner);
     if (rights) checkRights(rights, { server_id: body.server_id });
-    await requireOwnersGitHub(fastify.pg, owner, body.github_app_id);
+    await requireOwnersGitHub(fastify.pg, request.currentUser!, owner, body.github_app_id);
     return owner;
   }
   // Depo okunur, hiçbir şey kaydedilmez.
@@ -301,7 +301,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (fields.server_id) await requireEnabledServer(fastify.pg, fields.server_id);
     else if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
     await requireOwnersDomain(fastify.pg, owner, fields.domain_id);
-    await requireOwnersGitHub(fastify.pg, owner, fields.github_app_id);
+    await requireOwnersGitHub(fastify.pg, request.currentUser!, owner, fields.github_app_id);
     const { rows } = await locked(owner, async () => {
       const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: fields.domain_id }, { memory_mb: fields.memory_mb, cpus: fields.cpus });
       if (quotaError) throw new AppError(409, quotaError);
@@ -384,7 +384,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (app.store_id) {
       const { memory_mb, cpus } = appFields.pick({ memory_mb: true, cpus: true }).parse(request.body);
       await locked(app.user_id, async () => {
-        const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { memory_mb, cpus, excludeAppId: app.id });
+        const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { ...releaseLimits({ ...app, memory_mb, cpus }), excludeAppId: app.id });
         if (quotaError) throw new AppError(409, quotaError);
         await fastify.pg.query("UPDATE apps SET memory_mb = $2, cpus = $3 WHERE id = $1", [app.id, memory_mb, cpus]);
       });
@@ -402,7 +402,10 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     const nextGithubAppId = github_app_id === undefined ? (app.github_app_id ?? null) : github_app_id;
     const rights = await ownerRights(app.user_id);
     if (rights && fields.compose_service && !rights.compose) throw new AppPolicyError(403, "Paketinizde Docker Compose projeleri kapalı.");
-    await requireOwnersGitHub(fastify.pg, app.user_id, nextGithubAppId);
+    // Bayi, müşterisinin kayıtlı erişimiyle çalışan uygulamanın öteki ayarlarını
+    // değiştirebilir; o erişimi başka bir depoya çeviremez.
+    if (nextGithubAppId !== app.github_app_id) await requireOwnersGitHub(fastify.pg, request.currentUser!, app.user_id, nextGithubAppId);
+    if (fields.repo !== app.repo && (nextGithubAppId || (token && token === app.token_encrypted))) requireOwnKeys(request.currentUser!, app.user_id);
     await locked(app.user_id, async () => {
       const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { memory_mb: fields.memory_mb, cpus: fields.cpus, excludeAppId: app.id });
       if (quotaError) throw new AppError(409, quotaError);
@@ -430,7 +433,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     if (busy) throw new AppError(409, "Yayınlama sürerken uygulama devredilemez.");
     await locked(owner, async () => {
       if (owner !== null) {
-        const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: null }, { memory_mb: app.memory_mb, cpus: Number(app.cpus), excludeAppId: app.id });
+        const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: null }, { ...(await countedLimits(fastify.pg, app.id)), excludeAppId: app.id });
         if (quotaError) throw new AppError(409, quotaError);
       }
       // Bildirim adresini eski sahibi biliyor; yenisi kendi sırrını üretir.

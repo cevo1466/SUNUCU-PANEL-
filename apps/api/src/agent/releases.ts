@@ -13,7 +13,7 @@ import { detect, DetectError, dockerfileFor, readInside, type Plan } from "./det
 import { demuxLogs, DockerError, type DockerClient } from "./docker.js";
 import type { Gate } from "./relay.js";
 import { containerConfig, containerInput, imageRef, MANAGED, NAME_PREFIX } from "./spec.js";
-import { appVolumes, copyVolume, createService, DATA_ROOT, readData, type Side, volumePrefix, withVolumes, writeData } from "./stack.js";
+import { appVolumes, copyVolume, createService, DATA_ROOT, readData, shareLimits, type Side, volumePrefix, withVolumes, writeData } from "./stack.js";
 
 export const appName = z.string().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı geçersiz.");
 const command = z.string().trim().min(1).max(500).regex(/^[^\r\n\0]*$/, "Komut tek satır olmalı.").nullable().default(null);
@@ -518,6 +518,7 @@ export class Releases {
     const all = [...plan.others, plan.web];
     log.add(`Servisler: ${all.map((service) => service.name).join(", ")}. Alan adına bağlanan: ${plan.web.name}, port: ${plan.port}`);
     await this.requireRoom(Math.max(1100, all.length * 200));
+    const share = input.policy ? shareLimits(all, input.memory_mb, input.cpus) : () => ({ memory_mb: input.memory_mb, cpus: input.cpus });
 
     const current = this.state[app]?.services ?? {};
     const services: Record<string, Side> = {};
@@ -535,7 +536,7 @@ export class Releases {
       for (const service of plan.others) {
         const { image, key } = images.get(service)!;
         const { depends_on: _order, ports: _ports, ...definition } = service;
-        const hash = createHash("sha256").update(JSON.stringify([definition, key, input.memory_mb, input.cpus])).digest("hex");
+        const hash = createHash("sha256").update(JSON.stringify([definition, key, share(service).memory_mb, share(service).cpus])).digest("hex");
         const before = Object.hasOwn(current, service.name) ? current[service.name] : undefined;
         if (before?.hash === hash) {
           await this.docker.raw("POST", `/containers/${before.container}/start`);
@@ -557,7 +558,7 @@ export class Releases {
           old.push(before);
         }
         const container = await createService(this.docker, {
-          app, service, name: `${app}_${service.name}-${id}`, image, volumes: map, memory_mb: input.memory_mb, cpus: input.cpus,
+          app, service, name: `${app}_${service.name}-${id}`, image, volumes: map, ...share(service),
         });
         undo.push(() => this.docker.raw("DELETE", `/containers/${container}?force=1&v=1`));
         await this.docker.raw("POST", `/containers/${container}/start`);
@@ -575,7 +576,7 @@ export class Releases {
       const port = await this.freePort();
       const container = await createService(this.docker, {
         app, service: { ...plan.web, env: { PORT: String(plan.port), ...plan.web.env } }, name: `${app}-${id}`, image, volumes: map,
-        memory_mb: input.memory_mb, cpus: input.cpus, web: { port: plan.port, hostPort: port },
+        ...share(plan.web), web: { port: plan.port, hostPort: port },
       });
       undo.push(() => this.docker.raw("DELETE", `/containers/${container}?force=1&v=1`));
       await this.docker.raw("POST", `/containers/${container}/start`);
@@ -1199,9 +1200,11 @@ export class Releases {
       // Bağ olan Dockerfile, agent'ın kendi dosyalarını derlemeye taşıyabilirdi.
       if ((await readInside(context, file)) === null) throw new ReleaseError(`${file} okunamadı.`);
       if (spec?.target) args.push("--target", spec.target);
-      for (const name of Object.keys(spec?.args ?? {})) args.push("--build-arg", name);
+      // Adı da değeri de depodan gelir. Ortam değişkeni olarak verilseydi LD_PRELOAD ya da
+      // GIT_CONFIG_* docker komutunun kendisine geçer, agent'ın yetkisiyle kod çalıştırırdı.
+      for (const [name, value] of Object.entries(spec?.args ?? {})) args.push("--build-arg", `${name}=${value}`);
       // Tarayıcıya zaten açık olan değişkenler; gizli değerler imaj geçmişine yazılmaz.
-      for (const name of names.filter((item) => PUBLIC_ENV.test(item) && !Object.hasOwn(spec?.args ?? {}, item))) args.push("--build-arg", name);
+      for (const name of names.filter((item) => PUBLIC_ENV.test(item) && !Object.hasOwn(spec?.args ?? {}, item))) args.push("--build-arg", `${name}=${input.env[name]}`);
     } else {
       dockerfile = `${this.file("src", String(input.id))}.Dockerfile`;
       await fs.writeFile(dockerfile, dockerfileFor(plan, names, input.volumes.map((volume) => volume.path)));
@@ -1210,9 +1213,7 @@ export class Releases {
       for (const name of names) args.push("--secret", `id=${name},env=SP_SECRET_${name}`);
     }
     const env: NodeJS.ProcessEnv = {
-      ...(own
-        ? { ...Object.fromEntries(names.filter((name) => PUBLIC_ENV.test(name)).map((name) => [name, input.env[name]])), ...spec?.args }
-        : Object.fromEntries(names.map((name) => [`SP_SECRET_${name}`, input.env[name]]))),
+      ...(!own && Object.fromEntries(names.map((name) => [`SP_SECRET_${name}`, input.env[name]]))),
       ...this.cliEnv(),
     };
     await this.ensureBuilder(log, input.policy);
@@ -1250,6 +1251,8 @@ export class Releases {
       DOCKER_CONFIG: "/tmp/docker",
       BUILDX_CONFIG: this.file("buildx"),
       DOCKER_HOST: this.dockerHost,
+      // Yayınlanan depoda git komutu çalıştırılmaz; deponun git ayarı komut çalıştırabilir.
+      BUILDX_GIT_INFO: "false",
     };
   }
 

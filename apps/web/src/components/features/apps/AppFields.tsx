@@ -376,7 +376,7 @@ export function RuntimeFields({ form, onChange, compose = true }: Props & { comp
       >
         <input className="sp-input sp-mono" value={form.data_path} {...code} onChange={(event) => onChange({ data_path: event.target.value })} />
       </Field>
-      <Field label="Bellek sınırı (MB)" hint="Compose projesinde her servise ayrı uygulanır.">
+      <Field label="Bellek sınırı (MB)" hint="Compose projesinde: müşteri uygulamasında bütün servislerin toplamı, yönetici uygulamasında servis başına.">
         <input className="sp-input" type="number" min={64} value={form.memory_mb} onChange={(event) => onChange({ memory_mb: event.target.value })} />
       </Field>
       <Field label="İşlemci sınırı (çekirdek)">

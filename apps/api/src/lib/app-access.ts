@@ -2,6 +2,7 @@ import type { FastifyRequest } from "fastify";
 import type { Pool, PoolClient } from "pg";
 import { accountPlan, accountsDisk, limitMessage, type Plan } from "./plans.js";
 import { measureAccounts } from "./quota.js";
+import { storeApp } from "./store.js";
 
 /**
  * Müşterinin uygulama yayınlama yetkisi. Sahiplik `apps.user_id` sütunundadır;
@@ -114,11 +115,22 @@ export async function requireOwnersDomain(pg: Db, ownerId: number | null, domain
   if (!rowCount) throw new AppPolicyError(404, "Alan adı bulunamadı.");
 }
 
-/** Yöneticinin GitHub bağlantısı müşteri uygulamasında, müşterininki başkasında kullanılamaz. */
-export async function requireOwnersGitHub(pg: Db, ownerId: number | null, githubAppId: number | null | undefined): Promise<void> {
+/**
+ * Yöneticinin GitHub bağlantısı müşteri uygulamasında, müşterininki başkasında
+ * kullanılamaz. Bayi müşterisinin uygulamasını yönetir ama onun bağlantısıyla
+ * depo okuyamaz.
+ */
+export async function requireOwnersGitHub(pg: Db, actor: Actor, ownerId: number | null, githubAppId: number | null | undefined): Promise<void> {
   if (!githubAppId) return;
+  requireOwnKeys(actor, ownerId);
   const { rowCount } = await pg.query("SELECT 1 FROM github_apps WHERE id = $1 AND user_id IS NOT DISTINCT FROM $2::int", [githubAppId, ownerId]);
   if (!rowCount) throw new AppPolicyError(404, "GitHub bağlantısı bulunamadı.");
+}
+
+export function requireOwnKeys(actor: Actor, ownerId: number | null): void {
+  if (actor.role !== "admin" && actor.id !== ownerId) {
+    throw new AppPolicyError(403, "Bu uygulama müşterinizin GitHub erişimini kullanıyor. Depoyu yalnız müşteriniz değiştirebilir.");
+  }
 }
 
 export interface AppNeeds {
@@ -141,6 +153,33 @@ export function checkRights(rights: AppRights, needs: AppNeeds): void {
 export async function appLockKey(pg: Db, userId: number): Promise<string> {
   const { rows } = await pg.query<{ root: number }>("SELECT COALESCE(reseller_id, id) AS root FROM users WHERE id = $1", [userId]);
   return `apps:${rows[0]?.root ?? userId}`;
+}
+
+/**
+ * Uygulamanın sayılan sınırı: ayardaki değer ile çalışan (ve kurulmakta olan)
+ * sürümünkinin büyüğü. Ayarı küçültmek, yeniden yayınlanana kadar yer açmaz.
+ */
+const COUNTED = `
+  LEFT JOIN LATERAL (
+    SELECT MAX(r.memory_mb) AS memory_mb, MAX(r.cpus) AS cpus FROM app_releases r
+     WHERE r.app_id = a.id AND (r.status NOT IN ('live', 'failed')
+        OR r.id = (SELECT MAX(l.id) FROM app_releases l WHERE l.app_id = a.id AND l.status = 'live'))
+  ) running ON TRUE`;
+export interface AppLimits {
+  memory_mb: number;
+  cpus: number;
+}
+export async function countedLimits(pg: Db, appId: number): Promise<AppLimits> {
+  const { rows } = await pg.query<AppLimits>(
+    `SELECT GREATEST(a.memory_mb, running.memory_mb)::int AS memory_mb, GREATEST(a.cpus, running.cpus)::float8 AS cpus FROM apps a ${COUNTED} WHERE a.id = $1`,
+    [appId],
+  );
+  return rows[0] ?? { memory_mb: 0, cpus: 0 };
+}
+/** Yayının gerçekte kullanacağı sınır: mağaza uygulamasının veritabanı da ayrı konteynerdir. */
+export function releaseLimits(app: { store_id: string | null; memory_mb: number; cpus: string | number }): AppLimits {
+  const database = storeApp(app.store_id)?.database;
+  return { memory_mb: app.memory_mb + (database?.memory_mb ?? 0), cpus: Number(app.cpus) * (database ? 2 : 1) };
 }
 
 interface QuotaInput {
@@ -166,8 +205,9 @@ export async function checkAppQuota(pg: Pool | PoolClient, account: { ownerId: n
     const { plan } = await accountPlan(pg, id);
     if (!plan) continue;
     const { rows: used } = await pg.query<{ apps: number; memory_mb: number; cpus: number }>(
-      `SELECT COUNT(*)::int AS apps, COALESCE(SUM(a.memory_mb), 0)::int AS memory_mb, COALESCE(SUM(a.cpus), 0)::float8 AS cpus
-         FROM apps a LEFT JOIN domains d ON d.id = a.domain_id JOIN users u ON u.id = COALESCE(a.user_id, d.user_id)
+      `SELECT COUNT(*)::int AS apps, COALESCE(SUM(GREATEST(a.memory_mb, running.memory_mb)), 0)::int AS memory_mb,
+              COALESCE(SUM(GREATEST(a.cpus, running.cpus)), 0)::float8 AS cpus
+         FROM apps a LEFT JOIN domains d ON d.id = a.domain_id JOIN users u ON u.id = COALESCE(a.user_id, d.user_id) ${COUNTED}
         WHERE (u.id = $1 OR u.reseller_id = $1) AND ($2::int IS NULL OR a.id <> $2)`,
       [id, next.excludeAppId ?? null],
     );
@@ -209,23 +249,44 @@ interface ReleaseApp {
  * Her yayından önce, aynı veritabanı işlemi içinde çağrılır: elle, GitHub
  * bildirimiyle ve sırada bekleyen yayın aynı kapıdan geçer.
  */
-export async function authorizeRelease(client: PoolClient, app: ReleaseApp, trigger: "manual" | "webhook" | "rollback"): Promise<AgentPolicy | null> {
+export async function authorizeRelease(client: PoolClient, app: ReleaseApp, trigger: "manual" | "webhook" | "rollback", limits: AppLimits): Promise<AgentPolicy | null> {
   if (app.user_id === null) return null;
   const rights = await appRights(client, app.user_id);
   checkRights(rights, { server_id: app.server_id, store: app.store_id !== null, compose: app.compose_service !== null, auto_deploy: trigger === "webhook" });
   // Hesap (ve bayisi) kilitlenir: aynı anda gelen iki yayın sınırı birlikte aşamasın.
   await client.query("SELECT 1 FROM users WHERE id = $1 OR id = (SELECT reseller_id FROM users WHERE id = $1) ORDER BY id FOR UPDATE", [app.user_id]);
-  const { rows } = await client.query<{ running: number }>(
-    "SELECT COUNT(*)::int AS running FROM app_releases r JOIN apps a ON a.id = r.app_id WHERE a.user_id = $1 AND r.status NOT IN ('live', 'failed')",
-    [app.user_id],
+  // Bayinin sınırları bütün müşterilerinin toplamıdır; yoksa hesap açarak çoğaltılırdı.
+  const { rows: users } = await client.query<{ reseller_id: number | null }>("SELECT reseller_id FROM users WHERE id = $1", [app.user_id]);
+  const reseller = users[0]?.reseller_id ?? null;
+  const shared = reseller === null ? null : await appRights(client, reseller);
+  const { rows } = await client.query<{ own: number; family: number }>(
+    `SELECT COUNT(*) FILTER (WHERE a.user_id = $1)::int AS own, COUNT(*)::int AS family
+       FROM app_releases r JOIN apps a ON a.id = r.app_id JOIN users u ON u.id = a.user_id
+      WHERE (u.id IN ($1, $2::int) OR u.reseller_id = $2::int) AND r.status NOT IN ('live', 'failed')`,
+    [app.user_id, reseller],
   );
-  if (rows[0].running >= rights.max_builds) {
+  if (rows[0].own >= rights.max_builds) {
     throw new AppPolicyError(409, `Paketiniz aynı anda en çok ${rights.max_builds} yayınlamaya izin veriyor. Süren yayınlama bitince yeniden deneyin.`, true);
   }
-  // Bozuk sürümden geri dönmek hiçbir sayaca takılmamalı.
-  if (trigger === "rollback") return agentPolicy(app.user_id, rights);
-  const quota = await checkAppQuota(client, { ownerId: app.user_id, domainId: null }, { memory_mb: app.memory_mb, cpus: Number(app.cpus), excludeAppId: app.id });
+  if (shared && rows[0].family >= shared.max_builds) {
+    throw new AppPolicyError(409, "Hosting sağlayıcınızın aynı anda yayınlama sınırı dolu. Biraz sonra yeniden deneyin.", true);
+  }
+  const quota = await checkAppQuota(client, { ownerId: app.user_id, domainId: null }, { ...limits, excludeAppId: app.id });
+  if (trigger === "rollback") {
+    // Bozuk sürümden geri dönmek hiçbir sayaca takılmamalı; yalnız eski sürüm
+    // bugün sayılandan büyükse paketin yetmesi gerekir.
+    const counted = await countedLimits(client, app.id);
+    if (quota && (limits.memory_mb > counted.memory_mb || limits.cpus > counted.cpus)) throw new AppPolicyError(409, `Bu sürüm daha yüksek sınırla çalışıyordu. ${quota}`);
+    return agentPolicy(app.user_id, rights);
+  }
   if (quota) throw new AppPolicyError(409, quota);
+  if (shared && shared.daily_deploys !== null) {
+    const { rows: today } = await client.query<{ total: number }>(
+      "SELECT COALESCE(SUM(deploys), 0)::int AS total FROM app_deploy_days WHERE day = CURRENT_DATE AND user_id IN (SELECT id FROM users WHERE id = $1 OR reseller_id = $1)",
+      [reseller],
+    );
+    if (today[0].total >= shared.daily_deploys) throw new AppPolicyError(429, "Hosting sağlayıcınızın günlük yayınlama hakkı doldu. Yarın yeniden deneyin.");
+  }
   const { rowCount } = await client.query(
     `INSERT INTO app_deploy_days AS d (user_id, day, deploys) SELECT $1, CURRENT_DATE, 1 WHERE $2::int IS NULL OR $2 > 0
      ON CONFLICT (user_id, day) DO UPDATE SET deploys = d.deploys + 1 WHERE $2::int IS NULL OR d.deploys < $2`,

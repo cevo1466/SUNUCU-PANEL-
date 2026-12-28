@@ -103,7 +103,10 @@ export async function mintInstallationToken(
   config: { app_id: string; installation_id: string; private_key_pem: string },
   apiBaseUrl = process.env.GITHUB_API_URL ?? DEFAULT_GITHUB_API,
 ): Promise<{ token: string; expires_at: string }> {
-  const cacheKey = `${apiBaseUrl}|${config.app_id}|${config.installation_id}`;
+  // Anahtar da kimliğin parçasıdır: numaralar gizli değildir; yalnız onları bilen biri
+  // kendi anahtarıyla kaydolup başkasının belirtecini önbellekten alamasın.
+  const keyHash = crypto.createHash("sha256").update(config.private_key_pem).digest("hex");
+  const cacheKey = `${apiBaseUrl}|${config.app_id}|${config.installation_id}|${keyHash}`;
   const cached = tokenCache.get(cacheKey);
   if (cached && cached.expiresAtMs - Date.now() > 5 * 60_000) {
     return { token: cached.token, expires_at: new Date(cached.expiresAtMs).toISOString() };

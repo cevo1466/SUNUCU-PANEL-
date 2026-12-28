@@ -1,5 +1,6 @@
 import type { ComposeService } from "./compose.js";
 import type { DockerClient } from "./docker.js";
+import { DetectError } from "./detect.js";
 import { containerConfig, MANAGED, NAME_PREFIX } from "./spec.js";
 
 /** Uygulamanın web dışındaki servisi (veritabanı, kuyruk, işçi). Sürümler arasında çalışmaya devam eder. */
@@ -14,6 +15,22 @@ export interface Side {
 export const DATA_ROOT = "/sp-data";
 /** Uygulama adında _ olamaz: "a" uygulamasının alanı "a-b" uygulamasınınkiyle karışmaz. */
 export const volumePrefix = (app: string) => `${NAME_PREFIX}${app}_`;
+
+/**
+ * Müşterinin Compose projesinde uygulamanın sınırı bütün servislerin toplamıdır;
+ * yoksa on servisli proje paketin on katını kullanırdı. Dosyada kendi sınırı
+ * yazan servis onu alır, kalanı ötekiler eşit bölüşür.
+ */
+export function shareLimits(services: ComposeService[], memory_mb: number, cpus: number): (service: ComposeService) => { memory_mb: number; cpus: number } {
+  const fixed = services.reduce((sum, service) => sum + (service.memory_mb ?? 0), 0);
+  const open = services.filter((service) => service.memory_mb === null).length;
+  const each = open ? Math.floor((memory_mb - fixed) / open) : 0;
+  if (fixed > memory_mb || (open && each < 32)) {
+    throw new DetectError(`${memory_mb} MB bellek ${services.length} servise yetmiyor. Uygulamanın belleğini artırın veya Compose dosyasındaki sınırları küçültün.`);
+  }
+  const cpu = Math.max(0.05, Math.floor((cpus / services.length) * 100) / 100);
+  return (service) => ({ memory_mb: service.memory_mb ?? each, cpus: cpu });
+}
 
 interface ServiceInput {
   app: string;

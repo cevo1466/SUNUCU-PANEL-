@@ -87,6 +87,9 @@ export async function runGitHubAppSelfTest(): Promise<void> {
     const t2 = await mintInstallationToken(cfg, base);
     assert.equal(t2.token, t1.token);
     assert.equal(tokenCalls, 1);
+    // Aynı numaraları başka anahtarla kaydeden biri önbellekteki belirteci almamalı.
+    const stranger = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
+    await assert.rejects(mintInstallationToken({ ...cfg, private_key_pem: stranger }, base));
 
     const listed = await listInstallationRepos(cfg, base);
     assert.equal(listed.account_login, "ornek");

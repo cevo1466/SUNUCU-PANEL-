@@ -65,6 +65,12 @@ site ali.test /dosya.bin > /dev/null
 px env SITE_LOG_MAX=1 /opt/panel-template/ops/scripts/rotate-logs.sh
 site ali.test /dosya.bin > /dev/null
 sleep 21; T3="$(traffic)"; near 'günlük dönerken de iki istek sayıldı' "$(in_mb "$T2" "$T3")" 12
+curl -s -o /dev/null -m 30 -u 'a b [c:x' -H 'Host: ali.test' "http://$IP/dosya.bin"
+sleep 21; T4="$(traffic)"; near 'kullanıcı adındaki boşluk isteği sayımdan kaçırmıyor' "$(in_mb "$T3" "$T4")" 6
+# Nginx bozuk istek satırını olduğu gibi yazar; içindeki sayı trafik sayılmamalı.
+line="203.0.113.7 - - [$(LC_ALL=C date -u '+%d/%b/%Y:%H:%M:%S +0000')] \"GET / a b 99999999999999999999999999 c\" 400 150 \"-\" \"-\""
+docker exec -i "$NAME" docker exec -i proxy-server sh -c 'cat >> /var/log/nginx/ali.test.access.log' <<< "$line"
+sleep 21; T5="$(traffic)"; is 'sahte satır trafiği şişirmiyor' 150 "$((T5 - T4))"
 must GET "/api/customers/$ALI/usage"; is 'aylık liste ve istek sayısı var' "$(date +%Y-%m) true" "$(json '.months[0]|"\(.month) \(.requests >= 5)"')"
 
 echo '» Trafik politikası'

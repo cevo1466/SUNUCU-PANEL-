@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
+import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -11,7 +12,7 @@ import { Relay } from "./relay.js";
 import { builderOf, databaseService, masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
-import { serviceBody } from "./stack.js";
+import { serviceBody, shareLimits } from "./stack.js";
 import { NodeWeb } from "./web.js";
 
 const valid = { name: "ornek", image: "nginx:1.31-alpine", memory_mb: 256, cpus: 0.5 };
@@ -313,6 +314,10 @@ volumes: { veri: }
     assert.deepEqual(body.HostConfig.SecurityOpt, ["no-new-privileges"]);
     assert.ok(!("PortBindings" in body.HostConfig), "yan servis sunucuda port açmamalı");
 
+    const share = shareLimits([plan.web, db, job], 512, 1);
+    assert.deepEqual([share(db).memory_mb, share(plan.web).memory_mb, share(job).memory_mb, share(plan.web).cpus], [128, 192, 192, 0.33], "sınır servislere bölünmeli, çarpılmamalı");
+    assert.throws(() => shareLimits([plan.web, db], 100, 1), DetectError);
+
     const own = databaseService(
       { image: "mysql:8", path: "/var/lib/mysql", env: { A: "1" }, password_env: ["P1", "P2"], app_password_env: "X", command: [], test: "true", memory_mb: 256 },
       "uretilen-parola",
@@ -355,6 +360,32 @@ volumes: { veri: }
     await assert.rejects(readCompose(dir, null, {}, null), DetectError, "depo dışını gösteren bağ");
     assert.equal(interpolate("$$A ${A:+var} ${B:-yok} ${B-}", { A: "1" }), "$A var yok ");
   } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Depodaki `build.args` adları docker komutunun ortamına geçmemeli: LD_PRELOAD agent'ın yetkisiyle kod çalıştırırdı. */
+async function testBuildArguments(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-build-"));
+  const PATH = process.env.PATH;
+  try {
+    await fs.mkdir(path.join(dir, "bin"));
+    await fs.writeFile(path.join(dir, "Dockerfile"), "FROM scratch\n");
+    await fs.writeFile(path.join(dir, "bin", "docker"), `#!/bin/sh\n[ "$2" != build ] || { env > ${dir}/env; printf '%s\\n' "$@" > ${dir}/args; }\n`, { mode: 0o755 });
+    process.env.PATH = `${dir}/bin:${PATH}`;
+    const releases = new Releases({} as never, "", {} as never, dir);
+    const hostile = { GIT_DIR: "sahte", GIT_CONFIG_COUNT: "1", LD_PRELOAD: "/x.so", HTTPS_PROXY: "http://x", SURUM: "a b=c" };
+    await (releases as unknown as { build: (...args: unknown[]) => Promise<void> }).build(
+      { id: 1, env: { NEXT_PUBLIC_AD: "açık", GIZLI: "sir" }, volumes: [], policy: null }, "dockerfile", dir, "x:1", { add: () => {} },
+      { context: ".", dockerfile: "Dockerfile", target: null, args: hostile },
+    );
+    const environment = await fs.readFile(path.join(dir, "env"), "utf8");
+    for (const name of Object.keys(hostile)) assert.ok(!new RegExp(`^${name}=`, "m").test(environment), `${name} docker komutunun ortamına geçti`);
+    const args = await fs.readFile(path.join(dir, "args"), "utf8");
+    assert.ok(args.includes("--build-arg\nSURUM=a b=c\n") && args.includes("--build-arg\nNEXT_PUBLIC_AD=açık\n"));
+    assert.ok(!(environment + args).includes("sir"), "gizli değişken derleme geçmişine yazılmamalı");
+  } finally {
+    process.env.PATH = PATH;
     await fs.rm(dir, { recursive: true, force: true });
   }
 }
@@ -437,7 +468,7 @@ async function testCertificateQueue(): Promise<void> {
   // Gerçek certbot gibi: ikinci kopyayı reddeder, sertifikayı live/<ad> altına yazar.
   await bin("certbot", `cd ${dir} || exit 1
 mkdir lock 2>/dev/null || { echo 'Another instance of Certbot is already running.' >&2; echo 'Ask for help or search for solutions' >&2; exit 1; }
-while [ $# -gt 1 ]; do [ "$1" = --cert-name ] && name=$2; shift; done
+while [ $# -gt 1 ]; do [ "$1" = --cert-name ] && name=$2; [ "$1 $2" = '-d www.uc.test' ] && { rmdir lock; exit 1; }; shift; done
 echo "$name" >> runs; sleep 0.3; mkdir -p "certbot/live/$name"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 90 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \\
   -keyout "certbot/live/$name/privkey.pem" -out "certbot/live/$name/fullchain.pem" 2>/dev/null
@@ -445,6 +476,7 @@ rmdir lock
 `);
   process.env.PATH = `${dir}/bin:${PATH}`;
   const web = new NodeWeb({ dir, transitPort: 1, tls: { cert: "", key: "", ca: "" } });
+  const lookup = dns.lookup;
   Object.assign(web, { reload: async () => {} }); // Nginx'in kendisi node-vm-test.sh'te sınanır
   try {
     await web.start();
@@ -452,7 +484,22 @@ rmdir lock
     await Promise.all([web.publish("bir.test", site), web.publish("iki.test", site)]);
     await Promise.all([web.issueNow("bir.test"), web.issueNow("iki.test"), web.issueNow("bir.test")]);
     assert.deepEqual((await fs.readFile(path.join(dir, "runs"), "utf8")).trim().split("\n").sort(), ["bir.test", "iki.test"], "her ad için tek alım");
+    // www başka sunucuyu gösterse de ana ad sertifikasını alır.
+    dns.lookup = (async () => ({ address: "192.0.2.1", family: 4 })) as unknown as typeof dns.lookup;
+    await web.publish("uc.test", site);
+    await web.issueNow("uc.test");
+    const third = (await web.status()).sites.find((item) => item.domain === "uc.test");
+    assert.deepEqual([third?.certificate_error, Boolean(third?.https)], [null, true]);
+    // Agent yeniden açılınca yayındaki sitenin portu ilk yazımda bilinir; yoksa site 503 verirdi.
+    await web.close();
+    const again = new NodeWeb({ dir, transitPort: 1, tls: { cert: "", key: "", ca: "" } });
+    Object.assign(again, { reload: async () => {} });
+    await again.start([["ornek", 28001]]);
+    const conf = (await fs.readdir(path.join(dir, "sites"))).filter((name) => name.startsWith("bir.test"));
+    assert.match(await fs.readFile(path.join(dir, "sites", conf[0]), "utf8"), /127\.0\.0\.1:28001/);
+    await again.close();
   } finally {
+    dns.lookup = lookup;
     await web.close();
     process.env.PATH = PATH;
     await fs.rm(dir, { recursive: true, force: true });
@@ -469,6 +516,7 @@ export async function runAgentSelfTest(): Promise<void> {
   await testState();
   await testPolicies();
   await testBackupTransfer();
+  await testBuildArguments();
   await testCertificateQueue();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");

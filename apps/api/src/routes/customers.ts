@@ -306,6 +306,23 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
           );
       if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
       request.auditTarget = rows[0].email;
+      if (!isAdmin) {
+        // Yöneticiye geçen uygulama hiçbir paketten sayılmaz; bayi hesap silerek
+        // sınırlarının dışında uygulama bırakamaz.
+        const { rowCount: apps } = await client.query("SELECT 1 FROM apps WHERE user_id = $1 LIMIT 1", [customerId]);
+        if (apps) {
+          reply.code(409);
+          return { error: "Bu müşterinin uygulamaları var. Önce uygulamaları silin, sonra hesabı." };
+        }
+      }
+      // Günlük yayınlama hakkı hesap silip açarak tazelenmesin.
+      await client.query(
+        `INSERT INTO app_deploy_days AS d (user_id, day, deploys)
+         SELECT u.reseller_id, x.day, x.deploys FROM app_deploy_days x JOIN users u ON u.id = x.user_id
+          WHERE x.user_id = $1 AND x.day = CURRENT_DATE AND u.reseller_id IS NOT NULL
+         ON CONFLICT (user_id, day) DO UPDATE SET deploys = d.deploys + EXCLUDED.deploys`,
+        [customerId],
+      );
       // Çalışan uygulamalar kapanmaz, yöneticiye geçer; müşterinin GitHub anahtarları silinir.
       await client.query(
         "UPDATE apps SET user_id = NULL, github_app_id = NULL, token_encrypted = NULL, webhook_encrypted = NULL, redeploy = FALSE WHERE user_id = $1",

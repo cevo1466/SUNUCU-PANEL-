@@ -337,8 +337,11 @@ def apply(data):
 # Son okunan yerden sonraki tam satırları aya göre toplar. Dosya döndüyse önce
 # eskisinin (.1) kalanı okunur; hiçbir satır iki kez sayılmaz.
 TRAFFIC_SH = r"""
-sum() { awk '
-  match($4, /^\[[0-9]+\/[A-Za-z]+\/[0-9]+:/) { split(substr($4, 2), d, /[\/:]/); if ($10 ~ /^[0-9]+$/) { b[d[3] " " d[2]] += $10 } r[d[3] " " d[2]]++ }
+# Satirin istek ve kullanici adi bolumunu ziyaretci yazar, icinde bosluk olabilir.
+# Nginx degiskenlerdeki tirnagi kacirir: tirnaga gore bolununce yeri kesindir.
+sum() { awk -F'"' '
+  { n = split($1, t, "["); split($3, s, " ") }
+  t[n] ~ /^[0-9]+\/[A-Za-z]+\/[0-9]+:/ { split(t[n], d, /[\/:]/); if (s[2] ~ /^[0-9]+$/ && length(s[2]) < 16) { b[d[3] " " d[2]] += s[2] } r[d[3] " " d[2]]++ }
   END { for (m in r) printf "M %s %.0f %d\n", m, b[m] + 0, r[m] }'; }
 part() { # dosya baslangic bitis
   [ "$3" -gt "$2" ] || return 0
