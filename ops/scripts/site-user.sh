@@ -14,6 +14,7 @@
 #   check   <domain>         geçiş öncesi ön kontrol (anahtar=değer)
 #   repair  <domain>         Nginx'in okuyamadığı site dosyalarının iznini açar
 #   usage   <domain>         diskte kapladığı KiB
+#   redis-usage <domain>     eski ortak Redis'e bağlanan ayar dosyaları
 #   exec    <domain>         dosya işini sitenin kullanıcısıyla yapar (stdin/stdout)
 #   cron    <domain> <no>    stdin'deki komutu sitenin kullanıcısıyla, sınırlı çalıştırır
 #   export  <domain>         site dosyalarını (posta hariç) tar olarak yazar
@@ -335,6 +336,14 @@ case "$CMD" in
     [ -n "$(site_uid "$DOMAIN")" ] || nginx_enters "$ROOT" || chmod go+rx "$ROOT"
     if [ -n "$(ls -A "$REGISTRY")" ]; then gate; fi
     ;;
+  redis-usage)
+    # Eski ortak Redis'in adresini içeren ayar dosyaları; geçişte hangi sitenin
+    # taşınması gerektiğini gösterir.
+    need_domain; need_root_dir
+    { as_owner find "$ROOT" -xdev -maxdepth 5 -path "$ROOT/mail" -prune -o -type f -size -256k \
+      \( -name 'wp-config.php' -o -name '.env' -o -name '.env.*' -o -name '*config*.php' -o -name 'settings*.php' -o -name 'env.php' \) \
+      -exec grep -lE '6379|REDIS_HOST' {} + 2>/dev/null || true; } | head -20 | sed "s|^$ROOT/||"
+    ;;
   usage)
     need_domain; need_root_dir
     du -sk "$ROOT" | cut -f1
@@ -402,7 +411,7 @@ case "$CMD" in
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;
   *)
-    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|cron|exec|export|sync} [domain]" >&2
+    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|redis-usage|cron|exec|export|sync} [domain]" >&2
     exit 2
     ;;
 esac

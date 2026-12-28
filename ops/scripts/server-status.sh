@@ -52,4 +52,6 @@ fi
 for name in crond syslogd; do
   if pidof "$name" >/dev/null; then printf 'PROC\t%s\t1\n' "$name"; else printf 'PROC\t%s\t0\n' "$name"; fi
 done
+# Ortak ya da siteye özel: kayıtlı her Redis yanıt veriyor mu?
+if "$(dirname "$(readlink -f "$0")")/redis-ctl.sh" healthy; then printf 'PROC\tredis\t1\n'; else printf 'PROC\tredis\t0\n'; fi
 if timeout 5 docker info >/dev/null 2>&1; then printf 'PROC\tdocker\t1\n'; else printf 'PROC\tdocker\t0\n'; fi

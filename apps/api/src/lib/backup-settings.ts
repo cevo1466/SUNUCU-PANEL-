@@ -14,6 +14,7 @@ import { applyMailReload, assertValidLocalPart, writeDovecotUsers } from "./mail
 import { applyNginxConfig } from "./nginx-apply.js";
 import { renderVhostConfig } from "./nginxTemplate.js";
 import { discoverPhpVersions, readRuntime, type DomainRuntime, validateRuntimeInput } from "./runtime.js";
+import { enableRedis, hasRedis, REDIS_MAX_MB, REDIS_MIN_MB } from "./redis.js";
 import { importCertificates } from "./ssl-backup.js";
 
 /**
@@ -66,6 +67,9 @@ const recordsSchema = z.object({
     .default([]),
   // Eski yedeklerde yok; o zaman mevcut görevlere dokunulmaz.
   cron_jobs: z.array(cronJobInputSchema).max(MAX_JOBS_PER_DOMAIN).optional(),
+  redis: z
+    .object({ memory_mb: z.number().int().min(REDIS_MIN_MB).max(REDIS_MAX_MB), password_sha256: z.string().regex(/^[0-9a-f]{64}$/) })
+    .nullish(),
 });
 export type BackupRecords = z.infer<typeof recordsSchema>;
 
@@ -324,6 +328,12 @@ export async function restoreSettings(
     await publish(domain, runtime);
     published = true;
     return "yayın ayarı";
+  });
+
+  await step("Redis", async () => {
+    if (!records.redis || (await hasRedis(pg, domain.id))) return null;
+    await enableRedis(pg, domain, records.redis.memory_mb, true, records.redis.password_sha256);
+    return "Redis (önbelleği boş)";
   });
 
   // İzolasyon dosya sahibini değiştirdiği için FTP hesapları ondan sonra yazılır.

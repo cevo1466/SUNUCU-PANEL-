@@ -100,6 +100,40 @@ export interface DockerContainerInput {
 }
 export type DockerKind = "containers" | "images" | "volumes" | "networks";
 
+/** Siteye özel Redis; bkz. apps/api/src/lib/redis.ts. */
+export interface SiteRedis {
+  enabled: boolean;
+  available: boolean;
+  memory_mb: number | null;
+  max_memory_mb: number;
+  socket: string | null;
+  password: string | null;
+  rotated_at: string | null;
+  stats: {
+    used_bytes: number;
+    max_bytes: number;
+    keys: number;
+    clients: number;
+    hits: number;
+    misses: number;
+    evicted: number;
+    uptime_seconds: number;
+  } | null;
+  shared_files: string[];
+}
+export interface SharedRedis {
+  enabled: boolean;
+  running: boolean;
+  keys: number;
+  used_bytes: number;
+  clients: number;
+}
+export interface RedisOverview {
+  shared: SharedRedis;
+  legacy: Array<{ id: number; domain_name: string; files: string[]; error?: string }>;
+  sites: Array<{ id: number; domain_name: string; memory_mb: number; running: boolean; used_bytes: number; keys: number }>;
+}
+
 /** Tek bir domain dizininin diskte kapladığı alan. */
 /** null = sınırsız. */
 export interface PlanLimits {
@@ -114,6 +148,7 @@ export interface PlanLimits {
   max_memory_mb: number | null;
   max_cpus: number | null;
   max_customers: number | null;
+  redis_mb: number | null;
 }
 export type PlanInput = PlanLimits & { name: string };
 export type HostingPlan = PlanInput & { id: number; customers: number };
@@ -1819,6 +1854,16 @@ export const api = {
     }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
+  getRedis: (id: number) => request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`),
+  enableRedis: (id: number, memory_mb: number) =>
+    request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`, { method: "POST", body: JSON.stringify({ memory_mb }) }),
+  setRedisMemory: (id: number, memory_mb: number) =>
+    request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`, { method: "PUT", body: JSON.stringify({ memory_mb }) }),
+  rotateRedisPassword: (id: number) => request<{ redis: SiteRedis }>(`/api/domains/${id}/redis/password`, { method: "POST" }),
+  disableRedis: (id: number) => request<{ ok: true }>(`/api/domains/${id}/redis`, { method: "DELETE" }),
+  redisOverview: () => request<RedisOverview>("/api/redis"),
+  setSharedRedis: (enabled: boolean) =>
+    request<{ shared: SharedRedis }>("/api/redis/shared", { method: "PUT", body: JSON.stringify({ enabled, confirm: true }) }),
   getIsolation: (id: number) => request<IsolationStatus>(`/api/domains/${id}/isolation`),
   setIsolation: (id: number, enabled: boolean) =>
     request<{ ok: boolean; isolated: boolean }>(`/api/domains/${id}/isolation`, {

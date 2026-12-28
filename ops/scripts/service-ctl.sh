@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ops/scripts/service-ctl.sh ensure | restart <servis>
 #
-# ensure : günlük toplayıcı, DNS, posta ve FTP'yi ayakta tutar (dakikada bir).
+# ensure : günlük toplayıcı, DNS, posta, FTP ve Redis'i ayakta tutar (dakikada bir).
 #          Yalnız gerçekten bir şey başlattığında yazar.
 # restart: tek bir sistem servisini yeniden başlatır. Veritabanları bilerek
 #          yoktur; panel servisleri (api, web, adminer) service.sh'indir.
@@ -28,7 +28,7 @@ case "${1:-}" in
     flock -w 50 9 || exit 0
     code=0
     ensure_syslog || { echo "günlük toplayıcı başlatılamadı"; code=1; }
-    for ctl in dns mail ftp; do "$HERE/$ctl-ctl.sh" ensure 9>&- || code=1; done
+    for ctl in dns mail ftp redis; do "$HERE/$ctl-ctl.sh" ensure 9>&- || code=1; done
     exit "$code"
     ;;
   restart)

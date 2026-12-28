@@ -25,6 +25,7 @@ import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
 import isolationRoutes from "./routes/isolation.js";
+import redisRoutes from "./routes/redis.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
@@ -175,6 +176,7 @@ export async function buildServer() {
   await fastify.register(databasesRoutes);
   await fastify.register(runtimeRoutes);
   await fastify.register(isolationRoutes);
+  await fastify.register(redisRoutes);
   await fastify.register(adminerRoutes);
   await fastify.register(dockerRoutes);
   await fastify.register(serversRoutes);

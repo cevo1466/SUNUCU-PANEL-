@@ -124,7 +124,7 @@ export const SERVICES: Array<Omit<ServiceStatus, "running">> = [
   },
   { name: "postgres", label: "PostgreSQL", port: 5433, host: LOOPBACK, role: "Panelin kendi veritabanı", log: "postgres" },
   { name: "mariadb", label: "MariaDB", port: 3306, host: LOOPBACK, role: "Müşteri veritabanları", log: "mariadb" },
-  { name: "redis", label: "Redis", port: 6379, host: LOOPBACK, role: "Sitelerin önbelleği" },
+  { name: "redis", label: "Redis", port: null, host: "", role: "Sitelerin önbelleği" },
   {
     name: "php-fpm",
     label: "PHP-FPM",
@@ -231,7 +231,7 @@ function describeJob(command: string): { label: string; logPath: string | null }
   if (command.includes("mail-ctl.sh")) return { label: "Posta gözetmeni", logPath };
   if (command.includes("ftp-ctl.sh")) return { label: "FTP gözetmeni", logPath };
   if (command.includes("dns-ctl.sh")) return { label: "DNS gözetmeni", logPath };
-  if (command.includes("service-ctl.sh")) return { label: "DNS, posta ve FTP gözetmeni", logPath };
+  if (command.includes("service-ctl.sh")) return { label: "DNS, posta, FTP ve Redis gözetmeni", logPath };
   if (command.includes("rotate-logs.sh")) return { label: "Günlük sınırlama", logPath };
   if (command.includes("service.sh")) return { label: "Servis gözetmeni", logPath };
   return { label: command.split("/").pop() ?? command, logPath };

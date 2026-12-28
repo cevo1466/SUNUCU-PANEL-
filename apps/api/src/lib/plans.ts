@@ -33,6 +33,8 @@ export const planSchema = z.object({
   max_memory_mb: optionalInt(64, 10_000_000),
   max_cpus: optionalCpus(),
   max_customers: optionalInt(0, 10_000),
+  /** Hesabın bütün Redis'lerinin toplam belleği; 0 = Redis kapalı. */
+  redis_mb: optionalInt(0, 1_000_000),
 });
 export type PlanInput = z.infer<typeof planSchema>;
 export const PLAN_COLUMNS = Object.keys(planSchema.shape) as Array<keyof PlanInput>;
@@ -57,9 +59,10 @@ export const USAGE_SQL = `json_build_object(
   'apps', (SELECT COUNT(*) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
   'memory_mb', (SELECT COALESCE(SUM(a.memory_mb), 0) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
   'cpus', (SELECT COALESCE(SUM(a.cpus), 0)::float8 FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
+  'redis_mb', (SELECT COALESCE(SUM(r.memory_mb), 0) FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.user_id = users.id),
   'customers', (SELECT COUNT(*) FROM users c WHERE c.reseller_id = users.id))`;
 
-export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "customers", number>;
+export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "redis_mb" | "customers", number>;
 export type Plan = PlanInput & { id: number };
 
 export async function accountPlan(pg: Pool | PoolClient, userId: number): Promise<{ plan: Plan | null; usage: Usage }> {

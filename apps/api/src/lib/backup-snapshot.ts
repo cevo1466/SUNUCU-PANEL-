@@ -304,6 +304,10 @@ export async function createDomainSnapshot(
         WHERE d.domain_name = $1 ORDER BY pd.db_name`,
       [domainName],
     );
+    const redisRow = await pg.query(
+      "SELECT r.memory_mb, r.password_sha256 FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.domain_name = $1",
+      [domainName],
+    );
     // Özet manifest'e YAZILMAZ: manifest panelin yedek listesinde döner.
     const dbAccounts = [];
     for (const db of dbRows.rows) {
@@ -323,6 +327,8 @@ export async function createDomainSnapshot(
           ftp_accounts: ftpRows.rows,
           databases: dbAccounts,
           cron_jobs: cronRows.rows,
+          // Önbelleğin içi yedeklenmez; ayar ve parola özeti sitenin yeniden bağlanmasına yeter.
+          redis: redisRow.rows[0] ?? null,
         },
         null,
         2,

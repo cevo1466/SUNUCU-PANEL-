@@ -10,7 +10,7 @@ RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
     php84 php84-bcmath php84-ctype php84-curl php84-dom php84-exif \
     php84-fileinfo php84-fpm php84-gd php84-iconv php84-intl php84-mbstring \
     php84-mysqli php84-openssl php84-pdo php84-pdo_mysql php84-pdo_pgsql \
-    php84-pgsql php84-phar php84-session php84-simplexml php84-sodium \
+    php84-pecl-redis php84-pgsql php84-phar php84-session php84-simplexml php84-sodium \
     php84-tokenizer php84-xml php84-xmlreader php84-xmlwriter php84-zip \
     postfix postgresql16 postgresql16-client pure-ftpd redis rsync sudo \
     tzdata unzip util-linux

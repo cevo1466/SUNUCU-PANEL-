@@ -29,6 +29,7 @@ export const PLAN_FIELDS: Array<{
   { key: "max_mail_accounts", label: "E-posta hesabı sayısı", unit: "e-posta", min: 0 },
   { key: "max_ftp_accounts", label: "FTP hesabı sayısı", unit: "FTP", min: 0 },
   { key: "max_cron_jobs", label: "Zamanlanmış görev sayısı", unit: "görev", min: 0 },
+  { key: "redis_mb", label: "Redis belleği (MB)", unit: "MB Redis", min: 0, hint: "Hesabın bütün sitelerindeki Redis'lerin toplamı. 0 yazarsanız Redis açılamaz." },
   { key: "max_apps", label: "Uygulama sayısı", unit: "uygulama", min: 0 },
   { key: "max_memory_mb", label: "Uygulama belleği (MB)", unit: "MB bellek", min: 64 },
   { key: "max_cpus", label: "Uygulama işlemcisi (çekirdek)", unit: "çekirdek", min: 0.1, decimal: true },

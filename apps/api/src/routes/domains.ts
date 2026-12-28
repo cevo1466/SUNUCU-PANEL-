@@ -30,6 +30,7 @@ import { zoneFilePath } from "../lib/localDns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { readRuntime, type RuntimeType } from "../lib/runtime.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
+import { redisCtl } from "../lib/redis.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
 import { env } from "../env.js";
@@ -445,6 +446,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       if (isIsolated(rows[0].domain_name)) {
         // Site süreçlerini durdurur ve dosyaları panele devreder; yoksa
         // aşağıdaki silme başka bir kullanıcının dosyalarında takılırdı.
+        await redisCtl(["remove", rows[0].domain_name]).catch((err: Error) => {
+          isolationErrors.push(`Redis: ${err.message}`);
+        });
         await siteUserCtl("remove", rows[0].domain_name, quarantinedRoot).catch((err: Error) => {
           isolationErrors.push(`site kullanıcısı: ${err.message}`);
         });
