@@ -21,7 +21,7 @@ import { readFileSync } from "node:fs";
 import { panelUpdateView } from "./panel-update.js";
 import type { PanelUpdateInfo } from "./api.js";
 import { isNavItemActive } from "./nav.js";
-import { explainSmtp, filterQueue, type QueuedMessage } from "./mail-server.js";
+import { explainSmtp, filterDeliveries, filterQueue, type Delivery, type QueuedMessage } from "./mail-server.js";
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { passwordProblem } from "@studio-panel/shared";
 
@@ -255,9 +255,17 @@ test("SMTP yanıtı en kesin nedenle açıklanır", () => {
   assert.equal(explainSmtp("mail for a.test loops back"), null);
   assert.equal(explainSmtp(""), null);
 });
+test("teslimat günlüğünde sorunlular ayrılır", () => {
+  const row = (id: string, state: string, direction: Delivery["direction"], sender: string | null = null): Delivery => ({ at: 1, id, direction, sender, recipient: "veli@b.test", size: 1, relay: "", state, code: "", reason: "" });
+  const rows = [row("A", "sent", "out", "bilgi@a.test"), row("B", "bounced", "out"), row("C", "rejected", "in"), row("D", "sent", "in")];
+  const ids = (...args: [Parameters<typeof filterDeliveries>[1], string]) => filterDeliveries(rows, ...args).map((item) => item.id).join("");
+  assert.equal(ids("problem", ""), "BC");
+  assert.equal(ids("in", ""), "CD");
+  assert.equal(ids("all", "BILGI@a"), "A");
+});
 test("kuyruk araması adres ve hata metnine bakar", () => {
   const message = (id: string, queue: QueuedMessage["queue"], address: string, reason = ""): QueuedMessage => ({
-    id, queue, at: 1, size: 1, sender: "bilgi@a.test", recipients: [{ address, reason }], recipient_count: 1, attempts: 0, next_at: null, expires_at: null,
+    id, queue, at: 1, size: 1, sender: "bilgi@a.test", recipients: [{ address, reason }], recipient_count: 1, attempts: 0, next_at: null, expires_at: null, spam: false,
   });
   const all = [message("AAAAAA", "deferred", "ali@b.test", "Connection refused"), message("BBBBBB", "hold", "veli@c.test")];
   assert.deepEqual(filterQueue(all, "all", "REFUSED").map((item) => item.id), ["AAAAAA"]);

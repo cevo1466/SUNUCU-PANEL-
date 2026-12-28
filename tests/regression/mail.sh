@@ -36,6 +36,9 @@ has 'POP3S ile okuma' govde-konu587 "$(curl -sSk -m 20 "pop3s://$IP/1" --user "v
 echo '» Kötüye kullanım'
 if send ali@ali.test veli@veli.test kotu --ssl-reqd "smtp://$IP:587" --user 'ali@ali.test:yanlis' >/dev/null; then fail 'yanlış parola ile gönderme engelli'; else pass 'yanlış parola ile gönderme engelli'; fi
 if send ali@ali.test biri@example.com roleci "smtp://$IP:25" >/dev/null; then fail 'dışarıya açık röle değil'; else pass 'dışarıya açık röle değil'; fi
+has 'olmayan alıcı kabul anında reddedilir' '550' "$(send biri@dis.test hic-yok@veli.test yok "smtp://$IP:25" -v | tail -c 600)"
+ok 'etiketli adres (ad+etiket) kabul edilir' send biri@dis.test veli+fatura@veli.test etiketli "smtp://$IP:25"
+ok 've aynı kutuya ulaşır' until_ok 40 imap_find veli@veli.test etiketli
 
 echo '» Webmail'
 has 'webmail sayfası açılıyor' '<html' "$(site webmail.veli.test / -L)"

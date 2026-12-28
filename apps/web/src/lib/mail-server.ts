@@ -14,6 +14,8 @@ export interface QueuedMessage {
   attempts: number;
   next_at: number | null;
   expires_at: number | null;
+  /** Bekletmeyi yönetici değil spam filtresi istedi. */
+  spam: boolean;
 }
 export interface MailQueue {
   total: number;
@@ -45,6 +47,94 @@ export const mailLimits = {
   read: () => request<MailLimits>("/api/mail/limits"),
   save: (config: LimitConfig) => request("/api/mail/limits", { method: "PUT", body: JSON.stringify(config) }),
 };
+
+export interface SpamConfig {
+  mark: number;
+  hold: number;
+  lookups: boolean;
+  allow: string[];
+  deny: string[];
+}
+export interface SpamResult {
+  at: string;
+  id: string;
+  ip: string;
+  sender: string;
+  recipients: string[];
+  score: number;
+  action: string;
+  size: number;
+  reasons: Array<{ name: string; score: number }>;
+}
+export interface SpamStatus {
+  installed: boolean;
+  config: SpamConfig;
+  job: { state: "running" | "done" | "failed"; error: string; at: number } | null;
+  running: boolean;
+  /** Postfix gelen iletileri filtreye gerçekten soruyor mu? */
+  attached: boolean;
+  stats: { scanned: number; actions: Record<string, number> } | null;
+  recent: SpamResult[];
+}
+export const spamFilter = {
+  read: () => request<SpamStatus>("/api/mail/spam"),
+  install: (config: SpamConfig) => request("/api/mail/spam/install", { method: "POST", body: JSON.stringify(config) }),
+  save: (config: SpamConfig) => request("/api/mail/spam", { method: "PUT", body: JSON.stringify(config) }),
+  remove: (password: string) => request("/api/mail/spam/remove", { method: "POST", body: JSON.stringify({ password }) }),
+};
+/** Rspamd ölçütlerinden sık görülenler; ötekiler özgün adıyla gösterilir. */
+const SPAM_REASONS: Array<[RegExp, string]> = [
+  [/^PANEL_DENY_/, "Engellenenler listesinde"],
+  [/^R_SPF_(FAIL|SOFTFAIL)/, "SPF tutmuyor"],
+  [/^R_SPF_NA|^AUTH_NA/, "Gönderen kimliği doğrulanamıyor"],
+  [/^R_DKIM_REJECT/, "DKIM imzası bozuk"],
+  [/^DMARC_POLICY/, "DMARC tutmuyor"],
+  [/^(RBL|RECEIVED|RSPAMD_|SEM_|DBL|URIBL|SURBL|PH_SURBL)/, "Kara listede"],
+  [/^(RDNS_NONE|HFILTER_HOSTNAME)/, "Ters DNS kaydı yok"],
+  [/^HFILTER_HELO/, "Sunucu adı geçersiz"],
+  [/^(PHISHING|HACKED_WP)/, "Oltalama bağlantısı"],
+  [/^(R_)?MISSING_|^INVALID_/, "Eksik veya bozuk başlık"],
+  [/^GTUBE/, "Spam deneme iletisi"],
+];
+export const spamReason = (name: string) => SPAM_REASONS.find(([pattern]) => pattern.test(name))?.[1] ?? name;
+export const spamReasons = (item: SpamResult) => [...new Set(item.reasons.map((one) => spamReason(one.name)))];
+
+export type HealthState = "ok" | "warn" | "err" | "unknown";
+export interface HealthCheck {
+  key: string;
+  label: string;
+  state: HealthState;
+  detail: string;
+}
+export const mailHealth = {
+  server: () => request<{ ip: string | null; checks: HealthCheck[] }>("/api/mail/health"),
+  external: () => request<{ checks: HealthCheck[] }>("/api/mail/health/external"),
+  domain: (id: number) => request<{ checks: HealthCheck[] }>(`/api/mail/health/domains/${id}`),
+};
+
+export interface Delivery {
+  at: number;
+  id: string;
+  direction: "in" | "out";
+  /** null: gönderenin satırı günlükten düşmüş. */
+  sender: string | null;
+  recipient: string;
+  size: number | null;
+  relay: string;
+  state: string;
+  code: string;
+  reason: string;
+}
+export type DeliveryFilter = "all" | "out" | "in" | "problem";
+export const mailDeliveries = () => request<{ deliveries: Delivery[] }>("/api/mail/deliveries");
+export function filterDeliveries(rows: Delivery[], filter: DeliveryFilter, search: string): Delivery[] {
+  const wanted = search.trim().toLowerCase();
+  return rows.filter(
+    (row) =>
+      (filter === "all" || (filter === "problem" ? row.state !== "sent" : row.direction === filter)) &&
+      (!wanted || [row.id, row.sender ?? "", row.recipient, row.relay, row.reason].some((text) => text.toLowerCase().includes(wanted))),
+  );
+}
 
 export const mailQueue = {
   list: () => request<MailQueue>("/api/mail/queue"),

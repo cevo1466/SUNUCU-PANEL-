@@ -1,6 +1,27 @@
 # Değişiklikler
 
-## v2.1.0 (hazırlanıyor, yayınlanmadı)
+## v2.2.0 (hazırlanıyor, yayınlanmadı)
+
+### Yenilikler
+- Kurulum tarayıcıdan yapılıyor: Linux ve Windows için tek komutlu başlatıcı, gereksinim ölçümü, DNS denetimi, canlı
+  ilerleme, yarım kalan kurulumdan devam. Terminal (`--cli`), denetim (`--check`) ve etkileşimsiz (`--unattended`)
+  kurulum aynı motoru kullanıyor.
+- Güvenlik Merkezi: güvenlik duvarı (onaylanmazsa kendiliğinden geri dönen değişiklikler), Fail2ban, IP engelleme, SSH
+  anahtarları ve oturumları, WAF (ModSecurity ve OWASP CRS), zararlı yazılım taraması ve karantina (ClamAV).
+- E-posta: mail kuyruğu, hesap ve alan adı başına gönderim limiti, spam filtresi ve karantina (Rspamd), teslimat
+  günlükleri, DNS, PTR, sertifika ve kara liste denetimi.
+
+### Düzeltilenler
+- Nginx, sitelere 1 MB'tan büyük dosya yüklenmesini engelliyordu (WordPress medya yüklemeleri dahil). Sınır artık 64 MB.
+- Var olmayan adrese gelen posta artık kabul anında reddediliyor. Önceden kabul edilip gönderene iade ediliyordu; gönderen
+  sahteyse sunucu üçüncü kişilere iade yollayıp kara listeye girebiliyordu.
+
+### Yöneticinin bilmesi gerekenler
+- Güncelleme hiçbir yeni korumayı kendiliğinden açmaz. WAF, ClamAV ve Rspamd siz kurana kadar kaynak kullanmaz.
+- Güvenlik duvarı, Fail2ban ve SSH ekranları için eski kurulumlarda bir kez
+  `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` gerekir.
+
+## v2.1.0
 
 Geçiş adımları: [docs/MIGRATION_V2_TO_V2_1.md](docs/MIGRATION_V2_TO_V2_1.md)
 

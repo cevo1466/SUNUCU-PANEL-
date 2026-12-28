@@ -97,11 +97,16 @@ def test_config() -> None:
 def start() -> None:
     DATA.mkdir(mode=0o700, exist_ok=True)
     shutil.chown(DATA, UID, UID)
-    run("docker", "rm", "-f", NAME, check=False)
-    run("docker", "run", "-d", "--name", NAME, "--restart", "unless-stopped", "--publish", "127.0.0.1:11332:11332",
-        "--memory", f"{MEMORY_MB}m", "--memory-swap", f"{MEMORY_MB}m", "--cpus", "1", "--pids-limit", "100", "--log-opt", "max-size=5m", "--log-opt", "max-file=2",
-        "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "-v", f"{LOCAL}:/etc/rspamd/local.d:ro", "-v", f"{DATA}:/var/lib/rspamd", IMAGE)
+    # Aynı konteyner yeniden başlatılır: son taramalar ve karantinadaki iletilerin puanı onun günlüğündedir.
+    same = run("docker", "inspect", "-f", "{{.Config.Image}}", NAME, check=False)
+    if same.returncode == 0 and same.stdout.strip() == IMAGE:
+        run("docker", "restart", "-t", "5", NAME, timeout=60)
+    else:
+        run("docker", "rm", "-f", NAME, check=False)
+        run("docker", "run", "-d", "--name", NAME, "--restart", "unless-stopped", "--publish", "127.0.0.1:11332:11332",
+            "--memory", f"{MEMORY_MB}m", "--memory-swap", f"{MEMORY_MB}m", "--cpus", "1", "--pids-limit", "100", "--log-opt", "max-size=5m", "--log-opt", "max-file=2",
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
+            "-v", f"{LOCAL}:/etc/rspamd/local.d:ro", "-v", f"{DATA}:/var/lib/rspamd", IMAGE)
     for _ in range(60):
         if ask("/stat") is not None:
             return

@@ -227,7 +227,7 @@ export function done() {
         section(t("done.details"), facts([
           [t("summary.version"), state.version],
           isInstall && [t("summary.address"), h("span", { class: "copyable" }, h("span", { class: "mono" }, result.https ? result.url : tunnelUrl()), copyButton(result.https ? result.url : tunnelUrl(), t("summary.address")))],
-          isInstall && [t("field.admin_user"), config.admin_user],
+          isInstall && [t("done.login"), config.admin_email], isInstall && [t("field.admin_user"), config.admin_user],
           [t("field.public_ip"), h("span", { class: "mono" }, config.public_ip)],
           isInstall && [t("extra.ssl"), ssl],
         ])),

@@ -1,9 +1,12 @@
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { mailLimits, saveMailLimits } from "../lib/mail-limits.js";
-import { changeQueue, mailQueue, mailQueueLog } from "../lib/mail-queue.js";
+import { parseIdParam } from "../lib/domain.js";
+import { domainMailHealth, externalMailHealth, serverMailHealth } from "../lib/mail-health.js";
+import { changeQueue, mailDeliveries, mailQueue, mailQueueLog } from "../lib/mail-queue.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
+import { installSpam, removeSpam, saveSpam, spamStatus } from "../lib/spam.js";
 import { invalidInput } from "../lib/validation.js";
 
 const queueId = z.string().regex(/^[0-9A-Za-z]{6,20}$/);
@@ -22,7 +25,11 @@ const limitsSchema = z.object({
   overrides: z.record(z.string().max(320), sendLimit),
 });
 
-/** Posta sunucusunun bütünü (kuyruk, gönderim limitleri); yalnız yöneticiye açıktır. */
+const score = z.number().min(1).max(100);
+const senders = z.array(z.string().max(320)).max(2_000);
+const spamSchema = z.object({ mark: score, hold: score, lookups: z.boolean(), allow: senders, deny: senders });
+
+/** Posta sunucusunun bütünü (kuyruk, teslimat, limitler, spam filtresi, sağlık); yalnız yöneticiye açıktır. */
 const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAdmin);
 
@@ -61,6 +68,20 @@ const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
     return relay(reply, () => changeQueue(action, items));
   });
 
+  fastify.get("/api/mail/deliveries", async (_request, reply) => relay(reply, mailDeliveries));
+
+  fastify.get("/api/mail/health", async () => serverMailHealth());
+  fastify.get("/api/mail/health/external", async () => ({ checks: await externalMailHealth() }));
+  fastify.get<{ Params: { id: string } }>("/api/mail/health/domains/:id", async (request, reply) => {
+    const id = parseIdParam(request.params.id);
+    const { rows } = id === null ? { rows: [] } : await fastify.pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE id = $1", [id]);
+    if (!rows[0]) {
+      reply.code(404);
+      return { error: "Domain bulunamadı." };
+    }
+    return { checks: await domainMailHealth(rows[0].domain_name) };
+  });
+
   fastify.get("/api/mail/limits", async () => mailLimits());
   fastify.put("/api/mail/limits", async (request, reply) => {
     const parsed = limitsSchema.safeParse(request.body);
@@ -70,6 +91,36 @@ const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
     }
     return relay(reply, async () => {
       await saveMailLimits(parsed.data);
+      return { ok: true };
+    });
+  });
+
+  fastify.get("/api/mail/spam", async (_request, reply) => relay(reply, spamStatus));
+  fastify.post("/api/mail/spam/install", async (request, reply) => {
+    const parsed = spamSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    installSpam(parsed.data, (err) => request.log.error({ err }, "spam filtresi kurulamadı"));
+    reply.code(202);
+    return { ok: true };
+  });
+  fastify.put("/api/mail/spam", async (request, reply) => {
+    const parsed = spamSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    return relay(reply, async () => {
+      await saveSpam(parsed.data);
+      return { ok: true };
+    });
+  });
+  fastify.post<{ Body: { password?: string } | null }>("/api/mail/spam/remove", async (request, reply) => {
+    if (!(await confirmPassword(fastify, request, reply, String(request.body?.password ?? "")))) return reply;
+    return relay(reply, async () => {
+      await removeSpam();
       return { ok: true };
     });
   });
