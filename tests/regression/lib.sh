@@ -171,3 +171,18 @@ upload() { # upload <id> <hedef klasör> <yerel dosya>
 }
 site() { local host="$1" path="${2:-/}"; shift 2 || shift $#; curl -sS -m 60 -H "Host: $host" "$@" "http://$IP$path" 2>&1; }
 site_code() { curl -s -m 60 -o /dev/null -w '%{http_code}' -H "Host: $1" "http://$IP${2:-/}"; }
+# install_wordpress <id> <alan adı>: resmi Docker imajındaki dosyalarla gerçek WordPress kurar.
+# İmaj indirilemezse 1 döner.
+install_wordpress() {
+  local id="$1" host="$2" password
+  docker image inspect wordpress:fpm-alpine >/dev/null 2>&1 || docker pull -q wordpress:fpm-alpine >/dev/null 2>&1 || return 1
+  [[ -s "$WORK/wp.tar.gz" ]] || docker run --rm --entrypoint tar wordpress:fpm-alpine -C /usr/src/wordpress -czf - . > "$WORK/wp.tar.gz"
+  must POST "/api/domains/$id/databases" '{"engine":"mysql","dbName":"wp","dbUser":"wp"}'; password="$(json .password)"
+  upload "$id" public "$WORK/wp.tar.gz"; must POST "/api/domains/$id/files/extract" '{"path":"public/wp.tar.gz"}'; use_php "$id"
+  api DELETE "/api/domains/$id/files?path=public/index.html"
+  put_file "$id" public/wp-config.php "<?php define('DB_NAME','wp'); define('DB_USER','wp'); define('DB_PASSWORD','$password'); define('DB_HOST','127.0.0.1');
+define('DB_CHARSET','utf8mb4'); define('DB_COLLATE',''); define('WP_HTTP_BLOCK_EXTERNAL', true); define('DISABLE_WP_CRON', true);
+\$table_prefix='wp_'; if (!defined('ABSPATH')) define('ABSPATH', __DIR__.'/'); require_once ABSPATH.'wp-settings.php';"
+  site "$host" '/wp-admin/install.php?step=2' --data-urlencode weblog_title=ci-wordpress --data-urlencode user_name=ciadmin \
+    --data-urlencode "admin_password=$TEST_PASSWORD" --data-urlencode "admin_password2=$TEST_PASSWORD" --data-urlencode admin_email=ci@example.com >/dev/null
+}

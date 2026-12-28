@@ -44,6 +44,16 @@ is 'PHP sitesi aynı kullanıcıyla yeniden açıldı' "$before_site" "$(site ph
 is 'Nginx dosyası öncekiyle birebir aynı' "$before_conf" "$(conf php.test)"
 must GET "/api/domains/$P/isolation"; is 'PHP yalıtımı korundu' true "$(json .isolated)"
 
+echo '» WordPress → uygulama → WordPress'
+new_domain wp.test; W=$DOMAIN_ID
+install_wordpress "$W" wp.test || die 'WordPress imajı indirilemedi'
+has 'WordPress açık' ci-wordpress "$(site wp.test)"; before_conf="$(conf wp.test)"
+bind "$A" "$W"; is 'alan adı uygulamayı gösteriyor' uygulama:magaza "$(site wp.test)"
+bind "$A" null; is 'uygulama ayrıldı' 200 "$CODE"
+has 'WordPress içeriğiyle geri döndü' ci-wordpress "$(site wp.test)"
+is 'WordPress yönetim girişi açık' 200 "$(site_code wp.test /wp-login.php)"
+is 'Nginx dosyası öncekiyle birebir aynı' "$before_conf" "$(conf wp.test)"
+
 echo '» Vekil → uygulama → vekil, uygulama silinerek'
 docker exec -d "$NAME" node -e 'require("http").createServer((q,r)=>r.end("vekil-site")).listen(8200)'
 new_domain vekil.test; V=$DOMAIN_ID
