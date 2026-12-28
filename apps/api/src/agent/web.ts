@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { DockerError } from "./docker.js";
@@ -53,6 +54,16 @@ export interface WebOptions {
 }
 
 const DAY = 86_400_000;
+/** Kapanan işçinin adı "... is shutting down" olur; artık yeni bağlantı almaz. */
+const acceptsConnections = async (pid: number): Promise<boolean> =>
+  (await fs.readFile(`/proc/${pid}/cmdline`, "utf8").catch(() => "")).replaceAll("\0", "").trim() === "nginx: worker process";
+async function workersOf(master: number): Promise<number[]> {
+  const pids = (await fs.readdir("/proc")).filter((name) => /^\d+$/.test(name)).map(Number);
+  const parents = await Promise.all(pids.map(async (pid) => Number((await fs.readFile(`/proc/${pid}/stat`, "utf8").catch(() => "")).split(") ")[1]?.split(" ")[1])));
+  const children = pids.filter((_, index) => parents[index] === master);
+  const running = await Promise.all(children.map(acceptsConnections));
+  return children.filter((_, index) => running[index]);
+}
 /** Let's Encrypt aynı ad için saatte 5 başarısız denemeden sonra kapıyı kapatır. */
 const RETRY = [2, 10, 60, 360, 1440].map((minutes) => minutes * 60_000);
 export const retryDelay = (attempts: number): number => RETRY[Math.min(attempts, RETRY.length) - 1] ?? RETRY[0];
@@ -403,7 +414,14 @@ http {
     }
     const pid = await this.pid();
     if (pid === null) throw new DockerError(503, "Uzak sunucunun Nginx servisi çalışmıyor (studio-panel-node-web).");
+    const old = await workersOf(pid);
     process.kill(pid, "SIGHUP");
+    // Sinyal hemen döner, eski işçiler kısa süre daha bağlantı kabul eder. Beklenmezse
+    // "sertifika hazır" dendiği anda gelen ziyaretçi sertifikasız yanıt alırdı.
+    for (const end = Date.now() + 15_000; Date.now() < end; await sleep(100)) {
+      if (!(await Promise.all(old.map(acceptsConnections))).includes(true)) return;
+    }
+    console.warn("[web] Nginx 15 saniyede yeni ayara geçmedi");
   }
 }
 
