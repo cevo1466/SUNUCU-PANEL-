@@ -30,6 +30,7 @@ if grep -qsF "zone \"${DOMAIN}\" {" "$NAMED_CONF_LOCAL"; then
   rndc reconfig || echo "UYARI: BIND yenilenemedi" >&2
 fi
 
+"$SCRIPT_DIR/waf-ctl.py" forget "$DOMAIN" >/dev/null || echo "UYARI: WAF ayarı kaldırılamadı" >&2
 "$SCRIPT_DIR/nginx-reload.sh"
 # Aynı adı sonradan ekleyen başka bir müşteri eski ziyaretçi kaydını görmesin.
 docker exec proxy-server sh -c 'rm -f "/var/log/nginx/$1.access.log"* "/var/log/nginx/$1.error.log"*' sh "$DOMAIN"

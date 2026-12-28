@@ -6,6 +6,7 @@ import {
   CircleStackIcon,
   ClipboardDocumentListIcon,
   CodeBracketSquareIcon,
+  BugAntIcon,
   CommandLineIcon,
   Cog6ToothIcon,
   CloudIcon,
@@ -188,6 +189,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: NoSymbolIcon,
         adminOnly: true,
         keywords: ["fail2ban", "hatali giris", "hatalı giriş", "ban", "engel", "brute force", "wordpress"],
+      },
+      {
+        href: "/security/waf",
+        label: "WAF",
+        icon: BugAntIcon,
+        adminOnly: true,
+        keywords: ["waf", "modsecurity", "owasp", "crs", "sql", "xss", "saldiri", "saldırı", "kural", "istisna"],
       },
       {
         href: "/security/addresses",

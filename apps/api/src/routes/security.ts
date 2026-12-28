@@ -2,7 +2,9 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { askGuard, guardActor, GuardError } from "../lib/guard.js";
 import { confirmPassword } from "../lib/reauth.js";
+import { RootError } from "../lib/root.js";
 import { invalidInput } from "../lib/validation.js";
+import { removeWaf, saveWafSite, startWafInstall, undoWafSite, wafStatus } from "../lib/waf.js";
 
 const password = z.string().min(1).max(256);
 const address = z.string().trim().min(2).max(64);
@@ -50,6 +52,11 @@ const user = z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/);
 const keySchema = z.object({ user, key: z.string().min(20).max(4000), label: z.string().max(80).optional(), password });
 const keyRemoveSchema = z.object({ user, fingerprint: z.string().max(100), password });
 
+const wafSiteSchema = z.object({
+  mode: z.enum(["off", "monitor", "block"]),
+  exceptions: z.array(z.object({ rule: z.string().max(10), path: z.string().max(201) })).max(50),
+});
+
 /** Güvenlik Merkezi. Sunucunun bütününü etkilediği için yalnız yöneticiye açıktır. */
 const securityRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAdmin);
@@ -69,8 +76,8 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
       const result = await run();
       return reply.sent ? reply : (result ?? { ok: true });
     } catch (err) {
-      if (!(err instanceof GuardError)) throw err;
-      reply.code(err.status);
+      if (!(err instanceof GuardError || err instanceof RootError)) throw err;
+      reply.code(err instanceof GuardError ? err.status : 409);
       return { error: err.message };
     }
   }
@@ -152,6 +159,38 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
   );
   fastify.post("/api/security/ssh/sessions/close", async (request, reply) =>
     handle(request, reply, z.object({ id: z.string().regex(/^[\w-]{1,32}$/) }), (input) => ask(request, "ssh.session_close", input)),
+  );
+
+  fastify.get("/api/security/waf", async (_request, reply) => relay(reply, () => wafStatus(fastify)));
+  fastify.post("/api/security/waf/install", async (request, reply) =>
+    handle(request, reply, anything, async () => {
+      startWafInstall((err) => request.log.warn({ err }, "WAF kurulamadı"));
+      reply.code(202);
+    }),
+  );
+  fastify.post("/api/security/waf/remove", async (request, reply) =>
+    handle(request, reply, z.object({ password }), async (input) => {
+      if (await passwordOk(request, reply, input.password)) await removeWaf();
+    }),
+  );
+  /** Yalnız paneldeki bir alan adı; adı veritabanındaki yazımıyla döner. */
+  const site = async (request: FastifyRequest<{ Params: { domain: string } }>, reply: FastifyReply) => {
+    const { rows } = await fastify.pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE lower(domain_name) = lower($1)", [request.params.domain]);
+    if (!rows[0]) reply.code(404).send({ error: "Alan adı bulunamadı." });
+    request.auditTarget = rows[0]?.domain_name ?? null;
+    return rows[0]?.domain_name;
+  };
+  fastify.put<{ Params: { domain: string } }>("/api/security/waf/sites/:domain", async (request, reply) =>
+    handle(request, reply, wafSiteSchema, async (input) => {
+      const domain = await site(request, reply);
+      if (domain) await saveWafSite(domain, input.mode, input.exceptions);
+    }),
+  );
+  fastify.post<{ Params: { domain: string } }>("/api/security/waf/sites/:domain/undo", async (request, reply) =>
+    handle(request, reply, anything, async () => {
+      const domain = await site(request, reply);
+      if (domain) await undoWafSite(domain);
+    }),
   );
 };
 

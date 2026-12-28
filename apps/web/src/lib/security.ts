@@ -135,6 +135,38 @@ export interface SshStatus {
   keys: Array<{ user: string; label: string; options: boolean; bits: number; fingerprint: string; type: string }>;
 }
 
+export type WafMode = "off" | "monitor" | "block";
+export interface WafException {
+  rule: string;
+  path: string;
+}
+export interface WafSite {
+  domain: string;
+  mode: WafMode;
+  exceptions: WafException[];
+  undo: boolean;
+  caught: number;
+}
+export interface WafEvent {
+  id: string;
+  at: string | null;
+  domain: string;
+  address: string;
+  method: string;
+  path: string;
+  blocked: boolean;
+  rules: Array<{ id: string; message: string; kind: string; match: string }>;
+}
+export interface WafStatus {
+  enabled: boolean;
+  installed: boolean;
+  outdated: boolean;
+  crs: string;
+  job: { state: "running" | "done" | "failed"; error: string } | null;
+  sites: WafSite[];
+  events: WafEvent[];
+}
+
 const send = <T>(path: string, body: unknown = {}, method = "POST") =>
   request<T>(`/api/security/${path}`, { method, body: JSON.stringify(body) });
 
@@ -152,6 +184,11 @@ export const security = {
   saveJail: (name: string, input: JailSettings) => send(`fail2ban/jails/${name}`, input, "PUT"),
   ban: (name: string, address: string) => send("fail2ban/ban", { name, address }),
   unban: (name: string, address: string) => send("fail2ban/unban", { name, address }),
+  waf: () => request<WafStatus>("/api/security/waf"),
+  installWaf: () => send("waf/install"),
+  removeWaf: (password: string) => send("waf/remove", { password }),
+  saveWafSite: (domain: string, input: { mode: WafMode; exceptions: WafException[] }) => send(`waf/sites/${encodeURIComponent(domain)}`, input, "PUT"),
+  undoWafSite: (domain: string) => send(`waf/sites/${encodeURIComponent(domain)}/undo`),
   ssh: () => request<SshStatus>("/api/security/ssh"),
   addKey: (input: { user: string; key: string; label?: string; password: string }) => send("ssh/keys", input),
   removeKey: (input: { user: string; fingerprint: string; password: string }) => send("ssh/keys/remove", input),
