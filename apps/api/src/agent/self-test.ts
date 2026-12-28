@@ -9,7 +9,7 @@ import { interpolate, readCompose } from "./compose.js";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
-import { builderOf, databaseService, masker, releaseInput, Releases } from "./releases.js";
+import { builderOf, databaseService, masker, planFor, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
 import { serviceBody, shareLimits } from "./stack.js";
@@ -353,6 +353,14 @@ volumes: { veri: }
     })) {
       await assert.rejects(read(yaml, { KLASOR: "/etc" }), DetectError, name);
     }
+    // Paketi Compose'a kapalı müşteri, servisi seçemeyen dosyada da asıl nedeni görür.
+    await fs.writeFile(path.join(dir, "compose.yaml"), 'services: { a: { image: "a:1", ports: ["80"] }, b: { image: "b:1", ports: ["81"] } }');
+    const asked = { compose: null, build_command: null, start_command: null, port: null };
+    const closed = { owner: 1, compose: false, build_minutes: 5, disk_mb: null };
+    await assert.rejects(planFor({ ...asked, policy: closed }, dir), /Compose projeleri kapalı/);
+    await assert.rejects(planFor({ ...asked, compose: "a", policy: closed }, dir), /Compose projeleri kapalı/);
+    await assert.rejects(planFor({ ...asked, policy: { ...closed, compose: true } }, dir), /hangi servisin/);
+    assert.equal((await planFor({ ...asked, compose: "a", policy: null }, dir)).kind, "compose");
     const bomb = ["a: &a [x,x,x,x,x,x,x,x,x]", ..."bcdefghi".split("").map((key, i) => `${key}: &${key} [${Array(9).fill(`*${"abcdefgh"[i]}`).join(",")}]`)].join("\n");
     await assert.rejects(read(`${bomb}\nservices: { web: { image: "a:1" } }`), DetectError, "şişen dosya");
     await fs.rm(path.join(dir, "compose.yaml"));

@@ -480,7 +480,6 @@ export class Releases {
 
       const plan = await planFor(input, root);
       await this.update(release, { status: "building", kind: plan.kind });
-      if (plan.kind === "compose" && input.policy && !input.policy.compose) throw new ReleaseError("Paketinizde Docker Compose projeleri kapalı.");
       if (plan.kind === "compose") return await this.runCompose(input, release, root, log);
       log.add(`Proje türü: ${plan.kind}, port: ${plan.port}`);
       await this.build(input, plan, root, image, log);
@@ -1451,14 +1450,21 @@ const EMPTY_PLAN: Plan = {
   kind: "node", install_command: "npm install", build_command: null, start_command: null, output_dir: null, node_version: "24",
   runtime_version: null, system_packages: [], assets: false, compose_service: null, port: 3000,
 };
-async function planFor(input: ReleaseInput, root: string): Promise<Plan> {
+/** Yayının türü ve komutları. Paketin kapattığı Compose, servis seçimi istenmeden reddedilir. */
+export async function planFor(input: Pick<ReleaseInput, "compose" | "policy" | "build_command" | "start_command" | "port">, root: string): Promise<Plan> {
+  const requireCompose = (kind?: Plan["kind"]) => {
+    if (kind === "compose" && input.policy && !input.policy.compose) throw new ReleaseError("Paketinizde Docker Compose projeleri kapalı.");
+  };
+  if (input.compose !== null) requireCompose("compose");
   if (input.compose !== null) return { ...EMPTY_PLAN, kind: "compose", compose_service: input.compose };
   const plan = await detect(root).catch((err: Error) => {
+    if (err instanceof DetectError) requireCompose(err.plan?.kind);
     // Başlatma komutu elle yazıldıysa package.json içinde "start" olması gerekmez.
     if (err instanceof DetectError && input.start_command) return err.plan;
     throw err;
   });
   const base = plan ?? EMPTY_PLAN;
+  requireCompose(base.kind);
   return {
     ...base,
     kind: base.kind === "spa" && input.start_command ? "node" : base.kind,
