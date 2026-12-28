@@ -66,7 +66,7 @@ Panel adresi, **Domainler** ekranındaki web sitelerinden ayrıdır. O ad için 
 
 Mevcut kurulumu, domainleri ve veritabanını koruyarak yeni panel sürümüne geçirmek için:
 
-1. Panelde yönetici hesabıyla **Sunucu sağlığı** ekranını aç.
+1. Panelde yönetici hesabıyla **Sunucu → Güncellemeler** sayfasını aç (v2.1.0 ve öncesinde **Sunucu sağlığı**).
 2. **Panel sürümü** kutusunda yeni sürüm görünüyorsa **Güncelle**'ye bas.
 
 Aynı işi sunucudan yapmak için: `sudo bash /opt/studio-panel-installer/panel-updater.sh update`

@@ -232,6 +232,11 @@ function describeJob(command: string): { label: string; logPath: string | null }
   if (command.includes("ftp-ctl.sh")) return { label: "FTP gözetmeni", logPath };
   if (command.includes("dns-ctl.sh")) return { label: "DNS gözetmeni", logPath };
   if (command.includes("service-ctl.sh")) return { label: "DNS, posta, FTP ve Redis gözetmeni", logPath };
+  if (command.includes("mail-limits.py")) return { label: "Gönderim limiti denetimi", logPath };
+  if (command.includes("scan-ctl.py")) return { label: "Zamanlanmış zararlı yazılım taraması", logPath };
+  if (command.includes("zone-ctl.py")) return { label: "DNS tutarlılık denetimi", logPath };
+  if (command.includes("access-ctl.py")) return { label: "Ülke verisi güncellemesi", logPath };
+  if (command.includes("ssl-bootstrap.sh")) return { label: "Bekleyen SSL sertifikaları", logPath };
   if (command.includes("rotate-logs.sh")) return { label: "Günlük sınırlama", logPath };
   if (command.includes("service.sh")) return { label: "Servis gözetmeni", logPath };
   return { label: command.split("/").pop() ?? command, logPath };
@@ -294,7 +299,7 @@ export async function readServerHealth(): Promise<ServerHealth> {
           command: parts[2],
           logPath,
           lastOutputAt: await lastRunOf(logPath),
-          quiet: /ensure|rotate-logs/.test(parts[2]),
+          quiet: /ensure|rotate-logs|mail-limits|scan-ctl|zone-ctl|access-ctl/.test(parts[2]),
           enabled: parts[2].includes("backup-scheduled.sh") ? backupSchedule.enabled : true,
         });
       }

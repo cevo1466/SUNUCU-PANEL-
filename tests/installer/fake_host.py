@@ -6,6 +6,7 @@ durum dosyası, kilit ve arayüz gerçektir. Yalnız testler içindir.
 
   fake_host.py serve <port>     kurulum servisini açar
   fake_host.py code             yeni giriş kodu yazar
+  fake_host.py terminal <...>   terminal kurulumunu çalıştırır (check, cli, unattended, resume)
 Ortam: STUDIO_INSTALLER_STATE, STUDIO_INSTALLER_RUN (geçici dizinler),
 FAKE_STEP=adım süresi (sn), FAKE_FAIL=<adım> bir kez hata verir, FAKE_WEAK=1 küçük sunucu.
 """
@@ -107,5 +108,8 @@ if __name__ == "__main__":
     if command == "engine":
         from studio_installer.cli import run_engine
         sys.exit(run_engine())
+    if command == "terminal":
+        from studio_installer.cli import main
+        sys.exit(main(sys.argv[2:]))
     if command == "code":
         print(helper.ask_control("code").get("code", ""))

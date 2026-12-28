@@ -3,12 +3,14 @@ import type { Role } from "@studio-panel/shared";
 import {
   ArchiveBoxIcon,
   ArchiveBoxXMarkIcon,
+  ArrowUpCircleIcon,
   ChartBarIcon,
   CircleStackIcon,
   ClipboardDocumentListIcon,
   CodeBracketSquareIcon,
   BugAntIcon,
   DocumentMagnifyingGlassIcon,
+  DocumentTextIcon,
   CommandLineIcon,
   Cog6ToothIcon,
   ClockIcon,
@@ -37,6 +39,7 @@ import {
   Square3Stack3DIcon,
   Squares2X2Icon,
   UserGroupIcon,
+  WrenchScrewdriverIcon,
 } from "@heroicons/react/24/outline";
 
 export type NavIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -356,10 +359,15 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: ServerStackIcon,
         adminOnly: true,
         keywords: [
-          "sunucu", "servis", "saglik", "sağlık", "durum", "sertifika", "cron",
-          "zamanlanmis", "zamanlanmış", "uptime", "izleme", "hetrix", "surum", "sürüm",
-          "guncelle", "güncelle", "guncelleme", "güncelleme",
+          "sunucu", "saglik", "sağlık", "durum", "sertifika", "uptime", "izleme", "hetrix", "kota", "redis",
         ],
+      },
+      {
+        href: "/server/services",
+        label: "Servis yönetimi",
+        icon: WrenchScrewdriverIcon,
+        adminOnly: true,
+        keywords: ["servis", "yeniden baslat", "yeniden başlat", "restart", "cron", "zamanlanmis", "zamanlanmış"],
       },
       {
         href: "/monitoring",
@@ -377,6 +385,20 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: CommandLineIcon,
         adminOnly: true,
         keywords: ["terminal", "konsol", "shell", "kabuk", "komut", "bash"],
+      },
+      {
+        href: "/server/logs",
+        label: "Sistem günlükleri",
+        icon: DocumentTextIcon,
+        adminOnly: true,
+        keywords: ["gunluk", "günlük", "log", "nginx", "php", "hata", "docker"],
+      },
+      {
+        href: "/server/updates",
+        label: "Güncellemeler",
+        icon: ArrowUpCircleIcon,
+        adminOnly: true,
+        keywords: ["surum", "sürüm", "guncelle", "güncelle", "guncelleme", "güncelleme", "yukselt", "yükselt"],
       },
       {
         href: "/audit",

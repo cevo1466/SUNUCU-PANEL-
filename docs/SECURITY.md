@@ -34,7 +34,7 @@
 ## Güvenlik olayları
 **Güvenlik → Güvenlik olayları** girişler, engeller, WAF, tarama, SSH, spam, gönderim limiti, disk, SSL, DNS ve servis
 kesintilerini tek listede toplar. Yinelenenler tek satırda sayılır; durum düzelince olay kendiliğinden kapanır. Telegram
-bağlıysa yüksek ve kritik olaylar oraya da gider.
+bağlıysa seçtiğiniz düzey ve üstündeki olaylar oraya da gider; kapatılabilir.
 
 ## Redis
 Her site kendi Redis sürecini, Linux kullanıcısını ve parolasını alır. Unix soketine yalnız o sitenin kullanıcısı

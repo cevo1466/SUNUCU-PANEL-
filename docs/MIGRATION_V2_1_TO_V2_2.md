@@ -17,8 +17,10 @@ Yeni sürüm açılmazsa eskisi kendiliğinden kalır. Ayrıntı: [UPGRADE_AND_R
 ## Kendiliğinden değişenler
 
 - Sitelere yüklenebilen dosya sınırı 1 MB'tan 64 MB'a çıkar.
-- Var olmayan adrese gelen posta bağlantı anında reddedilir. Bir alan adında "ne gelirse gelsin al" yönlendirmesi varsa
-  o çalışmayı sürdürür.
+- Var olmayan adrese gelen posta bağlantı anında reddedilir. `main.cf` içinde kendi `virtual_mailbox_maps` ayarınız varsa
+  ona dokunulmaz.
+- Servisler, günlükler ve panel güncellemesi **Sunucu sağlığı** sayfasından ayrılıp Sunucu menüsünde kendi sayfalarını
+  alır.
 
 Yeni korumaların hiçbiri kendiliğinden açılmaz.
 

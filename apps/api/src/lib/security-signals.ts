@@ -108,7 +108,7 @@ export const KINDS = {
   outage: {
     label: "Kesinti veya kaynak uyarısı",
     impact: "Etkilenen hizmet yavaşlamış veya durmuş olabilir.",
-    advice: "Sunucu sağlığı sayfasında duran servisi ve kaynak kullanımını denetleyin.",
+    advice: "Servis yönetimi sayfasında duran servisi, Kaynak izleme sayfasında kullanımı denetleyin.",
     href: "/server",
     announced: true,
   },

@@ -118,7 +118,7 @@ Ardından `/etc/fstab` satırına `prjquota` ekleyip normal açın.
 
 ### Doğrulama
 
-Panel açılınca **Sunucu → Disk kotası** "Çekirdek uyguluyor" göstermelidir. Var olan dosyalar arka planda işaretlenir; büyük sitelerde birkaç dakika sürebilir.
+Panel açılınca **Sunucu sağlığı → Disk kotası** "Çekirdek uyguluyor" göstermelidir. Var olan dosyalar arka planda işaretlenir; büyük sitelerde birkaç dakika sürebilir.
 
 ### Geri alma
 

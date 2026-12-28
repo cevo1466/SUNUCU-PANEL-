@@ -35,7 +35,7 @@ aynıysa yönetim güncellemesi yapar. Farklıysa altyapıyı da yeniler; panel 
 Konteyner durur, veritabanları ve posta düzgün kapanır, yeni imajla açılır. Önce Nginx ve PHP, sonra veritabanları ve
 panel açılır. Yeni sürüm açılmazsa eski imaj ve eski panel dosyaları geri gelir.
 
-Bekleyen altyapı paketleri panelde **Sunucu sağlığı → Panel sürümü** kutusunda ve `data/upgrade-backups/infra-pending`
+Bekleyen altyapı paketleri panelde **Güncellemeler** kutusunda ve `data/upgrade-backups/infra-pending`
 dosyasında görünür. Güvenlik düzeltmeleri de buradan gelir: **ayda en az bir kez bakım saatinde `--infra` çalıştırın.**
 
 ## Geri dönüş müşteri verisine dokunmaz
