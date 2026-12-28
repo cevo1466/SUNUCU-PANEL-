@@ -23,9 +23,12 @@ RUN addgroup -g 1001 "$PANEL_SHELL_USER" \
     && printf '%s ALL=(root) NOPASSWD: /opt/panel-template/ops/scripts/root.sh\n' "$PANEL_SHELL_USER" > "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && chmod 0440 "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && printf '%s\n' 'if [ -r /var/www/vhosts/studio-panel/.env.loopkit ]; then set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a; fi' >> "/home/$PANEL_SHELL_USER/.profile" \
-    && mkdir -p /opt/panel-template /etc/opendkim
+    && mkdir -p /opt/panel-releases/image /etc/opendkim \
+    && ln -s /opt/panel-releases/image /opt/panel-template
 
-WORKDIR /opt/panel-template
+# Kod kendi sürüm klasöründedir; /opt/panel-template çalışan sürüme bağdır.
+# Güncelleme yeni klasörü yanına koyup bağı değiştirir (ops/scripts/panel-switch.sh).
+WORKDIR /opt/panel-releases/image
 COPY package.json package-lock.json ./
 COPY apps ./apps
 COPY packages ./packages
@@ -51,6 +54,7 @@ RUN npm run build --workspace=apps/web \
 
 COPY deploy/container-init.sh /usr/local/sbin/panel-container-init
 COPY deploy/proxy/Dockerfile /usr/local/share/panel/proxy.Dockerfile
+COPY deploy/infra-level /etc/panel-infra-level
 RUN chmod 0755 /usr/local/sbin/panel-container-init
 
 ENTRYPOINT ["/usr/local/sbin/panel-container-init"]

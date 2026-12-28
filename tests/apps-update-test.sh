@@ -15,7 +15,10 @@ place() { # git pull gibi: veriye ve .env'e dokunmadan kaynağı koyar
 }
 # Güncelleme düğmesinin sunucu servisleri bu makineye kurulmasın.
 mkdir -p "$WORK/bin"; printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/systemctl"; chmod +x "$WORK/bin/systemctl"
-update() { PATH="$WORK/bin:$PATH" bash "$ROOT/update.sh" > "$WORK/guncelleme.log" 2>&1; }
+update() { PATH="$WORK/bin:$PATH" bash "$ROOT/update.sh" "$@" > "$WORK/guncelleme.log" 2>&1; }
+# Yönetim güncellemesinde konteynerin imajı değil içindeki sürüm değişir.
+agent_code() { docker exec "$1" sha256sum /opt/panel-template/apps/api/dist/agent/bundle.mjs | cut -d' ' -f1; }
+no_outage() { is "$1: siteler ve uygulama hiç kesilmedi" '0 0' "$(outage "$WORK/$2-statik") $(outage "$WORK/$2-uygulama")"; }
 image_of() { docker inspect -f '{{.Image}}' "$1"; }
 app_state() { apps_docker inspect -f '{{.Id}} {{.State.StartedAt}} {{.RestartCount}} {{.State.Running}}' "$APPNAME"; }
 watch_sites() { # watch_sites <ad>: güncelleme bitene kadar iki siteyi yoklar
@@ -50,7 +53,7 @@ is 'panel ve uygulama servisi aynı sürümde' "$OLD" "$(image_of "$NAME-apps")"
 
 echo '» Açılmayan sürüm'
 printf '#!/bin/sh\nexit 1\n' > "$ROOT/ops/scripts/boot.sh"
-watch_sites bozuk; rc=0; update || rc=$?; stop_watch 'başarısız güncelleme' bozuk
+watch_sites bozuk; rc=0; update --infra || rc=$?; stop_watch 'başarısız güncelleme' bozuk
 is 'eski sürüme dönüldü' 1 "$rc"; [[ "$rc" == 1 ]] || tail -n 40 "$WORK/guncelleme.log"
 is 'panel ve uygulama servisi eski sürümde' "$OLD $OLD" "$(image_of "$NAME") $(image_of "$NAME-apps")"
 is 'uygulama hiç yeniden başlamadı' "$BEFORE" "$(app_state)"
@@ -58,13 +61,26 @@ until_ok 60 curl -fsS "http://$IP/api/health"
 until_ok 60 sh -c "curl -s -m 5 -H 'Host: uygulama.test' http://$IP/ | grep -qx docker-g1"; is 'uygulama geri dönüşten sonra açık' docker-g1 "$(site uygulama.test)"
 must GET /api/docker/status; is 'modül açık kaldı' true "$(json .enabled)"
 
-echo '» Gerçek güncelleme'
+echo '» Yönetim güncellemesi: panel ve uygulama servisi yenilenir'
 place
-watch_sites gercek; rc=0; update || rc=$?; stop_watch 'başarılı güncelleme' gercek
+echo 'console.log("yeni uygulama servisi");' >> "$ROOT/apps/api/src/agent/main.ts"
+STARTED="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$NAME")" OLD_AGENT="$(agent_code "$NAME-apps")"
+watch_sites gercek; rc=0; update || rc=$?; stop_watch 'yönetim güncellemesi' gercek
 is 'güncelleme tamamlandı' 0 "$rc"; [[ "$rc" == 0 ]] || tail -n 60 "$WORK/guncelleme.log"
+is 'panel konteyneri yeniden başlamadı' "$STARTED" "$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$NAME")"
+NEW_AGENT="$(agent_code "$NAME")"
+[[ "$NEW_AGENT" != "$OLD_AGENT" ]] && pass 'panel yeni sürümde' || fail 'panel yeni sürümde'
+is 'uygulama servisi de yeni sürümde' "$NEW_AGENT" "$(agent_code "$NAME-apps")"
+is 'geçici kapı konteyneri kalmadı' '' "$(docker ps -aq -f "name=$NAME-apps-gecis")"
+no_outage 'yönetim güncellemesi' gercek
+is 'uygulama yönetim güncellemesinde yeniden başlamadı' "$BEFORE" "$(app_state)"
+
+echo '» Altyapı güncellemesi: konteyner yeniden kurulur'
+watch_sites altyapi; rc=0; update --infra || rc=$?; stop_watch 'altyapı güncellemesi' altyapi
+is 'altyapı güncellemesi tamamlandı' 0 "$rc"; [[ "$rc" == 0 ]] || tail -n 60 "$WORK/guncelleme.log"
 NEW="$(image_of "$NAME")"
-[[ "$NEW" != "$OLD" ]] && pass 'panel yeni sürümde' || fail 'panel yeni sürümde'
-is 'uygulama servisi de yeni sürümde' "$NEW" "$(image_of "$NAME-apps")"
+[[ "$NEW" != "$OLD" ]] && pass 'panel yeni imajda' || fail 'panel yeni imajda'
+is 'uygulama servisi de yeni imajda' "$NEW" "$(image_of "$NAME-apps")"
 is 'uygulama güncellemede de yeniden başlamadı' "$BEFORE" "$(app_state)"
 until_ok 60 curl -fsS "http://$IP/api/health"
 until_ok 60 sh -c "curl -s -m 5 -H 'Host: uygulama.test' http://$IP/ | grep -qx docker-g1"; is 'uygulama güncellemeden sonra açık' docker-g1 "$(site uygulama.test)"

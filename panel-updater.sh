@@ -51,8 +51,21 @@ current_version() {
 }
 
 write_current() {
-  status '.current = {version: (if $v == "" then null else $v end), commit: $c}' \
-    --arg v "$(current_version)" --arg c "$(git -C "$ROOT" rev-parse --short HEAD)"
+  local pending="$ROOT/data/upgrade-backups/infra-pending" packages=0
+  # update.sh'ın yazdığı liste: Nginx, PHP, MariaDB gibi yenisi bekleyen paketler.
+  if [[ -f "$pending" ]]; then packages=$(wc -l < "$pending"); fi
+  status '.current = {version: (if $v == "" then null else $v end), commit: $c}
+    | .infra = {packages: $n, command: $cmd}' \
+    --arg v "$(current_version)" --arg c "$(git -C "$ROOT" rev-parse --short HEAD)" \
+    --argjson n "$packages" --arg cmd "sudo bash $ROOT/update.sh --infra"
+}
+
+# Sürüm altyapıyı da değiştiriyorsa siteler kısa süre kapanır; yönetici baştan bilsin.
+needs_maintenance() { # needs_maintenance <etiket>
+  local running wanted
+  wanted=$(git -C "$ROOT" show "refs/tags/$1:deploy/infra-level" 2>/dev/null | head -n1)
+  running=$(docker exec "$(sed -n 's/^PANEL_CONTAINER_NAME=//p' "$ROOT/.env" 2>/dev/null)" head -n1 /etc/panel-infra-level 2>/dev/null || true)
+  [[ -z "$wanted" || -z "$running" || "$wanted" != "$running" ]]
 }
 
 # Etiketi zorlamadan getirir: daha önce görülen etiket başka koda taşındıysa
@@ -83,7 +96,7 @@ check_failed() {
 }
 
 check() {
-  local origin slug release tag available=false
+  local origin slug release tag available=false maintenance=false
   write_current
   origin=$(git -C "$ROOT" remote get-url origin)
   slug=$(sed -nE 's#^(https://github\.com/|git@github\.com:)([^/]+/[^/]+)$#\2#p' <<< "${origin%.git}")
@@ -96,10 +109,11 @@ check() {
   fetch_tag "$tag" \
     || { check_failed "$tag indirilemedi veya yayından sonra değiştirilmiş; kurulmayacak."; return 1; }
   if is_newer "$tag"; then available=true; fi
+  if [[ $available == true ]] && needs_maintenance "$tag"; then maintenance=true; fi
   status '.latest = {version: $tag, name: ($r.name // $tag), notes: (($r.body // "")[0:4000]),
       published_at: $r.published_at, url: $r.html_url}
-    | .update_available = $a | .checked_at = $t | .check_error = null' \
-    --arg tag "$tag" --argjson r "$release" --argjson a "$available" --arg t "$(now)"
+    | .update_available = $a | .maintenance = $m | .checked_at = $t | .check_error = null' \
+    --arg tag "$tag" --argjson r "$release" --argjson a "$available" --argjson m "$maintenance" --arg t "$(now)"
 }
 
 finish() { # finish <success|failed|broken|interrupted> <sürüm> <ileti>
@@ -159,8 +173,8 @@ update() { # update [beklenen sürüm]
   return 1
 }
 
-# Güncelleme sırasında sunucu yeniden başladıysa durum "updating" kalır. İmajı,
-# dosyaları ve veritabanını, güncellemeyi başlatan sürümün update.sh'ı toparlar;
+# Güncelleme sırasında sunucu yeniden başladıysa durum "updating" kalır. İmajı ve
+# dosyaları, güncellemeyi başlatan sürümün update.sh'ı toparlar;
 # bu yüzden kaynak ancak ondan sonra eski sürüme döner.
 recover() {
   local previous target rc=0

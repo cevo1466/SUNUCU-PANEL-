@@ -220,4 +220,23 @@ echo daha-yeni > "$WORK/first/content"; git -C "$WORK/first" commit -qam daha-ye
 [[ "$(bash "$WORK/bootstrap.sh" 2>/dev/null | tail -1)" == yayin ]] || fail 'yarım bırakılan kurulum yeniden başlatılamadı'
 pass 'yarım bırakılan ilk kurulum yeniden başlatılabiliyor'
 
+# Altyapı: bekleyen paketler ve bakım gerektiren sürüm panele yazılıyor mu?
+printf '#!/bin/sh\necho 1\n' > "$WORK/bin/docker"; chmod +x "$WORK/bin/docker"
+cat > "$WORK/bin/curl" <<EOF
+#!/bin/sh
+cat "$WORK/release.json"
+EOF
+mkdir -p "$UPSTREAM/deploy" "$HOST/data/upgrade-backups"
+printf 'nginx-2\nphp-2\n' > "$HOST/data/upgrade-backups/infra-pending"
+git -C "$UPSTREAM" checkout -q -B main
+echo 1 > "$UPSTREAM/deploy/infra-level"; publish v1.6.0 0; updater check
+expect .maintenance false 'altyapı düzeyi aynıysa bakım istenmemeli'
+expect .infra.packages 2 'bekleyen altyapı paketleri görünmeli'
+echo 2 > "$UPSTREAM/deploy/infra-level"; publish v1.7.0 0; updater check
+expect .update_available true 'altyapılı sürüm görünmeli'
+expect .maintenance true 'altyapı düzeyi değişince bakım bildirilmeli'
+: > "$HOST/data/upgrade-backups/infra-pending"; updater check
+expect .infra.packages 0 'kurulan paketler beklemede kalmamalı'
+pass 'altyapı güncellemesi ve bakım gereği panele bildiriliyor'
+
 echo 'panel-updater testleri geçti'

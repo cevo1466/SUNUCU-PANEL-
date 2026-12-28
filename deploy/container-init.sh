@@ -258,35 +258,6 @@ chmod 0751 /etc/bind /etc/bind/zones
 # açılışta kayıttan yeniden kurulur.
 /opt/panel-template/ops/scripts/site-user.sh sync || die "PHP havuzları kurulamadı"
 
-# Parolasız ortak Redis yalnız onu kullanan eski kurulumlarda sürer.
-if [[ ! -d "$STATE/mysql/mysql" ]]; then install -d -m 0755 "$STATE/redis"; : > "$STATE/redis/.shared-off"; fi
-if [[ ! -d "$STATE/mysql/mysql" ]]; then mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null; fi
-# Redis yalnız önbellektir: açılamaması siteleri ve paneli durdurmaz, gözetmen
-# dakikada bir yeniden dener.
-/opt/panel-template/ops/scripts/redis-ctl.sh ensure || log "UYARI: Redis açılamadı"
-if ! mysqladmin ping >/dev/null 2>&1; then
-  mysqld_safe --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \
-    --skip-networking=0 --port=3306 >> "$STATE/mariadb-start.log" 2>&1 &
-  for i in {1..60}; do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done
-fi
-mysqladmin ping >/dev/null 2>&1 || die "MariaDB açılamadı"
-for i in {1..30}; do
-  if mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1 || die "MariaDB TCP 3306 açılmadı"
-mysql -uroot <<EOF
-CREATE USER IF NOT EXISTS 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
-ALTER USER 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
-GRANT ALL PRIVILEGES ON *.* TO 'panel_admin'@'localhost' WITH GRANT OPTION;
-FLUSH PRIVILEGES;
-EOF
-touch "$PANEL/ops/generated/pureftpd.passwd"
-# Listeyi panel kullanıcısı okur; root'un açtığı boş dosya (0600) FTP'nin
-# yeniden başlatılmasını engelliyordu.
-chown -h 1001:1001 "$PANEL/ops/generated/pureftpd.passwd"
-if [[ ! -f /etc/pure-ftpd/pureftpd.pdb ]]; then pure-pw mkdb /etc/pure-ftpd/pureftpd.pdb -f "$PANEL/ops/generated/pureftpd.passwd" || true; fi
-
 if [[ ! -f /etc/nginx/conf.d/studio-panel.conf ]]; then
   cat > /etc/nginx/conf.d/studio-panel.conf <<'EOF'
 server {
@@ -323,7 +294,22 @@ fi
 log "İç Docker başlıyor"
 dockerd --host=unix:///var/run/docker.sock >> "$STATE/dockerd.log" 2>&1 &
 docker_pid=$!
-trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || true' EXIT TERM INT
+# Konteyner durunca veritabanları düzgün kapanır; yoksa SIGKILL yer ve sonraki
+# açılışta kurtarma yapmaları gerekir.
+shut_down() {
+  trap - EXIT TERM INT
+  log "Servisler durduruluyor"
+  kill $(pidof crond) 2>/dev/null || true
+  mysqladmin shutdown >/dev/null 2>&1 &
+  setpriv --reuid=1001 --regid=1001 --init-groups -- /usr/libexec/postgresql16/pg_ctl -D "$PANEL/packages/db/.pgdata" -m fast -t 30 -w stop >/dev/null 2>&1 &
+  postfix stop >/dev/null 2>&1 &
+  kill "$docker_pid" 2>/dev/null || true
+  local end=$((SECONDS + 40))
+  while (( SECONDS < end )) && { pidof mariadbd postgres dockerd >/dev/null; }; do sleep 0.3; done
+  exit 0
+}
+trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || true' EXIT
+trap shut_down TERM INT
 for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid" || die "İç Docker açılmadı"; sleep 1; done
 docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
 docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
@@ -394,6 +380,40 @@ if [[ -d /etc/letsencrypt/live || -d /etc/letsencrypt/custom ]]; then
   done
   docker exec proxy-server nginx -s reload || true
 fi
+
+# Siteler panelden ve veritabanlarından önce açılır: güncelleme ve yeniden
+# başlatmada kesinti Nginx ile PHP'nin açılışı kadar sürer.
+(umask 022; /usr/sbin/php-fpm84 --fpm-config /etc/php84/php-fpm.conf) >/dev/null 2>&1 || log "UYARI: PHP açılamadı; gözetmen yeniden deneyecek"
+log "Siteler açık"
+
+# Parolasız ortak Redis yalnız onu kullanan eski kurulumlarda sürer.
+if [[ ! -d "$STATE/mysql/mysql" ]]; then install -d -m 0755 "$STATE/redis"; : > "$STATE/redis/.shared-off"; fi
+if [[ ! -d "$STATE/mysql/mysql" ]]; then mariadb-install-db --user=mysql --datadir=/var/lib/mysql >/dev/null; fi
+# Redis yalnız önbellektir: açılamaması siteleri ve paneli durdurmaz, gözetmen
+# dakikada bir yeniden dener.
+/opt/panel-template/ops/scripts/redis-ctl.sh ensure || log "UYARI: Redis açılamadı"
+if ! mysqladmin ping >/dev/null 2>&1; then
+  mysqld_safe --user=mysql --datadir=/var/lib/mysql --bind-address=127.0.0.1 \
+    --skip-networking=0 --port=3306 >> "$STATE/mariadb-start.log" 2>&1 &
+  for i in {1..60}; do mysqladmin ping >/dev/null 2>&1 && break; sleep 1; done
+fi
+mysqladmin ping >/dev/null 2>&1 || die "MariaDB açılamadı"
+for i in {1..30}; do
+  if mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1; then break; fi
+  sleep 1
+done
+mysqladmin --protocol=tcp -h 127.0.0.1 ping >/dev/null 2>&1 || die "MariaDB TCP 3306 açılmadı"
+mysql -uroot <<EOF
+CREATE USER IF NOT EXISTS 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
+ALTER USER 'panel_admin'@'localhost' IDENTIFIED BY '$MYSQL_ADMIN_PASSWORD';
+GRANT ALL PRIVILEGES ON *.* TO 'panel_admin'@'localhost' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+EOF
+touch "$PANEL/ops/generated/pureftpd.passwd"
+# Listeyi panel kullanıcısı okur; root'un açtığı boş dosya (0600) FTP'nin
+# yeniden başlatılmasını engelliyordu.
+chown -h 1001:1001 "$PANEL/ops/generated/pureftpd.passwd"
+if [[ ! -f /etc/pure-ftpd/pureftpd.pdb ]]; then pure-pw mkdb /etc/pure-ftpd/pureftpd.pdb -f "$PANEL/ops/generated/pureftpd.passwd" || true; fi
 
 # Yukarıdaki 077 yalnız sırları yazarken gerekir. Servisler devralsaydı panelden
 # açılan klasörler 0700, dosyalar 0600 olur ve Nginx siteyi okuyamazdı (404).

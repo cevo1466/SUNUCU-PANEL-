@@ -2,7 +2,19 @@
 # Update an installed panel without replacing its database, domains or secrets.
 #
 #   update.sh            bu kaynaktaki sürümü kurar
+#   update.sh --infra    altyapıyı da yeniler (kısa kesinti; bakım saatinde)
 #   update.sh --recover  yarıda kesilmiş güncellemeyi toparlar
+#
+# İki yol vardır:
+#   Yönetim güncellemesi  Yalnız panelin kendisi (web + API) değişir. Konteyner
+#                         durmaz; siteler, posta, FTP, DNS ve veritabanları
+#                         çalışmaya devam eder (ops/scripts/panel-switch.sh).
+#   Altyapı güncellemesi  Nginx, PHP, MariaDB gibi paketler de yenilenir; panel
+#                         konteyneri yeniden kurulur ve siteler kısa süre kapanır.
+# deploy/infra-level değişmedikçe birinci yol kullanılır.
+#
+# Müşteri veritabanları hiçbir geri dönüşte eski haline çevrilmez; yedekleri
+# data/upgrade-backups altındadır.
 #
 # Çıkış kodu: 0 = bu sürüm çalışıyor, 1 = eski sürüm çalışıyor,
 # 3 = eski sürüm de sağlıklı açılmadı.
@@ -14,7 +26,7 @@ err() { printf 'HATA: %s\n' "$*" >&2; exit 1; }
 say() { printf '\n» %s\n' "$*"; }
 
 mode="${1:-}"
-[[ -z "$mode" || "$mode" == --recover ]] || err "Kullanım: update.sh [--recover]"
+[[ -z "$mode" || "$mode" == --recover || "$mode" == --infra ]] || err "Kullanım: update.sh [--infra|--recover]"
 [[ $EUID -eq 0 ]] || err "Güncelleme root ile çalışmalı: sudo bash update.sh"
 [[ -f .env && -d data/vhosts/studio-panel ]] || err "Kurulu panel bulunamadı."
 container_name=$(sed -n 's/^PANEL_CONTAINER_NAME=//p' .env | head -1)
@@ -25,6 +37,9 @@ PANEL_RELEASE=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/
   || git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d)
 export PANEL_RELEASE
 docker compose --env-file .env config -q
+# Paketler sürümle yenilenir; --infra aynı sürümde de günceli kurar.
+BUILD_RELEASE="$PANEL_RELEASE"
+[[ "$mode" != --infra ]] || BUILD_RELEASE="$PANEL_RELEASE-$(date -u +%Y%m%d)"
 
 pgdata="$ROOT/data/vhosts/studio-panel/packages/db/.pgdata"
 upgrades="$ROOT/data/upgrade-backups"
@@ -37,6 +52,7 @@ if [[ "$mode" == --recover ]]; then flock 8; else flock -n 8 || err "Başka bir 
 # Güncellemenin hangi adımda olduğu diske yazılır. Sunucu o sırada kapanırsa
 # sonraki çalıştırma neyin geri alınacağını buradan bilir.
 #   building    imaj derleniyor; çalışan panele dokunulmadı
+#   inplace     yönetim katmanı çalışan konteynerde değişiyor
 #   switching   panel durduruldu; dosyalar değişiyor veya geri alınıyor
 #   starting    dosyalar tamam, yeni sürüm açılıyor
 #   restored    eski dosyalar yerinde, eski sürüm açılıyor
@@ -55,7 +71,7 @@ read_progress() {
   if [[ "$name" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then backup_dir="$upgrades/$name"; fi
 }
 
-unfinished() { [[ "$phase" =~ ^(building|switching|starting|restored)$ ]]; }
+unfinished() { [[ "$phase" =~ ^(building|inplace|switching|starting|restored)$ ]]; }
 
 # in_panel_files <betik>: veri dizinlerini panel imajının içinden yönetir.
 in_panel_files() {
@@ -64,6 +80,9 @@ in_panel_files() {
     "$image" -Eeuo pipefail -c "cd /var/www/vhosts/studio-panel; $1"
 }
 
+# Sürüm klasörleri v2.1.0 ile geldi; önceki imajlarda düzey 0'dır.
+image_level() { docker run --rm --entrypoint sh "$1" -c 'head -n1 /etc/panel-infra-level 2>/dev/null || echo 0'; }
+panel_exec() { docker exec "$container_name" "$@"; }
 panel_running() { [[ "$(docker inspect -f '{{.State.Running}}' "$container_name" 2>/dev/null)" == true ]]; }
 
 panel_healthy() {
@@ -83,8 +102,10 @@ panel_healthy() {
   return 1
 }
 
-# Eski dosyaları, gerekirse eski veritabanını ve eski imajı geri koyar. Kendisi
-# de kesilebileceği için baştan yeniden çalıştırılabilir.
+# Eski dosyaları ve eski imajı geri koyar. Kendisi de kesilebileceği için baştan
+# yeniden çalıştırılabilir. Veritabanına DOKUNMAZ: panelin PostgreSQL'inde müşteri
+# veritabanları da durur, eski kopyayı geri koymak güncelleme sırasında yazılan
+# siparişleri silerdi. Şema yalnız genişlediği için eski panel onunla açılır.
 restore_previous() {
   # Geri dönüş kararı önce diske yazılır: burada kesilirse, açılan eski sürüm
   # sonraki çalıştırmada başarıyla kurulmuş yeni sürüm sanılmamalı.
@@ -97,23 +118,11 @@ restore_previous() {
     if [ -d /upgrade-backup/overwritten ]; then
       rsync -a --ignore-times --chown=1001:1001 /upgrade-backup/overwritten/ ./
     fi
-    # Yeni sürümle gelen dosyalar kalırsa eski panel yeni şemayı da uygular.
+    # Yeni sürümle gelen dosyalar eski panelde kalmaz.
     while IFS= read -r file; do
       case "/$file/" in */../*) continue ;; esac
       rm -f -- "./$file"
     done < /upgrade-backup/added
-    # Şema değiştiyse eski panel açılamaz; güncelleme öncesi kopyaya dön.
-    if grep -q "^packages/db/migrations/" /upgrade-backup/added; then
-      cd packages/db
-      rm -rf .pgdata.restoring
-      cp -a /upgrade-backup/pgdata .pgdata.restoring
-      sync
-      if [ ! -e .pgdata.failed ]; then mv .pgdata .pgdata.failed; fi
-      rm -rf .pgdata
-      mv .pgdata.restoring .pgdata
-      rm -rf /upgrade-backup/pgdata-failed
-      mv .pgdata.failed /upgrade-backup/pgdata-failed
-    fi
     sync
   '; then
     mark restored || true
@@ -122,6 +131,90 @@ restore_previous() {
   fi
   docker tag "$container_name:previous" "$image" || true
   docker compose --env-file .env up -d --no-build --force-recreate || true
+}
+
+# --- Yönetim güncellemesi (konteyner durmadan) -------------------------------
+
+# Konteynerdeki geçişin sonucu: 0 = yeni sürüm çalışıyor, 1 = eski sürüm.
+switch_state() { panel_exec cat /var/lib/panel-state/panel-switch 2>/dev/null || true; }
+recover_in_place() {
+  local rc=0 state wanted="${backup_dir##*/}"
+  panel_running || docker start "$container_name" >/dev/null 2>&1 || true
+  # Sunucu yeniden başladıysa konteyner önce kendi açılışını bitirir.
+  for _ in {1..90}; do panel_exec test -S /var/run/docker.sock 2>/dev/null && break; sleep 2; done
+  state="$(switch_state)"
+  if [[ "$state" == *" $wanted "* ]]; then
+    panel_exec /opt/panel-releases/"$wanted"/ops/scripts/panel-switch.sh revert || rc=$?
+    if (( rc == 0 )); then return 0; fi
+  fi
+  docker tag "$container_name:previous" "$image" || true
+  if (( rc != 3 )) && panel_healthy; then mark rolled-back || true; return 1; fi
+  # Konteynerin içinden toparlanamadı: eski sürümün imajıyla yeniden kurulur.
+  docker run --rm --entrypoint rsync -v "$ROOT/data/vhosts:/var/www/vhosts" "$image" -a --ignore-times --chown=1001:1001 \
+    --exclude=/.env.loopkit --exclude=/packages/db/.pgdata/ --exclude=/ops/generated/ --exclude=/ops/backups/ \
+    --exclude=/ops/run/ '--exclude=*.log' /opt/panel-template/ /var/www/vhosts/studio-panel/ || true
+  mark restored || true
+  docker compose --env-file .env up -d --no-build --force-recreate || true
+  return 1
+}
+
+update_in_place() {
+  local slot="${backup_dir##*/}" rc=0
+  say "Yeni sürüm çalışan panelin yanına konuyor; siteler ve panel açık"
+  docker run --rm --entrypoint tar "$image" -C /opt/panel-releases/image -cf - . \
+    | docker exec -i "$container_name" sh -c "mkdir -p /opt/panel-releases/$slot && tar -C /opt/panel-releases/$slot -xpf -"
+  say "Yeni sürüm, verilerin kopyasıyla deneniyor"
+  if ! panel_exec "/opt/panel-releases/$slot/ops/scripts/panel-switch.sh" check "$slot"; then
+    panel_exec rm -r "/opt/panel-releases/$slot" || true
+    err "Yeni sürüm denemeyi geçemedi; çalışan panele dokunulmadı."
+  fi
+  mark inplace
+  say "Panel yeni sürüme geçiyor; siteler, posta ve veritabanları çalışmaya devam ediyor"
+  panel_exec "/opt/panel-releases/$slot/ops/scripts/panel-switch.sh" apply "$slot" || rc=$?
+  if (( rc != 0 )); then
+    recover_in_place || true
+    docker tag "$container_name:previous" "$image" || true
+    trap - EXIT
+    if panel_healthy; then mark rolled-back || true; printf 'HATA: Yeni sürüm açılamadı; panel eski sürümle çalışıyor.\n' >&2; exit 1; fi
+    exit 3
+  fi
+  trap - EXIT
+  mark done || true
+  update_agent || printf 'UYARI: Uygulama servisi yenilenemedi; eskisi çalışıyor. "sudo bash apps-module.sh enable" ile yenileyin.\n' >&2
+}
+
+# Uygulama servisi yalnız kendi kodu ya da Node.js değiştiyse yenilenir. Nginx'in
+# uygulamalara giden kapılarını bu sırada geçici bir kopya açık tutar.
+agent_of() { docker run --rm --entrypoint sh "$1" -c 'node -v; sha256sum < /opt/panel-template/apps/api/dist/agent/bundle.mjs'; }
+agent_info() { panel_exec curl -fsS -m 10 --unix-socket /var/lib/panel-state/apps/agent.sock http://agent/v1/info; }
+update_agent() {
+  local agent="$container_name-apps" bridge="$container_name-apps-gecis" rc=0 _
+  grep -q '^COMPOSE_PROFILES=apps$' .env || return 0
+  [[ "$(agent_of "$(docker inspect -f '{{.Image}}' "$agent")")" != "$(agent_of "$image")" ]] || return 0
+  say "Uygulama servisi yenileniyor; yayındaki uygulamalar açık"
+  # Süren derleme yarıda kesilmesin; en çok 20 dakika beklenir.
+  for _ in {1..240}; do [[ "$(agent_info 2>/dev/null)" == *'"busy":true'* ]] || break; sleep 5; done
+  docker rm -f "$bridge" >/dev/null 2>&1 || true
+  docker compose --env-file .env run -d --no-deps --name "$bridge" -e AGENT_RELAY_ONLY=1 app-agent >/dev/null || return 1
+  for _ in {1..60}; do [[ "$(docker logs "$bridge" 2>&1)" != *'kapılar açık'* ]] || break; sleep 0.5; done
+  docker compose --env-file .env up -d --no-deps --no-build app-agent || rc=1
+  for _ in {1..60}; do agent_info >/dev/null 2>&1 && break; sleep 1; done
+  agent_info >/dev/null 2>&1 || rc=1
+  docker stop -t 15 "$bridge" >/dev/null 2>&1 || true
+  docker rm -f "$bridge" >/dev/null 2>&1 || true
+  return "$rc"
+}
+
+# Çalışan altyapı ile yeni imaj arasındaki paket farkı; panelde gösterilir.
+note_infra() {
+  local running wanted
+  running="$(panel_exec apk info -v 2>/dev/null | sort)" || return 0
+  wanted="$(docker run --rm --entrypoint apk "$image" info -v 2>/dev/null | sort)" || return 0
+  comm -13 <(printf '%s\n' "$running") <(printf '%s\n' "$wanted") > "$upgrades/infra-pending"
+  if [[ -s "$upgrades/infra-pending" ]]; then
+    say "Altyapı güncellemesi bekliyor: $(wc -l < "$upgrades/infra-pending") paketin yenisi var"
+    printf '  Siteleri kısa süre kapatır; bakım saatinde çalıştırın: sudo bash %s/update.sh --infra\n' "$ROOT"
+  fi
 }
 
 # Yeni sürüm sağlıklı açıldıktan sonraki işler.
@@ -134,6 +227,7 @@ complete() {
     docker rmi "$older_image" >/dev/null 2>&1 || true
   fi
   docker builder prune -f --filter until=336h >/dev/null 2>&1 || true
+  note_infra || true
 
   # Paneldeki Güncelle butonunun sunucu tarafı.
   # shellcheck disable=SC1091
@@ -167,6 +261,14 @@ recover() {
       ;;
     building)
       docker tag "$container_name:previous" "$image" || true
+      ;;
+    inplace)
+      say "Yarıda kalan güncelleme toparlanıyor"
+      if recover_in_place; then
+        PANEL_RELEASE="$phase_release"
+        complete
+        return 0
+      fi
       ;;
     done)
       if [[ "$phase_release" == "$PANEL_RELEASE" ]]; then complete; return 0; fi
@@ -231,22 +333,42 @@ docker tag "$previous_image" "$container_name:previous"
 mark building
 
 say "Yeni panel imajı oluşturuluyor; mevcut panel bu sırada çalışmaya devam eder"
-docker compose --env-file .env build
+PANEL_RELEASE="$BUILD_RELEASE" docker compose --env-file .env build
 
 backup_dir="$upgrades/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_dir"
 chmod 0700 "$backup_dir"
+
+# Yeni imaj aynı altyapı düzeyindeyse ve panel sağlıklıysa konteyner durdurulmaz.
+new_level=$(image_level "$image") running_level=0
+if panel_running; then running_level=$(panel_exec sh -c 'head -n1 /etc/panel-infra-level 2>/dev/null || echo 0'); fi
+in_place=0
+if [[ "$mode" != --infra && "$new_level" != 0 && "$new_level" == "$running_level" ]] \
+  && panel_exec curl -fsS -m 5 http://127.0.0.1:3001/api/health >/dev/null 2>&1; then in_place=1; fi
 
 say "Veritabanları yedekleniyor"
 if panel_running; then
   docker exec "$container_name" bash -o pipefail -c \
     'mariadb-dump -uroot --all-databases --single-transaction --quick --routines --events --triggers | gzip' \
     > "$backup_dir/mysql-all.sql.gz" || err "MariaDB yedeği alınamadı; güncelleme başlamadı."
+  # Panelin ve müşterilerin PostgreSQL'i; siteler çalışırken alınır.
+  docker exec -u 1001 "$container_name" bash -o pipefail -c \
+    'set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a
+     PGPASSWORD="$STUDIO_PG_PASSWORD" pg_dumpall -h 127.0.0.1 -p 5433 -U "$STUDIO_PG_USER" | gzip' \
+    > "$backup_dir/postgres-all.sql.gz" || err "PostgreSQL yedeği alınamadı; güncelleme başlamadı."
 else
   # Panel kapalıysa döküm alınamaz; durmuş veritabanının dosyaları kopyalanır.
   cp -a "$ROOT/data/state/mysql" "$backup_dir/mysql"
+  cp -a "$pgdata" "$backup_dir/pgdata"
 fi
 
+if (( in_place )); then
+  update_in_place
+  complete
+  exit 0
+fi
+
+(( new_level == running_level )) || say "Bu sürüm altyapıyı da değiştiriyor (düzey $running_level → $new_level); siteler kısa süre kapanacak"
 say "Panel kısa süre durduruluyor; veri dizinleri korunarak kaynak kodu güncelleniyor"
 mark switching
 docker compose --env-file .env stop panel
@@ -262,7 +384,6 @@ in_panel_files '
       --exclude="*.log" \
       "$@" /opt/panel-template/ ./
   }
-  cp -a packages/db/.pgdata /upgrade-backup/pgdata
   copy --dry-run --out-format="%i %n" > /upgrade-backup/changes
   sed -nE "s/^[>c][fL]\\++ //p" /upgrade-backup/changes > /upgrade-backup/added
   sed -nE "/^[>c][fL]\\++ /d; s/^[>c][fL][^ ]* //p" /upgrade-backup/changes > /upgrade-backup/changed

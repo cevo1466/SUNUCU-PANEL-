@@ -58,6 +58,9 @@ isolates() { [[ -e "$1/ops/scripts/site-user.sh" ]]; }
 new_site_uid() { if isolates "$1"; then echo $((20000 + $2)); else echo 1001; fi; } # <kaynak> <domain id>
 # Site dosyalarının sahibi, izni ve ACL'i: yükseltme hiçbirini değiştirmemeli.
 permissions() { (cd "$ROOT/data/vhosts/eski.test" && find . -printf '%p %U:%G %m\n' | sort && getfacl -Rpn . 2>/dev/null); }
+# v2.1.0'dan itibaren geri dönüş veritabanına dokunmaz ve altyapı ayrı istenir.
+keeps_data() { grep -q -- --infra "$1/update.sh"; }
+full=(); if keeps_data "$NEW"; then full=(--infra); fi
 panel_file() { [[ -e "$ROOT/data/vhosts/studio-panel/$1" ]]; }
 
 place "$OLD"
@@ -95,6 +98,9 @@ done
 (( ready )) || fail 'eski sürüm açılmadı'
 
 pg "CREATE TABLE upgrade_marker (note text); INSERT INTO upgrade_marker VALUES ('korunan')" >/dev/null
+pg "CREATE DATABASE siparisler" >/dev/null
+orders() { panel su - panelops -c "PGPASSWORD=ci-only-pg-password /usr/libexec/postgresql16/psql -h 127.0.0.1 -p 5433 -U studio -d siparisler -tAc \"$1\""; }
+orders "CREATE TABLE siparis (no TEXT); INSERT INTO siparis VALUES ('eski')" >/dev/null
 my "CREATE DATABASE musteri; CREATE TABLE musteri.t (a INT); INSERT INTO musteri.t VALUES (42)"
 echo elle > data/vhosts/studio-panel/ops/generated/musteri-ayari
 # Müşterinin panelden açılmış PHP sitesi: yükseltme ona dokunmamalı.
@@ -134,29 +140,43 @@ CREATE TABLE bozuk_surum (id INT);
 -- Down Migration
 DROP TABLE bozuk_surum;
 EOF
-printf '#!/bin/sh\nexit 1\n' > ops/scripts/boot.sh
+# Müşterinin sitesi bu sırada yazmayı sürdürür: yeni sürüm açılırken bir sipariş gelir.
+cat > ops/scripts/boot.sh <<'EOF'
+#!/bin/sh
+PGPASSWORD=ci-only-pg-password /usr/libexec/postgresql16/psql -h 127.0.0.1 -p 5433 -U studio -d siparisler -c "INSERT INTO siparis VALUES ('guncellerken')"
+exit 1
+EOF
 permissions_kept() {
   permissions | diff "$WORK/izinler" - >&2 || fail "$1 site dosyalarının sahibini veya iznini değiştirdi"
 }
 old_version_works() {
   [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$image_before" ]] || fail 'eski imaj geri gelmedi'
   [[ "$(pg 'SELECT note FROM upgrade_marker')" == korunan ]] || fail 'panel verisi kayboldu'
-  [[ "$(pg 'SELECT count(*) FROM pgmigrations')" == "$migrations_before" ]] || fail 'şema eski haline dönmedi'
-  [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
+  if keeps_data "$NEW"; then
+    # Şema geniş kalır; eski panel onunla çalışır ve hiçbir sipariş kaybolmaz.
+    [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NOT NULL")" == t ]] || fail 'veritabanı eski kopyayla değiştirilmiş'
+    [[ "$(orders "SELECT count(*) FROM siparis WHERE no = 'guncellerken'")" -ge 1 ]] || fail 'güncelleme sırasında gelen sipariş kayboldu'
+  else
+    [[ "$(pg 'SELECT count(*) FROM pgmigrations')" == "$migrations_before" ]] || fail 'şema eski haline dönmedi'
+    [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
+  fi
+  [[ "$(orders "SELECT count(*) FROM siparis WHERE no = 'eski'")" == 1 ]] || fail 'eski sipariş kayboldu'
+  api GET /api/domains | jq -e '.domains[] | select(.domain_name == "eski.test")' >/dev/null || fail 'eski panel siteleri okuyamıyor'
+  api PUT "/api/domains/$OLD_SITE/runtime" '{"runtime_type":"php","php_version":"8.4"}' >/dev/null || fail 'eski panel ayar yazamıyor'
   ! panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'bozuk sürümün dosyası kaldı'
   [[ "$(my 'SELECT a FROM musteri.t')" == 42 ]] || fail 'müşteri verisi kayboldu'
   site_is eski.test "eski-site $OLD_UID" 'geri dönüşten sonra PHP sitesi açılmıyor'
   permissions_kept 'geri dönüş'
 }
 rc=0
-bash update.sh || rc=$?
+bash update.sh "${full[@]}" || rc=$?
 [[ $rc == 1 ]] || fail "geri dönüş sağlıklı bitmeliydi (çıkış kodu $rc)"
 old_version_works
-pass 'bozuk sürüm geri alındı; panel eski sürüm ve eski şemayla çalışıyor'
+pass 'bozuk sürüm geri alındı; panel eski sürümle ve bütün verilerle çalışıyor'
 
 echo '» Dosyalar değişirken sunucu kapanıyor'
 touch "$WORK/crash"
-setsid --wait bash update.sh && fail 'güncelleme kesilmedi' || true
+setsid --wait bash update.sh "${full[@]}" && fail 'güncelleme kesilmedi' || true
 [[ ! -e "$WORK/crash" ]] || fail 'kesilme noktasına gelinmedi'
 panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'kesilme dosyalar değişmeden oldu'
 rc=0
@@ -177,7 +197,10 @@ panel curl -fsS http://127.0.0.1/login -o /dev/null || fail 'panel Nginx üzerin
 newest=$(find data/upgrade-backups -mindepth 1 -maxdepth 1 -type d | sort | tail -1)
 gzip -dc "$newest/mysql-all.sql.gz" > "$WORK/dump.sql"
 grep -A1 'INSERT INTO `t`' "$WORK/dump.sql" | grep -c '(42)' >/dev/null || fail 'MariaDB yedeğinde müşteri verisi yok'
-[[ -f "$newest/pgdata/PG_VERSION" ]] || fail 'PostgreSQL yedeği yok'
+if keeps_data "$NEW"; then
+  gzip -dc "$newest/postgres-all.sql.gz" > "$WORK/pg.sql"
+  grep -qx eski "$WORK/pg.sql" && grep -q 'COPY public.upgrade_marker' "$WORK/pg.sql" || fail 'PostgreSQL yedeği eksik'
+else [[ -f "$newest/pgdata/PG_VERSION" ]] || fail 'PostgreSQL yedeği yok'; fi
 while read -r migration; do
   [[ "$(pg "SELECT count(*) FROM pgmigrations WHERE name = '$migration'")" == 1 ]] || fail "migration uygulanmadı: $migration"
 done < <(cd "$NEW/packages/db/migrations" && ls ./*.sql | sed 's#^\./##; s#\.sql$##')

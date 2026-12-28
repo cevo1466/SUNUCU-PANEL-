@@ -78,9 +78,10 @@ mkdir -p "$ROOT/stubs" "$ROOT/data/state/mysql"
 cat > "$ROOT/stubs/start-panel" <<'EOF'
 #!/bin/bash
 cd /var/www/vhosts/studio-panel || exit 1
-# Gerçek panel gibi: kendi göçlerini uygular, tanımadığı göç görürse açılmaz.
+# Gerçek panel gibi: kendi göçlerini uygular; sonradan eklenmiş, tanımadığı göç
+# açılmasına engel değildir (gerçek panelle kanıtı: upgrade-test.sh).
 for file in packages/db/migrations/*; do touch "packages/db/.pgdata/applied-${file##*/}"; done
-for done in packages/db/.pgdata/applied-*; do [ -e "packages/db/migrations/${done##*applied-}" ] || exit 1; done
+[ ! -e packages/db/migrations/v1.1.0 ] || echo siparis > packages/db/.pgdata/yeni-surumde-yazilan
 [ ! -e bozuk ] || exit 1
 [ "$(cat image-version)" = "$(cat /opt/panel-template/image-version)" ] || exit 1
 touch /tmp/healthy
@@ -89,6 +90,7 @@ EOF
 printf '#!/bin/sh\ntest -e /tmp/healthy\n' > "$ROOT/stubs/curl"
 printf '#!/bin/sh\nexit 0\n' > "$ROOT/stubs/docker"
 printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/mariadb-dump"
+printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/pg_dumpall"
 chmod +x "$ROOT"/stubs/*
 printf 'detect_host_os() { :; }\ninstall_updater_tools() { :; }\n' > "$ROOT/host-packages.sh"
 printf 'exit 0\n' > "$ROOT/panel-updater.sh"
@@ -117,6 +119,7 @@ install_old() {
   source_version v1.0.0
   mkdir -p "$APP/packages/db/.pgdata"
   cp -a "$ROOT/template/." "$APP/"
+  : > "$APP/.env.loopkit"
   echo korunan > "$APP/packages/db/.pgdata/veri"
   chown -R 1001:1001 "$APP"
   (cd "$ROOT" && docker compose --env-file .env build -q && docker compose --env-file .env up -d) >> "$WORK/log" 2>&1
@@ -140,7 +143,9 @@ expect_version() { # expect_version <sürüm> <açıklama>
   [[ "$(cat "$APP/packages/db/.pgdata/veri")" == korunan ]] || fail "$2: veri kayboldu"
   if [[ "$1" == v1.0.0 ]]; then
     [[ ! -e "$APP/yeni [dosya] ğ" ]] || fail "$2: yeni sürümün dosyası kaldı"
-    [[ ! -e "$APP/packages/db/.pgdata/applied-v1.1.0" ]] || fail "$2: yeni şema kaldı"
+    # Yeni sürüm açıkken yazılan müşteri kaydı geri dönüşte silinmemeli.
+    [[ ! -e "$APP/packages/db/.pgdata/applied-v1.1.0" || -e "$APP/packages/db/.pgdata/yeni-surumde-yazilan" ]] \
+      || fail "$2: güncelleme sırasında yazılan veri silindi"
   fi
 }
 back_to_old() { # back_to_old <kesilme noktası> <açıklama>
@@ -201,6 +206,7 @@ scenario_bozuk_surum() {
   rc=0; recover || rc=$?
   [[ $rc == 1 ]] || fail "bozuk sürüm: çıkış kodu $rc"
   expect_version v1.0.0 'bozuk sürüm açılırken kesilme'
+  [[ -e "$APP/packages/db/.pgdata/yeni-surumde-yazilan" ]] || fail 'yeni sürüm açılırken yazılan veri silindi'
   pass 'bozuk sürüm açılırken kesilme: eski sürüme dönüldü'
 }
 # Geri dönüş biterken kesilme: çalışan eski sürüm, yeni sürüm sanılmamalı.

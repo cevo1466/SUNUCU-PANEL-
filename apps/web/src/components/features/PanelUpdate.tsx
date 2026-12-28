@@ -184,6 +184,16 @@ function PanelUpdateCard() {
               </Note>
             )}
 
+            {status.infra && status.infra.packages > 0 && (
+              <Note>
+                <strong>Altyapı güncellemesi bekliyor:</strong> Nginx, PHP, veritabanı ve posta gibi {status.infra.packages}{" "}
+                paketin yenisi var. Kurulum siteleri ve e-postayı kısa süre kapatır; bakım saatinde sunucuda çalıştırın:{" "}
+                <span className="sp-mono" style={{ overflowWrap: "anywhere" }}>
+                  {status.infra.command}
+                </span>
+              </Note>
+            )}
+
             {status.update_available && latest && (
               <>
                 <div>
@@ -216,9 +226,18 @@ function PanelUpdateCard() {
           title={`Panel ${latest.version} sürümüne güncellensin mi?`}
           description={
             <>
-              Hazırlık sırasında her şey çalışmaya devam eder. Ardından panel, bu sunucudaki{" "}
-              <strong>siteler ve e-posta birkaç dakika kapanır</strong>. Veritabanları önce yedeklenir; yeni
-              sürüm sağlıklı açılmazsa eski sürüme dönülür.
+              {status?.maintenance ? (
+                <>
+                  Bu sürüm altyapıyı da yeniliyor. Hazırlık sırasında her şey çalışmaya devam eder; ardından panel, bu
+                  sunucudaki <strong>siteler ve e-posta kısa süre kapanır</strong>. Bakım saatinde başlatın.{" "}
+                </>
+              ) : (
+                <>
+                  Yalnız panel yenilenir; siteler, e-posta, FTP ve veritabanları çalışmaya devam eder.{" "}
+                </>
+              )}
+              Veritabanları önce yedeklenir. Yeni sürüm sağlıklı açılmazsa eski sürüme dönülür; bu sırada yazılan
+              veriler korunur.
             </>
           }
           confirmLabel="Güncelle"
