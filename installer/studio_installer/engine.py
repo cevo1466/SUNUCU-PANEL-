@@ -202,7 +202,14 @@ class Engine:
         self.compose("build", on_line=progress, code="build_failed",
                      env={"PANEL_RELEASE": release(), "BUILDKIT_PROGRESS": "plain", "COMPOSE_PROGRESS": "plain"})
 
+    def reserve_inner_network(self) -> None:
+        """Panelin içindeki ağ 172.19.0.0/16'dır (deploy/container-init.sh). Sunucuda başka bir Docker projesi
+        varsa Docker aynı aralığı panelin dış ağına verebilir; o zaman panel hiçbir isteğe yanıt vermez.
+        Aralık boş bir ağla tutulur. Zaten başka bir ağdaysa komut başarısız olur, yapılacak iş de kalmaz."""
+        facts.run("docker", "network", "create", "--subnet", "172.19.0.0/16", "studio-panel-reserved")
+
     def step_start(self) -> None:
+        self.reserve_inner_network()
         self.compose("up", "-d", "--no-build", code="start_failed", env={"PANEL_RELEASE": release()})
 
     def wait_inside(self, script: str, optional: bool = False):

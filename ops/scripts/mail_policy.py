@@ -15,7 +15,8 @@ from pathlib import Path
 
 STATE = Path("/var/lib/panel-state/mail-limits")
 CONFIG = STATE / "config.json"
-COUNTERS = STATE / "counters.db"
+# Kendi dizini: SQLite yanına günlük dosyası açar. Yapışkan ortak dizinde Ubuntu (fs.protected_regular=2) root'a bile yazdırmaz.
+COUNTERS = STATE / "counters" / "counters.db"
 HOUR, DAY = 3600, 86400
 # Postfix'in ayar yoksa da çalışan varsayılanı: kapalı.
 DEFAULTS = {"enabled": False, "own_domain": False, "account": {"hour": 100, "day": 500}, "domain": {"hour": 300, "day": 1500}, "overrides": {}}

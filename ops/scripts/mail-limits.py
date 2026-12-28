@@ -74,12 +74,15 @@ def allow_submit(blocked: list) -> bool:
 def prepare() -> None:
     """Sayaç dosyasını denetimi çalıştıran kullanıcıya verir."""
     owner = pwd.getpwnam(RUN_AS)
+    # Denetim ayarı okur ama değiştiremez; yazabildiği tek yer sayaç dizinidir.
+    os.chown(STATE, 0, owner.pw_gid)
+    STATE.chmod(0o750)
+    COUNTERS.parent.mkdir(exist_ok=True)
+    os.chown(COUNTERS.parent, owner.pw_uid, owner.pw_gid)
+    COUNTERS.parent.chmod(0o700)
     connect().close()
     os.chown(COUNTERS, owner.pw_uid, owner.pw_gid)
     COUNTERS.chmod(0o600)
-    # SQLite, veritabanının yanına geçici günlük dosyası açar; dizine yazabilmelidir.
-    os.chown(STATE, 0, owner.pw_gid)
-    STATE.chmod(0o1770)
 
 
 # --- PHP gönderimi ---

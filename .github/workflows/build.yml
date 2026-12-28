@@ -323,7 +323,7 @@ jobs:
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
       # Proje kotası modülü bulut çekirdeklerinde ayrı pakettedir.
       - if: matrix.test == 'accounts'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"
+        run: modinfo quota_v2 >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"; }
       - env:
           # PR koşusunda ref_name dal değil "<no>/merge" olur.
           BRANCH: ${{ github.head_ref || github.ref_name }}

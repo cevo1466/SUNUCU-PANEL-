@@ -53,9 +53,9 @@ save "$(jq -c '.domain={"hour":500,"day":500}' <<<"$CFG")"; sweep >/dev/null
 is 'yer açılınca yeniden gönderir' gitti "$(site b.test '/?n=1')"
 
 echo '» Dayanıklılık'
-px mv /var/lib/panel-state/mail-limits/counters.db /var/lib/panel-state/mail-limits/yedek; px sh -c 'echo bozuk > /var/lib/panel-state/mail-limits/counters.db'
+px mv /var/lib/panel-state/mail-limits/counters/counters.db /var/lib/panel-state/mail-limits/counters/yedek; px sh -c 'echo bozuk > /var/lib/panel-state/mail-limits/counters/counters.db'
 is 'sayaç bozuksa posta durmaz' 250 "$(code ali@a.test ali@a.test 1)"
-px mv /var/lib/panel-state/mail-limits/yedek /var/lib/panel-state/mail-limits/counters.db
+px mv /var/lib/panel-state/mail-limits/counters/yedek /var/lib/panel-state/mail-limits/counters/counters.db
 is 'sayaç dönünce limit sürer' 450 "$(code ali@a.test ali@a.test 1)"
 curl -sSk -m 20 --ssl-reqd "smtp://$IP:587" --user 'ali@a.test:yanlis' --mail-from ali@a.test --mail-rcpt veli@b.test -T "$WORK/mail.eml" >/dev/null 2>&1 || true
 api GET $L; is 'tutmayan giriş görünür' true "$(json '[.auth_failures[].account]|index("ali@a.test") != null')"

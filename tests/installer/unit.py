@@ -226,6 +226,20 @@ class EngineRuns(unittest.TestCase):
         self.assertEqual((warning, result.get("security_error")), ("security_failed", "olmadi"))
         self.assertEqual(run({"apps": True}, broken=("apps-module.sh", "security-module.sh"))[0], "options_failed")
 
+    def test_inner_network_is_reserved_before_start(self):
+        """Başka bir Docker projesi varken panelin dış ağı 172.19.0.0/16'yı alırsa panel yanıt vermez."""
+        init = (REPO / "deploy/container-init.sh").read_text()
+        self.assertIn("--subnet 172.19.0.0/16 routing-net", init)
+        calls, original = [], (engine.facts.run, engine.Engine.compose)
+        engine.facts.run = lambda *args, **_: calls.append(args) or (1, "")
+        engine.Engine.compose = lambda _self, *args, **_: calls.append(("compose", *args)) or ""
+        try:
+            fake_host.REAL_START(engine.Engine(self.start()))
+        finally:
+            engine.facts.run, engine.Engine.compose = original
+        self.assertEqual(calls[0][:5], ("docker", "network", "create", "--subnet", "172.19.0.0/16"))
+        self.assertEqual(calls[-1][:2], ("compose", "up"), "ağ tutulamasa da panel açılır")
+
     def test_run_and_resume(self):
         ran = []
         original = engine.Engine.step_docker

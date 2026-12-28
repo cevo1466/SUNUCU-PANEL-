@@ -90,6 +90,7 @@ def fake_step(name):
 
 
 REAL_OPTIONS = engine.Engine.step_options
+REAL_START = engine.Engine.step_start
 for _job in state.JOBS.values():
     for _step in _job:
         setattr(engine.Engine, f"step_{_step}", fake_step(_step))
