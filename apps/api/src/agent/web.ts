@@ -79,6 +79,8 @@ export class NodeWeb implements Gate {
   private readonly ports = new Map<string, number>();
   private chain: Promise<unknown> = Promise.resolve();
   private renewing = false;
+  private readonly issuing = new Map<string, Promise<void>>();
+  private lastIssue: Promise<void> = Promise.resolve();
   private version = 0;
   private timer: NodeJS.Timeout | null = null;
 
@@ -264,8 +266,19 @@ export class NodeWeb implements Gate {
     }
   }
 
-  private async issue(name: string): Promise<void> {
+  /** Certbot aynı klasörde ikinci kopyasını reddeder; alımlar sıraya girer. Aynı ad için süren alım paylaşılır. */
+  private issue(name: string): Promise<void> {
+    const running = this.issuing.get(name);
+    if (running) return running;
+    const run = this.lastIssue.then(() => this.obtain(name)).finally(() => this.issuing.delete(name));
+    this.issuing.set(name, run);
+    this.lastIssue = run.catch(() => {});
+    return run;
+  }
+
+  private async obtain(name: string): Promise<void> {
     const site = this.sites[name];
+    if (!site) return; // sıra beklerken ayrıldı
     const names: string[] = [];
     for (const item of namesOf(name)) {
       // Çözümlenmeyen bir ad bütün siparişi düşürür; www olmadan da site çalışır.
@@ -292,7 +305,7 @@ export class NodeWeb implements Gate {
       });
     } catch (err) {
       const output = `${(err as { stdout?: string }).stdout ?? ""}\n${(err as { stderr?: string }).stderr ?? ""}`;
-      failure = (/^\s*Detail: (.+)$/m.exec(output)?.[1] ?? (output.trim().split("\n").at(-1) || (err as Error).message)).slice(0, 300);
+      failure = (/^\s*Detail: (.+)$/m.exec(output)?.[1] ?? (output.trim().split("\n").filter((line) => !line.startsWith("Ask for help")).at(-1) || (err as Error).message)).slice(0, 300);
     }
     if (this.sites[name] !== site) return;
     site.error = failure;

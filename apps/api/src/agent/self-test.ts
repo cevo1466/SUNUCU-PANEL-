@@ -12,6 +12,7 @@ import { builderOf, databaseService, masker, releaseInput, Releases } from "./re
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
 import { serviceBody } from "./stack.js";
+import { NodeWeb } from "./web.js";
 
 const valid = { name: "ornek", image: "nginx:1.31-alpine", memory_mb: 256, cpus: 0.5 };
 
@@ -426,6 +427,38 @@ async function testRelay(): Promise<void> {
   }
 }
 
+/** Arka plandaki yenileme ile "sertifika al" isteği çakışınca certbot kendi kilidine takılmamalı. */
+async function testCertificateQueue(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-web-"));
+  await fs.mkdir(path.join(dir, "bin"));
+  const PATH = process.env.PATH;
+  const bin = async (name: string, script: string) => fs.writeFile(path.join(dir, "bin", name), `#!/bin/sh\n${script}`, { mode: 0o755 });
+  await bin("nginx", "echo 'nginx version: nginx/1.24.0' >&2\n");
+  // Gerçek certbot gibi: ikinci kopyayı reddeder, sertifikayı live/<ad> altına yazar.
+  await bin("certbot", `cd ${dir} || exit 1
+mkdir lock 2>/dev/null || { echo 'Another instance of Certbot is already running.' >&2; echo 'Ask for help or search for solutions' >&2; exit 1; }
+while [ $# -gt 1 ]; do [ "$1" = --cert-name ] && name=$2; shift; done
+echo "$name" >> runs; sleep 0.3; mkdir -p "certbot/live/$name"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 90 -subj "/CN=$name" -addext "subjectAltName=DNS:$name" \\
+  -keyout "certbot/live/$name/privkey.pem" -out "certbot/live/$name/fullchain.pem" 2>/dev/null
+rmdir lock
+`);
+  process.env.PATH = `${dir}/bin:${PATH}`;
+  const web = new NodeWeb({ dir, transitPort: 1, tls: { cert: "", key: "", ca: "" } });
+  Object.assign(web, { reload: async () => {} }); // Nginx'in kendisi node-vm-test.sh'te sınanır
+  try {
+    await web.start();
+    const site = { app: "ornek", paused: false, basic_auth: null, certificate: null };
+    await Promise.all([web.publish("bir.test", site), web.publish("iki.test", site)]);
+    await Promise.all([web.issueNow("bir.test"), web.issueNow("iki.test"), web.issueNow("bir.test")]);
+    assert.deepEqual((await fs.readFile(path.join(dir, "runs"), "utf8")).trim().split("\n").sort(), ["bir.test", "iki.test"], "her ad için tek alım");
+  } finally {
+    await web.close();
+    process.env.PATH = PATH;
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function runAgentSelfTest(): Promise<void> {
   testSpec();
   testParsing();
@@ -436,6 +469,7 @@ export async function runAgentSelfTest(): Promise<void> {
   await testState();
   await testPolicies();
   await testBackupTransfer();
+  await testCertificateQueue();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");
 }
