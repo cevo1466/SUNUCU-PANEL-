@@ -25,6 +25,8 @@ export interface PortRow {
   port: string;
   access: PortAccess;
   sources: string[];
+  /** Eski kurallarda bulunmaz. */
+  countries?: string[];
   note: string;
   created_at: number;
   actor: string;
@@ -56,7 +58,7 @@ export type FirewallChange =
   | { kind: "block_remove" | "trust_remove" | "port_remove"; data: { id: string } }
   | {
       kind: "port_set";
-      data: { protocol: "tcp" | "udp"; port: string; access: PortAccess; sources?: string[]; note?: string };
+      data: { protocol: "tcp" | "udp"; port: string; access: PortAccess; sources?: string[]; countries?: string[]; note?: string };
     }
   | { kind: "import"; data: { rules: Record<string, unknown> } }
   | { kind: "revert"; data: { revision: number } };
@@ -119,6 +121,24 @@ export type SecurityOverview =
       logins: Array<{ at: number; kind: string; address: string; site: string }>;
       job: GuardJob;
     };
+
+export interface AccessPolicy {
+  /** only: seçilen ülkeler ve izinli adresler; except: seçilen ülkeler dışındakiler. */
+  countries: "any" | "only" | "except";
+  codes: string[];
+  allow: string[];
+  deny: string[];
+}
+export interface AccessStatus {
+  geo: { month: string; at: number; ranges: number } | null;
+  panel: AccessPolicy | null;
+  sites: Array<{ domain: string; policy: AccessPolicy | null }>;
+}
+export interface AccessStats {
+  since: string | null;
+  sites: Record<string, number>;
+  top: Array<{ domain: string; ip: string; count: number; country: string }>;
+}
 
 export interface TerminalStatus {
   /** Yalnız sunucuda root ile açılır. */
@@ -254,6 +274,12 @@ export const security = {
   addKey: (input: { user: string; key: string; label?: string; password: string }) => send("ssh/keys", input),
   removeKey: (input: { user: string; fingerprint: string; password: string }) => send("ssh/keys/remove", input),
   closeSession: (id: string) => send("ssh/sessions/close", { id }),
+  access: () => request<AccessStatus>("/api/security/access"),
+  accessStats: () => request<AccessStats>("/api/security/access/stats"),
+  testAccess: (policy: AccessPolicy, ip: string) => send<{ allowed: boolean; country: string }>("access/test", { policy, ip }),
+  saveSiteAccess: (domain: string, policy: AccessPolicy | null) => send("access/site", { domain, policy }),
+  savePanelAccess: (policy: AccessPolicy | null, password: string) => send("access/panel", { policy, password }),
+  updateCountries: () => send("access/update"),
   terminal: () => request<TerminalStatus>("/api/security/terminal"),
   startTerminal: (input: { password: string; code: string; cols: number; rows: number }) => send<{ id: string; seconds_left: number }>("terminal/start", input),
   readTerminal: (id: string, after: number, signal: AbortSignal) => request<{ data: string; next: number; closed: boolean; seconds_left: number }>(`/api/security/terminal/output?id=${id}&after=${after}`, { signal }),

@@ -74,6 +74,7 @@ server {
 {{LOCATION_BLOCK}}
 
     include /etc/nginx/waf/sites/{{DOMAIN}}.conf*;
+    include /etc/nginx/conf.d/access/{{DOMAIN}}.conf*;
     access_log /var/log/nginx/{{DOMAIN}}.access.log;
     error_log  /var/log/nginx/{{DOMAIN}}.error.log;
 }
@@ -120,6 +121,7 @@ server {
 {{LOCATION_BLOCK_HTTPS}}
 #
 #     include /etc/nginx/waf/sites/{{DOMAIN}}.conf*;
+#     include /etc/nginx/conf.d/access/{{DOMAIN}}.conf*;
 #     access_log /var/log/nginx/{{DOMAIN}}.access.log;
 #     error_log  /var/log/nginx/{{DOMAIN}}.error.log;
 # }
@@ -154,6 +156,7 @@ server {
 {{LOCATION_BLOCK_HTTPS}}
 #
 #     include /etc/nginx/waf/sites/{{DOMAIN}}.conf*;
+#     include /etc/nginx/conf.d/access/{{DOMAIN}}.conf*;
 #     access_log /var/log/nginx/{{DOMAIN}}.access.log;
 #     error_log  /var/log/nginx/{{DOMAIN}}.error.log;
 # }

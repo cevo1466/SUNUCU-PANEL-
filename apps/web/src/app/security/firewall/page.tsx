@@ -3,8 +3,10 @@
 import { useRef, useState, type ChangeEvent } from "react";
 import { ArrowDownTrayIcon, ArrowUpTrayIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { portAccess, security, type FirewallStatus, type PortAccess, type PortRow } from "@/lib/security";
+import { countryName } from "@/lib/countries";
 import { formatDateTime } from "@/lib/format";
 import { errorText, FormModal } from "@/components/features/docker/shared";
+import { CountryPicker, GeoCredit } from "@/components/features/security/CountryPicker";
 import { PendingBanner, seconds, SecurityPage, useFirewallChange, useGuard } from "@/components/features/security/shared";
 import { Badge, EmptyState, Field, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -17,9 +19,9 @@ const ACCESS: Record<PortAccess, { tone: BadgeTone; label: string }> = {
   closed: { tone: "neutral", label: "Kapalı" },
 };
 
-type PortForm = { protocol: "tcp" | "udp"; port: string; access: PortAccess; sources: string; note: string; known: boolean };
-const NEW_PORT: PortForm = { protocol: "tcp", port: "", access: "open", sources: "", note: "", known: false };
-const formOf = (row: PortRow): PortForm => ({ ...row, sources: row.sources.join("\n"), known: true });
+type PortForm = { protocol: "tcp" | "udp"; port: string; access: PortAccess; sources: string; countries: string[]; note: string; known: boolean };
+const NEW_PORT: PortForm = { protocol: "tcp", port: "", access: "open", sources: "", countries: [], note: "", known: false };
+const formOf = (row: PortRow): PortForm => ({ ...row, sources: row.sources.join("\n"), countries: row.countries ?? [], known: true });
 
 export default function FirewallPage() {
   const guard = useGuard(security.firewall);
@@ -169,7 +171,7 @@ export default function FirewallPage() {
                         <tr key={row.id}>
                           <td className="sp-mono">{row.port}/{row.protocol}</td>
                           <td data-label="Erişim"><Badge tone={ACCESS[row.access].tone}>{ACCESS[row.access].label}</Badge></td>
-                          <td data-label="Adresler" className="sp-mono" style={{ overflowWrap: "anywhere" }}>{row.sources.join(", ") || "-"}</td>
+                          <td data-label="Adresler" className="sp-mono" style={{ overflowWrap: "anywhere" }}>{[...(row.countries ?? []).map(countryName), ...row.sources].join(", ") || "-"}</td>
                           <td data-label="Açıklama">{row.note || "-"}</td>
                           <td className="sp-cell-actions">
                             <Button size="sm" variant="ghost" disabled={Boolean(status.pending)} onClick={() => setForm(formOf(row))}>Değiştir</Button>
@@ -247,7 +249,7 @@ export default function FirewallPage() {
               onSubmit={() =>
                 propose({
                   kind: "port_set",
-                  data: { protocol: form.protocol, port: form.port.trim(), access: form.access, note: form.note, sources: form.access === "limited" ? form.sources.split(/[\s,]+/).filter(Boolean) : [] },
+                  data: { protocol: form.protocol, port: form.port.trim(), access: form.access, note: form.note, sources: form.access === "limited" ? form.sources.split(/[\s,]+/).filter(Boolean) : [], countries: form.access === "limited" ? form.countries : [] },
                 })
               }
             >
@@ -275,6 +277,12 @@ export default function FirewallPage() {
                 <Field label="İzin verilen adresler" hint="Her satıra bir IP adresi veya 203.0.113.0/24 gibi bir aralık">
                   <textarea className="sp-input sp-mono" rows={3} style={{ height: "auto" }} value={form.sources} onChange={(event) => setForm({ ...form, sources: event.target.value })} />
                 </Field>
+              )}
+              {form.access === "limited" && form.protocol === "tcp" && (
+                <>
+                  <CountryPicker label="İzin verilen ülkeler (FTP ve posta kutusu portları için)" value={form.countries} onChange={(countries) => setForm({ ...form, countries })} />
+                  {form.countries.length > 0 && <GeoCredit />}
+                </>
               )}
               <Field label="Açıklama" hint="İsteğe bağlı">
                 <input className="sp-input" maxLength={200} value={form.note} onChange={(event) => setForm({ ...form, note: event.target.value })} />

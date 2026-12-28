@@ -25,6 +25,7 @@ import {
   GlobeAltIcon,
   KeyIcon,
   LockClosedIcon,
+  GlobeEuropeAfricaIcon,
   MapPinIcon,
   NoSymbolIcon,
   PaperAirplaneIcon,
@@ -298,6 +299,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: DocumentMagnifyingGlassIcon,
         adminOnly: true,
         keywords: ["malware", "virus", "virüs", "clamav", "tarama", "karantina", "antivirus"],
+      },
+      {
+        href: "/security/access",
+        label: "Erişim kuralları",
+        icon: GlobeEuropeAfricaIcon,
+        adminOnly: true,
+        keywords: ["ulke", "ülke", "geoip", "cografi", "coğrafi", "konum", "erisim", "erişim", "panel girisi", "kisitlama", "kısıtlama"],
       },
       {
         href: "/security/addresses",

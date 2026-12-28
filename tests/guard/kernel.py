@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 if os.environ.get("GUARD_NS") != "1":
-    os.environ.update(GUARD_NS="1", STUDIO_GUARD_STATE=tempfile.mkdtemp(prefix="guard-"))
+    os.environ.update(GUARD_NS="1", STUDIO_GUARD_STATE=tempfile.mkdtemp(prefix="guard-"), STUDIO_GUARD_PANEL_STATE=tempfile.mkdtemp(prefix="panel-"))
     os.execvp("unshare", ["unshare", "-n", "-m", sys.executable, __file__])
 
 sys.path.insert(0, str(ROOT / "guard"))
@@ -168,6 +168,20 @@ def main():
     check("Docker'ın yayınladığı port da sınırlanır", not reach(client, host, 8080) and reach(other, host, 8080))
     apply("port_set", protocol="tcp", port="22", access="limited", sources=["203.0.113.60", "198.51.100.9"])
     check("SSH yalnız izinli adrese açık", not reach(client, host, 22) and reach(other, host, 22))
+
+    print("» ülke kuralları")
+    lists = Path(os.environ["STUDIO_GUARD_PANEL_STATE"], "access/lists")
+    check("verisi olmayan ülke reddedilir", refuses("ülke verisi hazır değil", apply, "port_set", protocol="tcp", port="3306", access="limited", countries=["TR"]))
+    lists.mkdir(parents=True)
+    (lists / "TR.txt").write_text("203.0.113.60/32\n2001:db8:1::/48\n")
+    apply("port_set", protocol="tcp", port="3306", access="limited", countries=["TR"])
+    check("port yalnız seçilen ülkeye açık", not reach(client, host, 3306) and reach(other, host, 3306))
+    (lists / "TR.txt").write_text("203.0.113.50/31\n")
+    os.utime(lists / "TR.txt", (time.time() + 5, time.time() + 5))
+    firewall.tick()
+    check("ülke verisi yenilenince kural da yenilenir", reach(client, host, 3306) and not reach(other, host, 3306))
+    check("SSH, site ve gelen posta portu ülkeye bağlanamaz", all(refuses("ülkeye göre", apply, "port_set", protocol="tcp", port=port, access="limited", countries=["TR"]) for port in ("22", "443", "25", "20-30")))
+    apply("port_set", protocol="tcp", port="3306", access="closed")
 
     print("» katı kip")
     apply("strict", on=True)

@@ -14,12 +14,14 @@ import threading
 import time
 
 from . import addresses, network
-from .core import ROOT, STATE, GuardError, private_dir, read_json, run, write_json
+from .core import PANEL_STATE, ROOT, STATE, GuardError, private_dir, read_json, run, write_json
 
 TABLE = "studio_panel"
 CONFIG = STATE / "firewall.json"
 PENDING = STATE / "firewall-pending.json"
 HISTORY = STATE / "firewall-history.json"
+# Panelin hazırladığı ülke aralıkları (access-ctl.py lists); her satır burada yeniden doğrulanır.
+COUNTRIES = PANEL_STATE / "access/lists"
 ROLLBACK_UNIT = "studio-panel-guard-rollback"
 EMPTY = {"revision": 0, "enabled": False, "strict": False, "blocks": [], "trusted": [], "ports": []}
 MAX_ITEMS = 5000
@@ -72,6 +74,23 @@ def elements(rows, version: int) -> str:
     return f"elements = {{ {', '.join(items)} }}" if items else ""
 
 
+def country(code: str) -> list:
+    """Ülkenin aralıkları; dosya yoksa veya bozuksa boş."""
+    try:
+        return [{"address": str(addresses.parse(line))} for line in (COUNTRIES / f"{code}.txt").read_text().split()]
+    except (OSError, ValueError):
+        return []
+
+
+def used_countries(conf: dict) -> list:
+    return sorted({code for row in conf["ports"] for code in row.get("countries") or []})
+
+
+def country_stamp(conf: dict) -> list:
+    """Dosyaların değişme zamanı: ay başında veri yenilenince kurallar da yenilenir."""
+    return [(code, path.stat().st_mtime if path.exists() else 0) for code in used_countries(conf) for path in [COUNTRIES / f"{code}.txt"]]
+
+
 def port_rules(row: dict) -> list:
     match = f"{row['protocol']} dport {row['port']}"
     if row["access"] == "open":
@@ -81,6 +100,7 @@ def port_rules(row: dict) -> list:
         sources = [item for item in row["sources"] if addresses.parse(item).version == version]
         if sources:
             rules.append(f"{match} {name} saddr {{ {', '.join(sources)} }} accept")
+        rules += [f"{match} {name} saddr @country_{code}{version} accept" for code in row.get("countries") or []]
     return [*rules, f"{match} counter name closed_ports drop"]
 
 
@@ -95,7 +115,7 @@ def render(conf: dict, counters=None) -> str:
     flags interval
     auto-merge
     {elements(rows, version)}
-  }}""" for name, rows in (("trusted", trusted), ("blocked", blocks)) for version in (4, 6))
+  }}""" for name, rows in (("trusted", trusted), ("blocked", blocks), *((f"country_{code}", country(code)) for code in used_countries(conf))) for version in (4, 6))
     inner = '\n    '.join(["iifname \"lo\" accept", *(f'iifname "{name}" accept' for name in ("docker*", "br-*", "veth*"))])
     trust = "ip saddr @trusted4 accept\n    ip6 saddr @trusted6 accept"
     # Kullanıcının port kararı hosting listesinden önce gelir: kapatılan port katı kipte de kapalıdır.
@@ -144,8 +164,13 @@ def active() -> bool:
     return run("nft", "list", "table", "inet", TABLE)[0] == 0
 
 
+loaded_countries = []
+
+
 def load(conf: dict) -> None:
     """Çekirdekteki tabloyu yapılandırmaya eşitler. nft dosyayı ya bütünüyle uygular ya hiç."""
+    global loaded_countries
+    loaded_countries = country_stamp(conf)
     if not conf["enabled"]:
         if active():
             code, _, err = run("nft", "delete", "table", "inet", TABLE)
@@ -276,19 +301,30 @@ def change(conf: dict, kind: str, data: dict, actor: dict):
             raise GuardError("Protokol veya erişim seçimi geçersiz.")
         port = clean_port(data.get("port"))
         sources = sorted({addresses.network(item) for item in data.get("sources") or []}) if access == "limited" else []
-        if access == "limited" and not sources:
-            raise GuardError("İzin verilecek en az bir adres yazın.")
+        codes = sorted({str(code) for code in data.get("countries") or []}) if access == "limited" else []
+        if codes:
+            if any(not re.fullmatch(r"[A-Z]{2}", code) for code in codes) or len(codes) > 20:
+                raise GuardError("Ülke kodu iki harfli olmalı; en çok 20 ülke seçilebilir.")
+            # Yönetim portlarında yanlış bir konum kaydı yöneticiyi dışarıda bırakırdı; 25'e bütün posta sunucuları bağlanır.
+            closed = [port for port in (*network.ssh_ports(), 25, 80, 443) if protocol == "tcp" and int(port) in spans(clean_port(data.get("port")))]
+            if closed:
+                raise GuardError(f"{closed[0]} portu ülkeye göre sınırlandırılamaz; FTP ve posta kutusu portları içindir.")
+            missing = next((code for code in codes if not country(code)), None)
+            if missing:
+                raise GuardError(f"{missing} için ülke verisi hazır değil. Erişim kuralları sayfasından ülke verisini indirin.")
+        if access == "limited" and not sources and not codes:
+            raise GuardError("İzin verilecek en az bir adres veya ülke yazın.")
         clash = next((row for row in new["ports"] if row["protocol"] == protocol and row["port"] != port
                       and set(spans(row["port"])) & set(spans(port))), None)
         if clash:
             raise GuardError(f"{protocol.upper()} {clash['port']} için ayrı bir kural var; önce onu değiştirin.")
         new["ports"] = [row for row in new["ports"] if (row["protocol"], row["port"]) != (protocol, port)]
-        new["ports"].append(new_row(actor, protocol=protocol, port=port, access=access, sources=sources, note=note(data.get("note"))))
+        new["ports"].append(new_row(actor, protocol=protocol, port=port, access=access, sources=sources, countries=codes, note=note(data.get("note"))))
         hosting = [label for proto, item, label in HOSTING if proto == protocol and access != "open" and set(spans(item)) & set(spans(port))]
         if hosting:
             warnings.append(f"Bu port hosting servisine ait ({', '.join(hosting)}); ziyaretçiler ve müşteriler etkilenir.")
         risky = access != "open"
-        summary = f"{protocol.upper()} {port}: " + {"open": "herkese açık", "closed": "kapalı", "limited": f"yalnız {len(sources)} adrese açık"}[access]
+        summary = f"{protocol.upper()} {port}: " + {"open": "herkese açık", "closed": "kapalı", "limited": "yalnız " + " ve ".join([*([f"{len(sources)} adrese"] if sources else []), *([", ".join(codes)] if codes else [])]) + " açık"}[access]
     elif kind == "port_remove":
         row = find(new["ports"], data.get("id"))
         new["ports"].remove(row)
@@ -466,8 +502,8 @@ def tick() -> None:
             write_json(CONFIG, conf)
             names = ", ".join(row["address"] for row in expired[:3]) + (f" ve {len(expired) - 3} adres daha" if len(expired) > 3 else "")
             record(conf, f"{names}: engel süresi doldu", {"name": "Zamanlayıcı", "ip": ""})
-        elif conf["enabled"] and not active():
-            # Başka bir araç "nft flush ruleset" çalıştırmış olabilir.
+        elif conf["enabled"] and (country_stamp(conf) != loaded_countries or not active()):
+            # Ülke verisi yenilendi ya da başka bir araç "nft flush ruleset" çalıştırdı.
             load(conf)
 
 

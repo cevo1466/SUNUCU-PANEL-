@@ -17,11 +17,14 @@ import {
   startSignatureUpdate,
 } from "../lib/scan.js";
 import { secondFactorLimited, verifyTotp } from "../lib/two-factor.js";
+import { accessStats, accessStatus, prepareCountries, setPanelAccess, setSiteAccess, testAccess, updateCountries } from "../lib/access.js";
+import { clientIp } from "../lib/client-ip.js";
 import { invalidInput } from "../lib/validation.js";
 import { removeWaf, saveWafSite, startWafInstall, undoWafSite, wafStatus } from "../lib/waf.js";
 
 const password = z.string().min(1).max(256);
 const address = z.string().trim().min(2).max(64);
+const country = z.string().regex(/^[A-Z]{2}$/, "Ülke kodu iki harfli olmalı.");
 const note = z.string().max(200).optional();
 const id = z.string().regex(/^[0-9a-f]{12}$/);
 const minutes = z.number().int().min(1).max(525_600).nullable().optional();
@@ -41,6 +44,7 @@ const changeSchema = z.discriminatedUnion("kind", [
       port: z.string().max(11),
       access: z.enum(["open", "limited", "closed"]),
       sources: z.array(address).max(200).optional(),
+      countries: z.array(country).max(20).optional(),
       note,
     }),
   }),
@@ -74,6 +78,13 @@ const wafSiteSchema = z.object({
 const entryId = z.string().regex(/^[0-9a-f]{16}$/, "Geçersiz kayıt.");
 const scanSchema = z.object({ domain: z.string().max(253).nullable(), path: z.string().max(1000).optional() });
 const scheduleSchema = z.object({ every: z.enum(["off", "daily", "weekly"]), hour: z.number().int().min(0).max(23) });
+const accessSchema = z.object({
+  countries: z.enum(["any", "only", "except"]),
+  codes: z.array(country).max(60),
+  allow: z.array(address).max(1000),
+  deny: z.array(address).max(1000),
+});
+const domainName = z.string().max(253);
 const terminalId = z.string().regex(/^[0-9a-f]{32}$/);
 const size = z.number().int().min(5).max(400);
 const terminalSchema = z.object({ password, code: z.string().trim().regex(/^\d{6}$/, "Uygulamadaki 6 haneli kodu yazın."), cols: size, rows: size });
@@ -133,7 +144,10 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/security/firewall", async (request, reply) => relay(reply, () => ask(request, "firewall.status")));
   fastify.get("/api/security/firewall/export", async (request, reply) => relay(reply, () => ask(request, "firewall.export")));
   fastify.post("/api/security/firewall/preview", async (request, reply) =>
-    handle(request, reply, z.object({ change: changeSchema }), (input) => ask(request, "firewall.preview", input.change)),
+    handle(request, reply, z.object({ change: changeSchema }), async ({ change: wanted }) => {
+      if (wanted.kind === "port_set" && wanted.data.countries?.length) await prepareCountries(wanted.data.countries);
+      return ask(request, "firewall.preview", wanted);
+    }),
   );
   fastify.post("/api/security/firewall/apply", async (request, reply) =>
     handle(request, reply, applySchema, async ({ change: wanted, revision, password: typed }) => {
@@ -244,6 +258,24 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
       request.auditTarget = await restoreFile(input.id);
     }),
   );
+  fastify.get("/api/security/access", async (_request, reply) => relay(reply, () => accessStatus(fastify)));
+  fastify.get("/api/security/access/stats", async (_request, reply) => relay(reply, accessStats));
+  fastify.post("/api/security/access/test", async (request, reply) =>
+    handle(request, reply, z.object({ policy: accessSchema, ip: address }), ({ policy, ip }) => testAccess(policy, ip)),
+  );
+  fastify.post("/api/security/access/site", async (request, reply) =>
+    handle(request, reply, z.object({ domain: domainName, policy: accessSchema.nullable() }), async ({ domain, policy }) => {
+      request.auditTarget = domain;
+      await setSiteAccess(domain, policy);
+    }),
+  );
+  fastify.post("/api/security/access/panel", async (request, reply) =>
+    handle(request, reply, z.object({ policy: accessSchema.nullable(), password }), async (input) => {
+      if (await passwordOk(request, reply, input.password)) await setPanelAccess(input.policy, clientIp(request));
+    }),
+  );
+  fastify.post("/api/security/access/update", async (request, reply) => handle(request, reply, anything, updateCountries));
+
   /** Tuş vuruşları yalnız şifreli yolda gider: HTTPS veya SSH tüneli (tarayıcı kendi makinesine bağlanır). */
   function safeTransport(request: FastifyRequest): boolean {
     if (String(request.headers["x-forwarded-proto"] ?? "").split(",")[0].trim() === "https") return true;
