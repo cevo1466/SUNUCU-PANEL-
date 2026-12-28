@@ -102,7 +102,10 @@ class Engine:
     def run(self) -> bool:
         paths.private_dir(paths.STATE_DIR)
         fd = os.open(paths.LOG_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
-        self.log_handle = os.fdopen(fd, "a", encoding="utf-8")
+        with os.fdopen(fd, "a", encoding="utf-8") as self.log_handle:
+            return self.run_steps()
+
+    def run_steps(self) -> bool:
         self.state.update(status="running", error=None, finished_at=None)
         for step in self.state["steps"]:
             if step["status"] in ("done", "warning"):

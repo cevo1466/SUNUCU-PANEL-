@@ -391,7 +391,7 @@ def attached(answer: dict) -> int:
     state = store.current()
     if state.get("status") == "done" and not state["result"].get("https"):
         # Panel henüz HTTPS sunmuyor: tünel açık kalmazsa yönetici parolası açık HTTP'den geçerdi.
-        say(text("cli.keep_open"))
+        say(text("cli.keep_open", port=paths.PANEL_TUNNEL_PORT))
         while True:
             time.sleep(60)
     return 0

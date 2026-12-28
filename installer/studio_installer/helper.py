@@ -143,7 +143,8 @@ class Helper:
         rows = facts.checks(found, config if config["public_ip"] else None)
         return {"checks": rows, "blocked": any(r["status"] == "fail" for r in rows), "ip": found["guess_ip"], "ips": found["ips"],
                 "apps_ready": all(r["status"] == "ok" for r in rows if r["id"] == "rootless"), "swap": bool(found["swap_kib"]),
-                "hostname": found["hostname"]}
+                "hostname": found["hostname"], "ports": facts.required_ports(), "min_disk": facts.MIN_DISK_GIB,
+                "disk_free": found["disk"]["free_gib"], "firewall": found["firewall"]}
 
     def op_draft(self, data) -> dict:
         """Seçimler sayfa yenilenince kaybolmasın. Parola ve anahtar bu kayda girmez."""

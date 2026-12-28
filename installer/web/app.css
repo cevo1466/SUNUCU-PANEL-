@@ -68,12 +68,14 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 .window { display: grid; grid-template-columns: 276px minmax(0, 1fr); width: 100%; max-width: 1180px; min-height: 100vh; margin: 0 auto; background: var(--surface); }
 @media (min-width: 1240px) {
   .window { min-height: min(860px, calc(100vh - 56px)); margin: 28px auto; border-radius: 10px; box-shadow: var(--shadow); }
-  .rail { border-radius: 10px 0 0 10px; }
+  .rail { border-radius: 10px 0 0 10px; } .window > .rail > div { min-height: min(860px, calc(100vh - 56px)); }
   .actions { border-radius: 0 0 10px 0; }
 }
 
 /* ---------- sol: sunucu dolabı ---------- */
-.rail { position: sticky; top: 0; align-self: stretch; display: flex; flex-direction: column; background: var(--rail); color: var(--rail-ink); }
+.rail { background: var(--rail); color: var(--rail-ink); }
+/* Uzun sayfada adımlar ve sunucu kimliği görünür kalır. */
+.rail > div { position: sticky; top: 0; display: flex; flex-direction: column; min-height: min(860px, 100vh); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 20px 20px 18px; font-size: 16px; font-weight: 650; color: #fff; }
 .brand img { width: 28px; height: 28px; }
 .brand small { margin-left: auto; font: 500 12px var(--mono); color: var(--rail-dim); }
@@ -190,11 +192,13 @@ details > .inside { padding: 6px 14px 18px; }
 /* ölçüm ve özet satırları */
 .facts { border-top: 1px solid var(--line); }
 .facts > div { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; gap: 4px 16px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.facts > div:last-child { border-bottom: 0; }
 .facts dt { color: var(--muted); }
 .facts dd p { font-size: 13.5px; color: var(--muted); }
 .facts dd + dd { justify-self: end; }
 .title { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
 .columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 32px; }
+.columns > .section { padding: 0; border: 0; }
 .columns .facts > div { grid-template-columns: 124px minmax(0, 1fr); }
 .bullets li { position: relative; padding-left: 20px; margin-top: 7px; }
 .bullets li::before { content: ""; position: absolute; left: 4px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--bright); }
@@ -245,11 +249,28 @@ progress[data-tone="fail"]::-webkit-progress-value { background: var(--err); } p
 .login { max-width: 420px; }
 .code-input { height: 52px; font: 600 21px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
 
+/* küçük parçalar */
+h3 { margin: 20px 0 10px; font-size: 15px; font-weight: 600; }
+.preferences { gap: 28px; align-items: flex-start; }
+.preferences .label { margin-bottom: 6px; }
+.preferences .segment button { height: 34px; padding: 0 12px; gap: 7px; font-size: 14px; }
+.copyable { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; }
+.copyable .btn.icon { width: 28px; min-height: 28px; margin: -4px 0; }
+.records { margin-top: 18px; } .records .notice { margin-top: 16px; }
+.code-field { margin: 16px 0 12px; } .code-field .input { max-width: 150px; font-size: 17px; letter-spacing: .08em; }
+.row.spaced { margin-top: 16px; }
+#run > * + * { margin-top: 20px; } #run-now { margin-bottom: 9px; } #run #run-bar { margin-top: 0; }
+#run-problem:empty { display: none; } #run-problem:empty + .now { margin-top: 0; }
+#run-problem form { margin-top: 16px; }
+.tasks { border-top: 1px solid var(--line); }
+.task { display: flex; align-items: center; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.task > div { flex: 1; } .task p { max-width: 62ch; } .task .btn { min-width: 104px; }
+
 /* ---------- dar ekran ---------- */
 @media (max-width: 1100px) { .choices.three { grid-template-columns: 1fr; } }
 @media (max-width: 900px) {
   .window { display: block; }
-  .rail { position: static; display: block; }
+  .rail > div { position: static; display: block; min-height: 0; }
   .brand { padding: 13px 16px 11px; }
   /* Dolap yatırılır: her adım bir çizgi, adı altta. */
   .rack { grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 0 16px; }
@@ -271,7 +292,7 @@ progress[data-tone="fail"]::-webkit-progress-value { background: var(--err); } p
   .facts > div { grid-template-columns: minmax(0, 1fr) auto; }
   .facts > div > dd:nth-of-type(1) { grid-column: 1; grid-row: 2; }
   .facts > div > dd:nth-of-type(1):empty { display: none; }
-  .columns .facts > div { grid-template-columns: minmax(0, 1fr); }
+  .columns .facts > div { grid-template-columns: 42% minmax(0, 1fr); } .columns .facts > div > dd:nth-of-type(1) { grid-column: 2; grid-row: 1; }
   .qr { flex-direction: column; }
   .codes { grid-template-columns: 1fr; }
   .nameplate { grid-template-columns: minmax(0, 1fr); } .nameplate img { grid-row: auto; width: 40px; height: 40px; margin-bottom: 8px; }
