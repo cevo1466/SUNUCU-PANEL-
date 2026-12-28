@@ -176,11 +176,17 @@ running() { vm "runuser -u sp-apps -- docker -H unix:///var/lib/sp-apps/run/dock
 write() { vm "runuser -u sp-apps -- docker -H unix:///var/lib/sp-apps/run/docker.sock exec -u 0 $(running) sh -c 'echo $1 > /veri/kayit'"; }
 data() { apps_docker exec "$(running)" cat /veri/kayit 2>&1; }
 write onemli
-must POST "/api/apps/$APP2/backups"; COPY="$(json .id)"
 api POST "/api/backups/apps/$APP2"; is 'panel arşivi alındı' 201 "$CODE"; ARCHIVE="$(json .name)"; [[ "$CODE" == 201 ]] || note "$BODY"
 has 'panel arşivinde uygulamanın verisi var' app-data.tar.gz "$(px tar -tzf "$PANEL/ops/backups/_app-soket/$ARCHIVE" 2>&1)"
 write bozuldu
-must POST "/api/apps/$APP2/backups/$COPY/restore"; expect 'uzak yedek geri yüklendi' live "$APP2"; is 'veri yerinde' onemli "$(data)"
+must DELETE "/api/apps/$APP2" '{"confirm":"soket","delete_data":true}'
+is 'uzak sunucuda uygulamadan iz kalmadı' '' "$(apps_docker ps -a --format '{{.Names}}' | grep '^sp-soket-'; apps_docker volume ls -q | grep '^sp-soket')"
+api POST /api/backups/apps/recover "{\"app\":\"soket\",\"name\":\"$ARCHIVE\"}"; is 'arşivden yeniden açılıyor' 201 "$CODE"; [[ "$CODE" == 201 ]] || die "$BODY"
+APP2="$(json .id)"; expect 'arşivden açılan uygulama aynı uzak sunucuda yayında' live "$APP2"
+is 'veri yerinde' onemli "$(data)"
+has 'alan adı yeniden uygulamada, çalışan sürümün ayarıyla' docker-s1 "$(curl -s -m 20 -H 'Host: soket.test' "http://$IP/")"
+must POST "/api/domains/$D2/node-dns" '{"action":"switch"}'; must POST "/api/domains/$D2/node-certificate"
+has 'HTTPS yeniden uzak sunucuda' docker-s1 "$(visit soket.test)"
 
 echo '» 13. Agent kapalı'
 vm systemctl stop studio-panel-node-agent
