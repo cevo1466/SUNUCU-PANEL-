@@ -102,6 +102,20 @@ panel_healthy() {
   return 1
 }
 
+# v2.1.0 öncesinin konteyneri dururken veritabanlarını öldürür; sonraki açılış
+# kurtarma yapmak zorunda kalır. O sürümlerde önce burada kapatılırlar.
+stop_panel() {
+  if panel_running && panel_exec test ! -e /etc/panel-infra-level 2>/dev/null; then
+    panel_exec sh -c '
+      kill $(pidof crond) 2>/dev/null # gözetmen yeniden açmasın
+      mysqladmin -uroot shutdown &
+      setpriv --reuid=1001 --regid=1001 --init-groups -- /usr/libexec/postgresql16/pg_ctl \
+        -D /var/www/vhosts/studio-panel/packages/db/.pgdata -m fast -t 30 -w stop &
+      wait' >/dev/null 2>&1 || true
+  fi
+  docker compose --env-file .env stop panel
+}
+
 # Eski dosyaları ve eski imajı geri koyar. Kendisi de kesilebileceği için baştan
 # yeniden çalıştırılabilir. Veritabanına DOKUNMAZ: panelin PostgreSQL'inde müşteri
 # veritabanları da durur, eski kopyayı geri koymak güncelleme sırasında yazılan
@@ -111,7 +125,7 @@ restore_previous() {
   # sonraki çalıştırmada başarıyla kurulmuş yeni sürüm sanılmamalı.
   # Disk doluysa kayıt yazılamaz; geri dönüş yine de sürer.
   mark switching || true
-  docker compose --env-file .env stop panel >/dev/null 2>&1 || true
+  stop_panel >/dev/null 2>&1 || true
   if in_panel_files '
     # "ready" yoksa yedek tamamlanmadan durulmuştur; dosyalara dokunulmadı.
     [ -f /upgrade-backup/ready ] || exit 0
@@ -371,7 +385,7 @@ fi
 (( new_level == running_level )) || say "Bu sürüm altyapıyı da değiştiriyor (düzey $running_level → $new_level); siteler kısa süre kapanacak"
 say "Panel kısa süre durduruluyor; veri dizinleri korunarak kaynak kodu güncelleniyor"
 mark switching
-docker compose --env-file .env stop panel
+stop_panel
 # Önce değişecek her şey yedeklenir ve diske iner ("ready"), sonra kopyalanır.
 in_panel_files '
   copy() {
