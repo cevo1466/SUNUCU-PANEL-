@@ -310,6 +310,10 @@ export async function readCompose(root: string, wanted: string | null, env: Reco
     const build = buildOf(item.build, name, env);
     if (!build && !image) throw new DetectError(`Compose: ${name} için image veya build yazın.`);
     if (!build && !imageRef.safeParse(image).success) throw new DetectError(`Compose: ${name} imaj adı geçersiz.`);
+    // Sunucuda derlenen imajlar yerelde durur: adıyla ya da kimliğiyle istense başka uygulamanın kodu açılırdı.
+    if (!build && /^(?:(?:index\.|registry-1\.)?docker\.io\/)?(?:sp-app\/|sha256[:@])/.test(image!)) {
+      throw new DetectError(`Compose: ${name} için "${image!.slice(0, 80)}" kullanılamaz; hazır imajı kayıt defterindeki adıyla yazın.`);
+    }
     const depends = isMap(item.depends_on) ? Object.entries(item.depends_on) : list(item.depends_on).map((dep): [string, unknown] => [text(dep, "depends_on"), {}]);
     for (const [dep, rule] of depends) {
       if (!chosen.some(([other]) => other === dep)) throw new DetectError(`Compose: ${name}, bulunmayan "${dep.slice(0, 60)}" servisine bağlı.`);

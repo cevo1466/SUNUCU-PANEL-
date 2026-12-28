@@ -3,13 +3,14 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type Domain, type ManagedServer } from "@/lib/api";
+import { api, type Domain, type AppAccess } from "@/lib/api";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { AttachWarning } from "@/components/features/apps/DomainSwitch";
 import { emptyForm, EnvFields, RuntimeFields, SourceFields, toInput, type AppFormState } from "@/components/features/apps/AppFields";
+import { AccessNotice } from "@/components/features/apps/shared";
 import { errorText } from "@/components/features/docker/shared";
 
 export default function NewAppPage() {
@@ -18,7 +19,7 @@ export default function NewAppPage() {
   const [name, setName] = useState("");
   const [domainId, setDomainId] = useState("");
   const [domains, setDomains] = useState<Domain[]>([]);
-  const [servers, setServers] = useState<ManagedServer[]>([]);
+  const [access, setAccess] = useState<AppAccess | null>(null);
   const [serverId, setServerId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,7 +27,11 @@ export default function NewAppPage() {
 
   useEffect(() => {
     api.listDomains().then((result) => setDomains(result.domains), () => undefined);
-    api.servers().then((result) => setServers(result.servers.filter((server) => server.enabled)), () => undefined);
+    api.appAccess().then((result) => {
+      setAccess(result);
+      // Yerel sunucu yoksa ya da pakette kapalıysa ilk izinli sunucu seçili gelir.
+      if (result.servers.length && !result.servers.some((server) => server.id === 0)) setServerId(String(result.servers[0].id));
+    }, () => undefined);
   }, []);
 
   async function submit(event: FormEvent) {
@@ -47,6 +52,14 @@ export default function NewAppPage() {
     }
   }
 
+  if (access?.rights && !access.rights.enabled) {
+    return (
+      <AppShell>
+        <PageHeader title="Yeni uygulama" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
+        <AccessNotice denied reason={access.rights.reason} />
+      </AppShell>
+    );
+  }
   return (
     <AppShell>
       <PageHeader title="Yeni uygulama" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
@@ -54,7 +67,7 @@ export default function NewAppPage() {
         <Panel>
           <PanelHead title="Kaynak" />
           <PanelBody>
-            <SourceFields form={form} onChange={change} />
+            <SourceFields form={form} onChange={change} serverId={serverId ? Number(serverId) : null} />
           </PanelBody>
         </Panel>
         <Panel>
@@ -82,13 +95,12 @@ export default function NewAppPage() {
                   ))}
                 </select>
               </Field>
-              {servers.length > 0 && (
+              {access && access.servers.some((server) => server.id !== 0) && (
                 <Field label="Hedef sunucu" hint="Uygulamanın derlenip çalıştırılacağı sunucu.">
                   <select className="sp-input" value={serverId} onChange={(event) => setServerId(event.target.value)}>
-                    <option value="">Bu sunucu (yerel)</option>
-                    {servers.map((server) => (
-                      <option key={server.id} value={server.id}>
-                        {server.name} ({server.host})
+                    {access.servers.map((server) => (
+                      <option key={server.id} value={server.id || ""}>
+                        {server.name}
                       </option>
                     ))}
                   </select>
@@ -107,7 +119,7 @@ export default function NewAppPage() {
         <Panel>
           <PanelHead title="Çalışma ayarları" note="Çoğu proje için olduğu gibi bırakabilirsiniz" />
           <PanelBody>
-            <RuntimeFields form={form} onChange={change} />
+            <RuntimeFields form={form} onChange={change} compose={access?.rights?.compose !== false} />
           </PanelBody>
         </Panel>
         {error && (

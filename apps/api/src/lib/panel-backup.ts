@@ -201,7 +201,8 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
       const { rowCount } = await client.query(
         `INSERT INTO hosting_plans (${PLAN_COLUMNS.join(", ")}) VALUES (${PLAN_COLUMNS.map((_, i) => `$${i + 1}`).join(", ")})
          ON CONFLICT (name) DO NOTHING`,
-        PLAN_COLUMNS.map((column) => plan[column]),
+        // Uzak sunucuların numarası bu panelde başka bir sunucuyu gösterebilir; yalnız yerel hedef taşınır.
+        PLAN_COLUMNS.map((column) => (column === "app_servers" ? plan.app_servers.filter((server) => server === 0) : plan[column])),
       );
       plans += rowCount ?? 0;
     }

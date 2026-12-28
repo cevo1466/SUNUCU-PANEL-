@@ -8,6 +8,8 @@ const DEFAULT_GITHUB_API = "https://api.github.com";
 
 export interface GitHubAppRow {
   id: number;
+  /** Bağlantının sahibi. NULL = yönetici; müşteri uygulamasında kullanılamaz. */
+  user_id: number | null;
   name: string;
   app_id: string;
   installation_id: string;
@@ -20,6 +22,7 @@ export interface GitHubAppRow {
 
 export interface PublicGitHubApp {
   id: number;
+  user_id: number | null;
   name: string;
   app_id: string;
   installation_id: string;
@@ -66,6 +69,7 @@ export const githubAppCreateSchema = z.object({
 export function toPublicGitHubApp(row: GitHubAppRow): PublicGitHubApp {
   return {
     id: row.id,
+    user_id: row.user_id,
     name: row.name,
     app_id: row.app_id,
     installation_id: row.installation_id,

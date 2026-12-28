@@ -8,7 +8,7 @@ import { interpolate, readCompose } from "./compose.js";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
 import { Relay } from "./relay.js";
-import { databaseService, masker, releaseInput, Releases } from "./releases.js";
+import { builderOf, databaseService, masker, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
 import { serviceBody } from "./stack.js";
@@ -231,6 +231,45 @@ async function testState(): Promise<void> {
   }
 }
 
+/** Müşteri uygulamalarının sınırı: hangi uygulamanın durdurulduğu ve ne zaman açılabildiği. */
+async function testPolicies(): Promise<void> {
+  assert.equal(builderOf(null), "sp-builder");
+  const policy = (owner: number, disk_mb: number | null) => ({ owner, compose: false, build_minutes: 5, disk_mb });
+  assert.notEqual(builderOf(policy(1, 1)), builderOf(policy(2, 1)), "derleme önbelleği hesaplar arasında paylaşılmamalı");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-policy-"));
+  try {
+    await fs.mkdir(path.join(dir, "releases"));
+    const live = { active: 1, releases: [{ id: 1, port: 28001, image: "x", container: "c" }] };
+    await fs.writeFile(path.join(dir, "apps.json"), JSON.stringify({ buyuk: live, kucuk: live, komsu: live, yonetim: live }));
+    await fs.writeFile(path.join(dir, "policies.json"), JSON.stringify({ buyuk: policy(1, 100), kucuk: policy(1, 100), komsu: policy(2, 100) }));
+    const MB = 1024 * 1024;
+    const size: Record<string, number> = { buyuk: 90 * MB, kucuk: 20 * MB, komsu: 99 * MB, yonetim: 999 * MB };
+    const docker = {
+      json: async () => ({ Volumes: [], Containers: Object.entries(size).map(([app, SizeRw]) => ({ Labels: { "studio-panel.app": app }, SizeRw })) }),
+    };
+    const releases = new Releases(docker as never, "", {} as never, dir);
+    const stopped: string[] = [], started: string[] = [];
+    Object.assign(releases, {
+      state: JSON.parse(await fs.readFile(path.join(dir, "apps.json"), "utf8")),
+      policies: JSON.parse(await fs.readFile(path.join(dir, "policies.json"), "utf8")),
+      stopAll: async (app: string) => void stopped.push(app),
+      startAll: async (app: string) => void started.push(app),
+    });
+    await releases.watchDisk(true);
+    assert.deepEqual(stopped, ["buyuk"], "yalnız sınırı aşan hesabın en çok yazan uygulaması durmalı");
+    assert.match(releases.apps().find((app) => app.name === "buyuk")?.halted ?? "", /100 MB disk sınırını aştı/);
+    await releases.watchDisk(true);
+    assert.deepEqual(stopped, ["buyuk"], "duran uygulama yeniden sayılmamalı");
+    size.buyuk = 150 * MB;
+    await assert.rejects(releases.restart("buyuk", 100), /hâlâ 150 MB/);
+    await releases.restart("buyuk", 400);
+    assert.deepEqual(started, ["buyuk"]);
+    assert.equal(releases.apps().find((app) => app.name === "buyuk")?.halted, null);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 /** Compose dosyası güvenilmez: tanınan ayarlar sınırlı tanıma çevrilir, gerisi hata olur. */
 async function testCompose(): Promise<void> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-compose-"));
@@ -298,6 +337,8 @@ volumes: { veri: }
       "bilinmeyen ayar": service("oom_score_adj: -1000"),
       "başka dosya": service('extends: { file: "../../etc/passwd", service: x }'),
       "depo dışı derleme": 'services: { web: { build: "../..", ports: ["80"] } }',
+      "başka uygulamanın yerel imajı": "services: { web: { image: \"sp-app/m1-site:3\", ports: [\"80\"] } }",
+      "tam adıyla yerel imaj": "services: { web: { image: \"docker.io/sp-app/m1-site:3\", ports: [\"80\"] } }",
       "uzak derleme": 'services: { web: { build: "https://ornek.test/x.git", ports: ["80"] } }',
       "eksik değişken": service('environment: { A: "${YOK}" }'),
       döngü: 'services: { web: { image: "a:1", ports: ["80"], depends_on: [b] }, b: { image: "b:1", depends_on: [web] } }',
@@ -393,6 +434,7 @@ export async function runAgentSelfTest(): Promise<void> {
   await testCompose();
   await testRelay();
   await testState();
+  await testPolicies();
   await testBackupTransfer();
   await testServer();
   console.log("✓ agent self-test geçti (yalnız tanımlı işlemler; ayrıcalık, sunucu klasörü ve sınırsız kaynak reddedilir)");

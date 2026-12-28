@@ -11,12 +11,23 @@ import { z } from "zod";
 import { type ComposeService, readCompose } from "./compose.js";
 import { detect, DetectError, dockerfileFor, readInside, type Plan } from "./detect.js";
 import { demuxLogs, DockerError, type DockerClient } from "./docker.js";
-import type { Relay } from "./relay.js";
+import type { Gate } from "./relay.js";
 import { containerConfig, containerInput, imageRef, MANAGED, NAME_PREFIX } from "./spec.js";
 import { appVolumes, copyVolume, createService, DATA_ROOT, readData, type Side, volumePrefix, withVolumes, writeData } from "./stack.js";
 
 export const appName = z.string().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı geçersiz.");
 const command = z.string().trim().min(1).max(500).regex(/^[^\r\n\0]*$/, "Komut tek satır olmalı.").nullable().default(null);
+
+/** Müşteri uygulamasının sınırları; yoksa uygulama yöneticinindir (panelde lib/app-access.ts). */
+export const policyInput = z
+  .object({
+    owner: z.number().int().positive(),
+    compose: z.boolean(),
+    build_minutes: z.number().int().min(1).max(60),
+    disk_mb: z.number().int().positive().nullable(),
+  })
+  .strict();
+export type Policy = z.infer<typeof policyInput>;
 
 export const sourceInput = z.object({
   /** owner/repo. Yalnız GitHub: agent sunucunun ağındadır, başka adrese gidemez. */
@@ -46,6 +57,7 @@ export const releaseInput = sourceInput
     cpus: containerInput.shape.cpus,
     /** Verilirse kalıcı klasör, uygulama açılmadan önce bu yedekle doldurulur. */
     backup: z.string().regex(/^\d{1,15}$/).nullable().default(null),
+    policy: policyInput.nullable().default(null),
   })
   .strict();
 export type ReleaseInput = z.infer<typeof releaseInput>;
@@ -94,6 +106,7 @@ export const packageInput = z
       .default(null),
     /** Verilirse yayındaki veri yerine bu yedekle açılır. */
     backup: z.string().regex(/^\d{1,15}$/).nullable().default(null),
+    policy: policyInput.nullable().default(null),
   })
   .strict();
 export type PackageInput = z.infer<typeof packageInput>;
@@ -164,6 +177,12 @@ interface AppState {
 class ReleaseError extends Error {}
 
 const BUILDER = "sp-builder";
+/** Müşterinin derleyicisi kendisinindir: önbellek (RUN --mount=type=cache dahil) hesaplar arasında paylaşılmaz. */
+export const builderOf = (policy: Policy | null) => (policy ? `${BUILDER}-m${policy.owner}` : BUILDER);
+const CUSTOMER_CACHE = "2GB";
+/** Müşteri deposunun ve derlemesinin, disk hakkına ek olarak geçici kullanabileceği yer. */
+const BUILD_SPARE = 3 * 1024 ** 3;
+const SOURCE_LIMIT = 2 * 1024 ** 3;
 const KEEP = 3;
 const MAX_LOG = 2 * 1024 * 1024;
 const BUILD_TIMEOUT = 20 * 60_000;
@@ -189,6 +208,15 @@ export function masker(values: Array<string | null>): (text: string) => string {
   return (text) => secrets.reduce((result, secret) => result.replaceAll(secret, "***"), text);
 }
 
+/** Yayındaki uygulamalar ve kapılarının arkasındaki port. */
+export async function liveApps(work: string): Promise<[string, number][]> {
+  const state = JSON.parse(await fs.readFile(path.join(work, "apps.json"), "utf8").catch(() => "{}")) as Record<string, AppState>;
+  return Object.entries(state).flatMap(([app, { active, releases }]) => {
+    const current = releases.find((release) => release.id === active);
+    return current ? [[app, current.port] as [string, number]] : [];
+  });
+}
+
 export class Releases {
   private state: Record<string, AppState> = {};
   private readonly jobs = new Map<number, Release>();
@@ -198,16 +226,28 @@ export class Releases {
   private readonly backingUp = new Set<string>();
   /** Compose projelerinde veri alanının dosyadaki adı -> sunucudaki adı. Uygulama silinince de durur. */
   private volumes: Record<string, Record<string, string>> = {};
+  /** Müşteri uygulamalarının sınırları; `halted`: sınır aşıldığı için durduruldu. */
+  private policies: Record<string, Policy & { halted?: string }> = {};
+  /** Süren yayının derlemesinin en geç biteceği an; işler tek tek yapıldığı için tektir. */
+  private buildEnds = 0;
+  private measuredAt = 0;
+  private lastFree = Number.MAX_SAFE_INTEGER;
+  private measuring = false;
 
   constructor(
     private readonly docker: DockerClient,
     private readonly dockerHost: string,
-    private readonly relay: Relay,
+    private readonly relay: Gate,
     private readonly work: string,
   ) {}
 
   private file(...parts: string[]) {
     return path.join(this.work, ...parts);
+  }
+
+  /** Süren ya da sırada bekleyen yayın var mı? Güncelleme bunun bitmesini bekler. */
+  busy(): boolean {
+    return this.waiting > 0 || [...this.jobs.values()].some((job) => job.status !== "live" && job.status !== "failed");
   }
 
   async start(): Promise<void> {
@@ -238,6 +278,7 @@ export class Releases {
     };
     this.state = await read("apps.json", {});
     this.volumes = await read("volumes.json", {});
+    this.policies = await read("policies.json", {});
     for (const release of interrupted) await this.recover(release.app, release.id).catch(() => {});
     // Yedek alınırken kapanan agent uygulamayı durmuş bırakmasın.
     for (const app of await fs.readdir(this.file("backups"))) {
@@ -322,6 +363,8 @@ export class Releases {
     await this.docker.raw("POST", `/containers/${container}/stop?t=${timeoutSec}`, { timeoutMs: (timeoutSec + 30) * 1000 });
   }
   private async startAll(app: string) {
+    // Diski doldurduğu için durdurulan uygulama yedekten veya yarım işten sonra kendiliğinden açılmaz.
+    if (this.policies[app]?.halted) return;
     const database = this.activeDatabase(app);
     for (const container of this.running(app)) await this.startContainer(container, database);
   }
@@ -358,6 +401,7 @@ export class Releases {
   apps() {
     return Object.entries(this.state).map(([name, { active, releases }]) => ({
       name,
+      halted: this.policies[name]?.halted ?? null,
       active,
       container: releases.find((release) => release.id === active)?.container ?? null,
       releases: releases.map((release) => release.id),
@@ -428,12 +472,15 @@ export class Releases {
     let container: string | null = null;
     try {
       await this.requireRoom();
+      await this.setPolicy(input.app, input.policy);
       await this.update(release, { status: "cloning" });
-      const { commit, message, root } = await this.fetchSource(input, source, log);
+      const { commit, message, root } = await this.fetchSource(input, source, log, input.policy !== null);
       await this.update(release, { commit, message });
+      this.buildEnds = Date.now() + (input.policy ? input.policy.build_minutes * 60_000 : BUILD_TIMEOUT);
 
       const plan = await planFor(input, root);
       await this.update(release, { status: "building", kind: plan.kind });
+      if (plan.kind === "compose" && input.policy && !input.policy.compose) throw new ReleaseError("Paketinizde Docker Compose projeleri kapalı.");
       if (plan.kind === "compose") return await this.runCompose(input, release, root, log);
       log.add(`Proje türü: ${plan.kind}, port: ${plan.port}`);
       await this.build(input, plan, root, image, log);
@@ -676,6 +723,7 @@ export class Releases {
    * diye uygulama kopyalama sırasında kapalıdır.
    */
   private async runPackage(input: PackageInput, password: string, release: Release, log: Log) {
+    await this.setPolicy(input.app, input.policy);
     const current = this.state[input.app]?.releases.find((item) => item.id === this.state[input.app].active);
     if (current && !current.data) throw new ReleaseError("Bu ad başka türde bir uygulamaya ait.");
     // Yedek bitince uygulamayı yeniden açar; aynı anda iki sürüm çalışmasın.
@@ -921,6 +969,11 @@ export class Releases {
     this.state[app] = { active: next.id, releases: releases.slice(0, keep), ...(services && { services }) };
     await this.write("apps.json", this.state);
     await this.relay.set(app, next.port);
+    if (this.policies[app]) this.measuredAt = 0; // Yeni sürümün yazdığı alan beş dakika beklemeden ölçülür.
+    if (this.policies[app]?.halted) {
+      delete this.policies[app].halted;
+      await this.write("policies.json", this.policies);
+    }
     log.add("Trafik yeni konteynere çevrildi.");
     if (old && old.id !== next.id) {
       await sleep(10_000);
@@ -967,11 +1020,100 @@ export class Releases {
     await this.docker.raw("DELETE", `/networks/${NAME_PREFIX}${app}`).catch(() => {});
     delete this.state[app];
     await this.write("apps.json", this.state);
+    const policy = this.policies[app];
+    await this.setPolicy(app, null);
+    // Hesabın son uygulamasıysa derleyicisi ve önbelleği de kaldırılır.
+    if (policy && !Object.values(this.policies).some((item) => item.owner === policy.owner)) {
+      await execute("docker", ["buildx", "rm", "--force", builderOf(policy)], { env: this.cliEnv(), timeoutMs: 60_000 });
+    }
     for (const job of [...this.jobs.values()].filter((item) => item.app === app)) {
       this.jobs.delete(job.id);
       await fs.rm(this.file("releases", `${job.id}.json`), { force: true });
       await fs.rm(this.file("logs", `${job.id}.log`), { force: true });
     }
+  }
+
+  private async setPolicy(app: string, policy: Policy | null) {
+    const halted = this.policies[app]?.halted;
+    if (policy) this.policies[app] = { ...policy, ...(halted && { halted }) };
+    else delete this.policies[app];
+    await this.write("policies.json", this.policies);
+  }
+
+  private async freeBytes() {
+    const disk = await fs.statfs(this.work);
+    return disk.bavail * disk.bsize;
+  }
+  /** Başladığından beri boş alan `limit` kadar azaldıysa true: iş durdurulur. */
+  private async roomWatch(limit: number): Promise<() => Promise<boolean>> {
+    const start = await this.freeBytes();
+    return async () => start - (await this.freeBytes()) > limit;
+  }
+
+  /** Uygulamanın yazdığı alan: konteyner katmanı ve veri alanları. İmaj sayılmaz, yayında ayrıca denetlenir. */
+  private async written(): Promise<Record<string, number>> {
+    const usage = await this.docker.json<{
+      Containers: Array<{ Labels: Record<string, string> | null; SizeRw?: number }> | null;
+      Volumes: Array<{ Name: string; UsageData?: { Size: number } | null }> | null;
+    }>("GET", "/system/df?type=container&type=volume", { timeoutMs: 120_000 });
+    const result: Record<string, number> = {};
+    for (const app of Object.keys(this.policies)) {
+      result[app] =
+        (usage.Containers ?? []).filter((item) => item.Labels?.["studio-panel.app"] === app).reduce((sum, item) => sum + (item.SizeRw ?? 0), 0) +
+        (usage.Volumes ?? []).filter(({ Name }) => Name.startsWith(volumePrefix(app)) || Name === dataVolume(app) || Name.startsWith(`${dataVolume(app)}-`))
+          .reduce((sum, volume) => sum + Math.max(0, volume.UsageData?.Size ?? 0), 0);
+    }
+    return result;
+  }
+
+  /**
+   * Rootless Docker'da konteynere çekirdek kotası konamaz. Onun yerine boş alan
+   * sık (15 sn), uygulamaların alanı seyrek (5 dk) ya da boş alan hızla
+   * azaldığında ölçülür. Hesabın disk hakkını tek başına aşan uygulamalar
+   * durdurulur; veriye dokunulmaz.
+   */
+  async watchDisk(force = false): Promise<void> {
+    if (this.measuring || !Object.values(this.policies).some((policy) => policy.disk_mb)) return;
+    const free = await this.freeBytes();
+    if (!force && Date.now() - this.measuredAt < 5 * 60_000 && this.lastFree - free < 1024 ** 3) return;
+    this.measuring = true;
+    try {
+      const written = await this.written();
+      const owners = new Map<number, string[]>();
+      for (const [app, policy] of Object.entries(this.policies)) owners.set(policy.owner, [...(owners.get(policy.owner) ?? []), app]);
+      for (const apps of owners.values()) {
+        const limit = Math.min(...apps.map((app) => this.policies[app].disk_mb ?? Number.MAX_SAFE_INTEGER));
+        const total = () => apps.filter((app) => !this.policies[app].halted).reduce((sum, app) => sum + (written[app] ?? 0), 0);
+        // En çok yazandan başlanır; hak yeniden yetince durulur, öteki uygulamalar açık kalır.
+        for (const app of [...apps].sort((a, b) => (written[b] ?? 0) - (written[a] ?? 0))) {
+          if (total() <= limit * 1024 * 1024) break;
+          if (this.policies[app].halted || !this.state[app]) continue;
+          await this.stopAll(app).catch(() => {});
+          this.policies[app].halted = `Uygulama ${Math.ceil((written[app] ?? 0) / 1048576)} MB yazdı ve paketin ${limit} MB disk sınırını aştı. Verisi duruyor.`;
+          await this.write("policies.json", this.policies);
+        }
+      }
+      this.measuredAt = Date.now();
+      this.lastFree = await this.freeBytes();
+    } finally {
+      this.measuring = false;
+    }
+  }
+
+  /** Durdurulan uygulamayı, sınırın altındaysa açar. `disk_mb`: paketin şimdiki hakkı. */
+  async restart(app: string, disk_mb: number | null | undefined): Promise<void> {
+    if (!this.state[app]) throw new DockerError(404, "Uygulama henüz yayında değil.");
+    const policy = this.policies[app];
+    if (policy) {
+      if (disk_mb !== undefined) policy.disk_mb = disk_mb;
+      const size = policy.disk_mb ? (await this.written())[app] ?? 0 : 0;
+      if (policy.disk_mb && size > policy.disk_mb * 1024 * 1024) {
+        throw new DockerError(409, `Uygulama hâlâ ${Math.ceil(size / 1048576)} MB kullanıyor; sınır ${policy.disk_mb} MB. Paketi yükseltin ya da uygulamayı verisiyle silin.`);
+      }
+      delete policy.halted;
+      await this.write("policies.json", this.policies);
+    }
+    await this.startAll(app);
   }
 
   private async requireRoom(memoryMb = 1100, diskGb = 5) {
@@ -982,10 +1124,10 @@ export class Releases {
     if (free < diskGb) throw new ReleaseError(`Boş disk yetersiz: en az ${diskGb} GB gerekli, ${free} GB var.`);
   }
 
-  async inspectSource(input: z.infer<typeof sourceInput>): Promise<Plan & { commit: string }> {
+  async inspectSource(input: z.infer<typeof sourceInput>, limited = false): Promise<Plan & { commit: string }> {
     const source = await fs.mkdtemp(this.file("src", "look-"));
     try {
-      const { commit, root } = await this.fetchSource(input, source, null);
+      const { commit, root } = await this.fetchSource(input, source, null, limited);
       return { ...(await detect(root)), commit };
     } catch (err) {
       if (err instanceof ReleaseError || err instanceof DetectError) throw new DockerError(422, err.message);
@@ -1008,10 +1150,15 @@ export class Releases {
     return { branches: [...(main ? [main] : []), ...names.sort()].slice(0, 500), default_branch: main };
   }
 
-  private async fetchSource(input: z.infer<typeof sourceInput>, dir: string, log: Log | null) {
+  private async fetchSource(input: z.infer<typeof sourceInput>, dir: string, log: Log | null, limited: boolean) {
     await fs.mkdir(dir, { recursive: true, mode: 0o700 });
     const env = gitEnv(input.token);
-    const git = (args: string[], timeoutMs = 30_000) => execute("git", ["-C", dir, ...args], { env, timeoutMs });
+    const watch = limited ? await this.roomWatch(SOURCE_LIMIT) : undefined;
+    const git = async (args: string[], timeoutMs = 30_000) => {
+      const result = await execute("git", ["-C", dir, ...args], { env, timeoutMs, watch });
+      if (result.stopped) throw new ReleaseError("Depo çok büyük: en çok 2 GB kaynak alınabilir.");
+      return result;
+    };
     log?.add(`Kaynak alınıyor: ${input.repo} (${input.commit?.slice(0, 7) ?? input.branch})`);
     await git(["init", "-q"]);
     const fetched = await git(
@@ -1044,7 +1191,8 @@ export class Releases {
       if (!real || (real !== root && !real.startsWith(root + path.sep))) throw new ReleaseError(`Depoda "${spec.context}" klasörü yok.`);
       context = real;
     }
-    const args = ["buildx", "build", "--builder", BUILDER, "--load", "--progress=plain", "--provenance=false", "-t", image];
+    const builder = builderOf(input.policy);
+    const args = ["buildx", "build", "--builder", builder, "--load", "--progress=plain", "--provenance=false", "-t", image];
     const file = spec?.dockerfile ?? "Dockerfile";
     let dockerfile = path.join(context, file);
     if (own) {
@@ -1067,20 +1215,31 @@ export class Releases {
         : Object.fromEntries(names.map((name) => [`SP_SECRET_${name}`, input.env[name]]))),
       ...this.cliEnv(),
     };
-    await this.ensureBuilder(log);
+    await this.ensureBuilder(log, input.policy);
     log.add("Derleme başladı");
+    const limit = input.policy?.disk_mb ? input.policy.disk_mb * 1024 * 1024 : null;
+    const minutes = input.policy?.build_minutes ?? BUILD_TIMEOUT / 60_000;
+    let clean = false;
     try {
-      const { code, timedOut } = await execute("docker", [...args, "-f", dockerfile, context], {
+      const { code, timedOut, stopped } = await execute("docker", [...args, "-f", dockerfile, context], {
         env,
-        timeoutMs: BUILD_TIMEOUT,
+        timeoutMs: Math.max(1000, this.buildEnds - Date.now()),
         onLine: (line) => log.add(line),
+        ...(limit !== null && { watch: await this.roomWatch(limit + BUILD_SPARE) }),
       });
-      if (timedOut) throw new ReleaseError("Derleme 20 dakikada bitmediği için durduruldu.");
+      // Durdurulan derlemenin yarım katmanları hemen bırakılır.
+      clean = input.policy !== null && (timedOut || stopped);
+      if (stopped) throw new ReleaseError("Derleme, paketin disk sınırını aştığı için durduruldu.");
+      if (timedOut) throw new ReleaseError(`Derleme ${minutes} dakikada bitmediği için durduruldu.`);
       if (code !== 0) throw new ReleaseError("Derleme başarısız. Nedeni günlüğün sonunda yazar.");
+      if (limit !== null) {
+        const { Size } = await this.docker.json<{ Size: number }>("GET", `/images/${encodeURIComponent(image)}/json`);
+        if (Size > limit + BUILD_SPARE / 3) throw new ReleaseError(`Uygulama imajı ${Math.ceil(Size / 1048576)} MB; paketin disk sınırına sığmıyor.`);
+      }
     } finally {
       await fs.rm(`${this.file("src", String(input.id))}.Dockerfile`, { force: true });
       // Boşta bellek tutmasın; önbelleği bir sonraki derleme için kalır.
-      await execute("docker", ["buildx", "stop", BUILDER], { env: this.cliEnv(), timeoutMs: 60_000 });
+      await execute("docker", ["buildx", clean ? "rm" : "stop", ...(clean ? ["--force"] : []), builder], { env: this.cliEnv(), timeoutMs: 60_000 });
     }
   }
 
@@ -1095,18 +1254,19 @@ export class Releases {
   }
 
   /** Derleme, sınırları olan kendi konteynerinde çalışır; siteleri yavaşlatamaz. */
-  private async ensureBuilder(log: Log) {
+  private async ensureBuilder(log: Log, policy: Policy | null) {
+    const builder = builderOf(policy);
     const cli = (args: string[], timeoutMs = 60_000) => execute("docker", args, { env: this.cliEnv(), timeoutMs });
-    if ((await cli(["buildx", "inspect", BUILDER])).code === 0) return;
+    if ((await cli(["buildx", "inspect", builder])).code === 0) return;
     const { total } = await hostMemoryMb();
     const memory = Math.min(4096, Math.max(1024, Math.floor(total / 2)));
     const cores = (await this.docker.json<{ NCPU: number }>("GET", "/info")).NCPU;
     const quota = Math.max(1, Math.floor(cores / 2)) * 100_000;
-    const config = this.file("buildkitd.toml");
-    await fs.writeFile(config, '[worker.oci]\n  gc = true\n  maxUsedSpace = "8GB"\n  minFreeSpace = "5GB"\n');
+    const config = this.file(policy ? "buildkitd-musteri.toml" : "buildkitd.toml");
+    await fs.writeFile(config, `[worker.oci]\n  gc = true\n  maxUsedSpace = "${policy ? CUSTOMER_CACHE : "8GB"}"\n  minFreeSpace = "5GB"\n`);
     log.add(`Derleyici hazırlanıyor (en çok ${memory} MB bellek, ${quota / 100_000} çekirdek)`);
     const created = await cli([
-      "buildx", "create", "--name", BUILDER, "--driver", "docker-container", "--buildkitd-config", config,
+      "buildx", "create", "--name", builder, "--driver", "docker-container", "--buildkitd-config", config,
       "--driver-opt", `memory=${memory}m`, "--driver-opt", `memory-swap=${memory}m`,
       "--driver-opt", "cpu-period=100000", "--driver-opt", `cpu-quota=${quota}`, "--driver-opt", "restart-policy=no",
     ]);
@@ -1342,18 +1502,36 @@ class Log {
 function execute(
   file: string,
   args: string[],
-  { env, timeoutMs, onLine, maxOutput = 64 * 1024 }: { env: NodeJS.ProcessEnv; timeoutMs: number; onLine?: (line: string) => void; maxOutput?: number },
-): Promise<{ code: number; output: string; timedOut: boolean }> {
+  { env, timeoutMs, onLine, maxOutput = 64 * 1024, watch }: {
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    onLine?: (line: string) => void;
+    maxOutput?: number;
+    /** İki saniyede bir sorulur; true dönerse süreç durdurulur. */
+    watch?: () => Promise<boolean>;
+  },
+): Promise<{ code: number; output: string; timedOut: boolean; stopped: boolean }> {
   return new Promise((resolve) => {
     const child = spawn(file, args, { env, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
     let rest = "";
     let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
+    let stopped = false;
+    const kill = () => {
       child.kill("SIGTERM");
       setTimeout(() => child.kill("SIGKILL"), 10_000).unref();
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      kill();
     }, timeoutMs);
+    const watcher = watch && setInterval(() => {
+      void watch().then((over) => {
+        if (!over || stopped) return;
+        stopped = true;
+        kill();
+      }, () => {});
+    }, 2000);
     const read = (data: Buffer) => {
       const text = data.toString("utf8");
       output = (output + text).slice(-maxOutput);
@@ -1369,8 +1547,9 @@ function execute(
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      clearInterval(watcher);
       if (rest && onLine) onLine(rest);
-      resolve({ code: code ?? 1, output, timedOut });
+      resolve({ code: code ?? 1, output, timedOut, stopped });
     });
   });
 }

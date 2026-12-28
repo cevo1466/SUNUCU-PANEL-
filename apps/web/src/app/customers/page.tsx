@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { UserGroupIcon } from "@heroicons/react/24/outline";
 import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
-import { api, ApiError, type Customer, type CustomerDisk, type Domain, type HostingPlan, type PlanLimits } from "@/lib/api";
+import { api, ApiError, type Customer, type CustomerDisk, type Domain, type HostingPlan, type PlanAppRights, type PlanLimits } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { PLAN_FIELDS, planSummary } from "@/lib/plans";
+import { PLAN_APP_RIGHTS, PLAN_FIELDS, planSummary } from "@/lib/plans";
 import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
 import { UsageDetails } from "@/components/features/UsageDetails";
 import { FormModal, ListError, useAction, usePolled } from "@/components/features/docker/shared";
@@ -376,6 +376,18 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
   );
 
   const [policy, setPolicy] = useState(plan?.traffic_policy ?? "warn");
+  const [rights, setRights] = useState<PlanAppRights>({
+    apps_enabled: plan?.apps_enabled ?? false,
+    allow_github: plan?.allow_github ?? false,
+    allow_auto_deploy: plan?.allow_auto_deploy ?? false,
+    allow_store: plan?.allow_store ?? false,
+    allow_compose: plan?.allow_compose ?? false,
+    app_servers: plan?.app_servers ?? [],
+  });
+  const [servers, setServers] = useState<Array<{ id: number; name: string }> | null>(null);
+  useEffect(() => {
+    api.appAccess().then((access) => setServers(access.servers), () => setServers([]));
+  }, []);
 
   async function save() {
     if (!name.trim()) throw new Error("Pakete bir ad verin.");
@@ -400,7 +412,7 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
         limits[key] = Number(text);
       }
     }
-    const input = { name: name.trim(), traffic_policy: policy, ...limits };
+    const input = { name: name.trim(), traffic_policy: policy, ...rights, ...limits };
     await (plan ? api.updatePlan(plan.id, input) : api.createPlan(input));
     await onSaved();
   }
@@ -428,6 +440,50 @@ function PlanForm({ plan, onClose, onSaved }: { plan: HostingPlan | null; onClos
           <option value="pause">Siteleri ay sonuna dek durdur</option>
         </select>
       </Field>
+      <label className="sp-row">
+        <input
+          type="checkbox"
+          checked={rights.apps_enabled}
+          onChange={(event) => setRights((current) => ({ ...current, apps_enabled: event.target.checked }))}
+        />
+        Müşteri kendi uygulamasını yayınlayabilsin
+      </label>
+      {rights.apps_enabled && (
+        <>
+          <Note tone="warn">
+            Müşterinin kodu seçtiğiniz sunucuda derlenir ve çalışır. Uygulamalar sınırlı konteynerlerde ve ayrı ağlarda açılır ama sunucunun
+            çekirdeği ortaktır. Tanımadığınız müşteriler için ayrı bir hedef sunucu seçin. Disk, uygulama sayısı, bellek ve işlemci
+            sınırları bu izinle birlikte zorunludur.
+          </Note>
+          {PLAN_APP_RIGHTS.map(({ key, label }) => (
+            <label className="sp-row" key={key}>
+              <input type="checkbox" checked={rights[key]} onChange={(event) => setRights((current) => ({ ...current, [key]: event.target.checked }))} />
+              {label}
+            </label>
+          ))}
+          <fieldset className="sp-stack">
+            <legend className="sp-label">Uygulamaların çalışacağı sunucular</legend>
+            {servers?.length === 0 && <span className="sp-hint">Uygulamalar modülü kapalı ve bağlı uzak sunucu yok.</span>}
+            {servers?.map((server) => (
+              <label className="sp-row" key={server.id}>
+                <input
+                  type="checkbox"
+                  checked={rights.app_servers.includes(server.id)}
+                  onChange={(event) =>
+                    setRights((current) => ({
+                      ...current,
+                      app_servers: event.target.checked
+                        ? [...current.app_servers, server.id]
+                        : current.app_servers.filter((id) => id !== server.id),
+                    }))
+                  }
+                />
+                {server.name}
+              </label>
+            ))}
+          </fieldset>
+        </>
+      )}
     </FormModal>
   );
 }

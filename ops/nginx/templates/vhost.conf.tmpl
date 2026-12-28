@@ -64,7 +64,7 @@ server {
         try_files $uri @acme-eski-konum;
     }
     location @acme-eski-konum {
-        root {{DOCUMENT_ROOT}};
+        {{ACME_FALLBACK}}
     }
 
     # --- Runtime'a göre üretilen blok (statik/PHP-FPM/reverse-proxy) ---
@@ -137,7 +137,7 @@ server {
 #         root /var/www/vhosts/_acme;
 #         try_files $uri @acme-eski-konum-https;
 #     }
-#     location @acme-eski-konum-https { root {{DOCUMENT_ROOT}}; }
+#     location @acme-eski-konum-https { {{ACME_FALLBACK}} }
 #
 #     # Kanonik adrese 301. İki istisna için gerekçe şablonun başında.
 #     # Hedef $host DEĞİL {{DOMAIN}}: $host olsaydı http://www -> https://www

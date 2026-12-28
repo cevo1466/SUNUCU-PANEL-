@@ -81,7 +81,7 @@ function GitHubAppsContent() {
   const [testingId, setTestingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<GitHubAppConnection | null>(null);
 
-  const isAdmin = user?.role === "admin";
+  const [locked, setLocked] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,13 +105,19 @@ function GitHubAppsContent() {
   }, []);
 
   useEffect(() => {
-    if (user && !isAdmin) {
-      setDenied(true);
-      setLoading(false);
-      return;
-    }
-    void load();
-  }, [user, isAdmin, load]);
+    if (!user) return;
+    api.appAccess().then(
+      ({ rights }) => {
+        if (!rights || rights.github) return load();
+        // Paketi kapanan müşteri var olan bağlantısını yine silebilsin.
+        return load().then(() => {
+          setLocked(rights.reason ?? "Paketinizde GitHub'dan yayınlama kapalı.");
+          setDenied(true);
+        });
+      },
+      () => load(),
+    );
+  }, [user, load]);
 
   function openAddModal() {
     setForm(EMPTY_FORM);
@@ -219,7 +225,7 @@ function GitHubAppsContent() {
     }
   }
 
-  if (denied) {
+  if (denied && !apps.length) {
     return (
       <div className="sp-stack-lg">
         <PageHeader
@@ -234,8 +240,8 @@ function GitHubAppsContent() {
           <PanelBody>
             <EmptyState
               icon={LockClosedIcon}
-              title="Erişim izniniz yok"
-              text="GitHub App bağlantılarını yalnızca yönetici hesapları görüntüleyebilir ve yönetebilir."
+              title="GitHub'dan yayınlama kapalı"
+              text={locked ?? "GitHub bağlantısı eklemek için yöneticinize başvurun."}
             />
           </PanelBody>
         </Panel>

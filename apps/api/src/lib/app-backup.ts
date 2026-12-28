@@ -6,10 +6,11 @@ import { promisify } from "node:util";
 import type { Pool } from "pg";
 import { z } from "zod";
 import { appFields, type AppRow, open, readEnv, readEnvEncrypted, repoField, seal, startRelease } from "./apps.js";
-import { AppsAgentError, appsModuleEnabled, callAgent, downloadFromAgent, uploadToAgent } from "./apps-agent.js";
+import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
 import { type FinishedBackup, listRecorded, recordBackup } from "./backup-runs.js";
 import { BackupError, MANIFEST_VERSION, type BackupManifest } from "./backup-snapshot.js";
 import { APP_SCOPE, BACKUP_ROOT, extractArchive, freeBytes, localTarget, removeTree } from "./backup-storage.js";
+import { callTargetAgent, downloadFromTargetAgent, uploadToTargetAgent } from "./servers.js";
 import { storeApp } from "./store.js";
 
 /**
@@ -33,6 +34,10 @@ export const appBackupStateSchema = z.object({
   env: z.record(z.string().max(128), z.string().max(32_768)),
   token: z.string().max(500).nullable(),
   auto_deploy: z.boolean(),
+  /** Uzak sunucuda çalışıyorduysa o sunucunun kısa adı. */
+  server: z.string().max(40).nullable().optional().default(null),
+  /** Müşterinin uygulamasıysa hesabının e-postası; boşsa yöneticinindir. */
+  owner: z.string().max(255).nullable().optional().default(null),
   data: z
     .object({
       id: z.string().regex(/^\d{1,15}$/),
@@ -49,33 +54,38 @@ const stateSchema = appBackupStateSchema;
 type AppState = z.infer<typeof stateSchema>;
 
 /** Verisi olan uygulama kopyalama süresince durur, sonra kendiliğinden açılır. */
-export function createAppBackup(pg: Db, appName: string): Promise<FinishedBackup> {
+export function createAppBackup(pg: Pool, appName: string): Promise<FinishedBackup> {
   return recordBackup(pg, APP_SCOPE + appName, "app", () => snapshot(pg, appName));
 }
 
-async function snapshot(pg: Db, appName: string): Promise<FinishedBackup> {
-  if (!appsModuleEnabled()) throw new BackupError("Uygulamalar modülü kapalı.", 409);
-  const { rows } = await pg.query<AppRow & { domain: string | null }>(
-    "SELECT a.*, d.domain_name AS domain FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE a.name = $1",
+async function snapshot(pg: Pool, appName: string): Promise<FinishedBackup> {
+  const { rows } = await pg.query<AppRow & { domain: string | null; server: string | null; owner: string | null }>(
+    `SELECT a.*, d.domain_name AS domain, s.slug AS server, (SELECT email FROM users WHERE id = a.user_id) AS owner FROM apps a
+       LEFT JOIN domains d ON d.id = a.domain_id LEFT JOIN managed_servers s ON s.id = a.server_id WHERE a.name = $1`,
     [appName],
   );
   const app = rows[0];
   if (!app) throw new BackupError("Uygulama bulunamadı.", 404);
+  if (!app.server_id && !appsModuleEnabled()) throw new BackupError("Uygulamalar modülü kapalı.", 409);
   await fs.mkdir(path.join(BACKUP_ROOT, ".staging"), { recursive: true, mode: 0o750 });
   const stage = await fs.mkdtemp(path.join(BACKUP_ROOT, ".staging", "app-"));
   try {
     await fs.mkdir(path.join(stage, "_studio-panel"));
     let data: AppState["data"] = null;
-    const live = (await callAgent<Array<{ name: string; active?: number | null; has_volumes?: boolean }>>("GET", "/apps")).find((item) => item.name === appName);
+    const live = (await callTargetAgent<Array<{ name: string; active?: number | null; has_volumes?: boolean }>>(pg, app.server_id, "GET", "/apps")).find((item) => item.name === appName);
+    // Yayındaki uygulamayı servis tanımıyorsa verisi alınamaz; verisiz yedek "tamam" sayılmaz.
+    if (!live && (await pg.query("SELECT 1 FROM app_releases WHERE app_id = $1 AND status = 'live' LIMIT 1", [app.id])).rowCount) {
+      throw new BackupError("Uygulama servisi bu uygulamayı tanımıyor; verisi yedeklenemedi.", 409);
+    }
     if (live && (app.data_path || live.has_volumes)) {
-      data = await callAgent<NonNullable<AppState["data"]>>("POST", `/apps/${appName}/backups?temporary=1`, undefined, 1_800_000);
+      data = await callTargetAgent<NonNullable<AppState["data"]>>(pg, app.server_id, "POST", `/apps/${appName}/backups?temporary=1`, undefined, 1_800_000);
       const copy = `/apps/${appName}/backups/${data.id}`;
       try {
         const free = freeBytes();
         if (free !== null && free < data.size_bytes * 2.2) throw new BackupError("Sunucuda bu yedek için yeterli boş alan yok.", 507);
-        await downloadFromAgent(`${copy}/data`, path.join(stage, DATA_FILE));
+        await downloadFromTargetAgent(pg, app.server_id, `${copy}/data`, path.join(stage, DATA_FILE));
       } finally {
-        await callAgent("DELETE", copy).catch(() => undefined);
+        await callTargetAgent(pg, app.server_id, "DELETE", copy).catch(() => undefined);
       }
     }
     const activeRelease = live?.active
@@ -149,10 +159,18 @@ export async function readAppState(extracted: string): Promise<AppState> {
 }
 
 /** Paneldeki uygulamalar ve son yedekleri. */
-export async function listAppBackups(pg: Db) {
-  const { rows } = await pg.query<{ id: number; name: string; data_path: string | null }>("SELECT id, name, data_path FROM apps ORDER BY name");
+export async function listAppBackups(pg: Pool) {
+  const { rows } = await pg.query<{ id: number; name: string; data_path: string | null; server_id: number | null }>(
+    "SELECT id, name, data_path, server_id FROM apps ORDER BY name",
+  );
   // Compose projesinin veri alanları depodaki dosyada yazar; yalnız uygulama servisi bilir.
-  const running = appsModuleEnabled() ? await callAgent<Array<{ name: string; has_volumes?: boolean }>>("GET", "/apps", undefined, 10_000).catch(() => []) : [];
+  const running = (
+    await Promise.all(
+      [...new Set(rows.map((app) => app.server_id))].map((server) =>
+        callTargetAgent<Array<{ name: string; has_volumes?: boolean }>>(pg, server, "GET", "/apps", undefined, 10_000).catch(() => []),
+      ),
+    )
+  ).flat();
   return Promise.all(
     rows.map(async (app) => ({
       id: app.id,
@@ -161,6 +179,11 @@ export async function listAppBackups(pg: Db) {
       latest: (await listRecorded(pg, APP_SCOPE + app.name))[0] ?? null,
     })),
   );
+}
+
+/** Tek uygulamanın tam yedekleri (adı, boyutu, tarihi). İçerik yalnız yöneticiye iner. */
+export async function appArchives(pg: Db, app: { name: string }) {
+  return (await listRecorded(pg, APP_SCOPE + app.name)).map(({ name, size_bytes, created_at }) => ({ name, size_bytes, created_at }));
 }
 
 /** Yedeği duran ama panelde olmayan uygulamalar. */
@@ -176,7 +199,6 @@ export async function recoverableApps(pg: Db) {
 
 /** Panelde olmayan uygulamayı yedeğinden yeniden kurar ve yayınlamayı başlatır. */
 export async function recoverApp(pg: Pool, appName: string, archiveName: string): Promise<{ id: number; release_id: number | null; notes: string[] }> {
-  if (!appsModuleEnabled()) throw new BackupError("Önce Uygulamalar modülünü açın.", 409);
   const stored = await localTarget.resolve(APP_SCOPE + appName, archiveName);
   if (!stored) throw new BackupError("Yedek bulunamadı.", 404);
   if ((await pg.query("SELECT 1 FROM apps WHERE name = $1", [appName])).rowCount) {
@@ -192,24 +214,38 @@ export async function recoverApp(pg: Pool, appName: string, archiveName: string)
     });
     const state = await readAppState(work);
     if (state.name !== appName) throw new BackupError("Yedek başka bir uygulamaya ait.", 422);
+    // Kendi sunucusu duruyorsa orada, yoksa bu sunucuda açılır.
+    const server = state.server
+      ? ((await pg.query<{ id: number; name: string }>("SELECT id, name FROM managed_servers WHERE slug = $1 AND enabled", [state.server])).rows[0] ?? null)
+      : null;
+    if (!server && !appsModuleEnabled()) {
+      throw new BackupError(state.server ? `"${state.server}" sunucusu panelde kayıtlı değil. Önce onu ekleyin ya da Uygulamalar modülünü açın.` : "Önce Uygulamalar modülünü açın.", 409);
+    }
     if (state.store_id && !storeApp(state.store_id)) throw new BackupError("Bu uygulama artık mağazada yok.", 409);
+    // Hesap artık yoksa uygulama yöneticide açılır; başka hesaba verilmez.
+    const owner = state.owner
+      ? ((await pg.query<{ id: number }>("SELECT id FROM users WHERE email = $1 AND role IN ('customer', 'reseller')", [state.owner])).rows[0]?.id ?? null)
+      : null;
     const domainId = state.domain && (await freeDomain(pg, state.domain, state.store_id !== null));
     if (state.data) {
       const { id, ...meta } = state.data;
       const query = new URLSearchParams(Object.entries(meta).map(([key, value]) => [key, String(value)]));
-      await uploadToAgent(`/apps/${appName}/backups/${id}/data?${query}`, path.join(work, DATA_FILE));
+      await uploadToTargetAgent(pg, server?.id, `/apps/${appName}/backups/${id}/data?${query}`, path.join(work, DATA_FILE));
     }
     const { rows } = await pg.query<AppRow>(
       `INSERT INTO apps (name, repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
-                         env_encrypted, token_encrypted, store_id, domain_id, restore_backup, compose_service)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
+                         env_encrypted, token_encrypted, store_id, domain_id, restore_backup, compose_service, server_id, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+               (SELECT id FROM users WHERE id = $19 AND ($15::int IS NULL OR EXISTS (SELECT 1 FROM domains WHERE id = $15 AND user_id = $19)))) RETURNING *`,
       [
         state.name, state.repo, state.branch, state.root_dir, state.build_command, state.start_command, state.port, state.health_path,
         state.data_path, state.memory_mb, state.cpus, seal(JSON.stringify(state.env)), state.token && seal(state.token), state.store_id,
-        domainId, state.data?.id ?? null, state.compose_service,
+        domainId, state.data?.id ?? null, state.compose_service, server?.id ?? null, owner,
       ],
     );
     const notes = state.auto_deploy ? ["Otomatik yayınlama açıktı. Bildirim adresi değişti; uygulamanın ayarlarından yeniden açıp GitHub'a ekleyin."] : [];
+    if (state.owner && rows[0].user_id === null) notes.push(`Uygulama ${state.owner} hesabınındı; hesap ya da alan adı eşleşmediği için yöneticide açıldı.`);
+    if (state.server && !server) notes.push(`"${state.server}" sunucusu panelde yok; uygulama bu sunucuda açıldı.`);
     // Kayıt kalır: yayınlama başlamasa da veri korunur ve yeniden denenebilir.
     const release = await startRelease(pg, rows[0], "manual", { commit: state.commit ?? undefined }).catch((err: Error) => {
       notes.push(`Yayınlama başlamadı: ${err.message}`);

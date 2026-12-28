@@ -30,6 +30,8 @@ COPY package.json package-lock.json ./
 COPY apps ./apps
 COPY packages ./packages
 COPY ops ./ops
+# Uzak sunucunun kurulum betiğine eklenir (bkz. lib/servers.ts).
+COPY apps-module.sh host-packages.sh ./
 RUN find apps packages ops -type f \( -name '*.sh' -o -name '*.ts' -o -name '*.tsx' -o -name '*.mjs' -o -name '*.sql' -o -name '*.php' \) \
       -exec sed -i "s/devuser/${PANEL_SHELL_USER}/g" {} + \
     && chmod -R a+rX . \

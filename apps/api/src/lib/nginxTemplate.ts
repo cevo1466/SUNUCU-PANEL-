@@ -3,7 +3,7 @@ import fsSync from "node:fs";
 import path from "node:path";
 import { PROJECT_ROOT } from "../env.js";
 import { assertValidDomainName, domainConfPath, domainRootPath, GENERATED_DIR } from "./domain.js";
-import { buildLocationBlock, type DomainRuntime } from "./runtime.js";
+import { buildLocationBlock, nodeProxy, type DomainRuntime } from "./runtime.js";
 import { phpSocket } from "./site-user.js";
 
 const TEMPLATE_PATH = path.join(
@@ -203,13 +203,16 @@ export async function buildVhostConfig(
     socket ? { root: domainRootPath(domainName), phpSocket: socket } : null,
     domainName,
   );
+  // Uzak sunucu kendi sertifikasını yeniler; DNS buraya bakıyorsa doğrulama isteği de buraya gelir.
+  const acmeFallback = runtime.runtime_type === "app" && runtime.node ? nodeProxy(runtime.node).join(" ") : `root ${documentRoot};`;
   const rendered = template
     .replaceAll("{{HSTS_VALUE}}", HSTS_VALUE)
     .replaceAll("{{SERVER_NAMES}}", serverNamesFor(domainName))
     .replaceAll("{{DOMAIN}}", domainName)
     .replaceAll("{{DOCUMENT_ROOT}}", documentRoot)
-    .replaceAll("{{LOCATION_BLOCK}}", locationBlock)
-    .replaceAll("{{LOCATION_BLOCK_HTTPS}}", commentEachLine(locationBlock))
+    .replaceAll("{{ACME_FALLBACK}}", () => acmeFallback)
+    .replaceAll("{{LOCATION_BLOCK}}", () => locationBlock)
+    .replaceAll("{{LOCATION_BLOCK_HTTPS}}", () => commentEachLine(locationBlock))
     // HTTPS bolumunun tamami yorumlu duruyor; bu blok da oyle uretilmeli,
     // yoksa sertifika alinmadan once `listen 443 ssl` gecerli bir sertifika
     // olmadan devreye girer ve `nginx -t` duser.
@@ -248,7 +251,7 @@ export async function renderVhostConfig(
   await fs.writeFile(outPath, content, "utf8");
 
   const htpasswdPath = path.join(GENERATED_DIR, `${domainName}.htpasswd`);
-  if (runtime.runtime_type === "app" && runtime.basic_auth_line) {
+  if (runtime.runtime_type === "app" && runtime.basic_auth_line && !runtime.node) {
     await fs.writeFile(htpasswdPath, `${runtime.basic_auth_line}\n`, { mode: 0o600 });
     await fs.chmod(htpasswdPath, 0o600);
   } else {

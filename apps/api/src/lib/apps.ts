@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
+import { type AgentPolicy, AppPolicyError, authorizeRelease, requireDiskRoom } from "./app-access.js";
 import { AppsAgentError, appsModuleEnabled } from "./apps-agent.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "./github-app.js";
 import { publishDomain } from "./publishing.js";
@@ -67,6 +68,8 @@ export type AppFields = z.infer<typeof appFields>;
 export interface AppRow {
   id: number;
   name: string;
+  /** Uygulamanın sahibi. NULL = yönetici; alan adı kime ait olursa olsun müşteri göremez. */
+  user_id: number | null;
   repo: string;
   branch: string;
   root_dir: string;
@@ -129,14 +132,17 @@ export async function startRelease(
   { target, commit, backup }: { target?: number; commit?: string; backup?: string } = {},
 ): Promise<number> {
   if (!app.server_id && !appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
+  if (!target) await requireDiskRoom(pg, app.user_id);
   // Satır kilidi: iki istek aynı anda gelirse ikincisi ilk kaydı görür.
   const client = await pg.connect();
   let id: number;
+  let policy: AgentPolicy | null;
   try {
     await client.query("BEGIN");
     await client.query("SELECT 1 FROM apps WHERE id = $1 FOR UPDATE", [app.id]);
     const { rows: busy } = await client.query(`SELECT 1 FROM app_releases WHERE app_id = $1 AND ${UNFINISHED}`, [app.id]);
     if (busy.length) throw new AppError(409, "Bu uygulamanın süren bir yayınlaması var. Bitince yeniden deneyin.");
+    policy = await authorizeRelease(client, app, trigger);
     let releaseEnv: string | null = app.env_encrypted;
     let releaseCommit: string | null = commit ?? null;
     if (target) {
@@ -184,6 +190,7 @@ export async function startRelease(
           memory_mb: app.memory_mb,
           cpus: Number(app.cpus),
           backup: backup ?? app.restore_backup,
+          ...(policy && { policy }),
         });
         return id;
       }
@@ -214,6 +221,7 @@ export async function startRelease(
         memory_mb: app.memory_mb,
         cpus: Number(app.cpus),
         backup: app.restore_backup,
+        ...(policy && { policy }),
       });
     }
   } catch (err) {
@@ -299,11 +307,42 @@ async function finishOrUpdate(pg: Pool, row: { id: number; app_id: number }, rel
     if (!app.store_id) await callTargetAgent(pg, app.server_id, "DELETE", `/apps/${app.name}/backups/${app.restore_backup}`).catch(() => undefined);
     app.restore_backup = null;
   }
-  if (app.redeploy) await startRelease(pg, app, "webhook");
+  if (app.redeploy) await webhookRelease(pg, app);
+}
+
+/**
+ * GitHub bildirimiyle gelen yayın. Paketin izin vermediği yayın sessizce
+ * kaybolmaz: nedeni uygulamanın yayın geçmişine yazılır. Yalnız sırası gelmemiş
+ * olan bekletilir.
+ */
+export async function webhookRelease(pg: Pool, app: AppRow, commit?: string): Promise<number | null> {
+  try {
+    return await startRelease(pg, app, "webhook", { commit });
+  } catch (err) {
+    if (!(err instanceof AppPolicyError)) throw err;
+    await pg.query("UPDATE apps SET redeploy = $2 WHERE id = $1", [app.id, err.retry]);
+    if (!err.retry) {
+      await pg.query(
+        "INSERT INTO app_releases (app_id, trigger, status, error, commit_sha, finished_at) VALUES ($1, 'webhook', 'failed', $2, $3, NOW())",
+        [app.id, err.message.slice(0, 500), commit ?? null],
+      );
+    }
+    return null;
+  }
+}
+
+/** Hesabın sırası dolu olduğu için bekletilen yayınları, sıra açılınca başlatır. */
+async function startWaiting(pg: Pool, onError: (err: unknown) => void): Promise<void> {
+  const { rows } = await pg.query<AppRow>(
+    `SELECT a.* FROM apps a WHERE a.redeploy AND a.user_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM app_releases r WHERE r.app_id = a.id AND r.${UNFINISHED}) ORDER BY a.id LIMIT 20`,
+  );
+  for (const app of rows) await webhookRelease(pg, app).catch(onError);
 }
 
 export function startReleaseSync(pg: Pool, onError: (err: unknown) => void): void {
   setInterval(() => void syncReleases(pg, onError).catch(onError), 3000).unref();
+  setInterval(() => void startWaiting(pg, onError).catch(onError), 30_000).unref();
   setInterval(
     () => void pg.query("DELETE FROM app_webhook_deliveries WHERE received_at < NOW() - INTERVAL '30 days'").catch(onError),
     24 * 60 * 60_000,

@@ -101,7 +101,7 @@ type Props = { form: AppFormState; onChange: (change: Partial<AppFormState>) => 
 const code = { autoComplete: "off", spellCheck: false } as const;
 
 /** Depo, dal ve klasör; türü de buradan okutulur. */
-export function SourceFields({ form, onChange, hasToken = false }: Props & { hasToken?: boolean }) {
+export function SourceFields({ form, onChange, hasToken = false, serverId = null, ownerId = null }: Props & { hasToken?: boolean; serverId?: number | null; ownerId?: number | null }) {
   const [githubApps, setGithubApps] = useState<GitHubAppConnection[]>([]);
   const [repos, setRepos] = useState<GitHubAppRepo[]>([]);
   const [reposLoading, setReposLoading] = useState(false);
@@ -114,7 +114,7 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
   useEffect(() => {
     let cancelled = false;
     api
-      .githubApps()
+      .githubApps(ownerId)
       .then((res) => {
         if (!cancelled) setGithubApps(res.apps);
       })
@@ -122,7 +122,7 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ownerId]);
 
   useEffect(() => {
     const appId = form.github_app_id;
@@ -159,7 +159,7 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
     setError(null);
     setPlan(null);
     try {
-      const result = await api.appBranches(form.repo, form.token || null, form.github_app_id);
+      const result = await api.appBranches(form.repo, form.token || null, form.github_app_id, serverId, ownerId);
       setBranches(result.branches);
       if (!result.branches.includes(form.branch)) onChange({ branch: result.default_branch ?? result.branches[0] ?? "" });
     } catch (err) {
@@ -180,6 +180,8 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
           root_dir: form.root_dir,
           token: form.token || null,
           github_app_id: form.github_app_id,
+          server_id: serverId ?? null,
+          user_id: ownerId,
         }),
       );
     } catch (err) {
@@ -334,7 +336,7 @@ export function SourceFields({ form, onChange, hasToken = false }: Props & { has
   );
 }
 
-export function RuntimeFields({ form, onChange }: Props) {
+export function RuntimeFields({ form, onChange, compose = true }: Props & { compose?: boolean }) {
   return (
     <div className="sp-stack">
       <Field label="Derleme komutu" hint="Boş bırakırsanız projeden algılanır. Dockerfile kullanan projelerde etkisi yoktur.">
@@ -343,7 +345,7 @@ export function RuntimeFields({ form, onChange }: Props) {
       <Field label="Başlatma komutu" hint="Boş bırakırsanız projeden algılanır.">
         <input className="sp-input sp-mono" value={form.start_command} {...code} onChange={(event) => onChange({ start_command: event.target.value })} />
       </Field>
-      <Field
+      {compose && <Field
         label="Compose servisi (isteğe bağlı)"
         hint="Depodaki compose.yaml dosyasıyla yayınlamak için alan adına bağlanacak servisin adını yazın, ör. web. Yalnız Compose dosyası olan projelerde boş bırakabilirsiniz."
       >
@@ -354,7 +356,7 @@ export function RuntimeFields({ form, onChange }: Props) {
           {...code}
           onChange={(event) => onChange({ compose_service: event.target.value })}
         />
-      </Field>
+      </Field>}
       <Field label="Port" hint="Uygulamanın dinlediği port. Boşsa algılanır; uygulamaya PORT değişkeniyle bildirilir.">
         <input
           className="sp-input sp-mono"

@@ -36,6 +36,24 @@ export const planSchema = z.object({
   max_inodes: optionalInt(1_000, 1_000_000_000),
   /** Aylık trafik dolunca: yalnız uyar ya da ay sonuna dek siteyi durdur. */
   traffic_policy: z.enum(["warn", "pause"]).default("warn"),
+  /** Müşterinin kendi uygulamasını yayınlaması. Kapalı gelir; yönetici açıkça açar (lib/app-access.ts). */
+  apps_enabled: z.boolean().default(false),
+  allow_github: z.boolean().default(false),
+  allow_auto_deploy: z.boolean().default(false),
+  allow_store: z.boolean().default(false),
+  allow_compose: z.boolean().default(false),
+  /** 0 = panelin kendi sunucusu, diğerleri managed_servers.id. */
+  app_servers: z.array(z.number().int().min(0)).max(100).default([]).transform((ids) => [...new Set(ids)].sort((a, b) => a - b)),
+  build_minutes: optionalInt(1, 60),
+  max_builds: optionalInt(1, 10),
+  daily_deploys: optionalInt(0, 10_000),
+}).superRefine((plan, context) => {
+  if (!plan.apps_enabled) return;
+  // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
+  const missing = ([["disk_mb", "Disk"], ["max_apps", "Uygulama sayısı"], ["max_memory_mb", "Uygulama belleği"], ["max_cpus", "Uygulama işlemcisi"]] as const)
+    .filter(([key]) => plan[key] === null);
+  if (missing.length) context.addIssue({ code: "custom", message: `Uygulama yayınlama açıkken şu sınırlar boş bırakılamaz: ${missing.map(([, label]) => label).join(", ")}.` });
+  if (!plan.app_servers.length) context.addIssue({ code: "custom", message: "Uygulama yayınlama için en az bir hedef sunucu seçin." });
 });
 export type PlanInput = z.infer<typeof planSchema>;
 export const PLAN_COLUMNS = Object.keys(planSchema.shape) as Array<keyof PlanInput>;
@@ -57,9 +75,9 @@ export const USAGE_SQL = `json_build_object(
         `,\n  '${key}', (SELECT COUNT(*) FROM ${table} x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)`,
     )
     .join("")},
-  'apps', (SELECT COUNT(*) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
-  'memory_mb', (SELECT COALESCE(SUM(a.memory_mb), 0) FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
-  'cpus', (SELECT COALESCE(SUM(a.cpus), 0)::float8 FROM apps a JOIN domains d ON d.id = a.domain_id WHERE d.user_id = users.id),
+  'apps', (SELECT COUNT(*) FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE COALESCE(a.user_id, d.user_id) = users.id),
+  'memory_mb', (SELECT COALESCE(SUM(a.memory_mb), 0) FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE COALESCE(a.user_id, d.user_id) = users.id),
+  'cpus', (SELECT COALESCE(SUM(a.cpus), 0)::float8 FROM apps a LEFT JOIN domains d ON d.id = a.domain_id WHERE COALESCE(a.user_id, d.user_id) = users.id),
   'redis_mb', (SELECT COALESCE(SUM(r.memory_mb), 0) FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.user_id = users.id),
   'customers', (SELECT COUNT(*) FROM users c WHERE c.reseller_id = users.id))`;
 
@@ -187,43 +205,4 @@ export async function accountsTraffic(pg: Pool, userIds: number[]): Promise<Map<
   );
   for (const row of rows) totals.get(row.user_id)!.bytes = Number(row.bytes);
   return totals;
-}
-
-/**
- * Bir domainin sahibinin paketindeki uygulama sayısı, toplam bellek (MB) ve
- * toplam işlemci (çekirdek) kotalarını doğrular. Sınır aşılırsa açıklayıcı hata döner.
- */
-export async function checkAppQuota(
-  pg: Pool | PoolClient,
-  domainId: number | null,
-  next: { memory_mb: number; cpus: number; excludeAppId?: number },
-): Promise<string | null> {
-  if (!domainId) return null;
-  const { rows } = await pg.query<{ user_id: number; role: string }>(
-    "SELECT d.user_id, u.role FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = $1",
-    [domainId],
-  );
-  if (!rows[0] || rows[0].role === "admin") return null;
-  const { plan } = await accountPlan(pg, rows[0].user_id);
-  if (!plan) return null;
-  const { rows: usedRows } = await pg.query<{ apps: string; memory_mb: string; cpus: string }>(
-    `SELECT COUNT(*)::text AS apps, COALESCE(SUM(a.memory_mb), 0)::text AS memory_mb,
-            COALESCE(SUM(a.cpus), 0)::float8::text AS cpus
-       FROM apps a JOIN domains d ON d.id = a.domain_id
-      WHERE d.user_id = $1 AND ($2::int IS NULL OR a.id <> $2)`,
-    [rows[0].user_id, next.excludeAppId ?? null],
-  );
-  const usedApps = Number(usedRows[0]?.apps ?? 0);
-  const usedMemory = Number(usedRows[0]?.memory_mb ?? 0);
-  const usedCpus = Number(usedRows[0]?.cpus ?? 0);
-  if (plan.max_apps !== null && usedApps + 1 > plan.max_apps) {
-    return limitMessage(plan, plan.max_apps, "uygulama");
-  }
-  if (plan.max_memory_mb !== null && usedMemory + next.memory_mb > plan.max_memory_mb) {
-    return `${plan.name} paketinin toplam ${plan.max_memory_mb} MB uygulama bellek sınırı aşılıyor.`;
-  }
-  if (plan.max_cpus !== null && usedCpus + next.cpus > Number(plan.max_cpus) + 1e-6) {
-    return `${plan.name} paketinin toplam ${plan.max_cpus} çekirdek uygulama işlemci sınırı aşılıyor.`;
-  }
-  return null;
 }

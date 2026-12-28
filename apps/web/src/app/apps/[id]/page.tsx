@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, type AppBackup, type AppDetail, type AppRelease, type Domain, type RuntimeSelection } from "@/lib/api";
+import { api, ApiError, type AppAccess, type AppBackup, type AppDetail, type AppRelease, type Customer, type Domain, type RuntimeSelection } from "@/lib/api";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { AppShell, PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
@@ -15,6 +15,7 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
 import { EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/components/features/apps/AppFields";
+import { NodeDns } from "@/components/features/apps/NodeDns";
 import { AttachWarning, DetachPreview } from "@/components/features/apps/DomainSwitch";
 import { isUnfinished, KIND_LABELS, ReleaseBadge, TRIGGER_LABELS } from "@/components/features/apps/shared";
 import { errorText, ListError, useAction, usePolled } from "@/components/features/docker/shared";
@@ -23,6 +24,7 @@ type View = "releases" | "logs" | "backups" | "domain" | "settings";
 const VIEWS: TabDef<View>[] = [
   { id: "releases", label: "Yayınlar" },
   { id: "logs", label: "Uygulama günlüğü" },
+  { id: "backups", label: "Yedekler" },
   { id: "domain", label: "Alan adı ve GitHub" },
   { id: "settings", label: "Ayarlar" },
 ];
@@ -48,6 +50,11 @@ export default function AppPage() {
   }, [id]);
   const { data: app, error, reload } = usePolled(read, 4000);
   const act = useAction(reload);
+  const [access, setAccess] = useState<AppAccess | null>(null);
+  useEffect(() => {
+    api.appAccess().then(setAccess, () => undefined);
+  }, []);
+  const admin = access?.admin ?? false;
   const running = isUnfinished(app?.releases[0]);
   const update = app?.store?.installed_version && app.store.installed_version !== app.store.latest_version ? app.store : null;
 
@@ -92,6 +99,14 @@ export default function AppPage() {
           {app.active_release === null && (
             <Note tone="warn">Uygulama servisi yanıt vermiyor. Hangi sürümün yayında olduğu şu an bilinmiyor.</Note>
           )}
+          {app.halted && (
+            <Note tone="err">
+              Uygulama durduruldu. {app.halted}{" "}
+              <Button size="sm" onClick={() => void act(() => api.startApp(id), "Uygulama başlatıldı", "Uygulama başlatılamadı", app.name)}>
+                Yeniden başlat
+              </Button>
+            </Note>
+          )}
           {app.store && !!app.active_release && app.releases.filter((release) => release.status === "live").length === 1 && (
             <Note>{app.store.first_run}</Note>
           )}
@@ -102,13 +117,13 @@ export default function AppPage() {
             ) : view === "logs" ? (
               <AppLogs app={app} />
             ) : view === "backups" ? (
-              <Backups app={app} act={act} />
+              app.store ? <Backups app={app} act={act} /> : <Archives app={app} act={act} />
             ) : view === "domain" ? (
               <DomainAndGithub app={app} act={act} />
             ) : app.store ? (
-              <StoreSettings app={app} reload={reload} />
+              <StoreSettings app={app} reload={reload} admin={admin} />
             ) : (
-              <Settings app={app} reload={reload} />
+              <Settings app={app} reload={reload} admin={admin} compose={access?.rights?.compose !== false} />
             )}
           </TabPanel>
         </div>
@@ -315,7 +330,65 @@ function Backups({ app, act }: { app: AppDetail; act: Act }) {
   );
 }
 
-function StoreSettings({ app, reload }: { app: AppDetail; reload: () => Promise<void> }) {
+/** GitHub uygulamasının tam yedeği: ayarları, ortam değişkenleri ve kalıcı verisi. */
+function Archives({ app, act }: { app: AppDetail; act: Act }) {
+  const read = useCallback(() => api.appArchives(app.id), [app.id]);
+  const { data, error, reload } = usePolled(read, 15_000);
+  const [busy, setBusy] = useState(false);
+  async function create() {
+    setBusy(true);
+    await act(() => api.createAppArchive(app.id), "Yedek alındı", "Yedek alınamadı", app.name);
+    await reload();
+    setBusy(false);
+  }
+  return (
+    <Panel>
+      <PanelHead
+        title="Yedekler"
+        note="Ayarlar, ortam değişkenleri ve kalıcı veri"
+        actions={
+          <Button size="sm" variant="primary" loading={busy} disabled={isUnfinished(app.releases[0])} onClick={() => void create()}>
+            Yedek al
+          </Button>
+        }
+      />
+      <ListError error={error} />
+      <PanelBody flush>
+        {!data ? (
+          !error && <LoadingRow label="Yedekler okunuyor" />
+        ) : data.archives.length === 0 ? (
+          <EmptyState title="Henüz yedek yok" text="Kalıcı verisi olan uygulama yedek alınırken kısa süre kapanır." />
+        ) : (
+          <div className="sp-table-wrap">
+            <table className="sp-table sp-table--stack">
+              <thead>
+                <tr>
+                  <th>Tarih</th>
+                  <th>Boyut</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.archives.map((archive) => (
+                  <tr key={archive.name}>
+                    <td>
+                      <strong>{formatDateTime(archive.created_at)}</strong>
+                    </td>
+                    <td data-label="Boyut">{formatBytes(archive.size_bytes)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </PanelBody>
+      <PanelBody>
+        <p className="sp-hint">Yedekten geri yüklemeyi yönetici, Yedekler sayfasından yapar.</p>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function StoreSettings({ app, reload, admin }: { app: AppDetail; reload: () => Promise<void>; admin: boolean }) {
   const toast = useToast();
   const [memory, setMemory] = useState(String(app.memory_mb));
   const [cpus, setCpus] = useState(String(app.cpus));
@@ -363,7 +436,8 @@ function StoreSettings({ app, reload }: { app: AppDetail; reload: () => Promise<
           </div>
         </PanelBody>
       </Panel>
-      <RemoveApp app={app} />
+      {admin && <Owner app={app} reload={reload} />}
+      <RemoveApp app={app} admin={admin} />
     </div>
   );
 }
@@ -413,7 +487,10 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
   async function save() {
     setSaving(true);
     await act(
-      () => api.setAppDomain(app.id, choice ? Number(choice) : null, restore),
+      async () => {
+        const { warning } = await api.setAppDomain(app.id, choice ? Number(choice) : null, restore);
+        if (warning) toast.error("Alan adı ayrıldı, bir adım size kaldı", warning);
+      },
       choice ? "Alan adı bağlandı" : "Alan adı ayrıldı",
       "Alan adı değiştirilemedi",
       chosen?.domain_name ?? app.domain?.domain_name ?? app.name,
@@ -461,6 +538,9 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
               <Note tone="warn">
                 {app.domain.domain_name} henüz uygulamayı göstermiyor. Yeniden yayınladığınızda bağlantı bir kez daha denenir.
               </Note>
+            )}
+            {app.server_id && app.domain_id && app.domain?.runtime_type === "app" && choice === String(app.domain_id) && (
+              <NodeDns domainId={app.domain_id} />
             )}
             {app.domain && !app.domain.ssl_status && (
               <Note tone="warn">
@@ -546,7 +626,7 @@ function DomainAndGithub({ app, act }: { app: AppDetail; act: Act }) {
   );
 }
 
-function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void> }) {
+function Settings({ app, reload, admin, compose }: { app: AppDetail; reload: () => Promise<void>; admin: boolean; compose: boolean }) {
   const toast = useToast();
   // Sayfa kendini yeniler; form yalnız ilk açılışta ve kayıttan sonra doldurulur.
   const [form, setForm] = useState(() => formOf(app));
@@ -575,7 +655,7 @@ function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void>
       <Panel>
         <PanelHead title="Kaynak" note={kind ? (KIND_LABELS[kind] ?? kind) : undefined} />
         <PanelBody>
-          <SourceFields form={form} onChange={change} hasToken={app.has_token} />
+          <SourceFields form={form} onChange={change} hasToken={app.has_token} serverId={app.server_id} ownerId={app.user_id} />
         </PanelBody>
       </Panel>
       <Panel>
@@ -587,7 +667,7 @@ function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void>
       <Panel>
         <PanelHead title="Çalışma ayarları" />
         <PanelBody>
-          <RuntimeFields form={form} onChange={change} />
+          <RuntimeFields form={form} onChange={change} compose={compose} />
         </PanelBody>
       </Panel>
       {error && (
@@ -601,12 +681,66 @@ function Settings({ app, reload }: { app: AppDetail; reload: () => Promise<void>
         </Button>
         <span className="sp-hint">Değişiklikler bir sonraki yayında geçerli olur.</span>
       </div>
-      <RemoveApp app={app} />
+      {admin && <Owner app={app} reload={reload} />}
+      <RemoveApp app={app} admin={admin} />
     </div>
   );
 }
 
-function RemoveApp({ app }: { app: AppDetail }) {
+/** Yalnız yönetici: uygulamayı bir müşteriye verir ya da geri alır. */
+function Owner({ app, reload }: { app: AppDetail; reload: () => Promise<void> }) {
+  const toast = useToast();
+  const [accounts, setAccounts] = useState<Customer[]>([]);
+  const [owner, setOwner] = useState(app.user_id ? String(app.user_id) : "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    api.customers().then((result) => setAccounts(result.customers), () => undefined);
+  }, []);
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.setAppOwner(app.id, owner ? Number(owner) : null);
+      toast.ok("Uygulamanın sahibi değişti", "Paket sınırları bir sonraki yayında uygulanır.");
+      await reload();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <Panel>
+      <PanelHead title="Sahibi" />
+      <PanelBody>
+        <div className="sp-stack">
+          <Field
+            label="Uygulamayı yöneten hesap"
+            hint="Seçtiğiniz müşteri uygulamanın günlüklerini ve ayarlarını görebilir, yeni sürüm yayınlayabilir. Paketinde uygulama yayınlama açık olmalıdır."
+            error={error}
+          >
+            <select className="sp-input" value={owner} onChange={(event) => setOwner(event.target.value)}>
+              <option value="">Yönetici</option>
+              {accounts.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.username}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <div>
+            <Button loading={saving} disabled={owner === (app.user_id ? String(app.user_id) : "")} onClick={() => void save()}>
+              Sahibini değiştir
+            </Button>
+          </div>
+        </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
+function RemoveApp({ app, admin }: { app: AppDetail; admin: boolean }) {
   const router = useRouter();
   const toast = useToast();
   const [removing, setRemoving] = useState(false);
@@ -614,7 +748,8 @@ function RemoveApp({ app }: { app: AppDetail }) {
   const [restore, setRestore] = useState<RuntimeSelection | null>(null);
   async function remove() {
     try {
-      const { data_kept } = await api.deleteApp(app.id, app.name, deleteData, restore);
+      const { data_kept, warning } = await api.deleteApp(app.id, app.name, deleteData || (!admin && !app.has_data), restore);
+      if (warning) toast.error("Uygulama silindi, bir adım size kaldı", warning);
       toast.ok(
         "Uygulama silindi",
         !data_kept
@@ -637,7 +772,7 @@ function RemoveApp({ app }: { app: AppDetail }) {
           <div className="sp-stack">
             <p className="sp-hint">
               Uygulama ve bütün sürümleri sunucudan kaldırılır, alan adı uygulamadan önceki ayarına döner.{" "}
-              {app.store ? "Verisinin son bir yedeği saklanır." : "GitHub deposuna dokunulmaz."}
+              {app.store && admin ? "Verisinin son bir yedeği saklanır." : "GitHub deposuna dokunulmaz."}
             </p>
             <div>
               <Button variant="danger" onClick={() => setRemoving(true)}>
@@ -662,6 +797,7 @@ function RemoveApp({ app }: { app: AppDetail }) {
             {app.has_data && (
               <label className="sp-row">
                 <input type="checkbox" checked={deleteData} onChange={(event) => setDeleteData(event.target.checked)} />
+                {!admin && "(Gerekli) "}
                 {app.store ? "Verileri ve sunucudaki bütün yedekleri de sil" : (app.data_path ? `Kalıcı klasördeki dosyaları da sil (${app.data_path})` : "Servislerin veri alanlarını da sil (veritabanı dahil)")}
               </label>
             )}

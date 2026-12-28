@@ -45,6 +45,7 @@ import { domainsDiskUsage } from "../lib/disk-usage.js";
 import { initializeClaudeMemory } from "../lib/claude-mem.js";
 import { z } from "zod";
 import { invalidInput } from "../lib/validation.js";
+import { syncDomain, syncNode } from "../lib/node-publishing.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -376,6 +377,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       };
     }
 
+    const { rows: placed } = await fastify.pg.query<{ server_id: number }>("SELECT server_id FROM apps WHERE domain_id = $1 AND server_id IS NOT NULL", [id]);
     const domainRoot = domainRootPath(owned.domain_name);
     const trashRoot = path.join(VHOSTS_ROOT.resolved, ".studio-panel-trash");
     const quarantinedRoot = path.join(
@@ -475,6 +477,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             : (err as Error).message;
         cleanupErrors.push(`/etc/nginx/conf.d/${rows[0].domain_name}.conf: ${message}`);
       }
+      for (const { server_id } of placed) await syncNode(fastify.pg, server_id);
       const cleanupStatus = cleanupErrors.length === 0 ? "completed" : "pending";
       if (cleanupErrors.length > 0) {
         await recordPendingCleanup(rows[0].domain_name, cleanupTargets, cleanupErrors);
@@ -611,6 +614,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(500);
         return { error: `İşlem uygulanamadı: ${message}` };
       }
+      await syncDomain(fastify.pg, owned.domain_name);
       return { ok: true, publish_paused: isPublishPaused(owned.domain_name) };
     });
   }

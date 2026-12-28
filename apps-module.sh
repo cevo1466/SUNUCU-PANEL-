@@ -80,12 +80,16 @@ install_packages() {
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
     engine=$(dpkg-query -W -f '${Version}' docker-ce 2>/dev/null) || err 'Docker Engine (docker-ce) paketi kurulu değil.'
     apt-get update -qq
-    if ! apt-cache madison docker-ce-rootless-extras | grep -qF " $engine "; then
+    # Boruyla grep -q kullanılmaz: ilk eşleşmede kapanan boru, pipefail altında "bulunamadı" sayılırdı.
+    if [[ "$(apt-cache madison docker-ce-rootless-extras)" != *" $engine "* ]]; then
       add_docker_repo
       apt-get update -qq
-      apt-cache madison docker-ce-rootless-extras | grep -qF " $engine " \
+      [[ "$(apt-cache madison docker-ce-rootless-extras)" == *" $engine "* ]] \
         || err "Docker $engine sürümüne uygun ek paket bulunamadı. Önce Docker'ı güncelleyin."
     fi
+    # Ubuntu 24.04+ yetkisiz kullanıcı alanını AppArmor ile kapatır; rootlesskit'in izni apparmor paketindedir.
+    [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ]] \
+      || apt-get install -y -qq --no-install-recommends apparmor >/dev/null
     apt-get install -y -qq --no-install-recommends uidmap dbus-user-session slirp4netns iptables \
       "docker-ce-rootless-extras=$engine" >/dev/null
     [[ "$(dpkg-query -W -f '${Version}' docker-ce)" == "$engine" ]] || err 'Ana Docker sürümü değişti; işlem durduruldu.'
@@ -223,4 +227,6 @@ main() {
   require_panel
   "$command"
 }
+# Uzak sunucu kurulumu (ops/scripts/node-agent-install.sh) işlevleri kullanmak için kaynak alır.
+[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 main "$@"; exit $?

@@ -174,7 +174,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [hosting, app-domain, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron]
+        suite: [hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

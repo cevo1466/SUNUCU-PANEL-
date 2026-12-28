@@ -12,6 +12,8 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 # yuzden cron ortaminda da calisir.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 DB_QUERY="$SCRIPT_DIR/db-query.mjs"
+# shellcheck source=ops/scripts/root-lib.sh
+. "$SCRIPT_DIR/root-lib.sh"
 [ -x "$DB_QUERY" ] || fail "db-query.mjs bulunamadı: $DB_QUERY"
 command -v node >/dev/null 2>&1 || fail "node bulunamadı"
 command -v certbot >/dev/null 2>&1 || fail "certbot bulunamadı"
@@ -46,6 +48,16 @@ if [ -z "$(find /etc/letsencrypt/accounts -name regr.json -print -quit 2>/dev/nu
   ACCOUNT_ARGS=(--agree-tos --register-unsafely-without-email)
 fi
 
+# Uygulaması uzak sunucuda olan ve DNS'i artık orayı gösteren alan adı: doğrulama
+# isteği buraya gelmez, sertifikayı o sunucu kendisi yeniler. Buradaki kopya
+# kullanılmadığı için süresinin dolması arıza değildir.
+served_elsewhere() {
+  grep -qsF 'proxy_ssl_certificate /etc/nginx/conf.d/.node-' "/etc/nginx/conf.d/$1.conf" || return 1
+  local ip here; here="$(panel_env SERVER_PUBLIC_IP)"
+  ip="$(timeout 10 dig +short A "$1" 2>/dev/null | grep -E '^[0-9.]+$' || true)"
+  [ -n "$ip" ] && [ -n "$here" ] && ! grep -qxF "$here" <<<"$ip"
+}
+
 FAILED=0
 while IFS= read -r DOMAIN; do
   [ -n "$DOMAIN" ] || continue
@@ -55,6 +67,11 @@ while IFS= read -r DOMAIN; do
     continue
   fi
   STATE_FILE="$STATE_DIR/$DOMAIN.failures"
+  if served_elsewhere "$DOMAIN"; then
+    rm -f "$STATE_FILE"
+    echo "· $DOMAIN uzak sunucuda yayında; sertifikasını o sunucu yeniler"
+    continue
+  fi
   # Gerçek nginx bu container'da değil, ayrı proxy-server container'ında
   # çalışıyor (bkz. ssl-issue.sh / deploy-vhost.sh, 2026-08-28 düzeltmesi) —
   # deploy-hook da AYNI şekilde docker exec kullanmalı, yoksa yenilenen
@@ -113,6 +130,7 @@ while IFS= read -r DOMAIN; do
   [ -n "$DOMAIN" ] || continue
   PEM="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
   [ -f "$PEM" ] || continue
+  served_elsewhere "$DOMAIN" && continue
   END="$(openssl x509 -enddate -noout -dateopt iso_8601 -in "$PEM" 2>/dev/null | cut -d= -f2)"
   [ -n "$END" ] || continue
   END_TS="$(date -u -D '%Y-%m-%d %H:%M:%SZ' -d "$END" +%s 2>/dev/null || echo "")"

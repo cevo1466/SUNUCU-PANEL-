@@ -42,6 +42,7 @@ import { startCronScheduler } from "./lib/cron.js";
 import { startMetricsRecorder } from "./lib/metrics-history.js";
 import { startAuditRetention } from "./lib/audit.js";
 import { startServerHealthMonitor } from "./lib/servers.js";
+import { startNodeSync } from "./lib/node-publishing.js";
 import { startTelegramBot } from "./lib/telegram-bot.js";
 
 /**
@@ -220,6 +221,9 @@ async function main() {
     fastify.log.error(err);
     process.exit(1);
   }
+  // Güncelleme sırasında asıl API'nin yanında geçici açılan kopya: istek karşılar,
+  // zamanlanmış işleri ikinci kez çalıştırmaz (ops/scripts/panel-switch.sh).
+  if (process.env.PANEL_STANDBY === "1") return;
   // buildServer()'ın İÇİNDE değil BURADA başlatılır: self-test.ts
   // buildServer()'ı `.inject()` ile test etmek için import edip çağırıyor,
   // main() hiç çalışmıyor. Telegram bot'un long-poll döngüsü unref'siz bir
@@ -233,6 +237,7 @@ async function main() {
   startAuditRetention(fastify);
   startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
   startServerHealthMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu sağlık kontrolü hatası"));
+  startNodeSync(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu yayınları eşitlenemedi"));
   startTelegramBot();
 }
 

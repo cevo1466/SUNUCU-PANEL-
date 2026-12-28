@@ -1,10 +1,13 @@
+import { execFile } from "node:child_process";
 import os from "node:os";
+import { promisify } from "node:util";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import type { HostMetrics, Role } from "@studio-panel/shared";
 import { z } from "zod";
 import { AppsAgentError, appsModuleEnabled } from "../lib/apps-agent.js";
 import { parseIdParam } from "../lib/domain.js";
 import { getLatestHost } from "../lib/metrics-history.js";
+import { rootArgs } from "../lib/root.js";
 import { readServerHealth } from "../lib/server-health.js";
 import { readServerLog, restartService, ServiceRestartError, type LogSource } from "../lib/server-logs.js";
 import {
@@ -25,6 +28,7 @@ import {
 import { invalidInput } from "../lib/validation.js";
 import crypto from "node:crypto";
 
+const execFileAsync = promisify(execFile);
 const NODE_LOG_SOURCES = ["agent", "docker", "nginx", "system"] as const;
 type NodeLogSource = (typeof NODE_LOG_SOURCES)[number];
 
@@ -119,8 +123,8 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
     const bundle = await generateServerCertBundle(input.host, input.slug);
     const { rows } = await fastify.pg.query<ManagedServerRow>(
       `INSERT INTO managed_servers
-         (name, slug, host, port, notes, token_encrypted, ca_cert_pem, client_cert_pem, client_key_encrypted, agent_cert_pem, agent_key_encrypted)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         (name, slug, host, port, notes, token_encrypted, ca_cert_pem, client_cert_pem, client_key_encrypted, agent_cert_pem, agent_key_encrypted, public_ip)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
        RETURNING *`,
       [
         input.name,
@@ -134,6 +138,7 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
         sealSecret(bundle.clientKeyPem),
         bundle.agentCertPem,
         sealSecret(bundle.agentKeyPem),
+        input.public_ip,
       ],
     );
     reply.code(201);
@@ -155,7 +160,7 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
         `UPDATE managed_servers
             SET name = $2, host = $3, port = $4, enabled = $5, notes = $6,
                 ca_cert_pem = $7, client_cert_pem = $8, client_key_encrypted = $9,
-                agent_cert_pem = $10, agent_key_encrypted = $11, status = 'pending', updated_at = NOW()
+                agent_cert_pem = $10, agent_key_encrypted = $11, public_ip = $12, status = 'pending', updated_at = NOW()
           WHERE id = $1 RETURNING *`,
         [
           id,
@@ -169,6 +174,7 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
           sealSecret(bundle.clientKeyPem),
           bundle.agentCertPem,
           sealSecret(bundle.agentKeyPem),
+          input.public_ip,
         ],
       );
       return { server: toPublicServer(rows[0], "admin") };
@@ -176,9 +182,9 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
 
     const { rows } = await fastify.pg.query<ManagedServerRow>(
       `UPDATE managed_servers
-          SET name = $2, host = $3, port = $4, enabled = $5, notes = $6, updated_at = NOW()
+          SET name = $2, host = $3, port = $4, enabled = $5, notes = $6, public_ip = $7, updated_at = NOW()
         WHERE id = $1 RETURNING *`,
-      [id, input.name, input.host, input.port, input.enabled, input.notes],
+      [id, input.name, input.host, input.port, input.enabled, input.notes, input.public_ip],
     );
     return { server: toPublicServer(rows[0], "admin") };
   });
@@ -197,6 +203,9 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(409).send({ error: "Bu sunucuya bağlı uygulamalar var. Önce uygulamaları kaldırın." });
     }
     await fastify.pg.query("DELETE FROM managed_servers WHERE id = $1", [id]);
+    await execFileAsync("sudo", rootArgs("node-transit.sh", "remove", String(id)), { timeout: 20_000 }).catch((err: unknown) =>
+      request.log.warn({ err }, "uzak sunucunun bağlantı sertifikası silinemedi"),
+    );
     return { ok: true };
   });
 
@@ -237,7 +246,7 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
     const server = await getManagedServer(fastify.pg, id);
     if (!server) return reply.code(404).send({ error: "Sunucu bulunamadı." });
     return {
-      script: buildNodeInstallScript(server),
+      script: await buildNodeInstallScript(server),
       env_summary: { host: server.host, port: server.port, slug: server.slug },
     };
   });

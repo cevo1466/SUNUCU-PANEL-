@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/agent/main.ts --bundle --platform=node --target=node20 --format=esm --minify --log-level=warning --outfile=dist/agent/bundle.mjs \"--banner:js=import{createRequire}from'node:module';const require=createRequire(import.meta.url);\"",
     "lint": "tsc --noEmit",
     "test": "ALLOW_PUBLIC_REGISTRATION=true tsx src/self-test.ts"
   },
@@ -33,6 +33,7 @@
     "@types/node": "^22.10.2",
     "@types/nodemailer": "^8.0.1",
     "@types/pg": "^8.11.10",
+    "esbuild": "^0.28.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.0"
   }

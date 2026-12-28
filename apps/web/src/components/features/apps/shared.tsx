@@ -49,11 +49,11 @@ export const TRIGGER_LABELS: Record<AppRelease["trigger"], string> = {
   rollback: "Geri dönüş",
 };
 
-export function AccessNotice({ denied }: { denied: boolean }): ReactNode {
+export function AccessNotice({ denied, reason }: { denied: boolean; reason?: string | null }): ReactNode {
   return (
     <Panel>
       {denied ? (
-        <EmptyState icon={LockClosedIcon} title="Bu sayfa yalnız yöneticiye açık" text="Uygulama işlemleri için yöneticinize başvurun." />
+        <EmptyState icon={LockClosedIcon} title="Uygulama yayınlama kapalı" text={reason ?? "Uygulama işlemleri için yöneticinize başvurun."} />
       ) : (
         <EmptyState
           icon={CubeIcon}

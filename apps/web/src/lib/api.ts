@@ -150,9 +150,22 @@ export interface PlanLimits {
   max_customers: number | null;
   redis_mb: number | null;
   max_inodes: number | null;
+  build_minutes: number | null;
+  max_builds: number | null;
+  daily_deploys: number | null;
 }
 export type TrafficPolicy = "warn" | "pause";
-export type PlanInput = PlanLimits & { name: string; traffic_policy: TrafficPolicy };
+/** Müşterinin kendi uygulamasını yayınlaması. Hepsi kapalı gelir. */
+export interface PlanAppRights {
+  apps_enabled: boolean;
+  allow_github: boolean;
+  allow_auto_deploy: boolean;
+  allow_store: boolean;
+  allow_compose: boolean;
+  /** 0 = panelin kendi sunucusu. */
+  app_servers: number[];
+}
+export type PlanInput = PlanLimits & PlanAppRights & { name: string; traffic_policy: TrafficPolicy };
 export type HostingPlan = PlanInput & { id: number; customers: number };
 export interface PlanUsageCounts {
   domains: number;
@@ -501,6 +514,28 @@ export interface AppSummary {
   last_release: AppRelease | null;
   server_id?: number | null;
   server_name?: string | null;
+  /** null = yöneticinin uygulaması. */
+  user_id: number | null;
+  owner_name: string | null;
+}
+/** Hesabın uygulama yayınlama hakkı. Yöneticide `rights` null'dur (sınır yok). */
+export interface AppAccess {
+  admin: boolean;
+  module_enabled: boolean;
+  servers: Array<{ id: number; name: string }>;
+  rights: {
+    enabled: boolean;
+    reason: string | null;
+    github: boolean;
+    auto_deploy: boolean;
+    store: boolean;
+    compose: boolean;
+    servers: number[];
+    build_minutes: number;
+    max_builds: number;
+    daily_deploys: number | null;
+    disk_mb: number | null;
+  } | null;
 }
 export interface AppSettings {
   repo: string;
@@ -523,6 +558,10 @@ export interface AppDetail extends AppSettings {
   server_id?: number | null;
   server_name?: string | null;
   github_app_id?: number | null;
+  user_id: number | null;
+  owner_name: string | null;
+  /** Disk sınırını aştığı için durdurulduysa nedeni. */
+  halted: string | null;
   env_names: string[];
   has_token: boolean;
   auto_deploy: boolean;
@@ -889,6 +928,10 @@ export interface PanelUpdateInfo {
       url: string | null;
     } | null;
     update_available: boolean;
+    /** Sıradaki sürüm altyapıyı da değiştiriyor: siteler kısa süre kapanır. */
+    maintenance: boolean;
+    /** Yenisi bekleyen altyapı paketleri. */
+    infra: { packages: number; command: string } | null;
     checked_at: string | null;
     check_error: string | null;
     last_update: {
@@ -1046,9 +1089,29 @@ export interface ManagedServer {
   cpu_cores: number | null;
   memory_total_bytes: number | null;
   last_metrics: HostMetrics | null;
+  /** Ziyaretçinin gideceği adres; boşsa ve host bir IPv4 ise host kullanılır. */
+  public_ip: string | null;
+  web_status: {
+    running?: boolean;
+    sites?: Array<{ domain: string; app: string; published: boolean; https: { expires_at: string } | null; certificate_error: string | null }>;
+    error: string | null;
+    checked_at: string;
+  } | null;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
+}
+
+export interface NodeDnsPreview {
+  domain_name: string;
+  server_name: string;
+  address: string | null;
+  switched: boolean;
+  can_restore: boolean;
+  changes: Array<{ name: string; from: string; to: string }>;
+  managed_by: Array<"cloudflare" | "local">;
+  site: { published: boolean; https: { expires_at: string } | null; certificate_error: string | null; next_try_at: string | null } | null;
+  problem: string | null;
 }
 
 export interface LocalServerSummary {
@@ -1743,15 +1806,23 @@ export const api = {
   deletePlan: (id: number) => request<{ ok: boolean }>(`/api/plans/${id}`, { method: "DELETE" }),
   accountPlan: () => request<AccountPlan>("/api/account/plan"),
   listApps: () => request<{ apps: AppSummary[] }>("/api/apps"),
+  appAccess: () => request<AppAccess>("/api/apps/rights"),
+  appArchives: (id: number) => request<{ archives: Array<{ name: string; size_bytes: number; created_at: string }> }>(`/api/apps/${id}/archives`),
+  createAppArchive: (id: number) => request<{ name: string; size_bytes: number }>(`/api/apps/${id}/archives`, { method: "POST" }),
+  setAppOwner: (id: number, user_id: number | null) =>
+    request<{ ok: boolean }>(`/api/apps/${id}/owner`, { method: "PUT", body: JSON.stringify({ user_id }) }),
+  startApp: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/start`, { method: "POST" }),
   getApp: (id: number) => request<AppDetail>(`/api/apps/${id}`),
-  appBranches: (repo: string, token: string | null, githubAppId?: number | null) =>
+  appBranches: (repo: string, token: string | null, githubAppId?: number | null, serverId?: number | null, ownerId?: number | null) =>
     request<{ branches: string[]; default_branch: string | null }>("/api/apps/branches", {
       method: "POST",
-      body: JSON.stringify({ repo, token, github_app_id: githubAppId ?? null }),
+      body: JSON.stringify({ repo, token, github_app_id: githubAppId ?? null, server_id: serverId ?? null, user_id: ownerId ?? null }),
     }),
-  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null; github_app_id?: number | null }) =>
+  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null; github_app_id?: number | null; server_id?: number | null; user_id?: number | null }) =>
     request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
-  githubApps: () => request<{ apps: GitHubAppConnection[]; setup_guide: GitHubAppSetupGuide }>("/api/github-apps"),
+  /** `ownerId`: yönetici müşteri uygulamasını düzenlerken onun bağlantılarını listeler. */
+  githubApps: (ownerId?: number | null) =>
+    request<{ apps: GitHubAppConnection[]; setup_guide: GitHubAppSetupGuide }>(`/api/github-apps${ownerId ? `?user_id=${ownerId}` : ""}`),
   createGitHubApp: (input: {
     name: string;
     app_id: string;
@@ -1795,21 +1866,26 @@ export const api = {
     request<{ lines: string[] }>(`/api/apps/${id}/logs${service ? `?service=${encodeURIComponent(service)}` : ""}`),
   publishPreview: (domainId: number) => request<{ preview: PublishPreview }>(`/api/domains/${domainId}/publish-preview`),
   setAppDomain: (id: number, domainId: number | null, restore: RuntimeSelection | null = null) =>
-    request<{ ok: boolean }>(`/api/apps/${id}/domain`, {
+    request<{ ok: boolean; warning: string | null }>(`/api/apps/${id}/domain`, {
       method: "PUT",
       body: JSON.stringify({ domain_id: domainId, ...(restore && { restore }) }),
     }),
+  nodeDns: (domainId: number) => request<{ preview: NodeDnsPreview | null }>(`/api/domains/${domainId}/node-dns`),
+  setNodeDns: (domainId: number, action: "switch" | "restore") =>
+    request<{ preview: NodeDnsPreview | null }>(`/api/domains/${domainId}/node-dns`, { method: "POST", body: JSON.stringify({ action }) }),
+  issueNodeCertificate: (domainId: number) =>
+    request<{ preview: NodeDnsPreview | null }>(`/api/domains/${domainId}/node-certificate`, { method: "POST" }),
   enableAppWebhook: (id: number) => request<{ path: string; secret: string }>(`/api/apps/${id}/webhook`, { method: "POST" }),
   disableAppWebhook: (id: number) => request<{ ok: boolean }>(`/api/apps/${id}/webhook`, { method: "DELETE" }),
   deleteApp: (id: number, confirm: string, deleteData: boolean, restore: RuntimeSelection | null = null) =>
-    request<{ ok: boolean; data_kept: boolean }>(`/api/apps/${id}`, {
+    request<{ ok: boolean; data_kept: boolean; warning: string | null }>(`/api/apps/${id}`, {
       method: "DELETE",
       body: JSON.stringify({ confirm, delete_data: deleteData, ...(restore && { restore }) }),
     }),
   servers: () => request<{ local: LocalServerSummary | null; servers: ManagedServer[] }>("/api/servers"),
-  createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null }) =>
+  createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null; public_ip?: string | null }) =>
     request<{ server: ManagedServer }>("/api/servers", { method: "POST", body: JSON.stringify(input) }),
-  updateServer: (id: number, input: { name: string; host: string; port: number; enabled: boolean; notes: string | null }) =>
+  updateServer: (id: number, input: { name: string; host: string; port: number; enabled: boolean; notes: string | null; public_ip: string | null }) =>
     request<{ server: ManagedServer }>(`/api/servers/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   deleteServer: (id: number) => request<{ ok: boolean }>(`/api/servers/${id}`, { method: "DELETE" }),
   testServer: (id: number) => request<ServerTestResult>(`/api/servers/${id}/test`, { method: "POST" }),

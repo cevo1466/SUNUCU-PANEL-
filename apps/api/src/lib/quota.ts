@@ -7,6 +7,7 @@ import { isNginxDeployed, isPublishPaused } from "./domain.js";
 import { rootArgs } from "./root.js";
 import { callTargetAgent } from "./servers.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
+import { syncDomain } from "./node-publishing.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -180,7 +181,7 @@ type AgentDisk = Record<string, { images: number; volumes: number; backups: numb
 /** Ajan başına uygulamaların diski; ulaşılamayan sunucu null döner. */
 async function appsDisk(pg: Pool): Promise<Map<number, { images: number; volumes: number; backups: number } | null>> {
   const { rows } = await pg.query<{ id: number; name: string; server_id: number | null; user_id: number | null }>(
-    "SELECT a.id, a.name, a.server_id, d.user_id FROM apps a JOIN domains d ON d.id = a.domain_id",
+    "SELECT a.id, a.name, a.server_id, COALESCE(a.user_id, d.user_id) AS user_id FROM apps a LEFT JOIN domains d ON d.id = a.domain_id",
   );
   const result = new Map<number, { images: number; volumes: number; backups: number } | null>();
   for (const serverId of new Set(rows.map((row) => row.server_id))) {
@@ -204,7 +205,9 @@ async function appsDisk(pg: Pool): Promise<Map<number, { images: number; volumes
 
 /** Hesapların (null = hepsi) bütün bölümlerini ölçer ve günün satırına yazar. */
 export async function measureAccounts(pg: Pool, onlyIds: number[] | null = null): Promise<void> {
-  const list = (await accounts(pg)).filter((account) => account.domains.length && (!onlyIds || onlyIds.includes(account.id)));
+  const { rows: owners } = await pg.query<{ user_id: number }>("SELECT DISTINCT user_id FROM apps WHERE user_id IS NOT NULL");
+  const measurable = new Set(owners.map((row) => row.user_id));
+  const list = (await accounts(pg)).filter((account) => (account.domains.length || measurable.has(account.id)) && (!onlyIds || onlyIds.includes(account.id)));
   if (!list.length) return;
   const [{ rows: homes }, { rows: dbs }, sizes, apps] = await Promise.all([
     pg.query<{ domain_name: string; homes: string[] }>(
@@ -422,8 +425,9 @@ function usageOfGroup(group: Array<{ id: number }>, latest: Map<number, Latest>,
   return total;
 }
 
-async function setPublished(domain: string, action: "pause" | "resume"): Promise<void> {
+async function setPublished(pg: Pool, domain: string, action: "pause" | "resume"): Promise<void> {
   await execFileAsync("sudo", rootArgs("pause-vhost.sh", domain, action), { timeout: 20_000 });
+  await syncDomain(pg, domain);
 }
 
 async function evaluate(pg: Pool, all: Account[], onError: (err: unknown) => void): Promise<void> {
@@ -468,10 +472,10 @@ async function evaluate(pg: Pool, all: Account[], onError: (err: unknown) => voi
       if (overTraffic.has(row.user_id)) {
         // Kullanıcının kendi durdurduğu yayın işaretlenmez, sonra kendiliğinden açılmaz.
         if (row.traffic_paused || isPublishPaused(row.domain_name) || !isNginxDeployed(row.domain_name)) continue;
-        await setPublished(row.domain_name, "pause");
+        await setPublished(pg, row.domain_name, "pause");
         await pg.query("UPDATE domains SET traffic_paused = TRUE WHERE id = $1", [row.id]);
       } else if (row.traffic_paused) {
-        if (isPublishPaused(row.domain_name)) await setPublished(row.domain_name, "resume");
+        if (isPublishPaused(row.domain_name)) await setPublished(pg, row.domain_name, "resume");
         await pg.query("UPDATE domains SET traffic_paused = FALSE WHERE id = $1", [row.id]);
       }
     } catch (err) {

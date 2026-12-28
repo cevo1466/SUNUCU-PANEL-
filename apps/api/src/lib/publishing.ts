@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Pool, PoolClient } from "pg";
 import { domainConfPath, isNginxDeployed, isPublishPaused } from "./domain.js";
+import { prepareNode } from "./node-publishing.js";
 import { ensureIsolatedForPhp, releaseSharedPool } from "./isolation.js";
 import { applyNginxConfig } from "./nginx-apply.js";
 import { buildVhostConfig, customCertIsLive, httpsIsLive, renderVhostConfig } from "./nginxTemplate.js";
@@ -65,7 +66,8 @@ const liveConf = (name: string) => {
     return null;
   }
 };
-const servesApp = (conf: string) => /^[^#\n]*proxy_pass\s+http:\/\/unix:\/var\/www\/vhosts\/_apps\//m.test(conf);
+const servesApp = (conf: string) =>
+  /^[^#\n]*(proxy_pass\s+http:\/\/unix:\/var\/www\/vhosts\/_apps\/|proxy_ssl_certificate\s+\/etc\/nginx\/conf\.d\/\.node-)/m.test(conf);
 
 async function lockDomain(db: Queryable, id: number): Promise<DomainRow | null> {
   const { rows } = await db.query<DomainRow>(
@@ -131,6 +133,8 @@ async function attach(db: Queryable, domainId: number): Promise<void> {
       JSON.stringify(previous),
     ]);
   }
+  // Uygulama başka sunucudaysa önce orası siteyi sunmaya hazırlanır.
+  await prepareNode(db, domainId);
   await applyRuntime(row, await readRuntime(db, domainId));
 }
 
