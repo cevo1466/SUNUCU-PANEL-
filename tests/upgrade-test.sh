@@ -110,7 +110,12 @@ site_is() { local got; got="$(site "$1")"; [[ "$got" == "$2" ]] || fail "$3 — 
 printf 'ci-only-admin-password\n' | docker exec -i -w /var/www/vhosts/studio-panel "$NAME" node ops/scripts/seed-admin.mjs admin@example.com ci-admin >/dev/null
 api POST /api/auth/login '{"email":"admin@example.com","password":"ci-only-admin-password"}' >/dev/null || fail 'yönetici girişi'
 OLD_SITE="$(php_site eski.test '<?php file_put_contents(__DIR__."/sayac","x",FILE_APPEND); echo "eski-site ".posix_getuid_yedek(); function posix_getuid_yedek(){return trim(shell_exec("id -u"));}')"
-site_is eski.test 'eski-site 1001' 'eski sürümde PHP sitesi açılmadı'
+# v1'de siteler panel kullanıcısıyla (1001) çalışırdı; v2 ile açılan site izoledir.
+OLD_UID=1001
+if [[ "$(curl -sS -m 30 -b "$JAR" "http://127.0.0.1/api/domains/$OLD_SITE/isolation" | jq -r '.isolated // false' 2>/dev/null)" == true ]]; then
+  OLD_UID=$((20000 + OLD_SITE))
+fi
+site_is eski.test "eski-site $OLD_UID" 'eski sürümde PHP sitesi açılmadı'
 migrations_before=$(pg 'SELECT count(*) FROM pgmigrations')
 image_before=$(docker image inspect "$NAME:local" --format '{{.Id}}')
 
@@ -130,7 +135,7 @@ old_version_works() {
   [[ "$(pg "SELECT to_regclass('bozuk_surum') IS NULL")" == t ]] || fail 'bozuk sürümün tablosu kaldı'
   ! panel_file packages/db/migrations/9999000000000_bozuk-surum.sql || fail 'bozuk sürümün dosyası kaldı'
   [[ "$(my 'SELECT a FROM musteri.t')" == 42 ]] || fail 'müşteri verisi kayboldu'
-  site_is eski.test 'eski-site 1001' 'geri dönüşten sonra PHP sitesi açılmıyor'
+  site_is eski.test "eski-site $OLD_UID" 'geri dönüşten sonra PHP sitesi açılmıyor'
 }
 rc=0
 bash update.sh || rc=$?
@@ -164,17 +169,19 @@ grep -A1 'INSERT INTO `t`' "$WORK/dump.sql" | grep -c '(42)' >/dev/null || fail 
 [[ -f "$newest/pgdata/PG_VERSION" ]] || fail 'PostgreSQL yedeği yok'
 pass 'güncelleme tamamlandı; veriler, ayarlar ve yedekler yerinde'
 
-site_is eski.test 'eski-site 1001' 'güncelleme mevcut PHP sitesini bozdu'
+site_is eski.test "eski-site $OLD_UID" 'güncelleme mevcut PHP sitesini bozdu'
 NEW_SITE="$(php_site yeni.test '<?php echo "yeni-site ".trim(shell_exec("id -u"));')"
 site_is yeni.test "yeni-site $((20000 + NEW_SITE))" 'yeni PHP sitesi kendi kullanıcısıyla açılmadı'
-site_is eski.test 'eski-site 1001' 'yeni izole site mevcut PHP sitesini bozdu'
-[[ "$(api GET "/api/domains/$OLD_SITE/isolation" | jq -r '"\(.isolated) \(.shared_php)"')" == 'false true' ]] || fail 'eski site panelde işaretli değil'
+site_is eski.test "eski-site $OLD_UID" 'yeni izole site mevcut PHP sitesini bozdu'
 pass 'mevcut PHP sitesi güncellemeden etkilenmedi; yeni site izole açıldı'
-api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":true}' >/dev/null || fail 'eski site geçirilemedi'
-site_is eski.test "eski-site $((20000 + OLD_SITE))" 'geçen eski site açılmıyor'
-api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":false}' >/dev/null || fail 'geçiş geri alınamadı'
-site_is eski.test 'eski-site 1001' 'geri alınan eski site açılmıyor'
-pass 'eski site tek adımda geçti ve geri alındı'
+if [[ $OLD_UID == 1001 ]]; then
+  [[ "$(api GET "/api/domains/$OLD_SITE/isolation" | jq -r '"\(.isolated) \(.shared_php)"')" == 'false true' ]] || fail 'eski site panelde işaretli değil'
+  api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":true}' >/dev/null || fail 'eski site geçirilemedi'
+  site_is eski.test "eski-site $((20000 + OLD_SITE))" 'geçen eski site açılmıyor'
+  api POST "/api/domains/$OLD_SITE/isolation" '{"enabled":false}' >/dev/null || fail 'geçiş geri alınamadı'
+  site_is eski.test 'eski-site 1001' 'geri alınan eski site açılmıyor'
+  pass 'eski site tek adımda geçti ve geri alındı'
+fi
 
 grep -q 'enable --now studio-panel-update.path' "$WORK/systemctl.log" || fail 'güncelleme servisi kurulmadı'
 grep -qx 'enable studio-panel-recover.service' "$WORK/systemctl.log" || fail 'açılışta toparlanma servisi etkin değil'
