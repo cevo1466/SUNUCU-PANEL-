@@ -328,6 +328,8 @@ export function services() {
 }
 
 export function security() {
+  const option = (id, disabled = false) => choice({ type: "checkbox", name: id, checked: app.config[id] && !disabled, disabled, title: t(`option.${id}`), text: t(`option.${id}_text`),
+    onchange: (event) => { set({ [id]: event.target.checked }); if (id === "security") app.render(); } });
   const edit = (step) => button(t("ui.edit"), () => go(step), { kind: "small" });
   const found = app.facts?.firewall;
   return {
@@ -337,11 +339,12 @@ export function security() {
         [t("admin.twofa"), app.twoFactor && !app.twoFactor.secret ? t("security.twofa_on") : t("security.twofa_off"), edit("admin")],
         [t("option.backups"), app.config.backups ? t("option.backups_text") : t("security.backups_off"), edit("services")],
       ])),
+      section(t("security.modules"), h("div", { class: "choices two" }, option("security"), option("fail2ban", !app.config.security))),
       section(t("security.builtin"), h("ul", { class: "bullets" }, ["php", "redis", "http", "updates", "ssh"].map((id) => h("li", {}, t(`security.${id}`))))),
       section(t("security.firewall"), h("p", {}, found ? t("security.firewall_found", { name: found }) : t("security.firewall_none")),
         app.facts && h("p", { class: "mono" }, portText(app.facts.ports))),
     ],
-    next: next("summary"),
+    next: checked("security", "summary"),
   };
 }
 
@@ -359,6 +362,7 @@ export function summary() {
     config.hostname && t("summary.change_hostname", { hostname: config.hostname }),
     config.timezone && t("summary.change_timezone", { timezone: config.timezone }),
     config.apps && t("summary.change_apps"), config.backups && t("summary.change_backups"),
+    config.security && t(config.fail2ban ? "summary.change_fail2ban" : "summary.change_security"),
   ].filter(Boolean);
   const warnings = (found?.checks ?? []).filter((row) => row.status === "warn" || row.status === "unknown");
   return {
@@ -379,7 +383,8 @@ export function summary() {
           [t("field.admin_password"), lost ? t("ui.none") : t("summary.password_set")],
           [t("admin.twofa"), app.twoFactor && !app.twoFactor.secret ? t("security.twofa_on") : t("security.backups_off")]]),
         group(t("nav.services"), "services", [
-          [t("services.title"), t(`profile.${config.profile}`)], [t("option.apps"), t(config.apps ? "yes" : "no")], [t("option.backups"), t(config.backups ? "yes" : "no")]])),
+          [t("services.title"), t(`profile.${config.profile}`)], [t("option.apps"), t(config.apps ? "yes" : "no")], [t("option.backups"), t(config.backups ? "yes" : "no")],
+          [t("option.security"), t(config.security ? "yes" : "no")], [t("option.fail2ban"), t(config.security && config.fail2ban ? "yes" : "no")]])),
       section(t("summary.changes"), h("ul", { class: "bullets" }, changes.map((text) => h("li", {}, text)))),
       section("", facts([
         found && [t("summary.ports"), mono(portText(found.ports))],

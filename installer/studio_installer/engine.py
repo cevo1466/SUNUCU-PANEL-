@@ -282,17 +282,21 @@ class Engine:
         if self.config["backups"]:
             flag = f"{PANEL_HOME}/ops/generated/automatic-backups.enabled"
             self.command("docker", "exec", "-u", "1001", self.container, "sh", "-c", f'umask 077; echo enabled > "{flag}"', code="backup_failed")
-        if self.config["apps"]:
-            def progress(line: str) -> None:
-                if line.startswith("» "):
-                    self.activity(line[2:])
-            try:
-                self.command("bash", "apps-module.sh", "enable", on_line=progress)
-            except StepError as err:
-                self.log(f"UYARI: uygulama altyapısı açılamadı: {err.detail}")
-                self.state["result"]["apps_error"] = self.redact(err.detail)[:300]
-                warnings.append("apps_failed")
-        return warnings[0] if warnings else None
+        modules = [("apps", ["apps-module.sh", "enable"]), ("security", ["security-module.sh", "enable", *(["--fail2ban"] if self.config.get("fail2ban") else [])])]
+        for name, command in modules:
+            if self.config.get(name):
+                try:
+                    self.command("bash", *command, on_line=self.stage)
+                except StepError as err:
+                    self.log(f"UYARI: {command[0]}: {err.detail}")
+                    self.state["result"][f"{name}_error"] = self.redact(err.detail)[:300]
+                    warnings.append(f"{name}_failed")
+        return "options_failed" if len(warnings) > 1 else warnings[0] if warnings else None
+
+    def stage(self, line: str) -> None:
+        """Betiklerin "» ..." satırları ekranda şu anki iş olarak görünür."""
+        if line.startswith("» "):
+            self.activity(line[2:])
 
     def step_updater(self):
         try:
@@ -322,10 +326,7 @@ class Engine:
     # --- var olan kurulum ---
 
     def step_update(self) -> None:
-        def progress(line: str) -> None:
-            if line.startswith("» "):
-                self.activity(line[2:])
-        self.command("bash", "panel-updater.sh", "update", on_line=progress, code="update_failed")
+        self.command("bash", "panel-updater.sh", "update", on_line=self.stage, code="update_failed")
         self.state["version"] = facts.version()
 
     def step_recover(self) -> None:

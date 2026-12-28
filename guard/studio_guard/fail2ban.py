@@ -9,7 +9,7 @@ import re
 import time
 from pathlib import Path
 
-from . import addresses, firewall, network
+from . import addresses, firewall, jobs, network
 from .core import LOG_DIR, PANEL_STATE, STATE, GuardError, have, read_json, run, write_atomic, write_json
 
 ETC = Path("/etc/fail2ban")
@@ -161,6 +161,12 @@ def activate() -> None:
     conf["managed"] = True
     write(conf)
     write_json(SETTINGS, conf)
+
+
+def install() -> None:
+    if not installed():
+        jobs.package("fail2ban")
+    activate()
 
 
 def refresh() -> None:

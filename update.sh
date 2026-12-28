@@ -289,6 +289,8 @@ complete() {
   if ! { source "$ROOT/host-packages.sh" && detect_host_os && install_updater_tools && bash "$ROOT/panel-updater.sh" install; }; then
     printf 'UYARI: Paneldeki güncelleme servisi kurulamadı; güncelleme elle yapılabilir.\n' >&2
   fi
+  # Güvenlik Merkezi açıksa servisi de bu sürüme geçer; açık değilse bir şey yapmaz.
+  bash "$ROOT/security-module.sh" refresh || printf 'UYARI: Güvenlik servisi yenilenemedi; eskisi çalışıyor. "sudo bash security-module.sh enable" ile yenileyin.\n' >&2
   say "Panel güncellendi. Önceki kaynak dosyaları ve veritabanı yedekleri: $backup_dir"
 }
 

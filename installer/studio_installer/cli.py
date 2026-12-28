@@ -203,6 +203,8 @@ def ask_config() -> dict:
     config["profile"] = "custom"
     config["apps"] = ask_yes(text("option.apps"), False)
     config["backups"] = ask_yes(text("option.backups"), True)
+    config["security"] = ask_yes(text("option.security"), True)
+    config["fail2ban"] = config["security"] and ask_yes(text("option.fail2ban"), True)
     say()
     for field in ("panel_name", "container_name", "shell_user", "public_ip", "domain", "admin_email", "admin_user"):
         say(f"  {text('field.' + field)}: {config[field] or '-'}")

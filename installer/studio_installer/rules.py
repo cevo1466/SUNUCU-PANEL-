@@ -21,8 +21,7 @@ CORE_SERVICES = {
     "nginx": "1.31", "php": "8.4", "mariadb": "11.8", "postgresql": "16", "redis": "8.8", "bind": "9.20", "postfix": "3.11",
     "dovecot": "2.4", "opendkim": "2.11", "webmail": "", "ftp": "Pure-FTPd 1.0", "adminer": "5",
 }
-# Gerçekten bağımsız açılıp kapanabilen bölümler.
-OPTIONAL = ("apps", "backups")
+# Gerçekten bağımsız açılıp kapanabilen bölümler: apps, backups, security, fail2ban.
 PROFILES = {
     "hosting": {"apps": False, "backups": False},
     "apps": {"apps": True, "backups": False},
@@ -46,6 +45,8 @@ DEFAULTS = {
     "profile": "hosting",
     "apps": False,
     "backups": False,
+    "security": True,
+    "fail2ban": True,
 }
 # Diske ve tarayıcıya geri yazılmayan alanlar.
 SECRET_FIELDS = ("admin_password", "cloudflare_token")
@@ -54,6 +55,7 @@ STEPS = {
     "domain": ("domain", "dns_provider", "dns_primary_ns", "dns_secondary_ns"),
     "admin": ("admin_user", "admin_email"),
     "services": ("profile", "apps", "backups"),
+    "security": ("security", "fail2ban"),
 }
 
 
@@ -80,6 +82,7 @@ def normalize(raw: dict) -> dict:
     config["hostname"] = config["hostname"].lower()
     if config["profile"] in PROFILES:
         config.update(PROFILES[config["profile"]])
+    config["fail2ban"] = config["fail2ban"] and config["security"]
     if config["domain"]:
         config["dns_primary_ns"] = config["dns_primary_ns"] or f"ns1.{config['domain']}"
     else:

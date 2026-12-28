@@ -177,6 +177,11 @@ async function fullWalk() {
   await survey(page, "06-servisler");
   await next(page);
   await title(page, "Güvenlik");
+  ok("Güvenlik Merkezi ve Fail2ban seçili gelir", (await page.isChecked('[name="security"]')) && (await page.isChecked('[name="fail2ban"]')));
+  await page.uncheck('[name="security"]');
+  ok("servis olmadan Fail2ban seçilemez", (await page.isDisabled('[name="fail2ban"]')) && !(await page.isChecked('[name="fail2ban"]')));
+  await page.check('[name="security"]');
+  ok("servis geri seçilince Fail2ban tercihi korunur", await page.isChecked('[name="fail2ban"]'));
   await survey(page, "07-guvenlik");
   await next(page);
   await title(page, "Kurulum özeti");
@@ -287,7 +292,7 @@ async function lostPassword() {
   ok("kaybolan parola formla isteniyor", true);
   await page.fill("#admin_password", PASSWORD);
   await page.fill("#password_again", PASSWORD);
-  await page.click("text=Kaldığı yerden sürdür");
+  await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Studio Panel hazır", null, { timeout: 30_000 });
   ok("kurulum tamamlandı", host.state().status === "done");
   await host.stop();

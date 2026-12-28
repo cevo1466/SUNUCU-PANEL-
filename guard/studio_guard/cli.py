@@ -9,7 +9,7 @@ from .core import GuardError
 
 def main(argv: list) -> int:
     parser = argparse.ArgumentParser(prog="guard/run.py")
-    parser.add_argument("command", choices=("serve", "rollback", "status", "off"))
+    parser.add_argument("command", choices=("serve", "rollback", "status", "off", "fail2ban"))
     parser.add_argument("token", nargs="?")
     options = parser.parse_args(argv)
     if os.geteuid() != 0:
@@ -20,6 +20,9 @@ def main(argv: list) -> int:
             return server.serve()
         if options.command == "rollback":
             print("geri alındı" if firewall.rollback(options.token, "onaylanmadığı için geri alındı")["rolled_back"] else "bekleyen değişiklik yok")
+        elif options.command == "fail2ban":
+            fail2ban.install()
+            print("fail2ban açık")
         elif options.command == "off":
             firewall.rollback()
             firewall.apply("disable", {}, {"name": "Sunucu", "ip": ""})

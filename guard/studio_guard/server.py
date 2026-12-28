@@ -36,11 +36,7 @@ def fw_confirm(args, actor):
 
 
 def f2b_install(args, actor):
-    def work():
-        if not fail2ban.installed():
-            jobs.package("fail2ban")
-        fail2ban.activate()
-    return jobs.start("fail2ban", work)
+    return jobs.start("fail2ban", fail2ban.install)
 
 
 def overview(args, actor):
@@ -106,6 +102,14 @@ class Server(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
 
 
+def notify() -> None:
+    """systemd'ye kuralların yerinde olduğunu bildirir (Type=notify)."""
+    target = os.environ.get("NOTIFY_SOCKET")
+    if target:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as channel:
+            channel.sendto(b"READY=1", "\0" + target[1:] if target.startswith("@") else target)
+
+
 def serve() -> int:
     private_dir(STATE)
     private_dir(STATE / "log")
@@ -118,6 +122,7 @@ def serve() -> int:
     os.chmod(SOCKET, 0o660)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     print("güvenlik servisi hazır", flush=True)
+    notify()
     watcher = logins.Watcher()
     while True:
         for work in (firewall.tick, watcher.scan):

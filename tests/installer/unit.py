@@ -205,6 +205,27 @@ class EngineRuns(unittest.TestCase):
         state.save(current)
         return current
 
+    def test_optional_modules(self):
+        """Seçilen modüller doğru seçenekle çağrılır; biri açılamazsa kurulum uyarıyla sürer."""
+        def run(config, broken=()):
+            current = state.new("install", rules.normalize({**GOOD, "profile": "custom", **config}), "v2.2.0")
+            runner, calls = engine.Engine(current), []
+            runner.log = lambda text: None
+
+            def command(*parts, **_):
+                calls.append(parts[1:])
+                if parts[1] in broken:
+                    raise engine.StepError("command_failed", "olmadi")
+            runner.command = command
+            return fake_host.REAL_OPTIONS(runner), calls, current["result"]
+
+        self.assertEqual(run({})[:2], (None, [("security-module.sh", "enable", "--fail2ban")]))
+        self.assertEqual(run({"fail2ban": False})[1], [("security-module.sh", "enable")])
+        self.assertEqual(run({"security": False})[1], [])  # Fail2ban servissiz seçilemez
+        warning, _, result = run({"apps": True}, broken=("security-module.sh",))
+        self.assertEqual((warning, result.get("security_error")), ("security_failed", "olmadi"))
+        self.assertEqual(run({"apps": True}, broken=("apps-module.sh", "security-module.sh"))[0], "options_failed")
+
     def test_run_and_resume(self):
         ran = []
         original = engine.Engine.step_docker

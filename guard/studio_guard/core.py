@@ -9,8 +9,8 @@ from pathlib import Path
 ROOT = Path(os.environ.get("STUDIO_GUARD_ROOT") or Path(__file__).resolve().parents[2])
 STATE = Path(os.environ.get("STUDIO_GUARD_STATE") or "/var/lib/studio-panel-guard")
 # Panel konteyneri bu klasörü /var/lib/panel-state/guard olarak görür.
-SOCKET = Path(os.environ.get("STUDIO_GUARD_SOCKET") or ROOT / "data/state/guard/guard.sock")
 PANEL_STATE = Path(os.environ.get("STUDIO_GUARD_PANEL_STATE") or ROOT / "data/state")
+SOCKET = Path(os.environ.get("STUDIO_GUARD_SOCKET") or PANEL_STATE / "guard/guard.sock")
 LOG_DIR = STATE / "log"
 PANEL_UID = 1001
 

@@ -102,7 +102,7 @@ function problem(state) {
           live.revision = -1;
           watch();
         });
-      }, { kind: "primary" }))));
+      }, { kind: "primary", type: "submit" }))));
   }
   if (state.status === "interrupted") return notice("warn", t("run.interrupted"), t("run.interrupted_text"), h("div", { class: "row" }, button(t("run.resume"), act("retry"), { kind: "small" })));
   if (state.status !== "failed") return "";
@@ -216,7 +216,7 @@ export function done() {
   return {
     title: isInstall ? t("done.title") : t(`done.title_${state.job}`), lead: isInstall ? t("done.lead") : "",
     body: [
-      ...warned.map((step) => notice("warn", t(`step.${step.id}`), t(`warning.${step.warning}`), step.id === "options" && result.apps_error && h("p", { class: "mono detail" }, result.apps_error))),
+      ...warned.map((step) => notice("warn", t(`step.${step.id}`), t(`warning.${step.warning}`), step.id === "options" && [result.apps_error, result.security_error].filter(Boolean).map((text) => h("p", { class: "mono detail" }, text)))),
       isInstall && !result.https && notice("info", t("done.tunnel"), t("done.tunnel_text", { url: tunnelUrl() })),
       h("div", { class: "row" },
         // Yeni sekme gezinmeyle açılır; servis ancak bundan sonra kapanır.
