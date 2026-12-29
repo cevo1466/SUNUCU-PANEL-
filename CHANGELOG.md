@@ -1,5 +1,20 @@
 # Değişiklikler
 
+## v3.2.0
+
+### Yenilikler
+- **Linux üzerinde yerleşik ASP.NET Core yayınlama:** `Uygulamalar → Yeni uygulama → ASP.NET Core (Linux)` akışı ile GitHub deposu, kaynak ZIP paketi veya hazır `dotnet publish` paketi yüklenerek Dockerfile yazmadan ve terminal açmadan yayınlama.
+- **Resmî .NET 10 LTS ve çok aşamalı güvenli derleme:** Varsayılan güvenli LTS olarak `.NET 10.0` (`mcr.microsoft.com/dotnet/sdk:10.0` yalnız derleme aşamasında, `mcr.microsoft.com/dotnet/aspnet:10.0` yetkisiz `app` kullanıcısı ile çalışma aşamasında). Kullanıcının hedef sürümü izinsiz değiştirilmez; destek dışı `net8.0`/`net9.0` sürümlerinde dürüst Microsoft destek uyarısı gösterilir.
+- **Proje ve çözüm algılama:** `.csproj`, `.sln`, `.slnx`, `global.json`, proje referansları ve `Directory.Build.props` algılanır; `package.json` içeren .NET projeleri yanlışlıkla Node.js olarak açılmaz. Birden fazla web projesi olan çözümlerde proje seçici sunulur; statik Blazor WebAssembly ayrıştırılır; klasik ASP.NET Framework 4.x / Web Forms / WPF / WinForms projelerinde net açıklama ve Windows Hosting yönlendirmesi gösterilir.
+- **Veri ve oturum sürekliliği:** Her ASP.NET Core uygulaması için uygulama ve hesap bazında yalıtılmış kalıcı Data Protection anahtar hacmi (`/home/app/.aspnet/DataProtection-Keys`), `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, Nginx `X-Forwarded-Host` ve SignalR/WebSocket uzun zaman aşımı otomatik yapılandırılır.
+- **Özel NuGet, test, veritabanı ve EF Core onayı:** Özel `NuGet.Config` yalnızca derleme anında BuildKit sırrı olarak bağlanır (imaja veya günlüklere yazılmaz); isteğe bağlı `dotnet test`; PostgreSQL / MariaDB / uzak yetkili SQL Server bağlantı yardımcısı; izinsiz şema değişikliği yapılmadan ayrı **EF Core önizleme, yedek ve yetkili onayı** akışı.
+- **Satır içi bileşen kurulumu ve Studio Teşhis:** Uygulama çalışma ortamı eksikse `/apps/new` sayfasında form alanları korunarak tek tıkla "Gerekli bileşenleri kur"; Studio Teşhis'te ASP.NET Core (`web.dotnet`) kuralı.
+- **Studio Teşhis sadeleştirmesi:** Otomatik "Müşteri yanıtı" taslağı özelliği kaldırıldı; yalnızca kanıtlı **Teknik rapor** korundu.
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** olarak korundu: `v3.1.0 → v3.2.0` geçişi çalışan siteleri kesmeden uygulanır.
+- Windows Hosting modülü kurulmamışken tüm Linux ASP.NET Core işlevleri sıfır Windows ayak izi ile çalışır.
+
 ## v3.1.0
 
 ### Yenilikler

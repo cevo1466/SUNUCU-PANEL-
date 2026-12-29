@@ -40,6 +40,9 @@ export const KIND_LABELS: Record<string, string> = {
   python: "Python",
   laravel: "Laravel",
   php: "PHP",
+  dotnet: "ASP.NET Core",
+  "dotnet-publish": "ASP.NET Core (hazır yayın paketi)",
+  "blazor-wasm": "Blazor WebAssembly (statik)",
   compose: "Docker Compose",
   package: "Mağaza uygulaması",
 };
@@ -63,7 +66,7 @@ export function AccessNotice({ denied, reason, onReady }: { denied: boolean; rea
       moduleId="apps-runtime"
       onReady={onReady}
       title="Uygulamalar modülü kurulu değil"
-      description="Node.js, Python, Docker Compose ve mağaza uygulamalarını yayınlamak için yetkisiz rootless Docker tabanlı Uygulamalar modülünü tek tıkla kurun. Mevcut siteleriniz kesilmez."
+      description="ASP.NET Core, Node.js, Python, PHP, Docker Compose ve mağaza uygulamalarını yayınlamak için yetkisiz rootless Docker tabanlı Uygulamalar modülünü tek tıkla kurun. Mevcut siteleriniz kesilmez."
       installLabel="Uygulamalar modülünü kur"
     />
   );

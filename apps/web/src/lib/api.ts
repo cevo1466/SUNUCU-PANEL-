@@ -598,10 +598,16 @@ export interface AppAccess {
     disk_mb: number | null;
   } | null;
 }
+export type AppSourceType = "git" | "zip" | "publish";
+
 export interface AppSettings {
+  source_type?: AppSourceType;
   repo: string;
   branch: string;
   root_dir: string;
+  project_path?: string | null;
+  run_tests?: boolean;
+  source_archive_id?: string | null;
   build_command: string | null;
   start_command: string | null;
   compose_service: string | null;
@@ -630,6 +636,7 @@ export interface AppDetail extends AppSettings {
   halted: string | null;
   env_names: string[];
   has_token: boolean;
+  has_nuget_config?: boolean;
   auto_deploy: boolean;
   releases: AppRelease[];
   /** 0: hiç yayınlanmadı. null: uygulama servisi yanıt vermedi. */
@@ -681,6 +688,7 @@ export interface AppBackup {
 /** env değeri null: kayıtlı değer korunur. */
 export type AppInput = AppSettings & {
   token?: string | null;
+  nuget_config?: string | null;
   github_app_id?: number | null;
   env: Record<string, string | null>;
 };
@@ -706,12 +714,52 @@ export interface GitHubAppRepo {
   default_branch: string;
   private: boolean;
 }
+export interface DotnetProjectCandidate {
+  path: string;
+  name: string;
+  kind: "dotnet" | "blazor-wasm";
+  framework: string | null;
+}
 export interface AppPlan {
   kind: string;
   compose_service: string | null;
   build_command: string | null;
   start_command: string | null;
   port: number;
+  runtime_version?: string | null;
+  project_file?: string | null;
+  projects?: DotnetProjectCandidate[];
+  target_framework?: string | null;
+  eol_warning?: string | null;
+  windows_only?: boolean;
+  windows_reason?: string | null;
+  windows_action?: "install_windows" | "select_windows_server" | null;
+  entry_dll?: string | null;
+  has_tests?: boolean;
+  warnings?: string[];
+}
+export interface AppArchiveUploadResult {
+  archive_id: string;
+  size_bytes: number;
+  sha256: string;
+  plan: AppPlan | null;
+  detect_error?: string;
+  source_type?: AppSourceType;
+  release_id?: number | null;
+}
+export interface AppEfMigration {
+  id: number;
+  database_engine: "postgresql" | "mariadb" | "mssql";
+  migration_name: string;
+  preview_sql: string;
+  backup_ref: string | null;
+  status: "previewed" | "approved" | "applied" | "failed";
+  created_at: string;
+  approved_at: string | null;
+  applied_at: string | null;
+  output: string | null;
+  created_by_name?: string | null;
+  approved_by_name?: string | null;
 }
 
 export interface FileEntry {
@@ -1883,8 +1931,68 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ repo, token, github_app_id: githubAppId ?? null, server_id: serverId ?? null, user_id: ownerId ?? null }),
     }),
-  detectApp: (input: { repo: string; branch: string; root_dir: string; token: string | null; github_app_id?: number | null; server_id?: number | null; user_id?: number | null }) =>
-    request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
+  detectApp: (input: {
+    repo?: string;
+    branch?: string;
+    root_dir: string;
+    token?: string | null;
+    archive_id?: string | null;
+    project_path?: string | null;
+    github_app_id?: number | null;
+    server_id?: number | null;
+    user_id?: number | null;
+  }) => request<AppPlan>("/api/apps/detect", { method: "POST", body: JSON.stringify(input) }),
+  uploadAppArchive: async (
+    file: File,
+    opts: { server_id?: number | null; user_id?: number | null; root_dir?: string; project_path?: string | null } = {},
+  ): Promise<AppArchiveUploadResult> => {
+    const qs = new URLSearchParams();
+    if (opts.server_id) qs.set("server_id", String(opts.server_id));
+    if (opts.user_id) qs.set("user_id", String(opts.user_id));
+    if (opts.root_dir) qs.set("root_dir", opts.root_dir);
+    if (opts.project_path) qs.set("project_path", opts.project_path);
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const res = await fetch(`${API_BASE}/api/apps/upload-archive${qs.toString() ? `?${qs.toString()}` : ""}`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    const text = await res.text();
+    const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    if (!res.ok) throw new ApiError(typeof body?.error === "string" ? body.error : `Yükleme başarısız (${res.status}).`, res.status, body);
+    return body as unknown as AppArchiveUploadResult;
+  },
+  uploadExistingAppArchive: async (
+    id: number,
+    file: File,
+    opts: { deploy?: boolean; source_type?: "zip" | "publish" } = {},
+  ): Promise<AppArchiveUploadResult> => {
+    const qs = new URLSearchParams();
+    if (opts.deploy) qs.set("deploy", "1");
+    if (opts.source_type) qs.set("source_type", opts.source_type);
+    const form = new FormData();
+    form.append("file", file, file.name);
+    const res = await fetch(`${API_BASE}/api/apps/${id}/upload-archive${qs.toString() ? `?${qs.toString()}` : ""}`, {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    const text = await res.text();
+    const body = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    if (!res.ok) throw new ApiError(typeof body?.error === "string" ? body.error : `Yükleme başarısız (${res.status}).`, res.status, body);
+    return body as unknown as AppArchiveUploadResult;
+  },
+  listEfMigrations: (id: number) => request<{ migrations: AppEfMigration[] }>(`/api/apps/${id}/ef-migrations`),
+  previewEfMigration: (
+    id: number,
+    input: { database_engine: "postgresql" | "mariadb" | "mssql"; migration_name: string; preview_sql: string; backup_ref?: string | null },
+  ) => request<{ migration: AppEfMigration }>(`/api/apps/${id}/ef-migrations/preview`, { method: "POST", body: JSON.stringify(input) }),
+  approveEfMigration: (id: number, migrationId: number, input: { confirm: true; backup_ref: string; note?: string }) =>
+    request<{ migration: AppEfMigration }>(`/api/apps/${id}/ef-migrations/${migrationId}/approve`, {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   /** `ownerId`: yönetici müşteri uygulamasını düzenlerken onun bağlantılarını listeler. */
   githubApps: (ownerId?: number | null) =>
     request<{ apps: GitHubAppConnection[]; setup_guide: GitHubAppSetupGuide }>(`/api/github-apps${ownerId ? `?user_id=${ownerId}` : ""}`),
@@ -1905,7 +2013,7 @@ export const api = {
     request<{ account_login: string | null; repositories: GitHubAppRepo[] }>(`/api/github-apps/${id}/repositories`),
   createApp: (input: AppInput & { name: string; domain_id: number | null; server_id?: number | null }) =>
     request<{ id: number; release_id: number | null }>("/api/apps", { method: "POST", body: JSON.stringify(input) }),
-  updateApp: (id: number, input: AppInput & { remove_token?: boolean }) =>
+  updateApp: (id: number, input: AppInput & { remove_token?: boolean; remove_nuget_config?: boolean }) =>
     request<{ ok: boolean }>(`/api/apps/${id}`, { method: "PUT", body: JSON.stringify(input) }),
   store: () => request<{ module_enabled: boolean; wordpress_version: string; apps: StoreItem[] }>("/api/store"),
   installStoreApp: (store: string, input: { name: string; domain_id: number; memory_mb: number; server_id?: number | null }) =>

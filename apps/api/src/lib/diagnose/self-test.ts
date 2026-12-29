@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { isPublicAddress } from "./collect.js";
 import type { Facts, Measured, SiteFacts, Vantage } from "./facts.js";
 import { visibleChecks, visibleFinding, type Run } from "./incidents.js";
-import { customerReply, technicalReport } from "./report.js";
+import { technicalReport } from "./report.js";
 import { evaluate, isCdn, logLine, maskEvidence, recovered, rejectionKind, RULE_IDS } from "./rules.js";
 
 /**
@@ -108,6 +108,34 @@ const SAMPLES: Sample[] = [
   { check: "resource.server", name: "disk dolu", cause: "server:disk", faulty: (f) => { f.server!.value!.disk.free = GB; }, missing: (f) => { f.server = none(); } },
   { check: "resource.server", name: "bellek bitti", cause: "server:memory", faulty: (f) => { f.server!.value!.memory.available = GB / 8; }, missing: (f) => { f.server = none(); } },
   { check: "resource.server", name: "kaynak bekleme", cause: "server:pressure", faulty: (f) => { f.server!.value!.pressure.io = 70; }, missing: (f) => { f.server = none(); } },
+  {
+    check: "web.dotnet",
+    name: "ASP.NET Core yayını başarısız",
+    cause: "dotnet:release",
+    faulty: (f) => {
+      f.app_dotnet = {
+        at: AT,
+        source: "ASP.NET Core uygulama durumu",
+        vantage: "panel",
+        value: { app_name: "ornek", kind: "dotnet", active_release: 1, last_status: "failed", last_error: "Derleme başarısız.", has_dp_keys_volume: true, forwarded_headers_enabled: true },
+      };
+    },
+    missing: (f) => { f.app_dotnet = none(); },
+  },
+  {
+    check: "web.dotnet",
+    name: "ASP.NET Core Data Protection kalıcı değil",
+    cause: "dotnet:dataprotection",
+    faulty: (f) => {
+      f.app_dotnet = {
+        at: AT,
+        source: "ASP.NET Core uygulama durumu",
+        vantage: "panel",
+        value: { app_name: "ornek", kind: "dotnet", active_release: 1, last_status: "live", last_error: null, has_dp_keys_volume: false, forwarded_headers_enabled: true },
+      };
+    },
+    missing: (f) => { f.app_dotnet = none(); },
+  },
 ];
 /** Bulgu üretmeyen, yalnız uyaran kurallar. */
 const WARN_ONLY: Array<Pick<Sample, "check" | "faulty" | "missing">> = [
@@ -190,16 +218,33 @@ export function runDiagnoseSelfTest(): void {
   assert.ok(!JSON.stringify(visibleFinding(generic, false)).includes("komşu"));
   assert.ok(!visibleChecks(diagnosis.checks, false).some((check) => ["resource.server", "mail.ptr"].includes(check.key)));
 
-  // Metinler: müşteri yanıtı biçimi, kesin ve muhtemel ayrımı, yöneticiye özel bulgunun sızmaması.
+  // Metinler: teknik raporda yöneticiye özel bulgunun müşteri görünümüne sızmaması.
   const facts = healthy();
   facts.server!.value!.disk.free = GB;
   facts.mailboxes!.value![0].used_mb = 1000;
   const run: Run = { id: "1", symptom: "full", reason: "manual", created_at: new Date(AT), duration_ms: 900, changes: [], ...evaluate(facts) };
-  const reply = customerReply("ornek.test", run);
-  assert.ok(reply.startsWith("Merhaba,\n") && reply.endsWith("\nİyi Çalışmalar"));
-  assert.ok(reply.includes("a@ornek.test") && !/disk/i.test(reply) && !/giderdik|düzelttik|onardık/i.test(reply));
   assert.ok(technicalReport("ornek.test", run, true).includes("Sunucunun diski dolu") && !technicalReport("ornek.test", run, false).includes("Sunucunun diski"));
-  const slow: Run = { ...run, ...evaluate((() => { const f = healthy(); status(f, 200, { ms: 5000 }); return f; })()) };
-  assert.ok(/ihtimali/.test(customerReply("ornek.test", slow)));
+
+  // ASP.NET Core teşhis kuralı (web.dotnet): başarısız yayın ve eksik Data Protection hacmini ayırır.
+  const dotnetBad = healthy();
+  dotnetBad.panel.runtime_type = "app";
+  dotnetBad.app_dotnet = {
+    at: AT,
+    source: "ASP.NET Core uygulama durumu",
+    vantage: "panel",
+    value: {
+      app_name: "dotnet-ornek",
+      kind: "dotnet",
+      active_release: 1,
+      last_status: "failed",
+      last_error: "Derleme başarısız.",
+      has_dp_keys_volume: false,
+      forwarded_headers_enabled: false,
+    },
+  };
+  const dotnetDiag = evaluate(dotnetBad, "full");
+  assert.ok(dotnetDiag.findings.some((f) => f.cause === "dotnet:release"), "ASP.NET Core başarısız yayını bulgu üretmeli");
+  assert.ok(dotnetDiag.findings.some((f) => f.cause === "dotnet:dataprotection"), "Eksik Data Protection hacmi bulgu üretmeli");
+
   console.log(`✓ Teşhis kuralları: ${RULE_IDS.length} kural, ${SAMPLES.length + WARN_ONLY.length} sorunlu ve ${SAMPLES.length + WARN_ONLY.length} yetersiz örnek; kaçırılan ${missed}, yanlış alarm ${falseAlarms}`);
 }

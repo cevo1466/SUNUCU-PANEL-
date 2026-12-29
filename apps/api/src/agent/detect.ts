@@ -1,4 +1,5 @@
 import { detectCompose } from "./compose.js";
+import { detectDotnet, dotnetDockerfile, type DotnetBuildOptions } from "./dotnet.js";
 import { detectPhp, phpDockerfile } from "./php.js";
 import { detectPython, pythonDockerfile } from "./python.js";
 import { dataFolders, DetectError, readInside, runner, startShell, type Plan } from "./source.js";
@@ -7,7 +8,7 @@ export { DetectError, readInside, startShell, type Plan } from "./source.js";
 
 const NODE_VERSIONS = ["22", "24", "26"];
 
-export async function detect(root: string): Promise<Plan> {
+export async function detect(root: string, selectedProject?: string | null): Promise<Plan> {
   const base: Plan = {
     kind: "static",
     install_command: null,
@@ -26,6 +27,9 @@ export async function detect(root: string): Promise<Plan> {
     const exposed = [...dockerfile.matchAll(/^\s*EXPOSE\s+(\d{1,5})/gim)].at(-1)?.[1];
     return { ...base, kind: "dockerfile", port: Number(exposed ?? 3000) };
   }
+  // ASP.NET Core / Blazor projelerinde ön yüz için package.json da bulunabilir; önce .NET denetlenir.
+  const dotnet = await detectDotnet(root, base, selectedProject);
+  if (dotnet) return dotnet;
   // Django ve Laravel projelerinde ön yüz için package.json da bulunabilir; asıl tür onlardır.
   if ((await readInside(root, "manage.py")) !== null) {
     const python = await detectPython(root, base);
@@ -79,7 +83,7 @@ export async function detect(root: string): Promise<Plan> {
   if (compose) return { ...base, kind: "compose", compose_service: compose.service, port: compose.port };
   if ((await readInside(root, "index.html")) !== null) return base;
   throw new DetectError(
-    "Proje türü anlaşılamadı: Dockerfile, compose.yaml, package.json, requirements.txt, pyproject.toml, composer.json, index.php veya index.html bulunamadı. Klasörü kontrol edin.",
+    "Proje türü anlaşılamadı: Dockerfile, compose.yaml, .csproj/.sln, package.json, requirements.txt, pyproject.toml, composer.json, index.php veya index.html bulunamadı. Klasörü kontrol edin.",
   );
 }
 
@@ -115,9 +119,12 @@ function webServer(fallback: string): string[] {
 }
 
 /** Panelin hazırladığı Dockerfile. `secrets` derlemede ortam değişkeni olur, imaja yazılmaz. */
-export function dockerfileFor(plan: Plan, secrets: string[], dataPaths: string[] = []): string {
+export function dockerfileFor(plan: Plan, secrets: string[], dataPaths: string[] = [], dotnetOptions?: DotnetBuildOptions): string {
   if (plan.kind === "static") {
     return [`FROM ${NGINX_IMAGE}`, "COPY . /usr/share/nginx/html", ...webServer("=404"), ""].join("\n");
+  }
+  if (plan.kind === "dotnet" || plan.kind === "dotnet-publish" || plan.kind === "blazor-wasm") {
+    return dotnetDockerfile(plan, secrets, dataPaths, dotnetOptions);
   }
   if (plan.kind === "django" || plan.kind === "fastapi" || plan.kind === "python") return pythonDockerfile(plan, secrets, dataPaths);
   if (plan.kind === "laravel" || plan.kind === "php") return phpDockerfile(plan, secrets, dataPaths);

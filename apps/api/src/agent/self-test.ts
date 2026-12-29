@@ -8,12 +8,14 @@ import path from "node:path";
 import { interpolate, readCompose } from "./compose.js";
 import { demuxLogs, dockerClient, DockerError, summarizeStats } from "./docker.js";
 import { detect, DetectError, dockerfileFor, readInside, startShell } from "./detect.js";
+import { DATA_PROTECTION_DIR } from "./dotnet.js";
 import { Relay } from "./relay.js";
 import { builderOf, databaseService, masker, planFor, releaseInput, Releases } from "./releases.js";
 import { buildAgent } from "./server.js";
 import { containerConfig, containerInput, imageRef } from "./spec.js";
 import { serviceBody, shareLimits } from "./stack.js";
 import { NodeWeb } from "./web.js";
+import { extractSafeZip, ZipError } from "./zip.js";
 
 const valid = { name: "ornek", image: "nginx:1.31-alpine", memory_mb: 256, cpus: 0.5 };
 
@@ -558,11 +560,176 @@ rmdir lock
   }
 }
 
+/** Minimal stored ZIP builder for unit tests (supports custom entry names & Unix modes). */
+function buildTestZip(entries: Array<{ name: string; content: string; unixMode?: number }>): Buffer {
+  const localParts: Buffer[] = [];
+  const cdParts: Buffer[] = [];
+  let offset = 0;
+  for (const item of entries) {
+    const nameBuf = Buffer.from(item.name, "utf8");
+    const dataBuf = Buffer.from(item.content, "utf8");
+    const lfh = Buffer.alloc(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 8);
+    lfh.writeUInt32LE(dataBuf.length, 18);
+    lfh.writeUInt32LE(dataBuf.length, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(lfh, nameBuf, dataBuf);
+
+    const cd = Buffer.alloc(46);
+    cd.writeUInt32LE(0x02014b50, 0);
+    cd.writeUInt16LE((3 << 8) | 20, 4);
+    cd.writeUInt16LE(20, 6);
+    cd.writeUInt16LE(0, 10);
+    cd.writeUInt32LE(dataBuf.length, 20);
+    cd.writeUInt32LE(dataBuf.length, 24);
+    cd.writeUInt16LE(nameBuf.length, 28);
+    cd.writeUInt32LE(((item.unixMode ?? 0o100644) << 16) >>> 0, 38);
+    cd.writeUInt32LE(offset, 42);
+    cdParts.push(cd, nameBuf);
+
+    offset += lfh.length + nameBuf.length + dataBuf.length;
+  }
+  const cdBuf = Buffer.concat(cdParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cdBuf.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...localParts, cdBuf, eocd]);
+}
+
+async function testDotnetAndZip(): Promise<void> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "sp-dotnet-"));
+  const project = async (files: Record<string, string>) => {
+    const root = await fs.mkdtemp(path.join(dir, "d-"));
+    for (const [name, content] of Object.entries(files)) {
+      await fs.mkdir(path.dirname(path.join(root, name)), { recursive: true });
+      await fs.writeFile(path.join(root, name), content);
+    }
+    return root;
+  };
+  try {
+    // 1) .NET 10 LTS + package.json içeren proje Node olarak yanlış algılanmamalı.
+    const net10 = await detect(
+      await project({
+        "WebApp.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+        "Properties/launchSettings.json": '{"profiles":{"http":{"applicationUrl":"http://localhost:5000"}}}',
+        "package.json": JSON.stringify({ scripts: { start: "node index.js" } }),
+      }),
+    );
+    assert.deepEqual([net10.kind, net10.runtime_version, net10.port, net10.entry_dll], ["dotnet", "10.0", 8080, "WebApp.dll"]);
+    assert.equal(net10.eol_warning, undefined, ".NET 10 LTS destek dışı uyarısı vermemeli");
+    assert.equal(net10.data_protection_dir, DATA_PROTECTION_DIR);
+
+    // 2) Destek dışı net8.0 / net9.0: hedef sürüm değiştirilmeden korunur, dürüst uyarı verilir.
+    const net8 = await detect(
+      await project({
+        "OldApi.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup></Project>',
+      }),
+    );
+    assert.equal(net8.runtime_version, "8.0");
+    assert.match(net8.eol_warning ?? "", /10 Kasım 2026/);
+
+    // 3) Blazor WebAssembly statik olarak ayrışır.
+    const wasm = await detect(
+      await project({
+        "Client.csproj": '<Project Sdk="Microsoft.NET.Sdk.BlazorWebAssembly"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+      }),
+    );
+    assert.deepEqual([wasm.kind, wasm.port, wasm.output_dir], ["blazor-wasm", 80, "wwwroot"]);
+    const wasmDocker = dockerfileFor(wasm, []);
+    assert.match(wasmDocker, /FROM mcr\.microsoft\.com\/dotnet\/sdk:10\.0 AS build/);
+    assert.match(wasmDocker, /FROM nginx:/);
+    assert.match(wasmDocker, /application\/wasm wasm/);
+
+    // 4) Çok projeli .slnx çözüm: sessiz tahmin yapılmaz, aday listesi döner; seçilince çalışır.
+    const multiRoot = await project({
+      "App.slnx": '<Solution><Project Path="WebA/WebA.csproj" /><Project Path="WebB/WebB.csproj" /><Project Path="Lib/Lib.csproj" /></Solution>',
+      "WebA/WebA.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+      "WebB/WebB.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+      "Lib/Lib.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>',
+    });
+    const multiErr = await detect(multiRoot).catch((e: unknown) => e);
+    assert.ok(multiErr instanceof DetectError && multiErr.plan?.projects?.length === 2, "çok projeli çözüm adayları sunmalı");
+    const chosen = await detect(multiRoot, "WebB/WebB.csproj");
+    assert.equal(chosen.project_file, "WebB/WebB.csproj");
+    assert.equal(chosen.entry_dll, "WebB.dll");
+
+    // 5) Klasik ASP.NET Framework / Web Forms & WPF: Windows'a özel olarak bildirilir.
+    const legacyErr = await detect(
+      await project({
+        "OldSite.csproj": '<Project ToolsVersion="15.0"><PropertyGroup><TargetFrameworkVersion>v4.8</TargetFrameworkVersion></PropertyGroup><ItemGroup><Reference Include="System.Web" /></ItemGroup></Project>',
+        "Default.aspx": "<%@ Page Language=\"C#\" %>",
+      }),
+    ).catch((e: unknown) => e);
+    assert.ok(legacyErr instanceof DetectError && legacyErr.plan?.windows_only === true, "ASP.NET Framework Windows'a yönlendirilmeli");
+    assert.match(legacyErr.message, /Windows Hosting/);
+
+    const winTfmErr = await detect(
+      await project({
+        "WinOnly.csproj": '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0-windows</TargetFramework></PropertyGroup></Project>',
+      }),
+    ).catch((e: unknown) => e);
+    assert.ok(winTfmErr instanceof DetectError && winTfmErr.plan?.windows_only === true);
+
+    // 6) Hazır dotnet publish paketi: SDK kullanmadan doğrudan aspnet runtime imajı.
+    const pubPlan = await detect(
+      await project({
+        "ReadyApp.dll": "binary",
+        "ReadyApp.runtimeconfig.json": JSON.stringify({
+          runtimeOptions: { tfm: "net10.0", frameworks: [{ name: "Microsoft.AspNetCore.App", version: "10.0.1" }] },
+        }),
+      }),
+    );
+    assert.deepEqual([pubPlan.kind, pubPlan.runtime_version, pubPlan.entry_dll], ["dotnet-publish", "10.0", "ReadyApp.dll"]);
+    const pubDocker = dockerfileFor(pubPlan, []);
+    assert.ok(!/dotnet\/sdk:/.test(pubDocker), "hazır yayın paketinde SDK imajı olmamalı");
+    assert.match(pubDocker, /FROM mcr\.microsoft\.com\/dotnet\/aspnet:10\.0/);
+    assert.match(pubDocker, /USER app/);
+
+    // 7) Özel NuGet sırrı yalnız BuildKit secret mount ile geçer; katmana/Dockerfile'a yazılmaz; SDK çalışma aşamasında yok.
+    const df = dockerfileFor(net10, ["DB_PASS"], ["/app/uploads"], { hasNugetSecret: true, runTests: true });
+    assert.match(df, /--mount=type=secret,id=sp_nuget_config,target=\/tmp\/sp-nuget\.config/);
+    assert.match(df, /dotnet test --no-restore -c Release/);
+    assert.match(df, /FROM mcr\.microsoft\.com\/dotnet\/aspnet:10\.0/);
+    assert.match(df, /USER app/);
+    assert.match(df, /ASPNETCORE_FORWARDEDHEADERS_ENABLED=true/);
+    assert.match(df, new RegExp(DATA_PROTECTION_DIR.replace(/[/.]/g, "\\$&")));
+
+    // 8) Güvenli ZIP açıcı: geçerli ZIP açılır, Zip Slip ve symlink reddedilir.
+    const goodZip = path.join(dir, "good.zip");
+    await fs.writeFile(
+      goodZip,
+      buildTestZip([
+        { name: "app-main/Sample.csproj", content: '<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>' },
+        { name: "app-main/Program.cs", content: "var app = WebApplication.Create(); app.Run();" },
+      ]),
+    );
+    const outDir = path.join(dir, "out");
+    const extracted = await extractSafeZip(goodZip, outDir);
+    assert.equal((await detect(extracted.root)).kind, "dotnet");
+
+    const slipZip = path.join(dir, "slip.zip");
+    await fs.writeFile(slipZip, buildTestZip([{ name: "../../etc/evil", content: "nope" }]));
+    await assert.rejects(extractSafeZip(slipZip, path.join(dir, "out-slip")), ZipError);
+
+    const symZip = path.join(dir, "sym.zip");
+    await fs.writeFile(symZip, buildTestZip([{ name: "link.txt", content: "/etc/passwd", unixMode: 0o120777 }]));
+    await assert.rejects(extractSafeZip(symZip, path.join(dir, "out-sym")), ZipError);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 export async function runAgentSelfTest(): Promise<void> {
   testSpec();
   testParsing();
   testReleaseInput();
   await testDetect();
+  await testDotnetAndZip();
   await testCompose();
   await testRelay();
   await testState();

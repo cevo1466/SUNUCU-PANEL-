@@ -33,16 +33,44 @@ export const repoField = z
   .transform((value) => value.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/(\.git)?\/?$/, ""))
   .pipe(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/, "GitHub deposunu sahip/depo biçiminde yazın."));
 
+export const sourceTypeField = z.enum(["git", "zip", "publish"]).default("git");
+
+export const projectPathField = optionalText(260).pipe(
+  z
+    .string()
+    .regex(/^(?!\/)(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._/ -]+\.csproj$/, "Proje yolu geçerli bir .csproj dosyası olmalı.")
+    .nullable(),
+);
+
+export const archiveIdField = optionalText(64).pipe(
+  z
+    .string()
+    .regex(/^[a-f0-9]{24,64}$/, "Geçersiz arşiv kimliği.")
+    .nullable(),
+);
+
 export const sourceFields = z.object({
   repo: repoField,
   branch: z.string().trim().min(1, "Dal seçin.").max(200),
   root_dir: z.string().trim().max(200).default("").transform((value) => value.replace(/^\/+|\/+$/g, "")),
   token: optionalText(500),
+  project_path: projectPathField.optional().default(null),
 });
 
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "Ortam değişkeni adı harf, rakam ve _ içerebilir.");
 
-export const appFields = sourceFields.extend({
+export const appFieldsBase = z.object({
+  source_type: sourceTypeField,
+  repo: z.string().trim().default("").transform((value) =>
+    value ? value.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/(\.git)?\/?$/, "") : "",
+  ),
+  branch: z.string().trim().max(200).default(""),
+  root_dir: z.string().trim().max(200).default("").transform((value) => value.replace(/^\/+|\/+$/g, "")),
+  token: optionalText(500),
+  source_archive_id: archiveIdField.optional().default(null),
+  project_path: projectPathField.optional().default(null),
+  run_tests: z.boolean().default(false),
+  nuget_config: optionalText(65_536),
   name: z.string().trim().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı küçük harf, rakam ve - içerebilir (2-31 karakter)."),
   build_command: optionalText(500),
   start_command: optionalText(500),
@@ -64,6 +92,35 @@ export const appFields = sourceFields.extend({
     .refine((env) => Object.keys(env).length <= 200, "En çok 200 ortam değişkeni eklenebilir.")
     .default({}),
 });
+
+export function refineAppSource(
+  value: { source_type: "git" | "zip" | "publish"; repo: string; branch: string; source_archive_id: string | null },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.source_type === "git") {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(value.repo)) {
+      ctx.addIssue({ code: "custom", path: ["repo"], message: "GitHub deposunu sahip/depo biçiminde yazın." });
+    }
+    if (!value.branch) {
+      ctx.addIssue({ code: "custom", path: ["branch"], message: "Dal seçin." });
+    }
+  } else if (!value.source_archive_id) {
+    ctx.addIssue({ code: "custom", path: ["source_archive_id"], message: "Önce bir ZIP veya hazır yayın paketi yükleyin." });
+  }
+}
+
+export const appFields = appFieldsBase.superRefine(refineAppSource);
+
+export function validateAppSource(fields: Pick<AppFields, "source_type" | "repo" | "branch" | "source_archive_id">): void {
+  if (fields.source_type === "git") {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(fields.repo)) {
+      throw new AppError(400, "GitHub deposunu sahip/depo biçiminde yazın.");
+    }
+    if (!fields.branch) throw new AppError(400, "Dal seçin.");
+  } else if (!fields.source_archive_id) {
+    throw new AppError(400, "Önce bir ZIP veya hazır yayın paketi yükleyin.");
+  }
+}
 export type AppFields = z.infer<typeof appFields>;
 
 export interface AppRow {
@@ -101,6 +158,16 @@ export interface AppRow {
   github_app_id?: number | null;
   /** Yedekten açılan uygulamanın henüz yüklenmemiş verisi. */
   restore_backup: string | null;
+  /** Kaynak türü: git deposu, ZIP kaynak arşivi veya hazır yayın paketi. */
+  source_type?: "git" | "zip" | "publish";
+  /** Çok projeli .NET çözümünde seçilen .csproj dosyası. */
+  project_path?: string | null;
+  /** Derleme sırasında `dotnet test` çalıştırılsın mı? */
+  run_tests?: boolean;
+  /** Yalnız derleme anında BuildKit sırrı olarak kullanılan özel NuGet yapılandırması. */
+  nuget_config_encrypted?: string | null;
+  /** ZIP / hazır yayın paketi yüklemelerinde agent arşiv kimliği. */
+  source_archive_id?: string | null;
 }
 
 export const seal = (value: string): string => box.encrypt(value);
@@ -206,8 +273,9 @@ export async function startRelease(
         });
         return id;
       }
-      let resolvedToken: string | null = app.token_encrypted ? open(app.token_encrypted) : null;
-      if (app.github_app_id) {
+      const sourceType = app.source_type ?? "git";
+      let resolvedToken: string | null = sourceType === "git" && app.token_encrypted ? open(app.token_encrypted) : null;
+      if (sourceType === "git" && app.github_app_id) {
         try {
           resolvedToken = await mintTokenForGitHubAppId(pg, app.github_app_id);
         } catch (err) {
@@ -217,11 +285,16 @@ export async function startRelease(
       await callTargetAgent(pg, app.agent_target, "POST", "/releases", {
         id,
         app: app.name,
-        repo: app.repo,
-        branch: app.branch,
-        commit: commit ?? null,
+        source_type: sourceType,
+        repo: sourceType === "git" ? app.repo : "",
+        branch: sourceType === "git" ? app.branch : "",
+        commit: sourceType === "git" ? (commit ?? null) : null,
         root: app.root_dir,
         token: resolvedToken,
+        archive_id: sourceType === "git" ? null : (app.source_archive_id ?? null),
+        project_path: app.project_path ?? null,
+        run_tests: Boolean(app.run_tests),
+        nuget_config: app.nuget_config_encrypted ? open(app.nuget_config_encrypted) : null,
         build_command: app.build_command,
         start_command: app.start_command,
         compose: app.compose_service,

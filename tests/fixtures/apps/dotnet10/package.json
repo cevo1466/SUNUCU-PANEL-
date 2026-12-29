@@ -1,0 +1,7 @@
+{
+  "name": "dotnet10-frontend-helper",
+  "private": true,
+  "scripts": {
+    "start": "echo should-not-run-as-node"
+  }
+}

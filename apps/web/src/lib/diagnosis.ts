@@ -90,6 +90,6 @@ export const diagnosisCenter = () => request<DiagnosisCenter>("/api/diagnosis");
 export const siteDiagnosis = (id: number) => request<SiteDiagnosisData>(`/api/domains/${id}/diagnosis`);
 export const runDiagnosis = (id: number, symptom: string) => request<DiagnosisRun>(`/api/domains/${id}/diagnosis`, { method: "POST", body: JSON.stringify({ symptom }) });
 export const diagnosisRun = (id: number, run: string) => request<DiagnosisRun>(`/api/domains/${id}/diagnosis/${run}`);
-export const diagnosisTexts = (id: number, run: string) => request<{ technical: string; reply: string }>(`/api/domains/${id}/diagnosis/${run}/texts`);
+export const diagnosisTexts = (id: number, run: string) => request<{ technical: string }>(`/api/domains/${id}/diagnosis/${run}/texts`);
 export const repairPreview = (id: number, incident: number) => request<RepairPreview>(`/api/domains/${id}/diagnosis/incidents/${incident}/repair`);
 export const repair = (id: number, incident: number) => request<RepairOutcome>(`/api/domains/${id}/diagnosis/incidents/${incident}/repair`, { method: "POST", body: JSON.stringify({ confirm: true }) });

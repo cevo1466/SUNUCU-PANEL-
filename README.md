@@ -111,9 +111,15 @@ Cloudflare DNS aktarımı mevcut panel kaynak koduyla birlikte gelir. Yeni sunuc
 
 HetrixTools izleme için aynı `.env` dosyasına kendi hesabının `HETRIX_API_KEY` anahtarı; Telegram bildirimleri için `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` eklenir. Ardından `sudo docker compose --env-file .env up -d` komutu konteyneri yeni ayarlarla açar. Anahtarlar Git deposuna yazılmaz. Panel özetindeki CPU, bellek ve disk kartları doğrudan bu VDS'yi ölçer; HetrixTools sonuçları yalnız anahtar bağlandıktan sonra ayrı bir kartta görünür.
 
+## Modül Merkezi ve Linux üzerinde ASP.NET Core
+
+- **Modül Merkezi (`Araçlar ve ayarlar → Modül Merkezi`):** Güvenlik servisi, Fail2ban, WAF, ClamAV, Rspamd, Ülke IP verisi, Uygulamalar modülü, hesap bazlı uygulama ortamları, WordPress görsel tarayıcı ve Adminer terminal açmadan tek tıkla kurulur. Kullanılmayan hiçbir isteğe bağlı modül varsayılan olarak kurulmaz veya kaynak tüketmez.
+- **ASP.NET Core (Linux):** `Uygulamalar → Yeni uygulama → ASP.NET Core (Linux)` akışı ile GitHub deposu, kaynak ZIP veya hazır `dotnet publish` paketi doğrudan yayınlanır. Varsayılan güvenli LTS `.NET 10.0` sürümüdür; SDK yalnız derleme aşamasında bulunur, çalışma aşaması yetkisiz `app` kullanıcısıyla resmî `mcr.microsoft.com/dotnet/aspnet` imajını kullanır.
+- **Oturum, vekil başlıkları ve veritabanı:** Her ASP.NET Core uygulaması için yalıtılmış kalıcı Data Protection anahtar hacmi (`/home/app/.aspnet/DataProtection-Keys`), `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, Nginx `X-Forwarded-Host` ve SignalR/WebSocket uzun zaman aşımı otomatik tanımlanır. PostgreSQL (`Npgsql`), MariaDB (`MySqlConnector`/`Pomelo`) ve uzak yetkili SQL Server (`Microsoft.Data.SqlClient`) bağlantı dizesi şifreli ortam değişkeni olarak saklanır; EF Core şema geçişleri yayın sırasında otomatik çalıştırılmaz, ayrı önizleme, yedek ve yetkili onayı gerektirir.
+
 ## Güvenlik Merkezi
 
-Aşağıdakiler isteğe bağlıdır ve hiçbiri kendiliğinden açılmaz. Güvenlik duvarı ve Fail2ban sunucuda bir kez `sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban` ister; ötekiler panelden açılır.
+Aşağıdakiler isteğe bağlıdır ve hiçbiri kendiliğinden açılmaz. Güvenlik servisi, Fail2ban, WAF ve ClamAV paneldeki **Modül Merkezi** veya ilgili güvenlik ekranından tek tıkla kurulabilir; web terminali güvenlik gereği yalnızca sunucu yöneticisi tarafından açıkça etkinleştirilebilir.
 
 | Bölüm | Ne yapar | Önce bilin |
 | --- | --- | --- |

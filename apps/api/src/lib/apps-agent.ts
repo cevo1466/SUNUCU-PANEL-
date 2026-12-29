@@ -13,6 +13,7 @@ export class AppsAgentError extends Error {
   constructor(
     public status: number,
     message: string,
+    public readonly details?: unknown,
   ) {
     super(message);
   }
@@ -50,7 +51,12 @@ async function readJson<T>(response: http.IncomingMessage): Promise<T> {
     /* aşağıda hata olarak ele alınır */
   }
   if (status < 400 && data !== null) return data as T;
-  throw new AppsAgentError(status < 400 ? 502 : status, (data as { error?: string } | null)?.error ?? "Uygulama servisi hata verdi.");
+  const obj = data as { error?: string; plan?: unknown } | null;
+  throw new AppsAgentError(
+    status < 400 ? 502 : status,
+    obj?.error ?? "Uygulama servisi hata verdi.",
+    obj?.plan !== undefined ? { plan: obj.plan } : undefined,
+  );
 }
 
 const unreachable = (err: Error) =>
@@ -81,10 +87,18 @@ export function callAgent<T>(account: number | null, method: string, path: strin
 }
 
 /** Büyük dosya: belleğe alınmaz, beş dakika hiç veri akmazsa kesilir. */
-function transfer(account: number | null, method: "GET" | "PUT", path: string, file?: string): Promise<http.IncomingMessage> {
+function transfer(
+  account: number | null,
+  method: "GET" | "PUT" | "POST",
+  path: string,
+  file?: string,
+  contentType = "application/gzip",
+): Promise<http.IncomingMessage> {
   return new Promise((resolve, reject) => {
-    const headers = { host: "agent", ...(file && { "content-type": "application/gzip", "content-length": fs.statSync(file).size }) };
-    const request = http.request({ socketPath: socketOf(account), method, path: `/v1${path}`, headers, timeout: 300_000 }, resolve);
+    const socketPath = socketOf(account);
+    if (!fs.existsSync(socketPath)) return reject(missing(account));
+    const headers = { host: "agent", ...(file && { "content-type": contentType, "content-length": fs.statSync(file).size }) };
+    const request = http.request({ socketPath, method, path: `/v1${path}`, headers, timeout: 300_000 }, resolve);
     request.on("timeout", () => request.destroy(new Error("zaman aşımı")));
     request.on("error", (err) => reject(unreachable(err)));
     if (file) pipeline(fs.createReadStream(file), request).catch((err: Error) => reject(unreachable(err)));
@@ -102,4 +116,8 @@ export async function downloadFromAgent(account: number | null, path: string, fi
 
 export async function uploadToAgent(account: number | null, path: string, file: string): Promise<void> {
   await readJson(await transfer(account, "PUT", path, file));
+}
+
+export async function postArchiveToAgent<T>(account: number | null, path: string, file: string): Promise<T> {
+  return readJson<T>(await transfer(account, "POST", path, file, "application/zip"));
 }

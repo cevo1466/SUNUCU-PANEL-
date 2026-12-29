@@ -10,10 +10,12 @@ import { createGunzip, createGzip } from "node:zlib";
 import { z } from "zod";
 import { type ComposeService, readCompose } from "./compose.js";
 import { detect, DetectError, dockerfileFor, readInside, type Plan } from "./detect.js";
+import { DATA_PROTECTION_DIR } from "./dotnet.js";
 import { demuxLogs, DockerError, type DockerClient } from "./docker.js";
 import type { Gate } from "./relay.js";
 import { containerConfig, containerInput, imageRef, MANAGED, NAME_PREFIX } from "./spec.js";
 import { appVolumes, copyVolume, createService, DATA_ROOT, readData, shareLimits, type Side, volumePrefix, withVolumes, writeData } from "./stack.js";
+import { extractSafeZip, ZipError } from "./zip.js";
 
 export const appName = z.string().regex(/^[a-z0-9][a-z0-9-]{1,30}$/, "Uygulama adı geçersiz.");
 const command = z.string().trim().min(1).max(500).regex(/^[^\r\n\0]*$/, "Komut tek satır olmalı.").nullable().default(null);
@@ -29,6 +31,14 @@ export const policyInput = z
   .strict();
 export type Policy = z.infer<typeof policyInput>;
 
+export const archiveId = z.string().regex(/^[a-f0-9]{24,64}$/, "Geçersiz arşiv kimliği.");
+const projectPathField = z
+  .string()
+  .max(260)
+  .regex(/^(?!\/)(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._/ -]+\.csproj$/, "Proje yolu geçerli bir .csproj dosyası olmalı.")
+  .nullable()
+  .default(null);
+
 export const sourceInput = z.object({
   /** owner/repo. Yalnız GitHub: agent sunucunun ağındadır, başka adrese gidemez. */
   repo: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/, "Depo adı sahip/depo biçiminde olmalı."),
@@ -36,14 +46,25 @@ export const sourceInput = z.object({
   commit: z.string().regex(/^[a-f0-9]{40}$/).nullable().default(null),
   root: z.string().max(200).regex(/^(?!\/)(?!.*(^|\/)\.\.?(\/|$))[A-Za-z0-9._/ -]*$/, "Klasör adı geçersiz.").default(""),
   token: z.string().max(500).regex(/^[\x21-\x7e]+$/).nullable().default(null),
+  project_path: projectPathField,
 });
 
 export const branchesInput = sourceInput.pick({ repo: true, token: true }).strict();
 
-export const releaseInput = sourceInput
-  .extend({
+export const releaseInput = z
+  .object({
     id: z.number().int().positive(),
     app: appName,
+    source_type: z.enum(["git", "zip", "publish"]).default("git"),
+    repo: z.union([sourceInput.shape.repo, z.literal("")]).default(""),
+    branch: z.union([sourceInput.shape.branch, z.literal("")]).default(""),
+    commit: sourceInput.shape.commit,
+    root: sourceInput.shape.root,
+    token: sourceInput.shape.token,
+    archive_id: archiveId.nullable().default(null),
+    project_path: projectPathField,
+    run_tests: z.boolean().default(false),
+    nuget_config: z.string().max(65_536).nullable().default(null),
     build_command: command,
     start_command: command,
     /** Compose projesinde alan adına bağlanacak servis. null: tür depodan algılanır. */
@@ -59,7 +80,15 @@ export const releaseInput = sourceInput
     backup: z.string().regex(/^\d{1,15}$/).nullable().default(null),
     policy: policyInput.nullable().default(null),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.source_type === "git") {
+      if (!value.repo) ctx.addIssue({ code: "custom", path: ["repo"], message: "Depo adı sahip/depo biçiminde olmalı." });
+      if (!value.branch) ctx.addIssue({ code: "custom", path: ["branch"], message: "Dal adı geçersiz." });
+    } else if (!value.archive_id) {
+      ctx.addIssue({ code: "custom", path: ["archive_id"], message: "ZIP paketi için arşiv kimliği gerekli." });
+    }
+  });
 export type ReleaseInput = z.infer<typeof releaseInput>;
 
 export const rollbackInput = z
@@ -255,7 +284,7 @@ export class Releases {
   }
 
   async start(): Promise<void> {
-    for (const dir of ["releases", "logs", "src", "buildx", "backups"]) await fs.mkdir(this.file(dir), { recursive: true, mode: 0o700 });
+    for (const dir of ["releases", "logs", "src", "buildx", "backups", "archives"]) await fs.mkdir(this.file(dir), { recursive: true, mode: 0o700 });
     // Yarıda kalan işin kaynak kopyası.
     for (const name of await fs.readdir(this.file("src"))) await fs.rm(this.file("src", name), { recursive: true, force: true });
     const interrupted: Release[] = [];
@@ -483,7 +512,7 @@ export class Releases {
   }
 
   deploy(input: ReleaseInput): Promise<Release> {
-    const mask = masker([input.token, ...Object.values(input.env)]);
+    const mask = masker([input.token, input.nuget_config, ...Object.values(input.env)]);
     return this.enqueue(input.id, input.app, (release, log) => this.runDeploy(input, release, log), mask);
   }
 
@@ -495,14 +524,23 @@ export class Releases {
       await this.requireRoom();
       await this.setPolicy(input.app, input.policy);
       await this.update(release, { status: "cloning" });
-      const { commit, message, root } = await this.fetchSource(input, source, log, input.policy !== null);
+      const { commit, message, root } =
+        input.source_type === "git"
+          ? await this.fetchSource(
+              { repo: input.repo, branch: input.branch, commit: input.commit, root: input.root, token: input.token, project_path: input.project_path },
+              source,
+              log,
+              input.policy !== null,
+            )
+          : await this.fetchArchive(input.archive_id!, input.root, source, log, input.source_type);
       await this.update(release, { commit, message });
       this.buildEnds = Date.now() + (input.policy ? input.policy.build_minutes * 60_000 : BUILD_TIMEOUT);
 
       const plan = await planFor(input, root);
       await this.update(release, { status: "building", kind: plan.kind });
       if (plan.kind === "compose") return await this.runCompose(input, release, root, log);
-      log.add(`Proje türü: ${plan.kind}, port: ${plan.port}`);
+      log.add(`Proje türü: ${plan.kind}, port: ${plan.port}${plan.runtime_version ? `, sürüm: ${plan.runtime_version}` : ""}`);
+      if (plan.eol_warning) log.add(`UYARI: ${plan.eol_warning}`);
       await this.build(input, plan, root, image, log);
 
       await this.update(release, { status: "starting" });
@@ -1149,13 +1187,120 @@ export class Releases {
     const source = await fs.mkdtemp(this.file("src", "look-"));
     try {
       const { commit, root } = await this.fetchSource(input, source, null, limited);
-      return { ...(await detect(root)), commit };
+      return { ...(await detect(root, input.project_path)), commit };
     } catch (err) {
-      if (err instanceof ReleaseError || err instanceof DetectError) throw new DockerError(422, err.message);
+      if (err instanceof DetectError) throw err;
+      if (err instanceof ReleaseError) throw new DockerError(422, err.message);
       throw err;
     } finally {
       await fs.rm(source, { recursive: true, force: true });
     }
+  }
+
+  /** Yüklenen ZIP / hazır yayın paketini diske kaydeder, güvenli açıp türünü algılar. */
+  async saveArchive(
+    source: NodeJS.ReadableStream,
+    opts: { root?: string; project_path?: string | null; limited?: boolean } = {},
+  ): Promise<{ archive_id: string; size_bytes: number; sha256: string; plan: Plan | null; detect_error?: string }> {
+    const id = randomBytes(16).toString("hex");
+    await fs.mkdir(this.file("archives"), { recursive: true, mode: 0o700 });
+    const file = this.file("archives", `${id}.zip`);
+    const maxArchiveBytes = opts.limited ? 150 * 1024 * 1024 : 200 * 1024 * 1024;
+    let size = 0;
+    const hash = createHash("sha256");
+    try {
+      await pipeline(
+        source,
+        async function* (parts: AsyncIterable<string | Buffer>) {
+          for await (const item of parts) {
+            const chunk = Buffer.from(item as Buffer);
+            size += chunk.length;
+            if (size > maxArchiveBytes) {
+              throw new DockerError(413, `ZIP paketi en çok ${Math.round(maxArchiveBytes / 1048576)} MB olabilir.`);
+            }
+            hash.update(chunk);
+            yield chunk;
+          }
+        },
+        createWriteStream(`${file}.new`, { mode: 0o600 }),
+      );
+      if (size < 22) throw new DockerError(422, "Yüklenen ZIP paketi boş veya geçersiz.");
+      await fs.rename(`${file}.new`, file);
+    } catch (err) {
+      await fs.rm(`${file}.new`, { force: true });
+      throw err;
+    }
+    const sha256 = hash.digest("hex");
+    try {
+      const plan = await this.inspectArchive(id, opts.root ?? "", opts.project_path ?? null);
+      return { archive_id: id, size_bytes: size, sha256, plan };
+    } catch (err) {
+      if (err instanceof DetectError) {
+        // Çok projeli çözüm veya Windows'a özel proje: arşiv korunur, kullanıcı seçim yapabilir.
+        if (err.plan?.projects?.length || err.plan?.windows_only) {
+          return { archive_id: id, size_bytes: size, sha256, plan: err.plan, detect_error: err.message };
+        }
+        await fs.rm(file, { force: true });
+        throw err;
+      }
+      await fs.rm(file, { force: true });
+      throw err;
+    }
+  }
+
+  async inspectArchive(id: string, subRoot = "", projectPath: string | null = null): Promise<Plan> {
+    const file = this.file("archives", `${archiveId.parse(id)}.zip`);
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat) throw new DockerError(404, "Yüklenen arşiv bulunamadı. ZIP paketini yeniden yükleyin.");
+    const temp = await fs.mkdtemp(this.file("src", "zip-"));
+    try {
+      const extracted = await extractSafeZip(file, temp);
+      const base = await fs.realpath(extracted.root);
+      const target = subRoot ? await fs.realpath(path.join(base, subRoot)).catch(() => null) : base;
+      if (!target || (target !== base && !target.startsWith(base + path.sep))) {
+        throw new DockerError(422, `ZIP paketinde "${subRoot}" klasörü bulunamadı.`);
+      }
+      return await detect(target, projectPath);
+    } catch (err) {
+      if (err instanceof ZipError) throw new DockerError(422, err.message);
+      throw err;
+    } finally {
+      await fs.rm(temp, { recursive: true, force: true });
+    }
+  }
+
+  async deleteArchive(id: string): Promise<void> {
+    await fs.rm(this.file("archives", `${archiveId.parse(id)}.zip`), { force: true });
+  }
+
+  private async fetchArchive(
+    id: string,
+    subRoot: string,
+    dir: string,
+    log: Log | null,
+    sourceType: "zip" | "publish",
+  ): Promise<{ commit: string | null; message: string; root: string }> {
+    const file = this.file("archives", `${archiveId.parse(id)}.zip`);
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat) throw new ReleaseError("Yüklenen paket sunucuda bulunamadı. Yeni bir ZIP paketi yükleyip tekrar deneyin.");
+    log?.add(`${sourceType === "publish" ? "Hazır yayın paketi" : "ZIP kaynağı"} açılıyor (${Math.max(1, Math.round(stat.size / 1024))} KB)`);
+    let extracted;
+    try {
+      extracted = await extractSafeZip(file, dir);
+    } catch (err) {
+      throw new ReleaseError(err instanceof ZipError ? err.message : `Paket açılamadı: ${(err as Error).message}`);
+    }
+    const base = await fs.realpath(extracted.root);
+    const root = subRoot ? await fs.realpath(path.join(base, subRoot)).catch(() => null) : base;
+    if (!root || (root !== base && !root.startsWith(base + path.sep))) {
+      throw new ReleaseError(`ZIP paketinde "${subRoot}" klasörü yok.`);
+    }
+    const sha = (await digest(file)).slice(0, 12);
+    return {
+      commit: null,
+      message: `${sourceType === "publish" ? "Hazır yayın paketi" : "ZIP paketi"} (${sha})`,
+      root,
+    };
   }
 
   /** Depodaki dallar; varsayılan dal önce gelir. */
@@ -1216,6 +1361,7 @@ export class Releases {
     const args = ["buildx", "build", "--builder", builder, "--load", "--progress=plain", "--provenance=false", "-t", image];
     const file = spec?.dockerfile ?? "Dockerfile";
     let dockerfile = path.join(context, file);
+    const nugetSecretFile = !own && input.nuget_config ? `${this.file("src", String(input.id))}.nuget.config` : null;
     if (own) {
       // Bağ olan Dockerfile, agent'ın kendi dosyalarını derlemeye taşıyabilirdi.
       if ((await readInside(context, file)) === null) throw new ReleaseError(`${file} okunamadı.`);
@@ -1227,10 +1373,24 @@ export class Releases {
       for (const name of names.filter((item) => PUBLIC_ENV.test(item) && !Object.hasOwn(spec?.args ?? {}, item))) args.push("--build-arg", `${name}=${input.env[name]}`);
     } else {
       dockerfile = `${this.file("src", String(input.id))}.Dockerfile`;
-      await fs.writeFile(dockerfile, dockerfileFor(plan, names, input.volumes.map((volume) => volume.path)));
-      const hash = createHash("sha256").update(JSON.stringify(input.env)).digest("hex").slice(0, 16);
+      const dataPaths = [
+        ...input.volumes.map((volume) => volume.path),
+        ...(plan.data_protection_dir ? [plan.data_protection_dir] : []),
+      ];
+      await fs.writeFile(
+        dockerfile,
+        dockerfileFor(plan, names, dataPaths, { hasNugetSecret: Boolean(nugetSecretFile), runTests: input.run_tests }),
+      );
+      const hash = createHash("sha256")
+        .update(JSON.stringify([input.env, Boolean(nugetSecretFile), input.run_tests]))
+        .digest("hex")
+        .slice(0, 16);
       args.push("--build-arg", `SP_ENV_HASH=${hash}`);
       for (const name of names) args.push("--secret", `id=${name},env=SP_SECRET_${name}`);
+      if (nugetSecretFile && input.nuget_config) {
+        await fs.writeFile(nugetSecretFile, input.nuget_config, { mode: 0o600 });
+        args.push("--secret", `id=sp_nuget_config,src=${nugetSecretFile}`);
+      }
     }
     const env: NodeJS.ProcessEnv = {
       ...(!own && Object.fromEntries(names.map((name) => [`SP_SECRET_${name}`, input.env[name]]))),
@@ -1259,6 +1419,7 @@ export class Releases {
       }
     } finally {
       await fs.rm(`${this.file("src", String(input.id))}.Dockerfile`, { force: true });
+      if (nugetSecretFile) await fs.rm(nugetSecretFile, { force: true });
       // Boşta bellek tutmasın; önbelleği bir sonraki derleme için kalır.
       await execute("docker", ["buildx", clean ? "rm" : "stop", ...(clean ? ["--force"] : []), builder], { env: this.cliEnv(), timeoutMs: 60_000 });
     }
@@ -1357,7 +1518,21 @@ export class Releases {
     // Bozuk yedek, veri alanı daha oluşmadan reddedilir.
     const restored = input.backup ? await this.checkedBackup(input.app, input.backup) : null;
     if (restored && !input.volumes.some((volume) => volume.path === restored.meta.data_path)) throw new ReleaseError("Yedek bu uygulamaya uymuyor.");
-    const Id = await this.create(input, plan.port, image, hostPort, input.volumes);
+    const isDotnet = plan.kind === "dotnet" || plan.kind === "dotnet-publish";
+    const volumes = [...input.volumes];
+    if (isDotnet && !volumes.some((v) => v.path === DATA_PROTECTION_DIR)) {
+      // Data Protection anahtarları uygulama ve hesap bazında yalıtılmış kalıcı hacimde saklanır.
+      volumes.push({ name: `${input.app}_dpkeys`, path: DATA_PROTECTION_DIR });
+    }
+    const env = isDotnet
+      ? {
+          ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true",
+          DOTNET_EnableDiagnostics: "0",
+          ...input.env,
+          ASPNETCORE_URLS: `http://0.0.0.0:${plan.port}`,
+        }
+      : input.env;
+    const Id = await this.create({ ...input, env }, plan.port, image, hostPort, volumes);
     try {
       if (restored) {
         log.add(`Veri yedekten yükleniyor: ${new Date(Number(restored.meta.id)).toISOString()}`);
@@ -1477,16 +1652,20 @@ const EMPTY_PLAN: Plan = {
   runtime_version: null, system_packages: [], assets: false, compose_service: null, port: 3000,
 };
 /** Yayının türü ve komutları. Paketin kapattığı Compose, servis seçimi istenmeden reddedilir. */
-export async function planFor(input: Pick<ReleaseInput, "compose" | "policy" | "build_command" | "start_command" | "port">, root: string): Promise<Plan> {
+export async function planFor(
+  input: Pick<ReleaseInput, "compose" | "policy" | "build_command" | "start_command" | "port"> & { project_path?: string | null },
+  root: string,
+): Promise<Plan> {
   const requireCompose = (kind?: Plan["kind"]) => {
     if (kind === "compose" && input.policy && !input.policy.compose) throw new ReleaseError("Paketinizde Docker Compose projeleri kapalı.");
   };
   if (input.compose !== null) requireCompose("compose");
   if (input.compose !== null) return { ...EMPTY_PLAN, kind: "compose", compose_service: input.compose };
-  const plan = await detect(root).catch((err: Error) => {
+  const plan = await detect(root, input.project_path).catch((err: Error) => {
     if (err instanceof DetectError) requireCompose(err.plan?.kind);
+    if (err instanceof DetectError && err.plan?.windows_only) throw err;
     // Başlatma komutu elle yazıldıysa package.json içinde "start" olması gerekmez.
-    if (err instanceof DetectError && input.start_command) return err.plan;
+    if (err instanceof DetectError && input.start_command && !err.plan?.projects?.length) return err.plan;
     throw err;
   });
   const base = plan ?? EMPTY_PLAN;
