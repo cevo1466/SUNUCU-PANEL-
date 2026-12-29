@@ -95,7 +95,7 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
         {isAdmin && <SiteIsolation domain={domain} onChange={reloadDomains} />}
       </div>
     ),
-    dns: () => <DnsManager domainId={domain.id} onCountChange={setDns} />,
+    dns: () => <DnsManager domainId={domain.id} domainName={domain.domain_name} onCountChange={setDns} />,
     ssl: () => <SslManager domainId={domain.id} onChange={reloadDomains} />,
     nginx: () => <NginxPanel domain={domain} onGenerated={reloadDomains} />,
     files: () =>

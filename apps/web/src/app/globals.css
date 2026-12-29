@@ -2332,3 +2332,14 @@ a { color: inherit; text-decoration: none; }
   .sp-table .sp-cell-actions .sp-row { flex-wrap: nowrap; justify-content: flex-end; }
 }
 .sp-panel-head-actions .sp-input { width: auto; }
+
+/* DNS: ad ve değer kelime ortasından bölünmez, sabit sütunlar değere yer bırakır. */
+.sp-dns-table .sp-dns-pick { width: 44px; }
+.sp-dns-table .sp-dns-ttl, .sp-dns-table .sp-dns-type { width: 76px; }
+.sp-dns-text { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+.sp-dns-text--cut { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (min-width: 900px) {
+  .sp-dns-table { table-layout: fixed; min-width: 760px; }
+  .sp-dns-table .sp-dns-name { width: 28%; min-width: 200px; }
+  .sp-dns-table .sp-cell-actions { width: 96px; }
+}

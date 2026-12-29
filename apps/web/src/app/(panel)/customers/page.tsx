@@ -92,7 +92,7 @@ export default function CustomersPage() {
 }
 
 /** Ölçülmemiş, sınırsız ve sıfır birbirinden ayrı yazılır. */
-export function Usage({ used, limit, full }: { used: number | undefined; limit: number | null | undefined; full: string | undefined }) {
+function Usage({ used, limit, full }: { used: number | undefined; limit: number | null | undefined; full: string | undefined }) {
   if (used === undefined) return <span className="sp-hint">Ölçülmedi</span>;
   return <span data-tone={full && full !== "ok" ? "warn" : undefined}>{formatBytes(used)}{limit ? ` / ${formatBytes(limit)}` : <span className="sp-hint"> sınırsız</span>}{full && full !== "ok" && <> <Badge tone={full === "warning" ? "warn" : "err"}>{full === "full" ? "Doldu" : "Dolmak üzere"}</Badge></>}</span>;
 }

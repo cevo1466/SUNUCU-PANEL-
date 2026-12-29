@@ -1,8 +1,8 @@
 "use client";
 
-import { DnsDomainPage } from "@/components/features/dns/DomainPage";
+import { SitePage } from "@/components/domain/DomainPicker";
 import { DnsManager } from "@/components/features/DnsManager";
 
 export default function DnsPage() {
-  return <DnsDomainPage title="DNS bölgeleri">{(domain) => <DnsManager key={domain.id} domainId={domain.id} />}</DnsDomainPage>;
+  return <SitePage title="DNS kayıtları">{(domain) => <DnsManager domainId={domain.id} domainName={domain.domain_name} />}</SitePage>;
 }
