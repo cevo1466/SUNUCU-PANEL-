@@ -7,7 +7,7 @@ Yedekler ekranındaki üç yedek türü ve her birinin dışında kalanlar. Kaps
 | Yedek | İçinde olanlar |
 |---|---|
 | Site yedeği (`<tarih>.tgz`, artımlısı `.inc.tgz`) | Site dosyaları, posta kutuları, veritabanları, posta ve FTP hesapları (parola özetleriyle), posta kuralları, DNS kayıtları, DKIM anahtarı, yayın ve PHP ayarları, ek adlar, zamanlanmış görevler, Redis ayarı, SSL sertifikaları, sahibi olan hesap |
-| Panel ayarları yedeği | Kullanıcılar, planlar, API anahtarları, uyarı ayarları, uygulama kayıtları, yedek planları; ayrıca age ile şifreli bölümde DNSSEC anahtarları, imza durumu ve güvenlik ayarları |
+| Panel ayarları yedeği | Kullanıcılar, planlar, API anahtarları, uyarı ayarları, uygulama kayıtları, yedek planları; ayrıca age ile şifreli bölümde DNSSEC anahtarları, imza durumu, SMTP aktarım ayarları, PHP seçimleri ve güvenlik ayarları |
 | Uygulama yedeği | Uygulamanın ayarları ve kalıcı diskleri |
 
 Artımlı yedek yalnız değişen dosyaları taşır ve bir önceki yedeğe bağlıdır. Bağlı yedeği olan bir dosya silinmez; saklama süresi de zinciri bölmez. Artımlı bir yedeği indirdiğinizde panel zinciri birleştirir, inen dosya tek başına yeterlidir.
