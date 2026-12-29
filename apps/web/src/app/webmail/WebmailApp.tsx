@@ -1,5 +1,6 @@
 "use client";
 
+import { locale } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
@@ -58,10 +59,10 @@ function shortDate(iso: string | null): string {
     d.getDate() === now.getDate() &&
     d.getMonth() === now.getMonth() &&
     d.getFullYear() === now.getFullYear();
-  if (sameDay) return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
   if (d.getFullYear() === now.getFullYear())
-    return d.toLocaleDateString("tr-TR", { day: "2-digit", month: "short" });
-  return d.toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
+    return d.toLocaleDateString(locale(), { day: "2-digit", month: "short" });
+  return d.toLocaleDateString(locale(), { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 function fullDate(iso: string | null): string {
@@ -69,7 +70,7 @@ function fullDate(iso: string | null): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ""
-    : d.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
+    : d.toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
 function displayName(person: { name: string; address: string } | null): string {

@@ -1,65 +1,62 @@
 import type { PlanAppRights, PlanLimits } from "./api";
-import { formatBytes } from "./format";
+import { formatCount, formatBytes } from "./format";
 
+export const PLAN_GROUPS = [
+  { id: "space", title: "Siteler ve alan", note: null },
+  { id: "services", title: "Hesap sayıları", note: null },
+  { id: "resources", title: "Çalışma kaynakları", note: "Hesabın bütün siteleri bu payı paylaşır. Bir müşteri sunucunun tamamını tüketemez." },
+  { id: "apps", title: "Uygulamalar", note: "Yalnız uygulama yayınlama açıksa kullanılır." },
+  { id: "reseller", title: "Bayi", note: null },
+] as const;
+export type PlanGroup = (typeof PLAN_GROUPS)[number]["id"];
+
+export interface PlanField { key: keyof PlanLimits; group: PlanGroup; label: string; unit: string; min: number; max?: number; decimal?: boolean; hint?: string }
 /** Paket sınırlarının ekrandaki sırası ve adları. */
-export const PLAN_FIELDS: Array<{
-  key: keyof PlanLimits;
-  label: string;
-  unit: string;
-  min: number;
-  decimal?: boolean;
-  hint?: string;
-}> = [
-  { key: "max_domains", label: "Domain sayısı", unit: "domain", min: 1 },
-  {
-    key: "disk_mb",
-    label: "Disk (MB)",
-    unit: "",
-    min: 1,
-    hint: "Site dosyaları, posta, veritabanları ve uygulamalar. Dolunca panelden yükleme durur; FTP, PHP ve gelen postanın da durması için sunucuda disk kotası açık olmalıdır (Sunucu sayfası). Hiçbir dosya silinmez.",
-  },
-  { key: "max_inodes", label: "Dosya sayısı", unit: "dosya", min: 1000, hint: "Dosya ve klasör sayısı. Sunucuda disk kotası açık değilse yalnız ölçülür ve uyarılır." },
-  {
-    key: "traffic_gb",
-    label: "Aylık trafik (GB)",
-    unit: "GB trafik",
-    min: 1,
-    hint: "Nginx erişim günlüklerinden ölçülen aylık toplam trafik.",
-  },
-  { key: "max_databases", label: "Veritabanı sayısı", unit: "veritabanı", min: 0 },
-  { key: "max_mail_accounts", label: "E-posta hesabı sayısı", unit: "e-posta", min: 0 },
-  { key: "max_ftp_accounts", label: "FTP hesabı sayısı", unit: "FTP", min: 0 },
-  { key: "max_cron_jobs", label: "Zamanlanmış görev sayısı", unit: "görev", min: 0 },
-  { key: "redis_mb", label: "Redis belleği (MB)", unit: "MB Redis", min: 0, hint: "Hesabın bütün sitelerindeki Redis'lerin toplamı. 0 yazarsanız Redis açılamaz." },
-  { key: "max_apps", label: "Uygulama sayısı", unit: "uygulama", min: 0 },
-  { key: "max_memory_mb", label: "Uygulama belleği (MB)", unit: "MB bellek", min: 64 },
-  { key: "max_cpus", label: "Uygulama işlemcisi (çekirdek)", unit: "çekirdek", min: 0.1, decimal: true },
-  { key: "build_minutes", label: "Derleme süresi (dakika)", unit: "dk derleme", min: 1, hint: "En çok 60. Boşsa müşteri uygulamalarında 20 dakika uygulanır." },
-  {
-    key: "max_builds",
-    label: "Aynı anda bekleyen yayın",
-    unit: "eş zamanlı yayın",
-    min: 1,
-    hint: "En çok 10; boşsa 1. Sunucu derlemeleri sırayla yapar: bu sayı, hesabın sırada kaç yayın tutabileceğidir.",
-  },
-  { key: "daily_deploys", label: "Günlük yayın sayısı", unit: "yayın/gün", min: 0 },
-  {
-    key: "max_customers",
-    label: "Bayi müşteri sayısı",
-    unit: "müşteri",
-    min: 0,
-    hint: "Yalnız bayi hesaplarında açabilecekleri müşteri sayısını sınırlar.",
-  },
+export const PLAN_FIELDS: PlanField[] = [
+  { key: "max_domains", group: "space", label: "Alan adı sayısı", unit: "alan adı", min: 1 },
+  { key: "max_subdomains", group: "space", label: "Alt alan adı sayısı", unit: "alt alan adı", min: 0 },
+  { key: "max_aliases", group: "space", label: "Ek alan adı sayısı", unit: "ek ad", min: 0 },
+  { key: "disk_mb", group: "space", label: "Disk (MB)", unit: "", min: 1, hint: "Site dosyaları, posta, veritabanları ve uygulamalar. Dolunca panelden yükleme durur, hiçbir dosya silinmez. FTP, PHP ve gelen postanın da durması için sunucuda disk kotası açık olmalıdır." },
+  { key: "max_inodes", group: "space", label: "Dosya sayısı", unit: "dosya", min: 1000, hint: "Disk kotası açık değilse yalnız ölçülür ve uyarılır." },
+  { key: "traffic_gb", group: "space", label: "Aylık trafik (GB)", unit: "GB trafik", min: 1 },
+  { key: "max_databases", group: "services", label: "Veritabanı", unit: "veritabanı", min: 0 },
+  { key: "max_mail_accounts", group: "services", label: "Posta kutusu", unit: "posta kutusu", min: 0 },
+  { key: "max_ftp_accounts", group: "services", label: "FTP hesabı", unit: "FTP", min: 0 },
+  { key: "max_cron_jobs", group: "services", label: "Zamanlanmış görev", unit: "görev", min: 0 },
+  { key: "db_connections", group: "services", label: "Veritabanı bağlantısı", unit: "veritabanı bağlantısı", min: 1, hint: "Her veritabanı kullanıcısının aynı anda açabildiği bağlantı." },
+  { key: "web_cpu_percent", group: "resources", label: "İşlemci (%)", unit: "% işlemci", min: 10, max: 6400, hint: "100 bir çekirdek demektir. PHP, Apache, Redis ve görevlerin toplamıdır." },
+  { key: "web_memory_mb", group: "resources", label: "Bellek (MB)", unit: "MB bellek", min: 128 },
+  { key: "web_processes", group: "resources", label: "Süreç sayısı", unit: "süreç", min: 20 },
+  { key: "web_io_mbps", group: "resources", label: "Disk hızı (MB/sn)", unit: "MB/sn disk", min: 1 },
+  { key: "php_memory_mb", group: "resources", label: "PHP bellek sınırı (MB)", unit: "MB PHP", min: 32, max: 4096, hint: "Müşterinin memory_limit için seçebileceği en büyük değer." },
+  { key: "php_workers", group: "resources", label: "Site başına PHP süreci", unit: "PHP süreci", min: 1, max: 100 },
+  { key: "max_connections", group: "resources", label: "Site başına bağlantı", unit: "bağlantı", min: 1 },
+  { key: "entry_processes", group: "resources", label: "Site başına eşzamanlı PHP isteği", unit: "PHP isteği", min: 1, max: 10_000 },
+  { key: "redis_mb", group: "resources", label: "Redis belleği (MB)", unit: "MB Redis", min: 0, hint: "0 yazarsanız Redis açılamaz." },
+  { key: "max_apps", group: "apps", label: "Uygulama sayısı", unit: "uygulama", min: 0 },
+  { key: "max_memory_mb", group: "apps", label: "Uygulama belleği (MB)", unit: "MB uygulama belleği", min: 64 },
+  { key: "max_cpus", group: "apps", label: "Uygulama işlemcisi (çekirdek)", unit: "çekirdek", min: 0.1, decimal: true },
+  { key: "build_minutes", group: "apps", label: "Derleme süresi (dakika)", unit: "dk derleme", min: 1, max: 60, hint: "Boşsa 20 dakika uygulanır." },
+  { key: "max_builds", group: "apps", label: "Sırada bekleyen yayın", unit: "eş zamanlı yayın", min: 1, max: 10, hint: "Boşsa 1. Sunucu derlemeleri sırayla yapar." },
+  { key: "daily_deploys", group: "apps", label: "Günlük yayın sayısı", unit: "yayın/gün", min: 0 },
+  { key: "max_customers", group: "reseller", label: "Müşteri sayısı", unit: "müşteri", min: 0, hint: "Yalnız bayi hesaplarında kullanılır." },
 ];
 
+/** Alanın metnini sınıra çevirir. Boş metin "sınırsız"dır; hata metni alanın altında gösterilir. */
+export function parseLimit(field: PlanField, raw: string): { value: number | null } | { error: string } {
+  const text = raw.trim().replace(",", ".");
+  if (!text) return { value: null };
+  const value = Number(text);
+  if (!(field.decimal ? /^\d{1,6}(\.\d{1,3})?$/ : /^\d{1,9}$/).test(text) || value < field.min || (field.max !== undefined && value > field.max)) {
+    return { error: field.max === undefined ? `En az ${formatCount(field.min)} yazın veya boş bırakın.` : `${formatCount(field.min)} ile ${formatCount(field.max)} arasında bir sayı yazın.` };
+  }
+  return { value };
+}
+export const limitText = (field: PlanField, value: number | null | undefined): string =>
+  value === null || value === undefined ? "Sınırsız" : field.key === "disk_mb" ? `${formatBytes(value * 1024 * 1024)} disk` : `${formatCount(value)} ${field.unit}`;
+
 export function planSummary(plan: PlanLimits): string {
-  const parts = PLAN_FIELDS.flatMap(({ key, unit, decimal }) => {
-    const value = plan[key];
-    if (value === null || value === undefined) return [];
-    if (key === "disk_mb") return [`${formatBytes(value * 1024 * 1024)} disk`];
-    if (decimal) return [`${value.toLocaleString("tr-TR")} ${unit}`];
-    return [`${value} ${unit}`];
-  });
+  const parts = PLAN_FIELDS.filter(({ key }) => plan[key] !== null && plan[key] !== undefined).map((field) => limitText(field, plan[field.key]));
   const apps = (plan as Partial<PlanAppRights>).apps_enabled ? ["uygulama yayınlama açık"] : [];
   return parts.length || apps.length ? [...parts, ...apps].join(", ") : "Sınır yok";
 }

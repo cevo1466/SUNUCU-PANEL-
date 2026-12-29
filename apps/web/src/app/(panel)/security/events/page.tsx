@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { security, type SecurityEvent, type SecurityEvents } from "@/lib/security";
-import { formatDateTime } from "@/lib/format";
+import { formatCount, formatDateTime } from "@/lib/format";
 import { useAction } from "@/components/features/docker/shared";
 import { seconds, SecurityPage, useGuard } from "@/components/features/security/shared";
 import { Badge, EmptyState, Field, Note, type BadgeTone } from "@/components/ui/Bits";
@@ -87,7 +87,7 @@ export default function EventsPage() {
                               <strong>{event.label}</strong>
                               <div style={{ overflowWrap: "anywhere" }}>{event.detail}</div>
                             </td>
-                            <td data-label="Sayı">{event.ongoing ? "-" : event.count.toLocaleString("tr-TR")}</td>
+                            <td data-label="Sayı">{event.ongoing ? "-" : formatCount(event.count)}</td>
                             <td data-label="Son görülme">{formatDateTime(event.last_at)}</td>
                             <td data-label="Durum">{state(event)}</td>
                             <td className="sp-cell-actions">

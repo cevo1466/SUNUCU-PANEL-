@@ -44,7 +44,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     <html lang="tr" suppressHydrationWarning>
       <head>
         {/* İlk boyamadan önce temayı yerine koyar; gerekçe: lib/theme.ts */}
-        <script nonce={nonce ?? undefined} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        <script suppressHydrationWarning nonce={nonce ?? undefined} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
         <BrandProvider value={await readBranding()}>

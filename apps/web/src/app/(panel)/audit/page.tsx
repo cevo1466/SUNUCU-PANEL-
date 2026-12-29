@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowPathIcon, ClipboardDocumentListIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type AuditEvent, type AuditOutcome } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelFoot } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -70,7 +70,7 @@ export default function AuditPage() {
 
   if (denied) {
     return (
-      <AppShell>
+      <>
         <PageHeader title="İşlem geçmişi" breadcrumb="Sunucu" />
         <Panel>
           <EmptyState
@@ -79,12 +79,12 @@ export default function AuditPage() {
             text="Kendi giriş kayıtlarınızı Hesap güvenliği sayfasında görebilirsiniz."
           />
         </Panel>
-      </AppShell>
+      </>
     );
   }
 
   return (
-    <AppShell>
+    <>
       <PageHeader
         title="İşlem geçmişi"
         breadcrumb="Sunucu"
@@ -158,6 +158,6 @@ export default function AuditPage() {
           </div>
         </TabPanel>
       </div>
-    </AppShell>
+    </>
   );
 }

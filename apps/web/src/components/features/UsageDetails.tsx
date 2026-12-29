@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type AccountUsage, type UsageLevel, type UsagePart } from "@/lib/api";
-import { formatBytes, formatDateTime, percentOf } from "@/lib/format";
+import { formatCount, formatBytes, formatDateTime, percentOf } from "@/lib/format";
 import { Badge, LoadingRow, Meter, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 
@@ -37,7 +37,7 @@ function Enforcement({ enforced }: { enforced: boolean }) {
   return enforced ? <Badge tone="ok">Sınır uygulanıyor</Badge> : <Badge tone="warn">Yalnız ölçülüyor</Badge>;
 }
 
-const count = (value: number) => value.toLocaleString("tr-TR");
+const count = (value: number) => formatCount(value);
 
 /** Hesabın kullanımı. `customerId` yoksa oturumun kendi hesabı. */
 export function UsageDetails({ customerId }: { customerId?: number }) {
@@ -76,7 +76,7 @@ export function UsageDetails({ customerId }: { customerId?: number }) {
       )}
       {traffic.paused && <Note tone="warn">Aylık trafik dolduğu için siteler durduruldu. Yeni ayda veya paket yükseltilince kendiliğinden açılır.</Note>}
       <Bar label={disk.complete ? "Disk" : "Disk (bir bölümü ölçülemedi, en az)"} used={disk.bytes} limit={disk.limit} level={disk.level} text={formatBytes} />
-      {disk.limit !== null && <Enforcement enforced={disk.enforced} />}
+      {disk.limit !== null && <div><Enforcement enforced={disk.enforced} /></div>}
       {inodes.used !== null && <Bar label="Dosya sayısı" used={inodes.used} limit={inodes.limit} level={inodes.level} text={count} />}
       <Bar label="Bu ayki trafik" used={traffic.bytes} limit={traffic.limit} level={traffic.level} text={formatBytes} />
       {traffic.limit !== null && (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { DomainGate, DomainPicker } from "@/components/domain/DomainPicker";
 import { DatabaseManager } from "@/components/features/DatabaseManager";
 import { AdminerSettings } from "@/components/features/AdminerSettings";
@@ -41,9 +41,5 @@ function DatabasesView() {
 }
 
 export default function DatabasesPage() {
-  return (
-    <AppShell>
-      <DatabasesView />
-    </AppShell>
-  );
+  return <DatabasesView />;
 }

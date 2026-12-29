@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { CubeIcon, PlusIcon, ShieldCheckIcon, TrashIcon } from "@heroicons/react/24/outline";
 import { api, type DockerContainer, type DockerContainerDetail, type DockerImage, type DockerNetwork } from "@/lib/api";
-import { formatBytes } from "@/lib/format";
+import { formatCount, formatBytes } from "@/lib/format";
 import { Badge, EmptyState, Field, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -97,7 +97,7 @@ export function Containers({ serverId = null }: { serverId?: number | null }) {
                           <Badge tone={state.tone}>{state.label}</Badge>
                         </td>
                         <td className="sp-num" data-label="İşlemci">
-                          {usage?.cpu_percent == null ? "—" : `%${usage.cpu_percent.toLocaleString("tr-TR")}`}
+                          {usage?.cpu_percent == null ? "—" : `%${formatCount(usage.cpu_percent)}`}
                         </td>
                         <td className="sp-num" data-label="Bellek">
                           {usage?.memory_bytes == null ? "—" : formatBytes(usage.memory_bytes)}

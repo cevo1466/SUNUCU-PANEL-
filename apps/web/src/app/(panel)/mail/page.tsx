@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowTopRightOnSquareIcon, EnvelopeIcon } from "@heroicons/react/24/outline";
 import { api, type Domain, type MailListResult } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { DomainGate } from "@/components/domain/DomainPicker";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, LoadingRow, Note } from "@/components/ui/Bits";
@@ -221,9 +221,5 @@ function MailView() {
 }
 
 export default function MailPage() {
-  return (
-    <AppShell>
-      <MailView />
-    </AppShell>
-  );
+  return <MailView />;
 }

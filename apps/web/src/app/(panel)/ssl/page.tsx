@@ -4,7 +4,7 @@ import Link from "next/link";
 import { LockClosedIcon } from "@heroicons/react/24/outline";
 import type { Domain } from "@/lib/api";
 import { formatDate, relativeDays } from "@/lib/format";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { DomainGate } from "@/components/domain/DomainPicker";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, Note } from "@/components/ui/Bits";
@@ -119,9 +119,5 @@ function SslView() {
 }
 
 export default function SslPage() {
-  return (
-    <AppShell>
-      <SslView />
-    </AppShell>
-  );
+  return <SslView />;
 }

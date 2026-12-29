@@ -20,7 +20,7 @@ import { formatBytes, formatBytesPerSecond, formatDuration } from "./format.js";
 import { readFileSync } from "node:fs";
 import { panelUpdateView } from "./panel-update.js";
 import type { PanelUpdateInfo } from "./api.js";
-import { isNavItemActive } from "./nav.js";
+import { activeNavHref, isNavItemVisible, NAV_GROUPS, NAV_ITEMS, type Viewer } from "./nav.js";
 import { explainSmtp, filterDeliveries, filterQueue, type Delivery, type QueuedMessage } from "./mail-server.js";
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { passwordProblem } from "@studio-panel/shared";
@@ -240,11 +240,19 @@ test("süre metni", () => {
   assert.deepEqual([600, 3600, 5400, 604800].map(periodText), ["10 dakika", "1 saat", "90 dakika", "7 gün"]);
 });
 test("alt sayfada yalnız kendi menü öğesi işaretlenir", () => {
-  assert.equal(isNavItemActive("/security", "/security/ssh"), false);
-  assert.equal(isNavItemActive("/security/ssh", "/security/ssh"), true);
-  assert.equal(isNavItemActive("/security", "/security"), true);
-  assert.equal(isNavItemActive("/domains", "/domains/12"), true);
-  assert.equal(isNavItemActive("/mail", "/mail/queue"), false);
+  const menuOf = (viewer: Viewer) => NAV_GROUPS.flatMap((group) => group.items).filter((item) => isNavItemVisible(item, viewer, true));
+  const admin = menuOf({ role: "admin" }), customer = menuOf({ role: "customer" });
+  assert.equal(activeNavHref("/security/ssh", admin), "/tools");
+  assert.equal(activeNavHref("/mail/queue", admin), "/tools");
+  assert.equal(activeNavHref("/account", admin), "/tools");
+  assert.equal(activeNavHref("/account", customer), "/account");
+  assert.equal(activeNavHref("/domains/12", admin), "/domains");
+  assert.equal(activeNavHref("/dns/history", customer), "/dns");
+  assert.ok(admin.length <= 17, "yönetici menüsü kaydırmadan sığar");
+  assert.ok(!customer.some((item) => ["/tools", "/customers", "/migration"].includes(item.href)));
+  // Ekip üyesi yalnız yetkisi olan alanları görür; hesap sahibinin sayfaları kapalıdır.
+  const member = NAV_ITEMS.filter((item) => isNavItemVisible(item, { role: "customer", member: { areas: { mail: "read" }, domains: null } }, true)).map((item) => item.href);
+  assert.ok(member.includes("/mail") && !member.includes("/files") && !member.includes("/members"));
 });
 test("SMTP yanıtı en kesin nedenle açıklanır", () => {
   assert.match(explainSmtp("host mx.a.test said: 550 5.1.1 <x@a.test>: User unknown") ?? "", /Alıcı adresi yok/);

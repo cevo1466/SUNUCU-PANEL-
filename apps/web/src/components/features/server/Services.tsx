@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowPathIcon, ClockIcon, LockClosedIcon, ServerStackIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type ServerHealth } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -52,20 +52,20 @@ export function ServerPageFrame({
 }) {
   if (state.denied) {
     return (
-      <AppShell>
+      <>
         <PageHeader title={title} breadcrumb="Sunucu" />
         <Panel>
           <EmptyState
             icon={LockClosedIcon}
             title="Bu sayfa yalnız yöneticiye açık"
-            text="Sunucu bilgileri diğer sitelerin adreslerini de içerir. Kendi sitelerinizin durumunu Domainler sayfasında görebilirsiniz."
+            text="Sunucu bilgileri diğer sitelerin adreslerini de içerir. Kendi sitelerinizin durumunu Alan adları sayfasında görebilirsiniz."
           />
         </Panel>
-      </AppShell>
+      </>
     );
   }
   return (
-    <AppShell>
+    <>
       <PageHeader
         title={title}
         breadcrumb="Sunucu"
@@ -84,7 +84,7 @@ export function ServerPageFrame({
         )}
         {children}
       </div>
-    </AppShell>
+    </>
   );
 }
 

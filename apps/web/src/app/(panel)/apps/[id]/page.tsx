@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, ApiError, type AppAccess, type AppBackup, type AppDetail, type AppRelease, type Customer, type Domain, type RuntimeSelection } from "@/lib/api";
 import { formatBytes, formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -60,7 +60,7 @@ export default function AppPage() {
   const update = app?.store?.installed_version && app.store.installed_version !== app.store.latest_version ? app.store : null;
 
   return (
-    <AppShell>
+    <>
       <PageHeader
         title={app?.name ?? "Uygulama"}
         breadcrumb={<Link href="/apps">Uygulamalarım</Link>}
@@ -129,7 +129,7 @@ export default function AppPage() {
           </TabPanel>
         </div>
       )}
-    </AppShell>
+    </>
   );
 }
 

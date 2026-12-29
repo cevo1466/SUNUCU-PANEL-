@@ -1,3 +1,11 @@
+import { lang, locale } from "./i18n";
+
+const decimal = (value: number, digits: number) => (lang() === "en" ? value.toFixed(digits) : value.toFixed(digits).replace(".", ","));
+/** Türkçede %12, İngilizcede 12%. */
+export const percentText = (value: number, digits = 0): string => (lang() === "en" ? `${decimal(value, digits)}%` : `%${decimal(value, digits)}`);
+/** Binlik ayırıcılı sayı. */
+export const formatCount = (value: number): string => value.toLocaleString(locale());
+
 const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 export function formatBytes(bytes: number): string {
@@ -9,12 +17,12 @@ export function formatBytes(bytes: number): string {
     unitIndex += 1;
   }
   const decimals = unitIndex === 0 ? 0 : 1;
-  return `${value.toFixed(decimals).replace(".", ",")} ${BYTE_UNITS[unitIndex]}`;
+  return `${decimal(value, decimals)} ${BYTE_UNITS[unitIndex]}`;
 }
 
 export function formatPercent(used: number, total: number | null): string {
   if (!total) return "—";
-  return `%${((used / total) * 100).toFixed(1).replace(".", ",")}`;
+  return percentText((used / total) * 100, 1);
 }
 
 export function percentOf(used: number, total: number | null): number | null {
@@ -68,14 +76,14 @@ export function formatDate(value: string | number | Date | null | undefined): st
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("tr-TR", { day: "numeric", month: "short", year: "numeric" });
+  return date.toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 }
 
 export function formatDateTime(value: string | number | Date | null | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString("tr-TR", {
+  return date.toLocaleString(locale(), {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -85,7 +93,7 @@ export function formatDateTime(value: string | number | Date | null | undefined)
 }
 
 export function formatClock(value: number | Date): string {
-  return new Date(value).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return new Date(value).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 /** "3 gün sonra" / "12 gün önce" — SSL bitiş tarihleri için. */

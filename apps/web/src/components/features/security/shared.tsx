@@ -11,7 +11,7 @@ import {
   type PendingChange,
 } from "@/lib/security";
 import { errorText } from "@/components/features/docker/shared";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
@@ -64,10 +64,10 @@ export function SecurityPage<T>({
   children: (data: T) => ReactNode;
 }) {
   return (
-    <AppShell>
+    <>
       <PageHeader title={title} breadcrumb={section} actions={guard.data && !guard.absent ? actions : undefined} />
       <Guarded guard={guard}>{children}</Guarded>
-    </AppShell>
+    </>
   );
 }
 

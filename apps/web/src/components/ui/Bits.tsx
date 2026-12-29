@@ -68,7 +68,7 @@ export function Meter({
         <div
           className="sp-meter-fill"
           data-state={threshold === "ok" ? undefined : threshold}
-          style={{ width: `${width}%` }}
+          style={{ transform: `scaleX(${width / 100})` }}
         />
       </div>
     </div>

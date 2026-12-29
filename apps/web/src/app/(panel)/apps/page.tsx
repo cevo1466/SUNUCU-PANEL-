@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 import { PlusIcon, RocketLaunchIcon } from "@heroicons/react/24/outline";
 import { api, ApiError } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, LoadingRow } from "@/components/ui/Bits";
 import { Panel, PanelBody } from "@/components/ui/Panel";
 import { AccessNotice, ReleaseBadge } from "@/components/features/apps/shared";
@@ -39,7 +39,7 @@ export default function AppsPage() {
   const { data, error } = usePolled(read, 5000);
 
   return (
-    <AppShell>
+    <>
       <PageHeader title="Uygulamalarım" breadcrumb="Uygulamalar" actions={data?.enabled && data.allowed ? <NewLink /> : undefined} />
       {denied || (data && !data.apps.length && (!data.enabled || !data.allowed)) ? (
         <AccessNotice denied={denied || !data?.allowed} reason={data?.reason} />
@@ -105,6 +105,6 @@ export default function AppsPage() {
           </PanelBody>
         </Panel>
       )}
-    </AppShell>
+    </>
   );
 }

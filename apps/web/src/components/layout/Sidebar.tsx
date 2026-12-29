@@ -1,85 +1,109 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Link from "next/link";
-import type { Role } from "@studio-panel/shared";
-import { BrandMark, useBrand } from "@/components/layout/Brand";
-import { NAV_GROUPS, isNavItemActive, isNavItemVisible } from "@/lib/nav";
+import type { CurrentUser } from "@/lib/api";
+import { activeNavHref, isNavItemVisible, NAV_GROUPS } from "@/lib/nav";
 import { StatusDot } from "@/components/ui/Bits";
+import { BrandMark, useBrand } from "./Brand";
+import { useSimpleMenu } from "./simpleView";
+import type { DbState } from "./AppShell";
 
-export function SidebarContent({
-  pathname,
-  domainCount,
-  dbState,
-  isAdmin,
-  role,
-  appsModule,
-  onNavigate,
-}: {
+interface SidebarProps {
   pathname: string;
   domainCount: number | null;
   /** /api/health sonucundan gelir; sabit "her şey yolunda" yazısı yok. */
-  dbState: "ok" | "err" | "idle";
-  isAdmin: boolean;
-  role?: Role;
+  dbState: DbState;
+  user: CurrentUser | null;
   appsModule: boolean;
-  onNavigate?: () => void;
-}) {
+}
+const DB_TEXT: Record<DbState, string> = { ok: "Veritabanı bağlı", err: "Veritabanına ulaşılamıyor", idle: "Durum kontrol ediliyor" };
+const PROVIDER_PAGES = ["/customers", "/subscriptions", "/plans", "/members"];
+
+function SidebarContent({ pathname, domainCount, dbState, user, appsModule, onNavigate }: SidebarProps & { onNavigate?: () => void }) {
   const brand = useBrand();
-  const actor = role ?? isAdmin;
+  const { on: simple } = useSimpleMenu();
+  const groups = NAV_GROUPS.map((group) => ({
+    ...group,
+    items: group.items.filter((item) => isNavItemVisible(item, user, appsModule) && !(simple && user?.role === "admin" && PROVIDER_PAGES.includes(item.href))),
+  })).filter((group) => group.items.length > 0);
+  const active = activeNavHref(pathname, groups.flatMap((group) => group.items));
+
   return (
     <>
-      <Link href="/dashboard" className="sp-nav-brand" onClick={onNavigate}>
+      <Link href="/dashboard" className="sp-nav-brand" onClick={onNavigate} title={brand.name}>
         <BrandMark />
-        <span className="sp-nav-brand-name">{brand.name}</span>
+        <span className="sp-nav-brand-name" translate="no">
+          {brand.name}
+        </span>
       </Link>
 
       <nav className="sp-nav-scroll" aria-label="Ana menü">
-        {NAV_GROUPS.map((group) => ({
-          ...group,
-          items: group.items.filter((item) => isNavItemVisible(item, actor, appsModule)),
-        })).filter((group) => group.items.length > 0).map((group) => (
+        {groups.map((group) => (
           <div className="sp-nav-group" key={group.title}>
-            <p className="sp-nav-group-title">{group.title}</p>
-            {group.items.map((item) => {
-              const active = isNavItemActive(item.href, pathname);
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className="sp-nav-item"
-                  aria-current={active ? "page" : undefined}
-                  onClick={onNavigate}
-                >
-                  <item.icon aria-hidden="true" />
-                  {item.label}
-                  {item.href === "/domains" && domainCount !== null && (
-                    <span className="sp-nav-count">{domainCount}</span>
-                  )}
-                </Link>
-              );
-            })}
+            {group.title && <p className="sp-nav-group-title">{group.title}</p>}
+            {group.items.map((item) => (
+              <Link key={item.href} href={item.href} className="sp-nav-item" title={item.label} aria-current={item.href === active ? "page" : undefined} onClick={onNavigate}>
+                <item.icon aria-hidden="true" />
+                <span className="sp-nav-item-label">{item.label}</span>
+                {item.href === "/domains" && domainCount !== null && <span className="sp-nav-count">{domainCount}</span>}
+              </Link>
+            ))}
           </div>
         ))}
       </nav>
 
-      <div className="sp-nav-foot">
+      <div className="sp-nav-foot" title={DB_TEXT[dbState]}>
         <StatusDot state={dbState} />
-        <span>
-          {dbState === "ok"
-            ? "Veritabanı bağlı"
-            : dbState === "err"
-              ? "Veritabanına ulaşılamıyor"
-              : "Durum kontrol ediliyor"}
-        </span>
+        <span>{DB_TEXT[dbState]}</span>
       </div>
     </>
   );
 }
 
-export function Sidebar(props: Parameters<typeof SidebarContent>[0]) {
+export function Sidebar(props: SidebarProps) {
   return (
     <aside className="sp-nav">
       <SidebarContent {...props} />
     </aside>
+  );
+}
+
+/** Dar ekranda menü. Açıkken odak içinde kalır, kapanınca açan düğmeye döner; arkadaki sayfa kaymaz. */
+export function Drawer({ onClose, ...props }: SidebarProps & { onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    (box.current?.querySelector<HTMLElement>('[aria-current="page"]') ?? box.current?.querySelector<HTMLElement>("a"))?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") return close.current();
+      if (event.key !== "Tab") return;
+      const links = [...(box.current?.querySelectorAll<HTMLElement>("a[href]") ?? [])];
+      const edge = event.shiftKey ? links[0] : links.at(-1);
+      if (document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? links.at(-1) : links[0])?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+      // Arka plan bu anda hâlâ etkisiz olabilir; odak bir sonraki çizimde verilir.
+      requestAnimationFrame(() => opener?.isConnected && opener.focus());
+    };
+  }, []);
+
+  return (
+    <>
+      <div className="sp-drawer-backdrop" onClick={onClose} />
+      <div className="sp-drawer" role="dialog" aria-modal="true" aria-label="Menü" ref={box}>
+        <SidebarContent {...props} onNavigate={onClose} />
+      </div>
+    </>
   );
 }

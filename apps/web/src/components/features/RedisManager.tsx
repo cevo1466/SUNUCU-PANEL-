@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { BoltIcon, ClipboardIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type SiteRedis } from "@/lib/api";
-import { formatBytes, formatDateTime, percentOf, thresholdOf } from "@/lib/format";
+import { formatCount, formatBytes, formatDateTime, percentOf, thresholdOf } from "@/lib/format";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
 import { Badge, Field, LoadingRow, Meter, Note } from "@/components/ui/Bits";
@@ -124,9 +124,9 @@ export function RedisManager({ domainId }: { domainId: number }) {
                       threshold={thresholdOf(percentOf(redis.stats.used_bytes, redis.stats.max_bytes))}
                     />
                     <p className="sp-hint">
-                      {redis.stats.keys.toLocaleString("tr")} anahtar · {redis.stats.clients} bağlantı ·{" "}
+                      {formatCount(redis.stats.keys)} anahtar · {redis.stats.clients} bağlantı ·{" "}
                       {total ? `isabet %${Math.round((redis.stats.hits / total) * 100)}` : "henüz okuma yok"} ·{" "}
-                      {redis.stats.evicted.toLocaleString("tr")} anahtar yer açmak için silindi
+                      {formatCount(redis.stats.evicted)} anahtar yer açmak için silindi
                     </p>
                   </>
                 )}

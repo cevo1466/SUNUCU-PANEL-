@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { BoltIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type RedisOverview as Overview } from "@/lib/api";
-import { formatBytes } from "@/lib/format";
+import { formatCount, formatBytes } from "@/lib/format";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
 import { Badge, LoadingRow, Note } from "@/components/ui/Bits";
@@ -61,7 +61,7 @@ export function RedisOverview() {
             {data.shared.enabled ? (
               <Note tone="warn">
                 <strong>Ortak Redis açık.</strong> Eski sürümden kalan bu Redis parolasızdır: her site diğerinin önbelleğini okuyup
-                silebilir. İçinde {data.shared.keys.toLocaleString("tr")} anahtar var.{" "}
+                silebilir. İçinde {formatCount(data.shared.keys)} anahtar var.{" "}
                 {data.legacy.length === 0
                   ? "Site dosyalarında bağlantı bulunamadı."
                   : "Şu sitelerin dosyalarında adresi geçiyor; önce onları kendi Redis'lerine taşıyın:"}
@@ -110,7 +110,7 @@ export function RedisOverview() {
                         <td className="sp-num">
                           {formatBytes(site.used_bytes)} / {site.memory_mb} MB
                         </td>
-                        <td className="sp-num">{site.keys.toLocaleString("tr")}</td>
+                        <td className="sp-num">{formatCount(site.keys)}</td>
                       </tr>
                     ))}
                   </tbody>

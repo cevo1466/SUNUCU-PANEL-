@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 import { api, type AccountRuntime } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
@@ -41,7 +41,7 @@ export default function EnvironmentsPage() {
   const [help, setHelp] = useState<AccountRuntime | null>(null);
 
   return (
-    <AppShell>
+    <>
       <PageHeader title="Çalışma ortamları" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
       {data && !data.module_enabled ? (
         <AccessNotice denied={false} />
@@ -111,6 +111,6 @@ export default function EnvironmentsPage() {
           </div>
         )}
       </Modal>
-    </AppShell>
+    </>
   );
 }

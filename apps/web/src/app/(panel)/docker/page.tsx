@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowPathIcon, CubeIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type AccountRuntime, type DockerStatus, type ManagedServer } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/Panel";
 import { EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -87,7 +87,7 @@ export default function DockerPage() {
     ) : undefined;
 
   return (
-    <AppShell>
+    <>
       <PageHeader title="Docker" breadcrumb="Uygulamalar" actions={serverSelector} />
       {denied ? (
         <Panel>
@@ -142,6 +142,6 @@ export default function DockerPage() {
           {serverId === null && <SystemContainers />}
         </div>
       )}
-    </AppShell>
+    </>
   );
 }

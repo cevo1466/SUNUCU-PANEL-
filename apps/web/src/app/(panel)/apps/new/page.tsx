@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Domain, type AppAccess } from "@/lib/api";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
@@ -54,14 +54,14 @@ export default function NewAppPage() {
 
   if (access?.rights && !access.rights.enabled) {
     return (
-      <AppShell>
+      <>
         <PageHeader title="Yeni uygulama" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
         <AccessNotice denied reason={access.rights.reason} />
-      </AppShell>
+      </>
     );
   }
   return (
-    <AppShell>
+    <>
       <PageHeader title="Yeni uygulama" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
       <form className="sp-stack" onSubmit={submit} noValidate>
         <Panel>
@@ -85,7 +85,7 @@ export default function NewAppPage() {
                   onChange={(event) => setName(event.target.value)}
                 />
               </Field>
-              <Field label="Alan adı (isteğe bağlı)" hint="Listede yoksa önce Domainler sayfasından ekleyin.">
+              <Field label="Alan adı (isteğe bağlı)" hint="Listede yoksa önce Alan adları sayfasından ekleyin.">
                 <select className="sp-input" value={domainId} onChange={(event) => setDomainId(event.target.value)}>
                   <option value="">Sonra bağlayacağım</option>
                   {domains.map((domain) => (
@@ -136,6 +136,6 @@ export default function NewAppPage() {
           </Link>
         </div>
       </form>
-    </AppShell>
+    </>
   );
 }

@@ -26,15 +26,13 @@ import {
   type ServerService,
   type ServerStatus,
 } from "@/lib/api";
-import {
-  formatBytes,
+import { formatCount, formatBytes,
   formatBytesPerSecond,
   formatDateTime,
   formatDuration,
   percentOf,
-  thresholdOf,
-} from "@/lib/format";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+  thresholdOf, } from "@/lib/format";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Meter, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -123,11 +121,7 @@ function formatCpuRamSummary(metrics: HostMetrics | null): { cpu: string; ram: s
 }
 
 export default function ServersPage() {
-  return (
-    <AppShell>
-      <ServersContent />
-    </AppShell>
-  );
+  return <ServersContent />;
 }
 
 function ServersContent() {
@@ -733,7 +727,7 @@ function ServerMetricsView({
 
   const inodePercent = metrics?.inodes ? percentOf(metrics.inodes.used, metrics.inodes.total) : null;
   const inodeText = metrics?.inodes
-    ? `${metrics.inodes.used.toLocaleString("tr-TR")} / ${metrics.inodes.total.toLocaleString("tr-TR")}${inodePercent != null ? ` (%${inodePercent.toFixed(1).replace(".", ",")})` : ""}`
+    ? `${formatCount(metrics.inodes.used)} / ${formatCount(metrics.inodes.total)}${inodePercent != null ? ` (%${inodePercent.toFixed(1).replace(".", ",")})` : ""}`
     : "ölçülemedi";
 
   const loadText = metrics?.load

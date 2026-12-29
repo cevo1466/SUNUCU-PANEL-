@@ -11,20 +11,22 @@ export interface TabDef<T extends string> {
 }
 
 /**
- * WAI-ARIA sekme deseni: ok tuşları sekmeler arasında gezinir, Home/End uçlara
- * gider. Seçili sekme URL'de `?tab=` olarak tutulduğu için sayfa yenilendiğinde
- * kaybolmaz — bunu çağıran sayfa yönetir.
+ * WAI-ARIA sekme deseni: ok tuşları yalnız odağı taşır, Enter veya boşluk seçer (gezinirken her
+ * sekme sunucudan veri okumasın). Seçili sekme URL'de `?tab=` olarak tutulur; bunu çağıran sayfa yönetir.
+ * `sub`: seçili grubun altındaki araçlar; aynı desen, daha küçük görünüm.
  */
 export function Tabs<T extends string>({
   tabs,
   active,
   onChange,
   label,
+  sub = false,
 }: {
   tabs: TabDef<T>[];
   active: T;
   onChange: (id: T) => void;
   label: string;
+  sub?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -42,7 +44,8 @@ export function Tabs<T extends string>({
   }, [active]);
 
   function onKeyDown(event: React.KeyboardEvent) {
-    const index = tabs.findIndex((tab) => tab.id === active);
+    const buttons = [...(listRef.current?.querySelectorAll<HTMLButtonElement>("[role=tab]") ?? [])];
+    const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     let next = -1;
     if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
     else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
@@ -51,12 +54,11 @@ export function Tabs<T extends string>({
     if (next < 0) return;
 
     event.preventDefault();
-    onChange(tabs[next].id);
-    listRef.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
+    buttons[next]?.focus();
   }
 
   return (
-    <div className="sp-tabs" role="tablist" aria-label={label} ref={listRef} onKeyDown={onKeyDown}>
+    <div className={sub ? "sp-subtabs" : "sp-tabs"} role="tablist" aria-label={label} ref={listRef} onKeyDown={onKeyDown}>
       {tabs.map((tab) => (
         <button
           key={tab.id}
@@ -66,12 +68,12 @@ export function Tabs<T extends string>({
           aria-selected={tab.id === active}
           aria-controls={`panel-${tab.id}`}
           tabIndex={tab.id === active ? 0 : -1}
-          className="sp-tab"
+          className={sub ? "sp-subtab" : "sp-tab"}
           onClick={() => onChange(tab.id)}
         >
           {tab.icon && <tab.icon aria-hidden="true" />}
           {tab.label}
-          {typeof tab.count === "number" && <span className="sp-nav-count">{tab.count}</span>}
+          {typeof tab.count === "number" && <span className="sp-tab-count">{tab.count}</span>}
         </button>
       ))}
     </div>

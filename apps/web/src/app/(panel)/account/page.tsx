@@ -5,7 +5,7 @@ import { ClockIcon, ComputerDesktopIcon, KeyIcon } from "@heroicons/react/24/out
 import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
 import { api, ApiError, type AccountSecurity, type AccountSession } from "@/lib/api";
 import { describeUserAgent, formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { ApiKeysPanel } from "@/components/features/ApiKeysPanel";
 import { TwoFactorPanel } from "@/components/features/TwoFactorPanel";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
@@ -201,7 +201,7 @@ export default function AccountPage() {
   }, [load]);
 
   return (
-    <AppShell>
+    <>
       <PageHeader title="Hesap güvenliği" breadcrumb="Genel" />
       <div className="sp-stack">
         {error && (
@@ -267,6 +267,6 @@ export default function AccountPage() {
           </>
         )}
       </div>
-    </AppShell>
+    </>
   );
 }

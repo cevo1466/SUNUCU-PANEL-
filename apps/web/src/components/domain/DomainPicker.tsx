@@ -56,7 +56,7 @@ export function DomainGate({
     return (
       <Panel>
         <PanelBody flush>
-          <LoadingRow label="Domainler yükleniyor" />
+          <LoadingRow label="Alan adları yükleniyor" />
         </PanelBody>
       </Panel>
     );
@@ -72,7 +72,7 @@ export function DomainGate({
             text="Bu sayfa domain başına çalışır. Domain eklendiğinde burada görünür."
             action={
               <Link className="sp-btn sp-btn--primary" href="/domains">
-                Domainlere git
+                Alan adlarına git
               </Link>
             }
           />

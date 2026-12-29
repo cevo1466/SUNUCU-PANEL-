@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { FunnelIcon } from "@heroicons/react/24/outline";
-import { formatDateTime } from "@/lib/format";
+import { formatCount, formatDateTime } from "@/lib/format";
 import { spamFilter, spamReasons, type SpamConfig, type SpamResult, type SpamStatus } from "@/lib/mail-server";
 import { FormModal } from "@/components/features/docker/shared";
 import { SecurityPage, useGuard } from "@/components/features/security/shared";
@@ -59,7 +59,7 @@ function Installed({ status, onRemove }: { status: SpamStatus; onRemove: () => v
         </Note>
       )}
       <Panel>
-        <PanelHead title="Son taramalar" note={stats ? `Filtre açıldığından beri ${stats.scanned.toLocaleString("tr-TR")} ileti, ${held.toLocaleString("tr-TR")} karantina` : undefined} />
+        <PanelHead title="Son taramalar" note={stats ? `Filtre açıldığından beri ${formatCount(stats.scanned)} ileti, ${formatCount(held)} karantina` : undefined} />
         <PanelBody flush>
           {!status.running ? <EmptyState title="Kontrol edilemedi" text="Filtre çalışmıyor." /> : status.recent.length === 0 ? <EmptyState title="Henüz ileti taranmadı" /> : <Results rows={status.recent} config={config} />}
         </PanelBody>

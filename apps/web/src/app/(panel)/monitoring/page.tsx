@@ -13,7 +13,7 @@ import {
 import type { Monitoring, MonitoringRange, MonitoringSample } from "@studio-panel/shared";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes, formatClock, formatDateTime, formatDuration, percentOf, thresholdOf } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { EmptyState, LoadingRow, Meter, Note } from "@/components/ui/Bits";
 import type { ChartPoint } from "@/components/chart/AreaChart";
@@ -328,21 +328,21 @@ export default function MonitoringPage() {
 
   if (denied) {
     return (
-      <AppShell>
+      <>
         <PageHeader title="Kaynak izleme" breadcrumb="Sunucu" />
         <Panel>
           <EmptyState
             icon={LockClosedIcon}
             title="Bu sayfa yalnız yöneticiye açık"
-            text="Sitelerinizin durumunu Domainler sayfasında görebilirsiniz."
+            text="Sitelerinizin durumunu Alan adları sayfasında görebilirsiniz."
           />
         </Panel>
-      </AppShell>
+      </>
     );
   }
 
   return (
-    <AppShell>
+    <>
       <PageHeader
         title="Kaynak izleme"
         breadcrumb="Sunucu"
@@ -374,6 +374,6 @@ export default function MonitoringPage() {
         )}
         <AlertSettingsPanel />
       </div>
-    </AppShell>
+    </>
   );
 }

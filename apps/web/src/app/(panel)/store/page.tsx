@@ -4,23 +4,19 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { api, type AppAccess, type Domain, type StoreItem, type StoreSecret } from "@/lib/api";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { Badge, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { AttachWarning } from "@/components/features/apps/DomainSwitch";
+import { InstallWordPress } from "@/components/features/wordpress/InstallWordPress";
 import { FormModal, ListError, usePolled } from "@/components/features/docker/shared";
 
-type Installed = { url: string; admin_user: string; admin_password: string };
 type InstalledApp = { id: number; name: string; first_run: string; secret: StoreSecret };
 
 export default function StorePage() {
-  return (
-    <AppShell>
-      <Store />
-    </AppShell>
-  );
+  return <Store />;
 }
 
 function Store() {
@@ -30,7 +26,6 @@ function Store() {
     if (user) api.appAccess().then(setAccess, () => undefined);
   }, [user]);
   const [wordpress, setWordpress] = useState(false);
-  const [done, setDone] = useState<Installed | null>(null);
   const [chosen, setChosen] = useState<StoreItem | null>(null);
   const router = useRouter();
   const [app, setApp] = useState<InstalledApp | null>(null);
@@ -65,7 +60,7 @@ function Store() {
         </Panel>
         {access && (access.admin || access.rights?.store) && <Packages onInstall={setChosen} admin={access.admin} />}
       </div>
-      {wordpress && <WordPressForm onClose={() => setWordpress(false)} onDone={setDone} />}
+      <InstallWordPress open={wordpress} onClose={() => setWordpress(false)} />
       {chosen && access && <PackageForm item={chosen} servers={access.servers} onClose={() => setChosen(null)} onSecret={setApp} />}
       <Modal
         open={app !== null}
@@ -90,40 +85,6 @@ function Store() {
               <input className="sp-input sp-mono" readOnly value={app.secret.value} />
             </Field>
             <Note tone="warn">{app.secret.label} bir daha gösterilmez.</Note>
-          </div>
-        )}
-      </Modal>
-      <Modal
-        open={done !== null}
-        onClose={() => setDone(null)}
-        locked
-        title="WordPress kuruldu"
-        footer={
-          <Button variant="primary" onClick={() => setDone(null)}>
-            Bilgileri kaydettim
-          </Button>
-        }
-      >
-        {done && (
-          <div className="sp-stack">
-            <p>
-              Site:{" "}
-              <a href={done.url} target="_blank" rel="noreferrer">
-                {done.url}
-              </a>
-              <br />
-              Yönetim:{" "}
-              <a href={`${done.url}/wp-admin/`} target="_blank" rel="noreferrer">
-                {done.url}/wp-admin/
-              </a>
-            </p>
-            <Field label="Kullanıcı adı">
-              <input className="sp-input sp-mono" readOnly value={done.admin_user} />
-            </Field>
-            <Field label="Parola">
-              <input className="sp-input sp-mono" readOnly value={done.admin_password} />
-            </Field>
-            <Note tone="warn">Parola bir daha gösterilmez.</Note>
           </div>
         )}
       </Modal>
@@ -284,36 +245,6 @@ function PackageForm({ item, servers, onClose, onSecret }: { item: StoreItem; se
         hint={item.database_memory_mb ? `Yanında kurulan veritabanı ayrıca en çok ${item.database_memory_mb} MB kullanır.` : undefined}
       >
         <input className="sp-input" type="number" min={64} value={memory} onChange={(event) => setMemory(event.target.value)} />
-      </Field>
-    </FormModal>
-  );
-}
-
-function WordPressForm({ onClose, onDone }: { onClose: () => void; onDone: (result: Installed) => void }) {
-  const [domain, setDomain] = useState("");
-  const [title, setTitle] = useState("");
-  const [user, setUser] = useState("");
-  const [email, setEmail] = useState("");
-  async function install() {
-    if (!domain) throw new Error("Alan adı seçin.");
-    if (!title.trim()) throw new Error("Site başlığını yazın.");
-    if (!/^[A-Za-z0-9._-]{3,40}$/.test(user.trim())) {
-      throw new Error("Yönetici adı 3-40 karakter olmalı; harf, rakam, nokta, - ve _ kullanılabilir.");
-    }
-    if (!/^\S+@\S+\.\S+$/.test(email.trim())) throw new Error("Geçerli bir e-posta adresi yazın.");
-    onDone(await api.installWordPress(Number(domain), { title: title.trim(), admin_user: user.trim(), admin_email: email.trim() }));
-  }
-  return (
-    <FormModal title="WordPress kur" submitLabel="Kur" onClose={onClose} onSubmit={install}>
-      <DomainField value={domain} onChange={setDomain} needsSsl={false} />
-      <Field label="Site başlığı">
-        <input className="sp-input" value={title} maxLength={100} onChange={(event) => setTitle(event.target.value)} />
-      </Field>
-      <Field label="Yönetici kullanıcı adı" hint="Parolayı panel üretir ve kurulum bitince gösterir.">
-        <input className="sp-input sp-mono" value={user} maxLength={40} autoComplete="off" onChange={(event) => setUser(event.target.value)} />
-      </Field>
-      <Field label="Yönetici e-postası">
-        <input className="sp-input" type="email" value={email} maxLength={100} onChange={(event) => setEmail(event.target.value)} />
       </Field>
     </FormModal>
   );

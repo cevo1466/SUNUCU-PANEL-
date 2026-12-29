@@ -33,47 +33,42 @@ const ICONS: Record<Tone, typeof CheckCircleIcon> = {
   info: InformationCircleIcon,
 };
 
-const DURATION: Record<Tone, number> = {
-  ok: 4000,
-  info: 5000,
-  // Hata mesajı okunacak bir şey söylüyor; kendiliğinden kaybolmaz.
-  err: 9000,
-};
+/** Hata okunup bir şey yapılmasını ister; kapatılana kadar kalır. */
+const DURATION: Record<Tone, number | null> = { ok: 4000, info: 5000, err: null };
+const TICK = 250;
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const nextId = useRef(1);
-  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+  const left = useRef(new Map<number, number>());
+  const box = useRef<HTMLDivElement>(null);
 
   const dismiss = useCallback((id: number) => {
+    left.current.delete(id);
     setToasts((current) => current.filter((t) => t.id !== id));
-    const timer = timers.current.get(id);
-    if (timer) {
-      clearTimeout(timer);
-      timers.current.delete(id);
-    }
   }, []);
 
-  const push = useCallback(
-    (tone: Tone, title: string, text?: string) => {
-      const id = nextId.current++;
-      setToasts((current) => [...current.slice(-3), { id, tone, title, text }]);
-      timers.current.set(
-        id,
-        setTimeout(() => dismiss(id), DURATION[tone]),
-      );
-    },
-    [dismiss],
-  );
+  const push = useCallback((tone: Tone, title: string, text?: string) => {
+    const id = nextId.current++;
+    const duration = DURATION[tone];
+    if (duration !== null) left.current.set(id, duration);
+    // Aynı hata üst üste binmesin; en çok dört bildirim görünür.
+    setToasts((current) => [...current.filter((t) => t.title !== title || t.text !== text).slice(-3), { id, tone, title, text }]);
+  }, []);
 
-  // Sekme kapanırken/bileşen sökülürken bekleyen zamanlayıcılar kalmasın.
+  // Süre, üzerinde durulurken, odak içindeyken veya sekme arkadayken işlemez.
+  const waiting = toasts.some((toast) => toast.tone !== "err");
   useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      pending.forEach((timer) => clearTimeout(timer));
-      pending.clear();
-    };
-  }, []);
+    if (!waiting) return;
+    const timer = window.setInterval(() => {
+      if (document.hidden || box.current?.matches(":hover, :focus-within")) return;
+      for (const [id, ms] of [...left.current]) {
+        if (ms <= TICK) dismiss(id);
+        else left.current.set(id, ms - TICK);
+      }
+    }, TICK);
+    return () => window.clearInterval(timer);
+  }, [waiting, dismiss]);
 
   const api = useMemo<ToastApi>(
     () => ({
@@ -87,7 +82,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="sp-toasts" role="status" aria-live="polite" aria-atomic="false">
+      <div ref={box} className="sp-toasts" role="status" aria-live="polite" aria-atomic="false">
         {toasts.map((toast) => {
           const Icon = ICONS[toast.tone];
           return (

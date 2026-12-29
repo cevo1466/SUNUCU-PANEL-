@@ -432,7 +432,7 @@ export function MailManager({
                 ))}
               </div>
               <div style={{ marginTop: 8 }}>
-                <Button size="sm" variant="primary" onClick={fixDns} loading={dnsFixing}>
+                <Button size="sm" onClick={fixDns} loading={dnsFixing}>
                   Eksik kayıtları oluştur
                 </Button>
               </div>

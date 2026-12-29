@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { DomainGate, DomainPicker } from "@/components/domain/DomainPicker";
 import { FileManager } from "@/components/features/FileManager";
 
@@ -41,9 +41,5 @@ function FilesView() {
 }
 
 export default function FilesPage() {
-  return (
-    <AppShell>
-      <FilesView />
-    </AppShell>
-  );
+  return <FilesView />;
 }

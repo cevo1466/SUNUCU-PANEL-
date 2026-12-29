@@ -8,8 +8,11 @@ import { errorText } from "@/components/features/docker/shared";
 import { BrandMark, useBrand } from "@/components/layout/Brand";
 import { EmptyState, Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
+import { CopyButton } from "@/components/ui/CopyButton";
+import { readOnboarding } from "@/lib/onboarding";
+import { useResource } from "@/lib/useResource";
 import { useToast } from "@/components/ui/Toast";
 
 const MAX_LOGO_BYTES = 256 * 1024;
@@ -111,20 +114,36 @@ function BrandingPanel() {
   );
 }
 
+/** Adres sunucudaki betikle değişir: sertifika, posta adı ve DNS denetimi birlikte yapılır. */
+function AddressPanel() {
+  const data = useResource(readOnboarding);
+  const ready = data.data?.steps.find((step) => step.key === "panel_domain")?.done;
+  const command = `sudo bash /opt/studio-panel-installer/${ready ? "configure-panel-host.sh" : "configure-domain.sh"}`;
+  return (
+    <Panel>
+      <PanelHead title="Panel adresi" note={ready === undefined ? undefined : ready ? "Alan adı bağlı" : "Alan adı bekliyor"} />
+      <PanelBody>
+        <div className="sp-stack">
+          <p>{ready === false ? "Panel henüz bir alan adına bağlı değil. Alan adının A kaydını bu sunucuya yönlendirdikten sonra aşağıdaki komutu sunucuda çalıştırın; sertifikayı da kendisi alır." : "Panelin adresini değiştirmek için aşağıdaki komutu sunucuda çalıştırın. Siteler ve posta etkilenmez."}</p>
+          <pre className="sp-code" translate="no">{command}</pre>
+          <div><CopyButton size="sm" text={command} label="Komutu kopyala" /></div>
+          <p className="sp-hint">Komut sunucunun kendisinde, SSH ile çalışır; panelin web terminalinde bulunmaz.</p>
+        </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
 function SettingsContent() {
   const { user } = useShell();
   return (
     <>
       <PageHeader title="Panel ayarları" breadcrumb="Sunucu" />
-      {user?.role === "admin" ? <BrandingPanel /> : <EmptyState icon={SwatchIcon} title="Bu sayfa yalnız yöneticiye açık" />}
+      {user?.role === "admin" ? <div className="sp-stack"><AddressPanel /><BrandingPanel /></div> : <EmptyState icon={SwatchIcon} title="Bu sayfa yalnız yöneticiye açık" />}
     </>
   );
 }
 
 export default function SettingsPage() {
-  return (
-    <AppShell>
-      <SettingsContent />
-    </AppShell>
-  );
+  return <SettingsContent />;
 }

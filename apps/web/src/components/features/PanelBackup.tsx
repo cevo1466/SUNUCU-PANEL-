@@ -86,7 +86,7 @@ export function PanelBackup() {
               </div>
             )}
             <p className="sp-hint">
-              Yönetici ve müşteri girişleri ile işlem geçmişi domain yedeklerinde bulunmaz, burada ayrıca saklanır.
+              Yönetici ve müşteri girişleri ile işlem geçmişi site yedeklerinde bulunmaz, burada ayrıca saklanır.
               Otomatik yedekleme açıksa her gece alınır.
             </p>
             {!backups && !loadError && <LoadingRow label="Yedekler okunuyor" />}

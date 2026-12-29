@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 import { DocumentTextIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { api } from "@/lib/api";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { LogView } from "@/components/ui/LogView";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { EmptyState } from "@/components/ui/Bits";
@@ -30,10 +30,10 @@ const LOGS = [
 /** Sunucu günlükleri: seçilen kaynağın son satırları. */
 export default function ServerLogsPage() {
   return (
-    <AppShell>
+    <>
       <PageHeader title="Sistem günlükleri" breadcrumb="Sunucu" />
       <Content />
-    </AppShell>
+    </>
   );
 }
 

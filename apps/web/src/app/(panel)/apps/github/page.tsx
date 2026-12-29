@@ -18,7 +18,7 @@ import {
   type GitHubAppSetupGuide,
 } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Modal } from "@/components/ui/Modal";
@@ -555,9 +555,5 @@ function GitHubAppsContent() {
 }
 
 export default function GitHubAppsPage() {
-  return (
-    <AppShell>
-      <GitHubAppsContent />
-    </AppShell>
-  );
+  return <GitHubAppsContent />;
 }
