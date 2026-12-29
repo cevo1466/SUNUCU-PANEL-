@@ -26,6 +26,7 @@ import mailRoutes from "./routes/mail.js";
 import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
+import webRoutes from "./routes/web.js";
 import isolationRoutes from "./routes/isolation.js";
 import { quotaChanged, startQuotaMonitor } from "./lib/quota.js";
 import quotaRoutes from "./routes/quota.js";
@@ -191,6 +192,7 @@ export async function buildServer() {
   await fastify.register(webmailRoutes);
   await fastify.register(databasesRoutes);
   await fastify.register(runtimeRoutes);
+  await fastify.register(webRoutes);
   await fastify.register(isolationRoutes);
   await fastify.register(redisRoutes);
   await fastify.register(quotaRoutes);

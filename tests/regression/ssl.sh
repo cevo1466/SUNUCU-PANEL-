@@ -2,7 +2,7 @@
 # SSL: gerçek certbot, yerel ACME sunucusu (Pebble) ve panelin kendi BIND'i.
 # Gerçek Let's Encrypt'e ya da internete açık bir alan adına bağlanılmaz.
 source "$(dirname "$0")/lib.sh"
-for host in guvenli.test www.guvenli.test webmail.guvenli.test; do PANEL_RUN_ARGS+=(--add-host "$host:$IP"); done
+for host in guvenli.test www.guvenli.test www2.guvenli.test webmail.guvenli.test; do PANEL_RUN_ARGS+=(--add-host "$host:$IP"); done
 start_panel
 
 cat > "$WORK/pebble.json" <<'JSON'
@@ -45,6 +45,25 @@ is 'panel HTTPS yayınını tanıyor' true "$(json .https)"
 [[ "$(json .https)" == true ]] || note "$(px sh -c 'ls -l /etc/nginx/conf.d/; grep -n listen /etc/nginx/conf.d/guvenli.test.conf' | tr '\n' ' ')"
 put_file "$D" public/t.php '<?php echo "php-https";'
 is 'yayın türü değişince HTTPS korunuyor' php-https "$(https guvenli.test /t.php)"
+
+echo '» Ek adlar, www tercihi ve düz HTTP'
+api POST "/api/domains/$D/aliases" '{"name":"www2.guvenli.test"}'; is 'ek ad eklendi' 201 "$CODE"
+must POST "/api/domains/$D/dns" "{\"record_type\":\"A\",\"name\":\"www2\",\"content\":\"$IP\",\"ttl\":300}"; api POST "/api/domains/$D/dns/local-apply"
+is 'sertifika kapsamadan ek ad HTTPS açmıyor' 000 "$(curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "www2.guvenli.test:443:$IP" https://www2.guvenli.test/)"
+is 'ek ad HTTP üzerinden çalışıyor' php-https "$(site www2.guvenli.test /t.php)"
+api POST "/api/domains/$D/ssl/request"; is 'ek adla yeni sertifika' 200 "$CODE"
+has 'sertifika ek adı kapsıyor' www2.guvenli.test "$(served guvenli.test -ext subjectAltName)"
+is 'ek ad HTTPS üzerinden açık' php-https "$(https www2.guvenli.test /t.php)"
+api PUT "/api/domains/$D/web" '{"canonical":"www"}'; is 'www asıl ad yapıldı' 200 "$CODE"
+is 'www içeriği sunuyor' php-https "$(https www.guvenli.test /t.php)"
+is 'www olmayan ad www adresine gidiyor' '301 https://www.guvenli.test/t.php' "$(curl -sk -o /dev/null -w '%{http_code} %{redirect_url}' --resolve "guvenli.test:443:$IP" https://guvenli.test/t.php)"
+is 'HTTP tek sıçramada www adresine gidiyor' '301 https://www.guvenli.test/t.php' "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' -H 'Host: guvenli.test' "http://$IP/t.php")"
+api PUT "/api/domains/$D/web" '{"canonical":"both"}'
+is 'iki ad da aynı içeriği sunuyor' 'php-https php-https' "$(https guvenli.test /t.php) $(https www.guvenli.test /t.php)"
+api PUT "/api/domains/$D/web" '{"canonical":"auto","https_redirect":false}'
+is 'HTTPS yönlendirmesi kapatılınca HTTP açık' php-https "$(site guvenli.test /t.php)"
+api PUT "/api/domains/$D/web" '{"https_redirect":true}'
+api GET "/api/domains/$D/web"; is 'sertifikanın kapsadığı adlar gösteriliyor' 'true true' "$(json '(.www_covered|tostring)+" "+(.aliases[0].https|tostring)')"
 
 echo '» Ücretli (özel) sertifika'
 new_domain ozel.test; C=$DOMAIN_ID

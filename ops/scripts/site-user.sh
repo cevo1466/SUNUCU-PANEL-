@@ -510,6 +510,9 @@ case "$CMD" in
     [[ "$first" =~ ^version=([0-9]{2})$ ]] || fail "PHP sürümü belirtilmedi."
     version="${BASH_REMATCH[1]}"
     case " $PHP_VERSIONS " in *" $version "*) ;; *) fail "Desteklenmeyen PHP sürümü: $version" ;; esac
+    if [ "$version" != "$(site_php "$DOMAIN")" ] && python3 -c 'import json,sys; sys.exit(sys.argv[1] not in json.load(open("/var/lib/panel-state/php/php.json"))["off_versions"])' "$version" 2>/dev/null; then
+      fail "PHP ${version:0:1}.${version:1} yeni seçime kapalı."
+    fi
     [ -x "/usr/sbin/php-fpm$version" ] || fail "PHP $version bu sunucuda kurulu değil. Altyapı güncellemesi gerekiyor."
     settings="$(check_php_settings)"
     mkdir -p "$SITE_PHP"; chmod 0755 "$SITE_PHP"

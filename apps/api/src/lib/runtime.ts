@@ -1,8 +1,10 @@
 import { execFile } from "node:child_process";
+import fs from "node:fs/promises";
 import net from "node:net";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { secretBox } from "./secret-box.js";
+import { bodyLimitMb, parseWebSettings, redirectLines, type AliasRow, type WebSettings } from "./web-settings.js";
 
 const execFileAsync = promisify(execFile);
 const appBox = secretBox("panel-secret.key");
@@ -21,22 +23,29 @@ export interface DomainRuntime {
   basic_auth_line?: string | null;
   /** Uygulama uzak sunucudaysa Nginx'in karşılıklı TLS ile bağlandığı yer. */
   node?: { id: number; host: string; port: number } | null;
+  /** Site başına web ayarları; yoksa varsayılan (v2) davranış. */
+  web?: WebSettings;
+  aliases?: AliasRow[];
 }
 
 /** Domainin kayıtlı çalışma tipi. Uygulaması silinmiş domain önceki ayarına, o da bilinmiyorsa statik siteye döner. */
 export async function readRuntime(pg: Pick<Pool | PoolClient, "query">, domainId: number): Promise<DomainRuntime> {
-  const { rows } = await pg.query<DomainRuntime & { app_env_encrypted?: string | null; previous_runtime?: DomainRuntime | null }>(
-    `SELECT d.runtime_type, d.php_version, d.proxy_port, d.previous_runtime, a.name AS app_name, a.env_encrypted AS app_env_encrypted,
+  const { rows } = await pg.query<
+    DomainRuntime & { app_env_encrypted?: string | null; previous_runtime?: DomainRuntime | null; web_settings?: unknown; aliases?: AliasRow[] }
+  >(
+    `SELECT d.web_settings, (SELECT COALESCE(json_agg(json_build_object('name', x.name, 'kind', x.kind) ORDER BY x.name), '[]') FROM domain_aliases x WHERE x.domain_id = d.id) AS aliases,
+            d.runtime_type, d.php_version, d.proxy_port, d.previous_runtime, a.name AS app_name, a.env_encrypted AS app_env_encrypted,
             CASE WHEN a.move_pending THEN NULLIF(-a.moved_from, 0) ELSE a.runtime END AS app_account,
             CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('id', s.id, 'host', s.host, 'port', s.port) END AS node
        FROM domains d LEFT JOIN apps a ON a.domain_id = d.id LEFT JOIN managed_servers s ON s.id = a.server_id WHERE d.id = $1`,
     [domainId],
   );
   const runtime = rows[0];
+  const site = { web: parseWebSettings(runtime?.web_settings), aliases: runtime?.aliases ?? [] };
   if (!runtime || (runtime.runtime_type === "app" && !runtime.app_name)) {
     const previous = runtime?.previous_runtime;
-    if (previous) return { runtime_type: previous.runtime_type, php_version: previous.php_version, proxy_port: previous.proxy_port };
-    return { runtime_type: "static", php_version: null, proxy_port: null };
+    if (previous) return { runtime_type: previous.runtime_type, php_version: previous.php_version, proxy_port: previous.proxy_port, ...site };
+    return { runtime_type: "static", php_version: null, proxy_port: null, ...site };
   }
   let basicAuthLine: string | null = null;
   if (runtime.runtime_type === "app" && runtime.app_env_encrypted) {
@@ -57,6 +66,7 @@ export async function readRuntime(pg: Pick<Pool | PoolClient, "query">, domainId
     ...(runtime.app_account && { app_account: runtime.app_account }),
     ...(basicAuthLine && { basic_auth_line: basicAuthLine }),
     ...(runtime.node && { node: runtime.node }),
+    ...site,
   };
 }
 
@@ -84,10 +94,15 @@ export async function discoverPhpVersions(): Promise<string[]> {
   } catch {
     // execFile'ın kendisi başarısız olursa (sh yoksa) sessizce boş liste döner.
   }
-  return Array.from(found).sort();
+  // Yöneticinin yeni seçime kapattığı sürüm listelenmez (ops/scripts/php-ctl.py).
+  const off = await fs.readFile("/var/lib/panel-state/php/php.json", "utf8").then(
+    (text) => (JSON.parse(text) as { off_versions?: string[] }).off_versions ?? [],
+    () => [] as string[],
+  );
+  return Array.from(found).filter((version) => !off.includes(version.replace(".", ""))).sort();
 }
 
-const PHP_VERSION_PATTERN = /^\d\.\d{1,2}$/;
+const PHP_VERSION_PATTERN = /^\d\.\d$/;
 
 export class RuntimeError extends Error {
   constructor(
@@ -167,6 +182,8 @@ export const HYGIENE_DENY_BLOCK = [
 export interface IsolatedSite {
   root: string;
   phpSocket: string;
+  /** Siteye özel Apache'nin portu (web ayarı "apache" iken). */
+  apachePort?: number | null;
 }
 
 export function buildLocationBlock(
@@ -178,7 +195,21 @@ export function buildLocationBlock(
   // sitenin dosyasını gösteren bir bağ koyup onu Nginx'e okutamasın. Denetim
   // domain kökünden başlar: `public` klasörünün kendisi de bağ yapılabilir.
   const links = site ? `    disable_symlinks if_not_owner from=${site.root};\n\n` : "";
-  return links + HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime, site, domainName);
+  return links + siteLines(runtime) + HYGIENE_DENY_BLOCK + buildRuntimeLocationBlock(runtime, site, domainName);
+}
+
+/** Web ayarlarının server düzeyindeki satırları; varsayılan ayarda boştur. */
+function siteLines(runtime: DomainRuntime): string {
+  const { web } = runtime;
+  if (!web) return "";
+  const lines: string[] = [];
+  const body = runtime.runtime_type === "php" ? bodyLimitMb(web.php) : null;
+  if (body) lines.push(`    client_max_body_size ${body}m;`);
+  if (web.noindex) lines.push('    add_header X-Robots-Tag "noindex, nofollow" always;');
+  // Yalnız Nginx'in ürettiği hata yanıtları; uygulamanın kendi hata sayfası değişmez.
+  for (const [code, page] of Object.entries(web.error_pages)) lines.push(`    error_page ${code} ${page};`);
+  lines.push(...redirectLines(web.redirects));
+  return lines.length ? `${lines.join("\n")}\n\n` : "";
 }
 
 /** Uzak sunucunun Nginx'ine giden bağlantı. Karşı tarafın sertifikası, o sunucuya özel CA ile doğrulanır. */
@@ -204,6 +235,26 @@ export const nodeMark = ({ id, host, port }: NonNullable<DomainRuntime["node"]>)
 
 function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | null, domainName?: string): string {
   if (runtime.runtime_type === "php") {
+    const seconds = runtime.web?.php.max_execution_time;
+    const wait = seconds && seconds + 30 > 60 ? seconds + 35 : null;
+    if (site?.apachePort) {
+      return [
+        // Ziyaretçinin gerçek şeması: önde Cloudflare varsa onun bildirdiği.
+        "    set $sp_scheme $scheme;",
+        '    if ($http_x_forwarded_proto = "https") { set $sp_scheme https; }',
+        "    location / {",
+        `        proxy_pass http://${NGINX_UPSTREAM_HOST}:${site.apachePort};`,
+        "        proxy_http_version 1.1;",
+        '        proxy_set_header Connection "";',
+        "        proxy_set_header Host $host;",
+        "        proxy_set_header X-Real-IP $remote_addr;",
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "        proxy_set_header X-Forwarded-Proto $sp_scheme;",
+        "        proxy_redirect off;",
+        ...(wait ? [`        proxy_read_timeout ${wait}s;`] : []),
+        "    }",
+      ].join("\n");
+    }
     return [
       "    location / {",
       // Bu satır olmadan yalnız index.php içeren klasör 403 verir: $uri/
@@ -217,6 +268,7 @@ function buildRuntimeLocationBlock(runtime: DomainRuntime, site: IsolatedSite | 
       `        fastcgi_pass ${site ? `unix:${site.phpSocket}` : `${NGINX_UPSTREAM_HOST}:${PHP_FPM_PORT}`};`,
       "        fastcgi_index index.php;",
       "        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;",
+      ...(wait ? [`        fastcgi_read_timeout ${wait}s;`] : []),
       "    }",
     ].join("\n");
   }

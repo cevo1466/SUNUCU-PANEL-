@@ -212,6 +212,10 @@ fi
 # beklesin ve yer açılınca teslim edilsin. Eski kurulumlara da eklenir.
 grep -q '^quota_full_tempfail' /etc/dovecot/dovecot.conf || printf 'quota_full_tempfail = yes\n' >> /etc/dovecot/dovecot.conf
 
+# Çekirdeğinde IPv6 bulunmayan sunucuda Dovecot [::] adresini dinleyemediği için hiç açılmıyordu.
+sed -i '/# ipv6-yok$/d' /etc/dovecot/dovecot.conf
+[[ -e /proc/net/if_inet6 ]] || printf 'listen = * # ipv6-yok\n' >> /etc/dovecot/dovecot.conf
+
 if [[ ! -f "$STATE/opendkim/.panel-configured" ]]; then
   cat > /etc/opendkim/opendkim.conf <<'EOF'
 BaseDirectory /run/opendkim
@@ -256,6 +260,7 @@ chmod 0751 /etc/bind /etc/bind/zones
 
 # PHP-FPM ayarı konteynerin katmanındadır; ortak havuz ve izole siteler her
 # açılışta kayıttan yeniden kurulur.
+/opt/panel-template/ops/scripts/php-ctl.py restore >/dev/null || log "UYARI: PHP eklenti seçimleri tam uygulanamadı"
 /opt/panel-template/ops/scripts/site-user.sh sync || die "PHP havuzları kurulamadı"
 
 if [[ ! -f /etc/nginx/conf.d/studio-panel.conf ]]; then
@@ -387,6 +392,8 @@ fi
 # Siteler panelden ve veritabanlarından önce açılır: güncelleme ve yeniden
 # başlatmada kesinti Nginx ile PHP'nin açılışı kadar sürer.
 (umask 022; /usr/sbin/php-fpm84 --fpm-config /etc/php84/php-fpm.conf) >/dev/null 2>&1 || log "UYARI: PHP açılamadı; gözetmen yeniden deneyecek"
+# Diğer PHP sürümleri ve siteye özel Apache'ler yalnız onları kullanan site varsa açılır.
+/opt/panel-template/ops/scripts/site-user.sh php-ensure || log "UYARI: Bazı site servisleri açılamadı; gözetmen yeniden deneyecek"
 log "Siteler açık"
 
 # Parolasız ortak Redis yalnız onu kullanan eski kurulumlarda sürer.

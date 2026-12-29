@@ -16,6 +16,10 @@ const execFileAsync = promisify(execFile);
  * ya da izole sanılıp izole olmaz.
  */
 const REGISTRY = process.env.SITE_REGISTRY_DIR ?? "/var/lib/panel-state/site-users";
+/** Sitenin GERÇEK PHP sürümü ve ayarları; site-user.sh php-set yazar, panel okur. */
+const SITE_PHP = process.env.SITE_PHP_DIR ?? "/var/lib/panel-state/site-php";
+/** Kaydı olmayan sitenin sürümü (site-user.sh DEFAULT_PHP). */
+export const DEFAULT_PHP = "8.4";
 export const SITE_UID_BASE = 20_000;
 
 export class SiteUserError extends Error {}
@@ -42,13 +46,48 @@ export function anyIsolated(): boolean {
   }
 }
 
+/** Sitenin PHP'si şu an hangi sürümle çalışıyor? Panel kaydına değil havuzun dosyasına bakar. */
+export function sitePhpVersion(domainName: string): string {
+  assertValidDomainName(domainName);
+  try {
+    const match = /^version=(\d)(\d)$/m.exec(fsSync.readFileSync(path.join(SITE_PHP, domainName), "utf8"));
+    return match ? `${match[1]}.${match[2]}` : DEFAULT_PHP;
+  } catch {
+    return DEFAULT_PHP;
+  }
+}
+
 /** Nginx konteyneri bu yolu görür: /var/www/vhosts iki tarafta da aynıdır. */
 export function phpSocket(domainName: string): string | null {
   const uid = siteUid(domainName);
-  return uid === null ? null : `/var/www/vhosts/.sp-php/${uid}.sock`;
+  if (uid === null) return null;
+  const version = sitePhpVersion(domainName);
+  return `/var/www/vhosts/.sp-php/${uid}${version === DEFAULT_PHP ? "" : `-${version.replace(".", "")}`}.sock`;
 }
 
-type Command = "isolate" | "release" | "refresh" | "adopt" | "remove" | "gate" | "check" | "repair" | "usage" | "redis-usage";
+/** site-user.sh apache_port ile aynı hesap. */
+export const apachePort = (uid: number): number => 40_000 + uid - SITE_UID_BASE;
+
+type Command =
+  | "php-finish"
+  | "php-undo"
+  | "php-probe"
+  | "engine"
+  | "isolate" | "release" | "refresh" | "adopt" | "remove" | "gate" | "check" | "repair" | "usage" | "redis-usage";
+
+/** PHP sürümünü ve ayarlarını dener; açılmazsa betik eski hâline döner ve nedenini söyler. */
+export async function setSitePhp(domainName: string, version: string, lines: string[]): Promise<void> {
+  assertValidDomainName(domainName);
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("sudo", rootArgs("site-user.sh", "php-set", domainName), { stdio: ["pipe", "ignore", "pipe"], timeout: 120_000 });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (part: string) => (stderr = (stderr + part).slice(-8192)));
+    child.on("error", reject);
+    child.stdin.on("error", () => {});
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new SiteUserError(/^HATA: (.+)$/m.exec(stderr)?.[1] ?? "PHP ayarı uygulanamadı."))));
+    child.stdin.end(`version=${version.replace(".", "")}\n${lines.join("\n")}\n`);
+  });
+}
 
 export async function siteUserCtl(command: Command, ...args: string[]): Promise<string> {
   try {

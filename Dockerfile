@@ -24,7 +24,8 @@ RUN set -e; \
     ext="bcmath ctype curl dom exif fileinfo fpm gd iconv intl mbstring mysqli openssl pdo pdo_mysql pdo_pgsql pecl-redis pgsql phar session simplexml sodium tokenizer xml xmlreader xmlwriter zip"; \
     list="php84-opcache php84-ftp php84-soap php84-gettext php84-calendar php83 php83-opcache php85"; \
     for v in 83 85; do for e in $ext ftp soap gettext calendar; do list="$list php$v-$e"; done; done; \
-    apk add --no-cache $list apache2 apache2-proxy dovecot-pigeonhole-plugin age mariadb-backup patch
+    apk add --no-cache $list apache2 apache2-proxy dovecot-pigeonhole-plugin age mariadb-backup patch; \
+    ln -sf php84 /usr/bin/php
 # WP-CLI: resmî GitHub sürümü, özetiyle sabit.
 ARG WP_CLI_VERSION=3.0.0
 ARG WP_CLI_SHA256=c34f478b7094c3495aa52b03dc8a1957cd8edbfe22c619b45d0796a1f3d35f99

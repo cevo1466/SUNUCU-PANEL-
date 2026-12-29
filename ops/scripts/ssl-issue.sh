@@ -180,6 +180,15 @@ case "$DOMAIN" in
     ;;
 esac
 
+# --- Panelden eklenen ek adlar ---
+# Liste root'a ait, yayindaki dosyadan okunur. Cozumlenmeyen ad istenmez.
+ALIAS_ARGS=()
+while read -r _alias; do
+  [[ "$_alias" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] || continue
+  if resolves_host "$_alias"; then ALIAS_ARGS+=(-d "$_alias"); echo "» $_alias sertifikaya ekleniyor."
+  else echo "» $_alias cozumlenmiyor; sertifikaya eklenmiyor."; fi
+done < <(sed -n 's/^# sp-alias: //p' "$DEST_CONF" | tr ' ' '\n' | sort -u)
+
 # --cert-name "$DOMAIN": ad listesi degistiginde (ornegin www eklendiginde)
 # certbot YENI bir dizin acabiliyor (<domain>-0001) ve nginx eski yolu
 # okumaya devam ederdi — sertifika yenilenir, site eskisini sunar. Sabit
@@ -192,7 +201,9 @@ run_certbot() {
 }
 
 echo "» Let's Encrypt sertifikasi isteniyor: $DOMAIN"
-if ! run_certbot "${CERT_ARGS[@]}"; then
+if [ "${#ALIAS_ARGS[@]}" -gt 0 ] && run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}"; then
+  echo "✓ Ek adlar sertifikada."
+elif ! run_certbot "${CERT_ARGS[@]}"; then
   # www yuzunden mi dustu? www BASKA bir sunucuyu gosteriyorsa dogrulama
   # basarisiz olur ve apex de birlikte batar. Asil alan adini kurtarmak
   # icin www'suz bir kez daha denenir — kullanicinin sitesi calissin,

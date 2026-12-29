@@ -25,6 +25,7 @@ import { runMailHealthSelfTest } from "./lib/mail-health-self-test.js";
 import { runDnsPlanSelfTest } from "./lib/dns-plan-self-test.js";
 import { runSecuritySignalsSelfTest } from "./lib/security-signals-self-test.js";
 import { runWafSelfTest } from "./lib/waf-self-test.js";
+import { runWebSelfTest } from "./lib/web-self-test.js";
 import { runCronSelfTest } from "./lib/cron-self-test.js";
 import { runMonitoringSelfTest } from "./lib/monitoring-self-test.js";
 import { checkResources, checkUptime, checkLocalServices, isBadWithDeadband } from "./lib/alerts.js";
@@ -240,6 +241,7 @@ async function main() {
     runPublishingSelfTest();
     runRedisSelfTest();
     runWafSelfTest();
+    await runWebSelfTest();
     runSecuritySignalsSelfTest();
     await runMailHealthSelfTest();
     runDnsPlanSelfTest();

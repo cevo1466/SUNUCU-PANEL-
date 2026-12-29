@@ -8,7 +8,9 @@ import { rootArgs } from "../lib/root.js";
 import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
 import { certificateIsRemote, retryCertificate, syncDomain } from "../lib/node-publishing.js";
+import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
+import { DEFAULT_WEB } from "../lib/web-settings.js";
 import { readRuntime } from "../lib/runtime.js";
 import { parseInfo, parseResult, runSslCustom, scriptFailureReason } from "../lib/ssl-custom.js";
 
@@ -236,6 +238,15 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
           "Sertifika alındı görünüyor ama panel bitiş tarihini okuyamadı. Sunucuda 'sudo ops/scripts/ssl-issue.sh " +
           `${domain.domain_name}' çıktısını kontrol edin.`,
       };
+    }
+
+    // Betik HTTPS'i yalnız asıl ad için açar; ek adlar ve www tercihi, yeni sertifikanın
+    // gerçekten kapsadığı adlara göre burada yazılır.
+    const runtime = await readRuntime(fastify.pg, domain.id);
+    if (runtime.aliases?.length || (runtime.web && JSON.stringify(runtime.web) !== JSON.stringify(DEFAULT_WEB))) {
+      await renderVhostConfig(domain.domain_name, domain.directory_path, runtime);
+      const applied = await applyNginxConfig(domain.domain_name);
+      if (!applied.applied) request.log.warn({ error: applied.error }, "ek adlar yeni sertifikayla yayına alınamadı");
     }
 
     const { rows } = await fastify.pg.query(

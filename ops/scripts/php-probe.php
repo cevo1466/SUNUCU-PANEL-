@@ -9,6 +9,8 @@ foreach ($names as $name) {
 }
 $extensions = get_loaded_extensions();
 sort($extensions);
-$status = @file_get_contents('/proc/self/status');
-preg_match('/^Uid:\s+(\d+)/m', $status ?: '', $uid);
-echo json_encode(['version' => PHP_VERSION, 'sapi' => PHP_SAPI, 'user' => (int) ($uid[1] ?? 0), 'values' => $values, 'extensions' => $extensions]);
+// Sürecin kullanıcısı: posix eklentisi yoksa yeni açılan dosyanın sahibinden okunur.
+$file = tempnam(sys_get_temp_dir(), 'sp');
+$user = $file ? fileowner($file) : 0;
+@unlink($file);
+echo json_encode(['version' => PHP_VERSION, 'sapi' => PHP_SAPI, 'user' => $user, 'values' => $values, 'extensions' => $extensions]);

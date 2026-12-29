@@ -2,7 +2,7 @@ import { recordAuth } from "../lib/audit.js";
 import { deleteAllApiKeys } from "../lib/api-keys.js";
 import { destroyUserSessions } from "../lib/session.js";
 import { disableTwoFactor } from "../lib/two-factor.js";
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import type { Role } from "@studio-panel/shared";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -36,7 +36,9 @@ import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
 import { env } from "../env.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "../lib/ftp.js";
 import { applyMailReload, writeDovecotUsers } from "../lib/mail.js";
-import { dropDatabasesForDomain, generateDbPassword } from "../lib/databases.js";
+import { dropDatabasesForDomain, generateDbPassword, withAccountLock } from "../lib/databases.js";
+import { accountPlan, limitMessage } from "../lib/plans.js";
+import { nameInUse } from "../lib/web-hosting.js";
 import { hashPassword } from "../lib/password.js";
 import { generateDkimKeyPair } from "../lib/dkim.js";
 import { applyDomainLocalDns, buildDefaultDnsRecords, pushDomainDnsToCloudflare } from "../lib/dnsProvision.js";
@@ -174,7 +176,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       role === "admin"
         ? await fastify.pg.query(
             `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
-                    d.runtime_type, d.php_version, d.proxy_port, d.dns_provider,
+                    d.runtime_type, d.php_version, d.proxy_port, d.dns_provider, d.parent_id,
                     u.email AS owner_email, u.role AS owner_role,
                     u.totp_enabled_at IS NOT NULL AS owner_two_factor
                FROM domains d JOIN users u ON u.id = d.user_id
@@ -183,7 +185,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         : role === "reseller"
           ? await fastify.pg.query(
               `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
-                      d.runtime_type, d.php_version, d.proxy_port, d.dns_provider,
+                      d.runtime_type, d.php_version, d.proxy_port, d.dns_provider, d.parent_id,
                       u.email AS owner_email, u.role AS owner_role,
                       u.totp_enabled_at IS NOT NULL AS owner_two_factor
                  FROM domains d JOIN users u ON u.id = d.user_id
@@ -193,7 +195,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             )
           : await fastify.pg.query(
               `SELECT id, domain_name, directory_path, ssl_status, ssl_expiry, created_at,
-                      runtime_type, php_version, proxy_port, dns_provider
+                      runtime_type, php_version, proxy_port, dns_provider, parent_id
                  FROM domains WHERE user_id = $1 ORDER BY created_at DESC`,
               [request.currentUser!.id],
             );
@@ -262,16 +264,11 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     };
   });
 
-  // Domain oluşturma/silme yalnızca admin'e açık — müşteri hesapları kendi
-  // domainini yönetebilir ama yeni domain açamaz veya domain'i silemez.
-  fastify.post("/api/domains", { preHandler: fastify.requireAdmin }, async (request, reply) => {
-    const parsed = createDomainInputSchema.safeParse(request.body);
-    if (!parsed.success) {
-      reply.code(400);
-      return invalidInput(parsed.error.issues);
-    }
-    const { domain_name, dns_provider } = parsed.data;
-
+  /** Dizini, kaydı ve öneri DNS kayıtlarını açar; alt alan adı da aynı yoldan geçer. */
+  const openSite = async (
+    reply: FastifyReply,
+    { userId, domain_name, dns_provider, parentId }: { userId: number; domain_name: string; dns_provider: string; parentId: number | null },
+  ) => {
     let directoryPath: string;
     try {
       // Gerçek dizin oluşturma — devuser /var/www/vhosts'a sahip, izin var.
@@ -288,10 +285,10 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const { rows } = await fastify.pg.query(
-        `INSERT INTO domains (user_id, domain_name, directory_path, dns_provider)
-         VALUES ($1, $2, $3, $4)
+        `INSERT INTO domains (user_id, domain_name, directory_path, dns_provider, parent_id)
+         VALUES ($1, $2, $3, $4, $5)
          RETURNING id, domain_name, directory_path, ssl_status, ssl_expiry, dns_provider, created_at`,
-        [request.currentUser!.id, domain_name, directoryPath, dns_provider],
+        [userId, domain_name, directoryPath, dns_provider, parentId],
       );
 
       // İzole siteler yeni domainin dosyalarını okuyamasın.
@@ -300,7 +297,8 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       // Claude-mem hafıza dizinini otomatik oluştur
       const memoryInit = await initializeClaudeMemory(domain_name);
 
-      const dnsResult = await provisionDefaultDns(fastify.pg, rows[0].id, domain_name);
+      // Alt alan adının kaydı üst alan adının bölgesine yazılır; kendi bölgesi yoktur.
+      const dnsResult = parentId ? { warnings: [] } : await provisionDefaultDns(fastify.pg, rows[0].id, domain_name);
 
       // Admin'in formda az önce seçtiği DNS otoritesine göre öneri
       // kayıtlarını OTOMATİK devreye alır — iki ayrı manuel buton (Cloudflare'e
@@ -336,13 +334,91 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       throw err;
     }
+  };
+
+  // Domain oluşturma/silme yalnızca admin'e açık. Müşteri yalnız kendi alan adının
+  // altında, paketinin izin verdiği kadar alt alan adı açar ve onu silebilir.
+  fastify.post("/api/domains", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const parsed = createDomainInputSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const used = nameInUse(parsed.data.domain_name.toLowerCase(), parsed.data.domain_name);
+    if (used) {
+      reply.code(409);
+      return { error: `${parsed.data.domain_name} bu sunucuda zaten kullanılıyor (${used}).` };
+    }
+    return openSite(reply, { userId: request.currentUser!.id, ...parsed.data, parentId: null });
   });
 
-  fastify.delete("/api/domains/:id", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+  fastify.post("/api/domains/:id/subdomains", async (request, reply) => {
+    const id = parseIdParam((request.params as { id: string }).id);
+    const parent = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
+    if (!parent) {
+      reply.code(404);
+      return { error: "Domain bulunamadı." };
+    }
+    const parsed = z.object({ label: z.string().trim().toLowerCase().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$/, "Yalnız harf, rakam ve tire kullanın; örneğin blog.") }).safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const name = `${parsed.data.label}.${parent.domain_name.toLowerCase()}`;
+    // Panel bu adları kendisi kullanır; site açılsaydı posta veya webmail kapanırdı.
+    if (/^(www|mail|webmail|ftp|autoconfig|autodiscover|ns\d*|mta-sts|_.*)$/.test(parsed.data.label)) {
+      reply.code(409);
+      return { error: `${name} panelin kendi hizmetleri için ayrılmış. Başka bir ad seçin.` };
+    }
+    const { rows } = await fastify.pg.query<{ user_id: number; dns_provider: string; parent_id: number | null }>("SELECT user_id, dns_provider, parent_id FROM domains WHERE id = $1", [parent.id]);
+    if (rows[0].parent_id !== null) {
+      reply.code(409);
+      return { error: "Alt alan adını ana alan adının sayfasından ekleyin." };
+    }
+    const used = nameInUse(name, name);
+    if (used) {
+      reply.code(409);
+      return { error: `${name} bu sunucuda zaten kullanılıyor.` };
+    }
+    return withAccountLock(`plan:${rows[0].user_id}`, async () => {
+      if (request.currentUser!.role !== "admin") {
+        const { plan, usage } = await accountPlan(fastify.pg, rows[0].user_id);
+        if (plan && plan.max_subdomains !== null && usage.subdomains >= plan.max_subdomains) {
+          reply.code(409);
+          return { error: limitMessage(plan, plan.max_subdomains, "alt alan adı") };
+        }
+      }
+      const opened = await openSite(reply, { userId: rows[0].user_id, domain_name: name, dns_provider: "none", parentId: parent.id });
+      if (reply.statusCode !== 201) return opened;
+      // Kayıt üst alan adının DNS'ine, o sayfadaki düğmeyle aynı uçtan eklenir (Cloudflare veya bu sunucu).
+      let dns: { added: boolean; error?: string } = { added: false, error: "Sunucunun genel IP adresi tanımlı değil." };
+      if (env.SERVER_PUBLIC_IP) {
+        const { "content-length": _length, "content-type": _type, "transfer-encoding": _encoding, ...headers } = request.headers;
+        const response = await fastify.inject({
+          method: "POST",
+          url: `/api/domains/${parent.id}/dns`,
+          headers: headers as Record<string, string>,
+          payload: { record_type: "A", name: parsed.data.label, content: env.SERVER_PUBLIC_IP, ttl: 300 },
+        });
+        dns = response.statusCode < 300 ? { added: true } : { added: false, error: (response.json() as { error?: string }).error ?? "DNS kaydı eklenemedi." };
+        if (dns.added && rows[0].dns_provider === "local") await applyDomainLocalDns(fastify.pg, parent.id, parent.domain_name);
+      }
+      return { ...(opened as object), dns };
+    });
+  });
+
+  fastify.delete("/api/domains/:id", async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
       return { error: "Geçersiz domain id." };
+    }
+    if (request.currentUser!.role !== "admin") {
+      const { rows } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND parent_id IS NOT NULL", [id]);
+      if (!rows.length || !(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) {
+        reply.code(403);
+        return { error: "Bu işlem yalnızca yönetici hesabına açık." };
+      }
     }
 
     const confirmation = (request.body as { confirm?: unknown } | undefined)?.confirm;

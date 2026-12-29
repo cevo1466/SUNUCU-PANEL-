@@ -47,6 +47,12 @@ export const planSchema = z.object({
   build_minutes: optionalInt(1, 60),
   max_builds: optionalInt(1, 10),
   daily_deploys: optionalInt(0, 10_000),
+  max_subdomains: optionalInt(0),
+  max_aliases: optionalInt(0),
+  /** Yeni PHP sitesinin sürümü; boşsa panelin varsayılanı. Var olan siteyi değiştirmez. */
+  php_version: z.string().regex(/^\d\.\d$/).nullish().transform((value) => value ?? null),
+  php_memory_mb: optionalInt(32, 4096),
+  php_workers: optionalInt(1, 100),
 }).superRefine((plan, context) => {
   if (!plan.apps_enabled) return;
   // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
@@ -69,7 +75,9 @@ export type Counted = keyof typeof COUNTED;
 
 /** Hesabın bütün domainlerindeki kaynak sayıları; `users.id` ile kullanılır. */
 export const USAGE_SQL = `json_build_object(
-  'domains', (SELECT COUNT(*) FROM domains d WHERE d.user_id = users.id)${Object.entries(COUNTED)
+  'domains', (SELECT COUNT(*) FROM domains d WHERE d.user_id = users.id AND d.parent_id IS NULL),
+  'subdomains', (SELECT COUNT(*) FROM domains d WHERE d.user_id = users.id AND d.parent_id IS NOT NULL),
+  'aliases', (SELECT COUNT(*) FROM domain_aliases x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)${Object.entries(COUNTED)
     .map(
       ([key, { table }]) =>
         `,\n  '${key}', (SELECT COUNT(*) FROM ${table} x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)`,
@@ -81,7 +89,7 @@ export const USAGE_SQL = `json_build_object(
   'redis_mb', (SELECT COALESCE(SUM(r.memory_mb), 0) FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.user_id = users.id),
   'customers', (SELECT COUNT(*) FROM users c WHERE c.reseller_id = users.id))`;
 
-export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "redis_mb" | "customers", number>;
+export type Usage = Record<Counted | "domains" | "subdomains" | "aliases" | "apps" | "memory_mb" | "cpus" | "redis_mb" | "customers", number>;
 export type Plan = PlanInput & { id: number };
 
 export async function accountPlan(pg: Pool | PoolClient, userId: number): Promise<{ plan: Plan | null; usage: Usage }> {
