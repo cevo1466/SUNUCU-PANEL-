@@ -1,0 +1,205 @@
+{
+  "schemaVersion": 1,
+  "runs": [
+    {
+      "kind": "redesign",
+      "date": "2026-12-29",
+      "archetype": "b2b-saas",
+      "motionTier": "subtle-ui",
+      "motionAllowed": true,
+      "fixedBrandPalette": true,
+      "approval": {
+        "status": "auto-waived",
+        "approvedBy": "auto-waive",
+        "date": "2026-12-29",
+        "note": "Melih bu görevde EK A tasarımını seçti ve onay beklemeden uygulanmasını istedi."
+      },
+      "analysis": {
+        "brand": "Studio Panel: sakin, teknik ve açık sözlü barındırma paneli. Pazarlama dili, süs ve abartılı metrik kullanılmaz.",
+        "audience": "Sunucu yöneticisi, bayi, barındırma müşterisi ve müşterinin alt kullanıcısı. İlk ekranda kendi alan adını ve müdahale isteyen durumu arar.",
+        "competitors": [
+          {
+            "name": "Plesk Obsidian",
+            "pattern": "Koyu sol menü, açılan alan adı satırı, araç ızgarası, ayrı araçlar dizini",
+            "differentiation": "Aynı bilinen düzen; Türkçe teşhis, kopyada denenen WordPress güncellemesi ve geri alınabilir taşıma aynı satırdan açılır"
+          },
+          {
+            "name": "cPanel/WHM",
+            "pattern": "Tek hesap için tek ikon sayfası, yönetici işlevleri ayrı arayüzde",
+            "differentiation": "Çok alan adı ve çok müşteri tek arayüzde; bağlam üst çubukta kalır"
+          }
+        ],
+        "valueProposition": "Bir sunucudaki siteleri, postayı ve yedekleri doğru alan adında, en az adımla ve geri dönüş yolu belli olarak yönetmek.",
+        "proof": "Depodaki uçtan uca regresyon testleri (tests/regression) ve GitHub Actions sonuçları. Saha ölçümü: doğrulanmalı.",
+        "conversionGoal": "Sık işin (posta kutusu, DNS kaydı, SSL, yedek) panel açıldıktan sonra en çok üç tıkta başlaması; ölçüt tarayıcı testindeki tık sayısı."
+      },
+      "concepts": [
+        {
+          "id": "A",
+          "name": "Dinamik liste",
+          "thesis": "Alan adları ekranı iş merkezidir: her site tek satır, açılınca araçları satırın içinde gelir.",
+          "metaphor": "Etiketli dosya dolabı",
+          "visualIdentity": "Düz beyaz satırlar, 1px çizgi, 24px çizgi ikon, metinli durum",
+          "typography": "Lato yığını; başlık 28/400, gövde 14/1.5, alan adı 18/600; teknik değerler tek aralıklı, sayılar tabular",
+          "palette": [
+            "#222e3d",
+            "#0079b8",
+            "#00a5df",
+            "#f5f6f7",
+            "#ffffff",
+            "#252b33"
+          ],
+          "composition": "modular-grid",
+          "heroLayout": "other:dynamic-list",
+          "storytelling": "Bul, aç, işi yap. Hareket yalnız bu araçların bu satıra ait olduğunu gösterir.",
+          "motion": {
+            "approach": "Yükseklik anında değişir, içerik 120 ms belirir; filtre animasyonsuz",
+            "technique": "interactive-filter-transition"
+          }
+        },
+        {
+          "id": "B",
+          "name": "İş kuyruğu",
+          "thesis": "Ana ekran yapılacak işlerdir: önce uyarı ve bekleyen adım, sonra süren görev, en sonda site listesi.",
+          "metaphor": "Nöbet defteri",
+          "visualIdentity": "Önem sırasına göre iş satırları, solda durum ikonu, sağda tek eylem",
+          "typography": "Lato yığını; başlık 28/400, gövde 14/1.5, alan adı 18/600; teknik değerler tek aralıklı, sayılar tabular",
+          "palette": [
+            "#222e3d",
+            "#0079b8",
+            "#00a5df",
+            "#f5f6f7",
+            "#ffffff",
+            "#252b33"
+          ],
+          "composition": "single-focus",
+          "heroLayout": "other:task-queue",
+          "storytelling": "Uyarı, süren görev, sonuç. Durum değişimi anlatıdır.",
+          "motion": {
+            "approach": "Durum rengi ve metni 140 ms; sıra kullanıcı bakarken değişmez",
+            "technique": "subtle-ui-polish"
+          }
+        },
+        {
+          "id": "C",
+          "name": "Bağlam çalışma alanı",
+          "thesis": "Seçili alan adı kalıcıdır: solda daralan site listesi, sağda o sitenin çalışma alanı.",
+          "metaphor": "Tezgâh ve malzeme rafı",
+          "visualIdentity": "Dar liste ve geniş çalışma yüzeyi, bölmeler arası 1px çizgi",
+          "typography": "Lato yığını; başlık 28/400, gövde 14/1.5, alan adı 18/600; teknik değerler tek aralıklı, sayılar tabular",
+          "palette": [
+            "#222e3d",
+            "#0079b8",
+            "#00a5df",
+            "#f5f6f7",
+            "#ffffff",
+            "#252b33"
+          ],
+          "composition": "asymmetric",
+          "heroLayout": "other:master-detail",
+          "storytelling": "Alan adı sabit, araç değişir.",
+          "motion": {
+            "approach": "Masaüstünde bölme geçişi anında; dar ekranda çekmece kayar",
+            "technique": "modal-drawer-sheet"
+          }
+        }
+      ],
+      "evaluations": {
+        "design-director": {
+          "A": {
+            "originality": 3,
+            "brandFit": 5,
+            "visualQuality": 4,
+            "storytelling": 4,
+            "usability": 5,
+            "performance": 5,
+            "note": "EK A §5 ve §7 düzenine en yakın. Araçlar yalnız açık satırda çizilir; sık iş iki tıkta biter."
+          },
+          "B": {
+            "originality": 4,
+            "brandFit": 3,
+            "visualQuality": 3,
+            "storytelling": 5,
+            "usability": 3,
+            "performance": 4,
+            "note": "Sorunu iyi anlatır, ancak rutin işte domaine ulaşmayı geciktirir. Özet ekranı için uygun, ana düzen için değil."
+          },
+          "C": {
+            "originality": 4,
+            "brandFit": 4,
+            "visualQuality": 4,
+            "storytelling": 3,
+            "usability": 4,
+            "performance": 3,
+            "note": "Domain değiştirmek en hızlısı. Üçüncü sütun tabloları daraltır, mobilde ayrı akış ister."
+          }
+        },
+        "motion-director": {
+          "A": {
+            "originality": 3,
+            "brandFit": 5,
+            "visualQuality": 4,
+            "storytelling": 4,
+            "usability": 5,
+            "performance": 4,
+            "note": "EK A'nın dinamik listesine en yakın; hareket ihtiyacı az. Risk: çok domainde açık satır maliyeti."
+          },
+          "B": {
+            "originality": 4,
+            "brandFit": 3,
+            "visualQuality": 3,
+            "storytelling": 5,
+            "usability": 3,
+            "performance": 4,
+            "note": "Durum anlatısı güçlü; domainle başlayan sık işe adım ekler, canlı sıralama yanlış tıklama riski taşır."
+          },
+          "C": {
+            "originality": 3,
+            "brandFit": 4,
+            "visualQuality": 4,
+            "storytelling": 4,
+            "usability": 4,
+            "performance": 3,
+            "note": "Bağlam kalıcılığı en iyi; 390 px'te ek çekmece ve odak yönetimi ister, domain değişimi veri yükler."
+          }
+        }
+      },
+      "selection": {
+        "id": "A",
+        "rationale": "En yüksek puan ve EK A ile en yakın düzen. C konseptinden üst çubuktaki kalıcı alan adı seçicisi, B konseptinden özet ekranındaki uyarı ve görev bloğu alındı.",
+        "override": "",
+        "conceptId": "A",
+        "concept": "A"
+      },
+      "artDirection": {
+        "summary": "Koyu sol menü, beyaz üst çubuk, açık gri çalışma alanı. Alan adları tek satırlık listede durur, açılan satır altı grupta araçlarını gösterir. Seçili alan adı üst çubukta kalır.",
+        "typeScale": "28/400 sayfa başlığı (dar ekranda 22), 20/600 bölüm, 18/600 kart ve alan adı, 14/400 gövde, 14/600 düğme, 12 yardım, 11/600 grup etiketi, 24/600 ölçüm",
+        "colorTokens": "EK A değerleri --sp-* belirteçlerine eşlenir. Açık renkli yüzeyde metin bağlantısı #00679e, menüde odak #00a5df, giriş alanı kenarı #7f8e9b; koyu temanın değerleri korunur.",
+        "layout": "232/64 px menü, 56 px üst çubuk, 24/16/12 px boşluk, sola dayalı akışkan içerik; araç ızgarası 4/3/2/1 sütun",
+        "imagery": "Yalnız çizgi ikon ve müşterinin kendi logosu; fotoğraf ve illüstrasyon yok",
+        "references": [
+          {
+            "url": "https://docs.plesk.com/en-US/obsidian/customer-guide/quick-start-with-plesk/overview-of-plesk-interface.74282/",
+            "principle": "Araçlar ait oldukları alan adının yanında durur; hesap ve sunucu işlevleri ayrı gruplardadır",
+            "live": false
+          }
+        ],
+        "doNot": [
+          "Plesk logosu veya tescilli görsel",
+          "Gradyan, cam efekti, kart gölgesi, büyük hap düğme",
+          "Çalışmayan menü satırı veya uydurma sayı",
+          "Kademeli liste girişi, sayfa geçiş animasyonu"
+        ]
+      },
+      "storyboard": [],
+      "choreography": [],
+      "qc": [],
+      "committedAt": "2026-12-29T05:23:06.746Z",
+      "totals": {
+        "A": 25.5,
+        "B": 22,
+        "C": 22
+      }
+    }
+  ]
+}

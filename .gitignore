@@ -19,3 +19,5 @@ data/
 *.tar
 *.tar.gz
 __pycache__/
+.melih-motion-studio/screens/
+.melih-motion-studio/concepts.draft.json

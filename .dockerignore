@@ -12,3 +12,4 @@ ops/*.log
 data
 *.tar
 *.tar.gz
+.melih-motion-studio

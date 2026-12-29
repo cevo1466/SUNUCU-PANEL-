@@ -795,7 +795,8 @@ case "$CMD" in
     write_shared_pool
     # Nginx'in varsayılan 1 MB sınırı telefon fotoğrafına bile yetmez. PHP'deki
     # sınırla aynıdır; kendi sınırını yazan site ve panel etkilenmez.
-    echo 'client_max_body_size 64m;' > /etc/nginx/conf.d/upload-limit.conf
+    # Hash kovası varsayılan 64 bayttır: "www." ile 60 karakteri geçen alan adı nginx -t'yi düşürüyordu.
+    printf '%s\n' 'client_max_body_size 64m;' 'server_names_hash_bucket_size 512;' 'server_names_hash_max_size 4096;' > /etc/nginx/conf.d/upload-limit.conf
     if [ "$isolated" -gt 0 ]; then gate_all; fi
     # Staging kopyaları ilk istekten önce dışarıya kapalı olsun.
     "$HERE/wp-ctl.py" offline-sync - >/dev/null || echo "  ! kopyaların ağ engeli kurulamadı; panel birkaç dakika içinde yeniden dener" >&2

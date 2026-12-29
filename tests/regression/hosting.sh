@@ -140,3 +140,8 @@ is 'silinen domainin DNS bölgesi kaldırıldı' '' "$(dig +short +time=3 @"$IP"
 is 'diğer domainin DNS bölgesi duruyor' "$IP" "$(dig +short +time=3 @"$IP" statik.test A)"
 is 'diğer siteler silmeden etkilenmedi' '<h1>statik-site</h1>' "$(site statik.test)"
 has 'WordPress silmeden etkilenmedi' ci-wordpress "$(site wp.test)"
+
+echo '» Uzun alan adı'
+LONG=yesilbahce-mimarlik-ve-peyzaj-uygulamalari-tasarim-atolyesi.test
+new_domain "$LONG"; put_file "$DOMAIN_ID" public/index.html uzun-ad; publish "$DOMAIN_ID"
+is '64 karakteri geçen ad yayınlanıyor' uzun-ad "$(site "www.$LONG")"
