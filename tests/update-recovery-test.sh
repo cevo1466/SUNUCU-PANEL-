@@ -283,4 +283,35 @@ scenario_on_denetim() {
   pass 'uygun olmayan sunucuda güncelleme hiçbir şeyi değiştirmeden durdu'
 }
 
+# Yetersiz disk, bozuk paket ve etiketsiz eski kurulum.
+scenario_disk_ve_paket() {
+  install_old; source_version v1.1.0
+  before=$(docker image inspect "$NAME:local" --format '{{.Id}}')
+  # 1) Yetersiz disk: df taklidi 100 MB boş gösterir, hiçbir şey değişmeden durur.
+  cat > "$WORK/bin/df" <<'EOF'
+#!/usr/bin/env bash
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/root 1000000 900000 102400 90%% /\n'
+EOF
+  chmod +x "$WORK/bin/df"
+  (cd "$ROOT" && bash update.sh) > "$WORK/out" 2>&1 && fail 'disk yetersizken güncelleme sürdü' || true
+  rm -f "$WORK/bin/df"
+  grep -q 'Boş disk yetersiz' "$WORK/out" || fail "disk nedeni yazılmadı: $(cat "$WORK/out")"
+  [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$before" ]] || fail 'disk yetersizken imaj değişti'
+  expect_version v1.0.0 'yetersiz disk'
+
+  # 2) Bozuk paket (geçersiz Dockerfile): derleme düşer, çalışan panel etkilenmez.
+  cp "$ROOT/Dockerfile" "$WORK/Dockerfile.ok"
+  printf 'FROM nonexistent.invalid/broken:tag\nBOZUK_SATIR\n' > "$ROOT/Dockerfile"
+  (cd "$ROOT" && bash update.sh) > "$WORK/out" 2>&1 && fail 'bozuk paketle güncelleme sürdü' || true
+  mv "$WORK/Dockerfile.ok" "$ROOT/Dockerfile"
+  [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$before" ]] || fail 'bozuk paket imajı bozdu'
+  expect_version v1.0.0 'bozuk paket'
+
+  # 3) Etiketsiz eski kurulum (git tag yok): güncelleme sorunsuz tamamlanır.
+  git -C "$ROOT" tag -d v1.0.0 v1.1.0 >/dev/null 2>&1 || true
+  (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 || fail 'etiketsiz kurulum güncellenemedi'
+  expect_version v1.1.0 'etiketsiz eski kurulum'
+  pass 'yetersiz disk, bozuk paket ve etiketsiz kurulum doğrulandı'
+}
+
 "scenario_$1"
