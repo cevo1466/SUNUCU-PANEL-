@@ -121,21 +121,9 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
 
   fastify.get("/api/domains/:id/ssl", async (request, reply) => {
-    const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) {
-      reply.code(400);
-      return { error: "Geçersiz domain id." };
-    }
-
-    const { rows } = await fastify.pg.query(
-      `SELECT id, domain_name, ssl_status, ssl_expiry, ssl_type, ssl_issuer
-         FROM domains WHERE id = $1 AND user_id = $2`,
-      [id, request.currentUser!.id],
-    );
-    if (!rows[0]) {
-      reply.code(404);
-      return { error: "Domain bulunamadı." };
-    }
+    const owned = await ownedOr404(request, reply);
+    if ("error" in owned) return owned;
+    const { rows } = await fastify.pg.query("SELECT id, domain_name, ssl_status, ssl_expiry, ssl_type, ssl_issuer FROM domains WHERE id = $1", [owned.domain.id]);
     return { ssl: rows[0] };
   });
 
