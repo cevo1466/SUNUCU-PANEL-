@@ -5,7 +5,7 @@ import { parseIdParam } from "../lib/domain.js";
 import { domainMailHealth, externalMailHealth, serverMailHealth } from "../lib/mail-health.js";
 import { changeQueue, mailDeliveries, mailQueue, mailQueueLog } from "../lib/mail-queue.js";
 import { confirmPassword } from "../lib/reauth.js";
-import { RootError } from "../lib/root.js";
+import { RootError, runRoot } from "../lib/root.js";
 import { installSpam, removeSpam, saveSpam, spamStatus } from "../lib/spam.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -28,6 +28,15 @@ const limitsSchema = z.object({
 const score = z.number().min(1).max(100);
 const senders = z.array(z.string().max(320)).max(2_000);
 const spamSchema = z.object({ mark: score, hold: score, lookups: z.boolean(), allow: senders, deny: senders });
+
+const relaySchema = z.object({
+  host: z.string().trim().toLowerCase().min(4).max(253),
+  port: z.union([z.literal(587), z.literal(2525), z.literal(25)]).default(587),
+  username: z.string().min(1).max(200),
+  /** Boşsa kayıtlı parola kullanılır. */
+  password: z.string().max(1024).default(""),
+  domains: z.array(z.string().max(253)).min(1).max(1_000).nullable().default(null),
+});
 
 /** Posta sunucusunun bütünü (kuyruk, teslimat, limitler, spam filtresi, sağlık); yalnız yöneticiye açıktır. */
 const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
@@ -93,6 +102,32 @@ const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
       await saveMailLimits(parsed.data);
       return { ok: true };
     });
+  });
+
+  // Dış SMTP aktarımı: parola yalnız sunucuda durur, geri okunmaz.
+  fastify.get("/api/mail/relay", async (_request, reply) => relay(reply, async () => JSON.parse(await runRoot(["mail-rules.py", "relay-status"]))));
+  fastify.post("/api/mail/relay/test", async (request, reply) => {
+    const parsed = relaySchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    return relay(reply, async () => JSON.parse(await runRoot(["mail-rules.py", "relay-test"], parsed.data, 60_000)));
+  });
+  fastify.put("/api/mail/relay", async (request, reply) => {
+    const parsed = relaySchema.extend({ confirm_password: z.string().max(256).default("") }).safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const { confirm_password: own, ...input } = parsed.data;
+    if (!(await confirmPassword(fastify, request, reply, own))) return reply;
+    request.auditTarget = `${input.host}:${input.port}`;
+    return relay(reply, async () => JSON.parse(await runRoot(["mail-rules.py", "relay"], input, 90_000)));
+  });
+  fastify.delete<{ Body: { password?: string } | null }>("/api/mail/relay", async (request, reply) => {
+    if (!(await confirmPassword(fastify, request, reply, String(request.body?.password ?? "")))) return reply;
+    return relay(reply, async () => JSON.parse(await runRoot(["mail-rules.py", "relay"], null, 60_000)));
   });
 
   fastify.get("/api/mail/spam", async (_request, reply) => relay(reply, spamStatus));

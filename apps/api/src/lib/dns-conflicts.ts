@@ -224,7 +224,7 @@ export function findDnsConflicts(
  * Thunderbird kullaniciyi hala ESKI sunucuya baglar. Kayitlar dogru, posta
  * akiyor, buna ragmen musteri "posta calismiyor" der. Silmiyoruz, soyluyoruz.
  */
-export function autoconfigLeftovers(live: LiveDnsRecord[], domainName: string): string[] {
+export function autoconfigLeftovers(live: LiveDnsRecord[], domainName: string, panelHost?: string): string[] {
   const domain = domainName.toLowerCase();
   const mailHost = `mail.${domain}`;
   const suspects = live.filter((record) => {
@@ -235,7 +235,7 @@ export function autoconfigLeftovers(live: LiveDnsRecord[], domainName: string): 
       name === `_autodiscover._tcp.${domain}`;
     if (!isAutoconfigName) return false;
     const target = normalizeContent(record.type, record.content);
-    return target !== mailHost && !target.endsWith(`.${domain}`) && target !== domain;
+    return target !== mailHost && target !== panelHost && !target.endsWith(`.${domain}`) && target !== domain;
   });
   return suspects.map(
     (record) =>

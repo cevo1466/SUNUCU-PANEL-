@@ -1,5 +1,6 @@
 import * as dns from "node:dns/promises";
 import type { Pool } from "pg";
+import { env } from "../env.js";
 import { getCloudflareClient } from "./cloudflare.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 import { toCloudflarePayload } from "./dnsProvision.js";
@@ -260,7 +261,7 @@ export async function ensureMailDns(
   }
 
   // Panelin planlamadigi ama postayi sessizce bozan kalintilar.
-  warnings.push(...autoconfigLeftovers(live, domainName));
+  warnings.push(...autoconfigLeftovers(live, domainName, env.PANEL_HOSTNAME));
 
   return { created: created.length, failed, removed, warnings };
 }

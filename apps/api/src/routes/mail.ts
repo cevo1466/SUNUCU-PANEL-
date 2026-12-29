@@ -6,6 +6,7 @@ import { z } from "zod";
 import { env } from "../env.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { mailboxUsages, webmailHasHttps, webmailUrl } from "../lib/mail-usage.js";
+import { PROVIDER_LABEL, detectMx } from "../lib/mail-routing.js";
 import { checkMailDns, ensureMailDns } from "../lib/mail-dns.js";
 import {
   DEFAULT_QUOTA_MB,
@@ -79,6 +80,14 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     if (role !== "admin") {
       throw new MailError("E-posta kotasını yalnızca yönetici belirleyebilir.", 403);
     }
+  }
+
+  /** Alan adının gelen postası başka yerdeyse nedenini söyler; DNS'i ancak kullanıcı isterse değişir. */
+  async function heldMx(id: number, name: string): Promise<string | null> {
+    const { rows } = await fastify.pg.query<{ mail_routing: string }>("SELECT mail_routing FROM domains WHERE id = $1", [id]);
+    if (rows[0]?.mail_routing === "external") return "Alan adının postası dış sunucuda; panel DNS kayıtlarına dokunmaz.";
+    const mx = await detectMx(name);
+    return ["none", "here", "unknown"].includes(mx.provider) ? null : `Gelen posta şu an ${PROVIDER_LABEL[mx.provider]} üzerinde (${mx.hosts[0]}). Kayıtlar kendiliğinden değiştirilmedi.`;
   }
 
   fastify.get("/api/domains/:id/mail", async (request, reply) => {
@@ -163,6 +172,11 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(404);
       return { error: "Domain bulunamadı." };
     }
+    const held = await heldMx(domain.id, domain.domain_name);
+    if (held && (request.body as { takeover?: unknown } | null)?.takeover !== true) {
+      reply.code(409);
+      return { error: held, takeover_required: true };
+    }
     const fix = await ensureMailDns(fastify.pg, domain.id, domain.domain_name);
     return { ok: true, ...fix, dns: await checkMailDns(domain.domain_name) };
   });
@@ -235,9 +249,13 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
         // Panel kayitlari zaten planlamis durumda; eksik olan onlari gercek
         // saglayiciya yazmakti. Basarisizlik OLUMCUL DEGIL — hesap acildi,
         // eksik kayitlar cevapta bildirilir.
-        const dnsFix = await ensureMailDns(fastify.pg, domain.id, domain.domain_name).catch(
-          (err: Error) => ({ created: 0, failed: [], warnings: [], unavailable: err.message }),
-        );
+        // Postası dışarıda olan alan adının kayıtlarına kendiliğinden dokunulmaz.
+        const held = await heldMx(domain.id, domain.domain_name);
+        const dnsFix = held
+          ? { created: 0, failed: [], removed: [], warnings: [held] }
+          : await ensureMailDns(fastify.pg, domain.id, domain.domain_name).catch(
+              (err: Error) => ({ created: 0, failed: [], warnings: [], unavailable: err.message }),
+            );
         reply.code(201);
         return {
           account: publicAccount(rows[0], domain.domain_name),

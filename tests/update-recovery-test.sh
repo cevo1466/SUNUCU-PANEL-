@@ -97,7 +97,7 @@ printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/pg_dumpall"
 chmod +x "$ROOT"/stubs/*
 printf 'detect_host_os() { :; }\ninstall_updater_tools() { :; }\n' > "$ROOT/host-packages.sh"
 printf 'exit 0\n' > "$ROOT/panel-updater.sh"
-cp "$SOURCE/update.sh" "$ROOT/"
+cp "$SOURCE"/{update.sh,host-network.sh} "$ROOT/"
 git -C "$ROOT" init -q
 printf 'data/\n.env\n' > "$ROOT/.gitignore"
 

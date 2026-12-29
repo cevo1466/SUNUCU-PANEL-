@@ -66,6 +66,8 @@ api POST "/api/domains/$STATIC/cron" '{"name":"x","schedule":"* * * * *","comman
 
 echo '» Yeniden yayınlanmamış site'
 must PUT "/api/domains/$STATIC/runtime" '{"runtime_type":"php","php_version":"8.4"}'
+# Bağ denetimi eklenmeden önceki sürümün yayındaki ayarı.
+px sed -i '/disable_symlinks/d' /etc/nginx/conf.d/duz.test.conf
 must GET "/api/domains/$STATIC/cron"; is 'yeni ayar yayına alınmadan görev kapalı' unpublished "$(json .blocked)"
 must POST "/api/domains/$STATIC/cron" "{\"name\":\"x\",\"schedule\":\"$YEARLY\",\"command\":\"echo x\"}"; WAITING="$(json .job.id)"
 api POST "/api/domains/$STATIC/cron/$WAITING/run"; is 'yayınlanmadan görev başlamıyor' 409 "$CODE"

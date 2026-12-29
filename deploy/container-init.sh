@@ -273,6 +273,7 @@ if [[ ! -f /etc/nginx/conf.d/studio-panel.conf ]]; then
   cat > /etc/nginx/conf.d/studio-panel.conf <<'EOF'
 server {
   listen 80 default_server;
+  listen [::]:80 default_server;
   server_name _;
   client_max_body_size 2048m;
   location ^~ /.well-known/acme-challenge/ { root /var/www/vhosts/_acme; }
@@ -300,6 +301,11 @@ fi
 # Eski kurulumlarda 60 saniyeyi aşan yedekleme ve geri yükleme isteği kesiliyordu.
 if ! grep -q proxy_read_timeout /etc/nginx/conf.d/studio-panel.conf; then
   sed -i 's|^\( *\)proxy_pass http://172\.19\.0\.1:3001;$|&\n\1proxy_read_timeout 3600s;|' /etc/nginx/conf.d/studio-panel.conf
+fi
+
+# IPv6 ile sunucu adresine gelen istek panel yerine listedeki ilk siteye düşüyordu.
+if grep -q '^ *listen 80 default_server;' /etc/nginx/conf.d/studio-panel.conf && ! grep -qF 'listen [::]:80 default_server;' /etc/nginx/conf.d/studio-panel.conf; then
+  sed -i 's|^\( *\)listen 80 default_server;$|&\n\1listen [::]:80 default_server;|' /etc/nginx/conf.d/studio-panel.conf
 fi
 
 log "İç Docker başlıyor"

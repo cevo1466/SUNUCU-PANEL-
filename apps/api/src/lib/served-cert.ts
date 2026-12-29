@@ -15,10 +15,10 @@ export interface ServedCertificate {
  * Nginx'in bu ad için ŞU AN sunduğu sertifika. Sertifika dizini yalnız root'a açıktır
  * ve dosyanın yenilenmiş olması Nginx'in onu sunduğu anlamına gelmez; bu yüzden sorulur.
  */
-export function servedCertificate(name: string, host = NGINX_ADDRESS): Promise<ServedCertificate | null> {
+export function servedCertificate(name: string, host = NGINX_ADDRESS, port = 443): Promise<ServedCertificate | null> {
   return new Promise((resolve) => {
     // Doğrulama bilerek kapalı: burada güven değil, sunulan sertifikanın içeriği okunur.
-    const socket = tls.connect({ host, port: 443, servername: name, rejectUnauthorized: false, timeout: 5000 }, () => {
+    const socket = tls.connect({ host, port, servername: name, rejectUnauthorized: false, timeout: 5000 }, () => {
       const cert = socket.getPeerCertificate();
       socket.destroy();
       if (!cert || !cert.valid_to) return resolve(null);

@@ -26,6 +26,8 @@ install_from_panel() { # <kaynak> <hedef> <install seçenekleri...>
 DOVECOT_USERS_SRC="$PROJECT_ROOT/ops/generated/dovecot-users"
 VMAILBOX_DOMAINS_SRC="$PROJECT_ROOT/ops/generated/postfix-vmailbox-domains"
 DKIM_DIR="$PROJECT_ROOT/ops/generated/dkim"
+MAIL_RULES_SRC="$PROJECT_ROOT/ops/generated/mail-rules.json"
+SIGNED_DOMAINS_SRC="$PROJECT_ROOT/ops/generated/mail-signed-domains"
 
 DOVECOT_PIDFILE="/var/run/dovecot/master.pid"
 OPENDKIM_PIDFILE="/run/opendkim/opendkim.pid"
@@ -89,6 +91,13 @@ sync_vmailbox_domains() {
   postmap lmdb:/etc/postfix/vmailbox_domains
 }
 
+# Yönlendirme, takma ad, tatil yanıtı ve filtreler. Betiği derlenemeyen adresin eski kuralı kalır.
+RULES_FAILED=""
+sync_rules() {
+  panel_has "$MAIL_RULES_SRC" || return 0
+  RULES_FAILED="$(panel_read "$MAIL_RULES_SRC" | "$(dirname "${BASH_SOURCE[0]}")/mail-rules.py" sync 2>&1 >/dev/null)" && RULES_FAILED="" || true
+}
+
 # Postfix var olmayan adresi SMTP sırasında reddetsin. Liste yokken iletiyi kabul edip
 # sonradan iade ediyordu; gönderen sahteyse iade üçüncü bir kişiye gider (backscatter)
 # ve sunucu kara listeye girer.
@@ -96,7 +105,7 @@ RECIPIENTS=/etc/postfix/vmailbox_users
 recipients_enabled() { [ "$(postconf -h virtual_mailbox_maps)" = "lmdb:$RECIPIENTS" ]; }
 sync_recipients() {
   [ -f /etc/dovecot/passwd ] || return 0
-  awk -F: '$1 ~ /@/ { print $1 " OK" }' /etc/dovecot/passwd > "$RECIPIENTS.new"
+  { cat /etc/dovecot/passwd; cat /etc/dovecot/forwarders 2>/dev/null || true; } | awk -F: '$1 ~ /@/ { print $1 " OK" }' > "$RECIPIENTS.new"
   chmod 0644 "$RECIPIENTS.new"
   mv -f "$RECIPIENTS.new" "$RECIPIENTS"
   postmap "lmdb:$RECIPIENTS"
@@ -141,7 +150,9 @@ sync_opendkim_keys() {
   : > /etc/opendkim/KeyTable
   : > /etc/opendkim/SigningTable
   chmod 0644 /etc/opendkim/KeyTable /etc/opendkim/SigningTable
-  panel_has "$VMAILBOX_DOMAINS_SRC" || return 0
+  local source="$SIGNED_DOMAINS_SRC"
+  panel_has "$source" || source="$VMAILBOX_DOMAINS_SRC"
+  panel_has "$source" || return 0
   while IFS=$'\t' read -r domain _rest; do
     [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ && "$domain" != *..* ]] || continue
     local_key="$DKIM_DIR/$domain/default.private.pem"
@@ -150,7 +161,7 @@ sync_opendkim_keys() {
     install_from_panel "$local_key" "/etc/opendkim/keys/$domain/default.private" -o opendkim -g opendkim -m 400 </dev/null
     echo "default._domainkey.${domain} ${domain}:default:/etc/opendkim/keys/${domain}/default.private" >> /etc/opendkim/KeyTable
     echo "*@${domain} default._domainkey.${domain}" >> /etc/opendkim/SigningTable
-  done < <(panel_read "$VMAILBOX_DOMAINS_SRC")
+  done < <(panel_read "$source")
   chown root:opendkim /etc/opendkim/KeyTable /etc/opendkim/SigningTable
   chmod 640 /etc/opendkim/KeyTable /etc/opendkim/SigningTable
 }
@@ -196,6 +207,7 @@ case "${1:-}" in
   reload)
     sync_dovecot_passwd
     sync_vmailbox_domains
+    sync_rules
     sync_recipients
     sync_opendkim_keys
     start_opendkim; start_dovecot; start_postfix
@@ -205,11 +217,13 @@ case "${1:-}" in
     kick_changed_accounts
     reload_opendkim
     wait_dovecot_passwd_visible
+    [ -z "$RULES_FAILED" ] || { echo "$RULES_FAILED" >&2; exit 1; }
     echo "✓ posta hesapları ve alan adları uygulandı."
     ;;
   start)
     sync_dovecot_passwd
     sync_vmailbox_domains
+    sync_rules
     sync_recipients
     sync_opendkim_keys
     start_opendkim

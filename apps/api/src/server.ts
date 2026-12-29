@@ -23,6 +23,7 @@ import dnsServerRoutes from "./routes/dns-server.js";
 import sslRoutes from "./routes/ssl.js";
 import ftpRoutes from "./routes/ftp.js";
 import mailRoutes from "./routes/mail.js";
+import mailRulesRoutes from "./routes/mail-rules.js";
 import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
@@ -188,6 +189,7 @@ export async function buildServer() {
   await fastify.register(sslRoutes);
   await fastify.register(ftpRoutes);
   await fastify.register(mailRoutes);
+  await fastify.register(mailRulesRoutes);
   // Webmail: panel kimliginden AYRI bir dunya (bkz. routes/webmail.ts basligi).
   await fastify.register(webmailRoutes);
   await fastify.register(databasesRoutes);

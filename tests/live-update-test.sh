@@ -22,7 +22,7 @@ stop_all() { local status=$?; touch "$WORK/dur"; docker rmi -f "$NAME:local" "$N
 trap stop_all EXIT
 # update.sh iki sürüm öncesinin imajını siler; ikinci adı olan taban silinmez.
 docker tag "$IMAGE" "$NAME:taban"
-cp "$SRC"/{compose.yaml,update.sh,panel-updater.sh,host-packages.sh,apps-module.sh} "$ROOT/"
+cp "$SRC"/{compose.yaml,update.sh,host-network.sh,panel-updater.sh,host-packages.sh,apps-module.sh} "$ROOT/"
 # Makinenin portları yerine test ağındaki adres kullanılır; paketler yan yana koşabilir.
 cat > "$ROOT/compose.override.yaml" <<Y
 services:

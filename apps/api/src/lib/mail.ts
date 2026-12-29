@@ -7,6 +7,7 @@ import { rootArgs } from "./root.js";
 import { GENERATED_DIR, domainRootPath } from "./domain.js";
 import { sha512Crypt } from "./crypt.js";
 import { isPortOpen } from "./net.js";
+import { collectMailRules } from "./mail-rules.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -37,6 +38,10 @@ export const DOVECOT_USERS_PATH = path.join(GENERATED_DIR, "dovecot-users");
  * RCPT TO kabul edilir (bkz. PROD-DEPLOYMENT.md §6c). writeDovecotUsers ile
  * AYNI sorgudan üretilir, ikisi hep birlikte yeniden yazılır. */
 export const POSTFIX_VMAILBOX_DOMAINS_PATH = path.join(GENERATED_DIR, "postfix-vmailbox-domains");
+/** Yönlendirme, takma ad ve filtreler (bkz. mail-rules.ts, ops/scripts/mail-rules.py). */
+const MAIL_RULES_PATH = path.join(GENERATED_DIR, "mail-rules.json");
+/** Giden postası DKIM ile imzalanan alan adları; postası dışarıda olanlar da buradadır. */
+const SIGNED_DOMAINS_PATH = path.join(GENERATED_DIR, "mail-signed-domains");
 
 /** Kota gönderilmemişse ve domain varsayılanı da yoksa uygulanan değer. */
 export const DEFAULT_QUOTA_MB = 256;
@@ -173,7 +178,15 @@ export async function writeDovecotUsers(
   await fs.rename(tmp, DOVECOT_USERS_PATH);
   await fs.chmod(DOVECOT_USERS_PATH, 0o600);
 
-  const domains = [...new Set(rows.map((row) => row.domain_name))].sort();
+  const rules = await collectMailRules(pg, (domain, local) => path.join(domainRootPath(domain), "mail", local));
+  for (const [file, text] of [
+    [MAIL_RULES_PATH, JSON.stringify(rules)],
+    [SIGNED_DOMAINS_PATH, rules.signed_domains.map((name) => `${name}\n`).join("")],
+  ]) {
+    await fs.writeFile(`${file}.${process.pid}.tmp`, text, { mode: 0o600 });
+    await fs.rename(`${file}.${process.pid}.tmp`, file);
+  }
+  const domains = rules.local_domains;
   const domainsContent = domains.map((d) => `${d}\tOK`).join("\n") + (domains.length ? "\n" : "");
   const domainsTmp = `${POSTFIX_VMAILBOX_DOMAINS_PATH}.${process.pid}.tmp`;
   await fs.writeFile(domainsTmp, domainsContent, { mode: 0o644 });

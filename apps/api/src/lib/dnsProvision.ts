@@ -52,7 +52,7 @@ const TTL = 3600;
  */
 export function buildDefaultDnsRecords(
   domainName: string,
-  opts: { serverIp: string | null; dkimTxtValue: string },
+  opts: { serverIp: string | null; dkimTxtValue: string; panelHost?: string },
 ): BuildDefaultDnsRecordsResult {
   const { serverIp, dkimTxtValue } = opts;
   const warnings: string[] = [];
@@ -117,6 +117,12 @@ export function buildDefaultDnsRecords(
       weight: 1,
       port,
     });
+  }
+
+  // Outlook ve Thunderbird ayarı panelin adresinden alır (routes/mail-rules.ts).
+  if (opts.panelHost && opts.panelHost !== domainName) {
+    records.push({ record_type: "SRV", name: `_autodiscover._tcp.${domainName}`, content: opts.panelHost, ttl: TTL, priority: 0, weight: 0, port: 443 });
+    records.push({ record_type: "CNAME", name: `autoconfig.${domainName}`, content: opts.panelHost, ttl: TTL, proxied: false });
   }
 
   return { records, warnings };

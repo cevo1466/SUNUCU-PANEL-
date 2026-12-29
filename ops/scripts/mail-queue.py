@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ops/scripts/mail-queue.py list | log <kuyruk no> | deliveries | act
+"""ops/scripts/mail-queue.py list | log <kuyruk no> | deliveries | trace <alan adı> [adres] | act
 
 Postfix kuyruğu ve teslimat günlüğü. İleti içeriği hiçbir komutta okunmaz.
 
@@ -12,7 +12,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from ctl_lib import Failure, Lock, main, run
+from ctl_lib import Failure, Lock, main, need_domain, run
 
 STATE = Path("/var/lib/panel-state")
 SPOOL = Path("/var/spool/postfix")
@@ -124,6 +124,22 @@ def deliveries(_) -> dict:
     return {"deliveries": list(reversed(found))}
 
 
+def trace(args) -> dict:
+    """Bir alan adının iletileri: sırada bekleyenler ve son denemeler. Başka müşterinin iletisi görünmez."""
+    domain = need_domain(args[0] if args else "")
+    address = args[1].lower() if len(args) > 1 else None
+
+    def mine(*parties) -> bool:
+        found = [str(party or "").lower() for party in parties]
+        return any(party.endswith(f"@{domain}") for party in found) and (address is None or address in found)
+    waiting = []
+    for item in queue():
+        for one in item.get("recipients", []):
+            if mine(item.get("sender"), one["address"]):
+                waiting.append({"id": item["queue_id"], "at": item["arrival_time"], "sender": item.get("sender", ""), "recipient": one["address"], "queue": item["queue_name"], "reason": one.get("delay_reason", "")[:500]})
+    return {"waiting": waiting[:500], "deliveries": [row for row in deliveries(None)["deliveries"] if mine(row["sender"], row["recipient"])][:500]}
+
+
 def mask(line: str) -> str:
     """Adresin yalnız ilk harfi ve alan adı görünür."""
     return re.sub(r"([\w.+%-])[\w.+%-]*@", r"\1***@", line)
@@ -156,4 +172,4 @@ def act(_) -> dict:
 
 
 if __name__ == "__main__":
-    sys.exit(main(__doc__, {"list": listing, "log": log, "deliveries": deliveries}, {"act": act}, LOCK))
+    sys.exit(main(__doc__, {"list": listing, "log": log, "deliveries": deliveries, "trace": trace}, {"act": act}, LOCK))

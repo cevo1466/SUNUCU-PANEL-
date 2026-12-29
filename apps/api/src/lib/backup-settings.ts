@@ -10,6 +10,7 @@ import { applyDomainLocalDns } from "./dnsProvision.js";
 import { domainRootPath, isNginxDeployed, isPublishPaused } from "./domain.js";
 import { applyPureFtpdReload, assertValidUsername, ftpHomeDir, writePureFtpdPasswd } from "./ftp.js";
 import { ensureIsolatedForPhp } from "./isolation.js";
+import { aliasSchema, parseAccountRules, parseDomainFilters } from "./mail-rules.js";
 import { applyMailReload, assertValidLocalPart, writeDovecotUsers } from "./mail.js";
 import { applyNginxConfig } from "./nginx-apply.js";
 import { settleDomain } from "./node-publishing.js";
@@ -42,10 +43,15 @@ const recordsSchema = z.object({
       .catch(null),
     dns_provider: dnsProviderSchema.catch("none"),
     mail_quota_default_mb: quota.nullish(),
+    // v3'ten önceki yedeklerde yok.
+    mail_routing: z.enum(["local", "external"]).catch("local"),
+    mail_filters: z.unknown().optional(),
+    web_settings: z.unknown().optional(),
   }),
   mail_accounts: z.array(
-    z.object({ local_part: z.string(), password_hash: cryptHash, quota_mb: quota, enabled: z.boolean() }),
+    z.object({ local_part: z.string(), password_hash: cryptHash, quota_mb: quota, enabled: z.boolean(), rules: z.unknown().optional() }),
   ),
+  mail_aliases: z.array(aliasSchema).default([]),
   ftp_accounts: z.array(
     z.object({
       username: z.string(),
@@ -107,15 +113,24 @@ async function restoreMail(pg: Pool, domain: RestoredDomain, records: BackupReco
   for (const account of records.mail_accounts) {
     assertValidLocalPart(account.local_part);
     await pg.query(
-      `INSERT INTO mail_accounts (domain_id, local_part, password_hash, quota_mb, enabled) VALUES ($1,$2,$3,$4,$5)
+      `INSERT INTO mail_accounts (domain_id, local_part, password_hash, quota_mb, enabled, rules) VALUES ($1,$2,$3,$4,$5,$6)
        ON CONFLICT (domain_id, local_part) DO UPDATE
-         SET password_hash = EXCLUDED.password_hash, quota_mb = EXCLUDED.quota_mb, enabled = EXCLUDED.enabled`,
-      [domain.id, account.local_part, account.password_hash, account.quota_mb, account.enabled],
+         SET password_hash = EXCLUDED.password_hash, quota_mb = EXCLUDED.quota_mb, enabled = EXCLUDED.enabled, rules = EXCLUDED.rules`,
+      [domain.id, account.local_part, account.password_hash, account.quota_mb, account.enabled, JSON.stringify(parseAccountRules(account.rules))],
     );
   }
-  await pg.query("UPDATE domains SET mail_quota_default_mb = $1 WHERE id = $2", [
+  for (const alias of records.mail_aliases) {
+    await pg.query(
+      `INSERT INTO mail_aliases (domain_id, local_part, targets, enabled) VALUES ($1,$2,$3,$4)
+       ON CONFLICT (domain_id, local_part) DO UPDATE SET targets = EXCLUDED.targets, enabled = EXCLUDED.enabled`,
+      [domain.id, alias.local_part, alias.targets, alias.enabled],
+    );
+  }
+  await pg.query("UPDATE domains SET mail_quota_default_mb = $1, mail_routing = $3, mail_filters = $4 WHERE id = $2", [
     records.domain.mail_quota_default_mb ?? null,
     domain.id,
+    records.domain.mail_routing,
+    JSON.stringify(parseDomainFilters(records.domain.mail_filters)),
   ]);
   await writeDovecotUsers(pg, env.VHOSTS_ROOT);
   const reload = await applyMailReload();

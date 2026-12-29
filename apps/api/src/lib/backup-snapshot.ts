@@ -276,14 +276,19 @@ export async function createDomainSnapshot(
     // sifirlamak demektir. Duz parola YOK, yalnizca dogrulanabilir hash.
     const domainRow = await pg.query(
       `SELECT domain_name, directory_path, ssl_status, ssl_expiry, ssl_type, ssl_issuer, runtime_type, php_version,
-              proxy_port, previous_runtime, dns_provider, mail_quota_default_mb, created_at
+              proxy_port, previous_runtime, dns_provider, mail_quota_default_mb, mail_routing, mail_filters, web_settings, created_at
          FROM domains WHERE domain_name = $1`,
       [domainName],
     );
     const mailRows = await pg.query(
-      `SELECT m.local_part, m.password_hash, m.quota_mb, m.enabled, m.created_at
+      `SELECT m.local_part, m.password_hash, m.quota_mb, m.enabled, m.rules, m.created_at
          FROM mail_accounts m JOIN domains d ON d.id = m.domain_id
         WHERE d.domain_name = $1 ORDER BY m.local_part`,
+      [domainName],
+    );
+    const aliasRows = await pg.query(
+      `SELECT a.local_part, a.targets, a.enabled FROM mail_aliases a JOIN domains d ON d.id = a.domain_id
+        WHERE d.domain_name = $1 ORDER BY a.local_part`,
       [domainName],
     );
     const ftpRows = await pg.query(
@@ -324,6 +329,7 @@ export async function createDomainSnapshot(
         {
           domain: domainRow.rows[0] ?? null,
           mail_accounts: mailRows.rows,
+          mail_aliases: aliasRows.rows,
           ftp_accounts: ftpRows.rows,
           databases: dbAccounts,
           cron_jobs: cronRows.rows,

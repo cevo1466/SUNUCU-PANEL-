@@ -138,6 +138,7 @@ async function provisionDefaultDns(
   const { records, warnings: buildWarnings } = buildDefaultDnsRecords(domainName, {
     serverIp: env.SERVER_PUBLIC_IP ?? null,
     dkimTxtValue: dkimTxtValue || "v=DKIM1; k=rsa; p=",
+    panelHost: env.PANEL_HOSTNAME,
   });
   warnings.push(...buildWarnings);
 
