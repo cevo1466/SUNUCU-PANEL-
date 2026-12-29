@@ -23,7 +23,7 @@ export function chooseLang(next: Lang): void {
 export const MARK = "\u0001";
 const exact = new Map<string, string>();
 /** `{}` içeren girdiler: ilk harfleriyle kümelenir ki her metinde bütün kalıplar denenmesin. */
-const patterns: Array<{ head: string; test: RegExp; out: string }> = [];
+const patterns: Array<{ head: string; size: number; test: RegExp; out: string }> = [];
 /** Sözlük yalnız İngilizce seçiliyken indirilir; Türkçe kullanan onu yüklemez. */
 export async function loadEnglish(): Promise<void> {
   const { EN } = await import("./en");
@@ -33,15 +33,17 @@ export async function loadEnglish(): Promise<void> {
       continue;
     }
     const parts = tr.split("{}");
-    patterns.push({ head: parts[0], test: new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("([\\s\\S]*?)")}$`), out: en });
+    patterns.push({ head: parts[0], size: parts.join("").length, test: new RegExp(`^${parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("([\\s\\S]*?)")}$`), out: en });
   }
   // Sabit kısmı uzun olan kalıp daha belirgindir, önce denenir.
-  patterns.sort((a, b) => b.test.source.length - a.test.source.length);
+  patterns.sort((a, b) => b.size - a.size);
   current = "en";
 }
 
 /** Tarayıcı testinin okuduğu, çevrilmemiş kalan metinler. */
 const missing = new Set<string>();
+/** Türkçe harf taşımadığı için dili belli olmayanlar (çoğu ad ve değerdir); gözle bakmak içindir. */
+const unsure = new Set<string>();
 const cache = new Map<string, string | null>();
 const TURKISH = /[çğıöşüÇĞİÖŞÜ]/;
 
@@ -51,12 +53,34 @@ function lookup(text: string): string | null {
   for (const { head, test, out } of patterns) {
     if (head && !text.startsWith(head)) continue;
     const match = test.exec(text);
-    if (!match) continue;
+    if (!match || !whole(match)) continue;
     let next = 0;
     // {} sırayla, {0} {1} {2} numarayla (sıfırdan) yerleşir; yer tutucunun içi de çevrilir (ör. durum adı).
     return out.replace(/\{(\d*)\}/g, (_, number: string) => translate(match[1 + (number ? Number(number) : next++)] ?? "", false));
   }
-  return joined(text, ": ") ?? joined(text, " · ") ?? joined(text, ", ");
+  return joined(text, ": ") ?? joined(text, " · ") ?? joined(text, ", ") ?? pieces(text);
+}
+
+/** Yer tutucu bir kelimeyi ortasından bölemez: "{} adres{}" kalıbı "Panel adresini ayarla" metnini tutmamalı. */
+function whole(match: RegExpExecArray): boolean {
+  let at = 0;
+  return match.slice(1).every((group) => {
+    const start = match[0].indexOf(group, at);
+    at = start + group.length;
+    const cut = (left: string, right: string) => /\p{L}$/u.test(left) && /^\p{L}/u.test(right);
+    return !group || (!cut(match[0].slice(0, start), group) && !cut(group, match[0].slice(at)));
+  });
+}
+
+/** "3 alan adı", "Tam kontrol (elle)" ve "Nginx ayarı ve klasör, panel": değeri ya da sonundaki ek ayrı duran metinler. */
+function pieces(text: string): string | null {
+  const count = /^([\d.,]+) (.+)$/.exec(text);
+  const unit = count && exact.get(count[2]);
+  if (unit) return `${count[1]} ${unit}`;
+  const tail = /^(.+?)( \(|, )([^,()]+)(\)?)$/.exec(text);
+  if (!tail || (tail[2] === " (") !== !!tail[4]) return null;
+  const [head, end] = [translate(tail[1], false), translate(tail[3], false)];
+  return (head === tail[1] && TURKISH.test(head)) || (end === tail[3] && TURKISH.test(end)) || (head === tail[1] && end === tail[3]) ? null : head + tail[2] + end + tail[4];
 }
 
 /** "Bellek: tabloyu göster" gibi iki metnin birleşimi: parçaları ayrı ayrı çevrilir. */
@@ -80,11 +104,11 @@ export function translate(text: string, note = true): string {
     cache.set(body, found);
   }
   if (found === null) {
-    if (note && TURKISH.test(body)) missing.add(body);
+    if (note) (TURKISH.test(body) ? missing : unsure).add(body);
     return text;
   }
   return (/^\s/.test(text) ? " " : "") + found + (/\s$/.test(text) ? " " : "");
 }
 export const t = (text: string): string => translate(text);
 
-if (typeof window !== "undefined") (window as unknown as { __spMissing?: () => string[] }).__spMissing = () => [...missing];
+if (typeof window !== "undefined") (window as unknown as { __spMissing?: (all?: boolean) => string[] }).__spMissing = (all) => [...missing, ...(all ? unsure : [])];

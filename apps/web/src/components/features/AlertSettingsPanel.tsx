@@ -110,7 +110,7 @@ export function AlertSettingsPanel() {
                                 required
                                 min={field === "percent" ? 50 : 1}
                                 max={field === "percent" ? 99 : 60}
-                                aria-label={`${LABEL[metric].name} ${field === "percent" ? "eşiği, yüzde" : "süresi, dakika"}`}
+                                aria-label={field === "percent" ? `${LABEL[metric].name} eşiği, yüzde` : `${LABEL[metric].name} süresi, dakika`}
                                 value={draft[metric][field] || ""}
                                 onChange={(event) => set(metric, field, event.target.valueAsNumber || 0)}
                               />

@@ -17,6 +17,9 @@ const RAW = new Set(["script", "style", "pre", "code", "textarea"]);
 const TURKISH = /[çğıöşüÇĞİÖŞÜ]/;
 const LETTER = /\p{L}/u;
 const found = new Map();
+const sums = [];
+/** Türkçe harf taşımayan ve ekrana gittiği kesin olmayan metinler; yalnız --doubtful ile listelenir. */
+const doubtful = new Set();
 
 const clean = (text) => text.replace(/\s+/g, " ").trim();
 /** JSX metninin React'e ulaşan hâli: satır başı ve sonundaki boşluklar düşer. */
@@ -40,7 +43,11 @@ function verbatim(node) {
 }
 function add(text, file, visible) {
   const body = clean(text);
-  if (!LETTER.test(body.replaceAll("{}", "")) || (!visible && !TURKISH.test(body))) return;
+  if (!LETTER.test(body.replaceAll("{}", ""))) return;
+  if (!visible && !TURKISH.test(body)) {
+    doubtful.add(body);
+    return;
+  }
   // Adres, sınıf adı, dosya yolu gibi teknik değerler çevrilmez.
   if (!TURKISH.test(body) && (/^[\w.\-/:@#{}*~$()|]+$/.test(body) && !/^[A-Z][a-z]+$/.test(body))) return;
   if (!found.has(body)) found.set(body, new Set());
@@ -67,7 +74,21 @@ function visible(node) {
   if (ts.isPropertyAssignment(up)) return /^(title|label|text|hint|note|description|name|heading|placeholder|confirmLabel)$/.test(up.name.getText());
   return false;
 }
+const isPlus = (node) => ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+const parens = (node) => (ts.isParenthesizedExpression(node) ? parens(node.expression) : node);
+/** "bir " + "iki" toplamının parçaları: ekrana tek metin olarak gelir. */
+const operands = (node) => (isPlus(node) ? [...operands(parens(node.left)), ...operands(parens(node.right))] : [node]);
 function visit(node, file) {
+  if (isPlus(node)) {
+    const parts = operands(node);
+    if (parts.some(isText) || parts.some(ts.isTemplateExpression)) {
+      const whole = parts.map((part) => (isText(part) ? part.text : ts.isTemplateExpression(part) ? template(part) : "{}"));
+      if (process.argv.includes("--sums")) sums.push(whole);
+      if (!skipLiteral(node) && !verbatim(node)) add(whole.join(""), file, visible(node));
+      for (const part of parts) if (!isText(part)) ts.forEachChild(part, (kid) => visit(kid, file));
+      return;
+    }
+  }
   if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
     if (!(ts.isJsxElement(node) && RAW.has(tagOf(node))) && !(ts.isJsxElement(node) && node.openingElement.attributes.properties.some((p) => ts.isJsxAttribute(p) && p.name.getText() === "translate" && p.initializer?.text === "no"))) {
       const kids = node.children.filter((kid) => !(ts.isJsxText(kid) && !jsxText(kid).length) && !(ts.isJsxExpression(kid) && !kid.expression));
@@ -95,11 +116,14 @@ function walk(dir) {
   });
 }
 const sources = process.argv.includes("--api") ? path.resolve(root, "../api/src") : path.join(root, "src");
-for (const file of walk(sources)) visit(ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS), path.relative(sources, file));
+const shared = process.argv.includes("--api") ? [] : walk(path.resolve(root, "../../packages/shared/src"));
+for (const file of [...walk(sources), ...shared]) visit(ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS), path.relative(sources, file));
 
 const { EN } = await import(`${path.join(root, "src/lib/i18n/en.ts")}`);
 const missing = [...found].filter(([text]) => !(text in EN));
 if (process.argv.includes("--all")) console.log(JSON.stringify(Object.fromEntries([...found].map(([text, files]) => [text, [...files]])), null, 1));
+else if (process.argv.includes("--doubtful")) console.log(JSON.stringify([...doubtful].filter((text) => !(text in EN))));
+else if (process.argv.includes("--sums")) console.log(JSON.stringify(sums));
 else if (process.argv.includes("--missing")) console.log(JSON.stringify(Object.fromEntries(missing.map(([text, files]) => [text, [...files]])), null, 1));
 else {
   console.log(`arayüz metni: ${found.size}, İngilizcesi eksik: ${missing.length}`);
