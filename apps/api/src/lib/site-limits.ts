@@ -31,7 +31,8 @@ interface Row {
   max_connections: number | null; entry_processes: number | null; db_connections: number | null;
 }
 
-let last = "";
+/** Son uygulanan ayar; boş metin "sınır yok", null "panel yeni açıldı, sunucuda ne kaldığı bilinmiyor". */
+let last: string | null = null;
 let lastAt = 0;
 let lastError: string | null = null;
 const REPEAT_MS = 30 * 60_000;
@@ -51,6 +52,11 @@ export async function applySiteLimits(pg: Pool): Promise<void> {
       .flatMap((row) => row.domains.map((name) => [name, { connections: row.max_connections, entry: row.entry_processes }])),
   );
   const wanted = JSON.stringify({ accounts, sites, isolated: accounts.map((account) => account.sites.filter((name) => siteUid(name) !== null)) });
+  // Panel kapanmadan önce konmuş sınır, açılıştan hemen sonra paketten kalkmış olabilir; o da kaldırılmalı.
+  if (last === null && !accounts.length && !Object.keys(sites).length) {
+    const before = await limitStatus();
+    last = Object.keys(before.limits).length || Object.keys(before.sites).length || Object.keys(before.accounts).length ? "?" : "";
+  }
   if (wanted !== last || Date.now() - lastAt > REPEAT_MS) {
     // Hiç sınır konmamış kurulumda betik hiç çağrılmaz.
     if (accounts.length || Object.keys(sites).length || last) {

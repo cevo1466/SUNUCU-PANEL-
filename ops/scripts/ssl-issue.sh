@@ -197,13 +197,30 @@ done < <(sed -n 's/^# sp-alias: //p' "$DEST_CONF" | tr ' ' '\n' | sort -u)
 # cert-name bunu imkansiz kilar.
 # --expand: ad listesi buyudugunde mevcut sertifikayi genisletir.
 run_certbot() {
-  certbot certonly --webroot -w "$ACME_WEBROOT" "$@" \
-    --cert-name "$DOMAIN" --non-interactive --agree-tos --expand \
-    --keep-until-expiring "${CERTBOT_EMAIL_ARGS[@]}" 2>&1
+  local _try
+  for _try in $(seq 1 13); do
+    if certbot certonly --webroot -w "$ACME_WEBROOT" "$@" \
+      --cert-name "$DOMAIN" --non-interactive --agree-tos --expand \
+      --keep-until-expiring "${CERTBOT_EMAIL_ARGS[@]}" > "$WORK/certbot.txt" 2>&1; then
+      cat "$WORK/certbot.txt"; return 0
+    fi
+    cat "$WORK/certbot.txt"
+    # Webmail veya gece yenilemesi ayni anda calisiyorsa certbot hemen vazgecer; bu bir dogrulama hatasi degildir.
+    grep -q 'Another instance of Certbot' "$WORK/certbot.txt" || return 1
+    sleep 5
+  done
+  return 1
+}
+# Az once eklenen adin DNS'i dogrulayan tarafa bir an sonra ulasabilir; ek adlardan vazgecmeden bir kez daha denenir.
+with_aliases() {
+  run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}" && return 0
+  echo "» Ek adlarla dogrulama tamamlanamadi; 10 saniye sonra yeniden deneniyor."
+  sleep 10
+  run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}"
 }
 
 echo "» Let's Encrypt sertifikasi isteniyor: $DOMAIN"
-if [ "${#ALIAS_ARGS[@]}" -gt 0 ] && run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}"; then
+if [ "${#ALIAS_ARGS[@]}" -gt 0 ] && with_aliases; then
   echo "✓ Ek adlar sertifikada."
 elif ! run_certbot "${CERT_ARGS[@]}"; then
   # www yuzunden mi dustu? www BASKA bir sunucuyu gosteriyorsa dogrulama

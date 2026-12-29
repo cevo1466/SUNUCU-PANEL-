@@ -51,7 +51,7 @@ api POST "/api/domains/$D/aliases" '{"name":"www2.guvenli.test"}'; is 'ek ad ekl
 must POST "/api/domains/$D/dns" "{\"record_type\":\"A\",\"name\":\"www2\",\"content\":\"$IP\",\"ttl\":300}"; api POST "/api/domains/$D/dns/local-apply"
 is 'sertifika kapsamadan ek ad HTTPS açmıyor' 000 "$(curl -sk -m 10 -o /dev/null -w '%{http_code}' --resolve "www2.guvenli.test:443:$IP" https://www2.guvenli.test/)"
 is 'ek ad HTTP üzerinden çalışıyor' php-https "$(site www2.guvenli.test /t.php)"
-api POST "/api/domains/$D/ssl/request"; is 'ek adla yeni sertifika' '200 []' "$CODE $(json -c .aliases_missing)"; [[ "$(json -c .aliases_missing)" == '[]' ]] || note "$(json .log)"
+api POST "/api/domains/$D/ssl/request"; is 'ek adla yeni sertifika' '200 []' "$CODE $(json -c .aliases_missing)"; [[ "$(json -c .aliases_missing)" == '[]' ]] || note "$(px sh -c 'grep -hiE "www2|problem|detail|Challenge failed|unauthorized" /var/log/letsencrypt/letsencrypt.log | tail -n 30; dig +short @127.0.0.1 www2.guvenli.test A')"
 has 'sertifika ek adı kapsıyor' www2.guvenli.test "$(served guvenli.test -ext subjectAltName)"
 is 'ek ad HTTPS üzerinden açık' php-https "$(https www2.guvenli.test /t.php)"
 api PUT "/api/domains/$D/web" '{"canonical":"www"}'; is 'www asıl ad yapıldı' 200 "$CODE"

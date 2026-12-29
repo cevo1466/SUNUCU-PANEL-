@@ -84,4 +84,5 @@ recreate_panel; login "$JAR" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
 is 'yeniden başlayınca sınır siteyle birlikte geri geldi' '30000 100000 true tamam' "$(root cat "$GROUP/cpu.max") $(root sh -c "grep -q . $GROUP/cgroup.procs && echo true") $(site ali.test)"
 must PUT "/api/customers/$U_ali/plan" '{"plan_id":null}'
 gone() { ! root test -d "$GROUP"; }; ok 'sınır kalkınca grup siliniyor' until_ok 60 gone
+is 'panel açılır açılmaz kalkan sınırın kaydı da silindi' 0 "$(status; json '.limits|length')"
 is 'site ortak PHP sürecinde çalışıyor' tamam "$(site ali.test)"
