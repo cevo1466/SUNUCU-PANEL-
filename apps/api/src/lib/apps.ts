@@ -59,7 +59,7 @@ export const sourceFields = z.object({
 
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, "Ortam değişkeni adı harf, rakam ve _ içerebilir.");
 
-export const appFields = z.object({
+export const appFieldsBase = z.object({
   source_type: sourceTypeField,
   repo: z.string().trim().default("").transform((value) =>
     value ? value.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, "").replace(/(\.git)?\/?$/, "") : "",
@@ -92,6 +92,24 @@ export const appFields = z.object({
     .refine((env) => Object.keys(env).length <= 200, "En çok 200 ortam değişkeni eklenebilir.")
     .default({}),
 });
+
+export function refineAppSource(
+  value: { source_type: "git" | "zip" | "publish"; repo: string; branch: string; source_archive_id: string | null },
+  ctx: z.RefinementCtx,
+): void {
+  if (value.source_type === "git") {
+    if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(value.repo)) {
+      ctx.addIssue({ code: "custom", path: ["repo"], message: "GitHub deposunu sahip/depo biçiminde yazın." });
+    }
+    if (!value.branch) {
+      ctx.addIssue({ code: "custom", path: ["branch"], message: "Dal seçin." });
+    }
+  } else if (!value.source_archive_id) {
+    ctx.addIssue({ code: "custom", path: ["source_archive_id"], message: "Önce bir ZIP veya hazır yayın paketi yükleyin." });
+  }
+}
+
+export const appFields = appFieldsBase.superRefine(refineAppSource);
 
 export function validateAppSource(fields: Pick<AppFields, "source_type" | "repo" | "branch" | "source_archive_id">): void {
   if (fields.source_type === "git") {

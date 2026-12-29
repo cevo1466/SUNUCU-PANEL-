@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   AppError,
   appFields,
+  appFieldsBase,
   appIsLive,
   type AppFields,
   type AppRow,
@@ -19,6 +20,7 @@ import {
   open,
   projectPathField,
   readEnv,
+  refineAppSource,
   repoField,
   seal,
   sourceFields,
@@ -508,13 +510,14 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
   ];
 
   fastify.post("/api/apps", async (request, reply) => {
-    const fields = appFields
+    const fields = appFieldsBase
       .extend({
         domain_id: z.number().int().positive().nullable().default(null),
         server_id: z.number().int().positive().nullable().default(null),
         github_app_id: z.number().int().positive().nullable().default(null),
         user_id: z.number().int().positive().nullable().default(null),
       })
+      .superRefine(refineAppSource)
       .parse(request.body);
     validateAppSource(fields);
     const owner = await resolveOwner(fastify.pg, request.currentUser!, fields.user_id);
@@ -609,7 +612,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.put("/api/apps/:id", async (request) => {
     const app = await appOf(request);
     if (app.store_id) {
-      const { memory_mb, cpus } = appFields.pick({ memory_mb: true, cpus: true }).parse(request.body);
+      const { memory_mb, cpus } = appFieldsBase.pick({ memory_mb: true, cpus: true }).parse(request.body);
       await locked(app.user_id, async () => {
         const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { ...releaseLimits({ ...app, memory_mb, cpus }), excludeAppId: app.id });
         if (quotaError) throw new AppError(409, quotaError);

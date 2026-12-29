@@ -81,11 +81,14 @@ has 'ForwardedHeaders HTTPS şemasını koruyor' 'scheme=https' "$resp"
 has 'Host başlığı korunuyor' 'host=dotnet.test' "$resp"
 
 # Gerçek HTTPS testi (proxy-server uzerinden yerel kendinden imzali sertifika ile)
-docker exec "$PANEL" sh -ec '
+px sh -ec '
   mkdir -p /etc/letsencrypt/live/dotnet.test
   openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj /CN=dotnet.test \
     -keyout /etc/letsencrypt/live/dotnet.test/privkey.pem \
     -out /etc/letsencrypt/live/dotnet.test/fullchain.pem 2>/dev/null
+  docker exec proxy-server mkdir -p /etc/letsencrypt/live/dotnet.test
+  docker cp -L /etc/letsencrypt/live/dotnet.test/privkey.pem proxy-server:/etc/letsencrypt/live/dotnet.test/privkey.pem
+  docker cp -L /etc/letsencrypt/live/dotnet.test/fullchain.pem proxy-server:/etc/letsencrypt/live/dotnet.test/fullchain.pem
   cat > /etc/nginx/conf.d/dotnet-test.conf <<EOF
 server {
   listen 443 ssl;
@@ -107,7 +110,7 @@ server {
 EOF
   docker exec proxy-server nginx -t && docker exec proxy-server nginx -s reload
 '
-https_out="$(docker exec "$PANEL" curl -sk --resolve dotnet.test:443:127.0.0.1 https://dotnet.test/)"
+https_out="$(px curl -sk --resolve dotnet.test:443:127.0.0.1 https://dotnet.test/)"
 has 'gerçek HTTPS isteği Nginx → Kestrel geçti' 'dotnet10-v1|uid=1654|scheme=https|host=dotnet.test' "$https_out"
 
 # Oturum (Data Protection) token üret + kalıcı dosya yaz
@@ -167,7 +170,7 @@ with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as zf:
             p = os.path.join(root, f)
             zf.write(p, os.path.relpath(p, "."))
 ' "$zip_tmp")
-up_resp="$(curl -s -w '\n%{http_code}' --unix-socket "$AGENT_SOCK" -X POST \
+up_resp="$(curl -s -w '\n%{http_code}' --unix-socket "$ROOT/data/state/apps/agent.sock" -X POST \
   -H 'Content-Type: application/zip' --data-binary "@$zip_tmp" http://agent/v1/archives)"
 rm -f "$zip_tmp"
 up_code="${up_resp##*$'\n'}"
