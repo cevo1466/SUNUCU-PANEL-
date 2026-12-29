@@ -2023,7 +2023,7 @@ async function main() {
       // /server artik Panel ozeti'ndeki kaynak grafigini TEKRAR ETMEMELI.
       {
         const serverPage = await fs.readFile(
-          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "server", "page.tsx"),
+          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "(panel)", "server", "page.tsx"),
           "utf8",
         );
         // KOD aranir, yorum degil: aciklama metninde de "ResourceCharts"
@@ -2034,7 +2034,7 @@ async function main() {
           "/server kaynak grafigini tekrar etmemeli — o Panel ozeti'nde",
         );
         const dashboard = await fs.readFile(
-          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "dashboard", "page.tsx"),
+          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "(panel)", "dashboard", "page.tsx"),
           "utf8",
         );
         assert.ok(

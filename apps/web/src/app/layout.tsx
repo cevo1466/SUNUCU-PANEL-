@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { BrandProvider } from "@/components/layout/Brand";
+import { LangGate } from "@/components/layout/LangGate";
 import { ToastProvider } from "@/components/ui/Toast";
+import { LANG_COOKIE } from "@/lib/i18n";
 import { readBranding } from "@/lib/branding";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
@@ -34,6 +36,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // baslik yok; `null` durumunda script nonce'suz basar (o yollarda CSP
   // zaten yok, tarayici engellemez).
   const nonce = (await headers()).get("x-nonce");
+  const lang = (await cookies()).get(LANG_COOKIE)?.value === "en" ? "en" : "tr";
   return (
     /*
       suppressHydrationWarning: aşağıdaki betik `data-theme`'i sunucu HTML'ine
@@ -41,14 +44,16 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       bu elemanın kendi öznitelikleri için susturulur, ağacın geri kalanı
       normal şekilde denetlenir.
     */
-    <html lang="tr" suppressHydrationWarning>
+    <html lang={lang} suppressHydrationWarning>
       <head>
         {/* İlk boyamadan önce temayı yerine koyar; gerekçe: lib/theme.ts */}
         <script suppressHydrationWarning nonce={nonce ?? undefined} dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
         <BrandProvider value={await readBranding()}>
-          <ToastProvider>{children}</ToastProvider>
+          <LangGate lang={lang}>
+            <ToastProvider>{children}</ToastProvider>
+          </LangGate>
         </BrandProvider>
       </body>
     </html>
