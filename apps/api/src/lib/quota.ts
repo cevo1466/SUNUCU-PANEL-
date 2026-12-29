@@ -9,6 +9,9 @@ import { rootArgs } from "./root.js";
 import { type AgentTarget, callTargetAgent } from "./servers.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 import { syncDomain } from "./node-publishing.js";
+import { applySiteLimits } from "./site-limits.js";
+import { entitlementRound } from "./entitlements.js";
+import { subscriptionRound } from "./subscriptions.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -119,7 +122,7 @@ interface Account {
 async function accounts(pg: Pool): Promise<Account[]> {
   const { rows } = await pg.query<Account>(
     `SELECT u.id, u.username, u.role, u.reseller_id, u.quota_levels AS levels,
-            (SELECT to_jsonb(p) FROM hosting_plans p WHERE p.id = u.plan_id) AS plan,
+            (SELECT to_jsonb(p) FROM account_plan(u.id) p) AS plan,
             (SELECT COALESCE(json_agg(d.domain_name), '[]') FROM domains d WHERE d.user_id = u.id) AS domains
        FROM users u`,
   );
@@ -509,8 +512,8 @@ async function evaluate(pg: Pool, all: Account[], onError: (err: unknown) => voi
     }
     if (traffic_policy === "pause" && traffic_gb && usage.traffic >= traffic_gb * 1024 * MB) for (const item of group) overTraffic.add(item.id);
   }
-  const { rows } = await pg.query<{ id: number; domain_name: string; user_id: number; traffic_paused: boolean }>(
-    "SELECT id, domain_name, user_id, traffic_paused FROM domains",
+  const { rows } = await pg.query<{ id: number; domain_name: string; user_id: number; traffic_paused: boolean; suspended: boolean }>(
+    "SELECT id, domain_name, user_id, traffic_paused, COALESCE(account_suspended(user_id, 'web') = 'closed', FALSE) AS suspended FROM domains",
   );
   for (const row of rows) {
     try {
@@ -520,8 +523,10 @@ async function evaluate(pg: Pool, all: Account[], onError: (err: unknown) => voi
         await setPublished(pg, row.domain_name, "pause");
         await pg.query("UPDATE domains SET traffic_paused = TRUE WHERE id = $1", [row.id]);
       } else if (row.traffic_paused) {
-        if (isPublishPaused(row.domain_name)) await setPublished(pg, row.domain_name, "resume");
-        await pg.query("UPDATE domains SET traffic_paused = FALSE WHERE id = $1", [row.id]);
+        // Askıdaki hesabın sitesi açılmaz; durdurma sebebi askıya devredilir ve askı kalkınca açılır.
+        const paused = isPublishPaused(row.domain_name);
+        if (paused && !row.suspended) await setPublished(pg, row.domain_name, "resume");
+        await pg.query("UPDATE domains SET traffic_paused = FALSE, suspend_paused = suspend_paused OR $2 WHERE id = $1", [row.id, paused && row.suspended]);
       }
     } catch (err) {
       onError(err);
@@ -549,6 +554,9 @@ async function round(pg: Pool, onError: (err: unknown) => void): Promise<void> {
   await applyLimits(pg, all, latest).catch(onError);
   await writeRuntimeLimits(all, latest).catch(onError);
   await evaluate(pg, all, onError);
+  await subscriptionRound(pg, onError).catch(onError);
+  await applySiteLimits(pg).catch(onError);
+  await entitlementRound(pg).catch(onError);
 }
 
 /** Aynı anda tek tur çalışır; çalışırken gelen istek bir tur daha ekler. */
@@ -599,6 +607,25 @@ export interface AccountUsage {
   measured_at: string | null;
   history: Array<{ day: string; bytes: number }>;
   months: Array<{ month: string; bytes: number; requests: number }>;
+}
+
+export interface AccountRow { id: number; bytes: number; disk_limit: number | null; disk_level: Level; inodes: number; traffic: number; traffic_limit: number | null; traffic_level: Level; paused: boolean }
+/** Bütün hesapların son ölçümü, tek sorgu turunda; rapor ekranı içindir ve yeni ölçüm başlatmaz. */
+export async function accountsReport(pg: Pool): Promise<Map<number, AccountRow>> {
+  const all = await accounts(pg);
+  const [latest, traffic, paused] = await Promise.all([latestUsage(pg), monthTraffic(pg), pg.query<{ user_id: number }>("SELECT DISTINCT user_id FROM domains WHERE traffic_paused")]);
+  const stopped = new Set(paused.rows.map((row) => row.user_id));
+  return new Map(
+    all.filter((account) => account.role !== "admin").map((account) => {
+      const usage = usageOfGroup(groupOf(all, account), latest, traffic);
+      const disk_limit = account.plan?.disk_mb ? account.plan.disk_mb * MB : null;
+      const traffic_limit = account.plan?.traffic_gb ? account.plan.traffic_gb * 1024 * MB : null;
+      return [account.id, {
+        id: account.id, bytes: usage.bytes, disk_limit, disk_level: levelOf(usage.bytes, disk_limit), inodes: usage.inodes,
+        traffic: usage.traffic, traffic_limit, traffic_level: levelOf(usage.traffic, traffic_limit), paused: stopped.has(account.id),
+      }];
+    }),
+  );
 }
 
 export async function accountUsage(pg: Pool, userId: number): Promise<AccountUsage | null> {

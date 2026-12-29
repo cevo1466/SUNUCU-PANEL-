@@ -191,6 +191,7 @@ class Engine:
         for name in ("docker", "vhosts", "state"):
             (paths.DATA_DIR / name).mkdir(parents=True, exist_ok=True)
         os.chmod(paths.DATA_DIR, 0o700)
+        self.command("bash", str(paths.ROOT / "host-network.sh"), str(paths.ENV_FILE), code="settings_invalid")
         self.compose("config", "-q", code="settings_invalid")
 
     def step_image(self) -> None:

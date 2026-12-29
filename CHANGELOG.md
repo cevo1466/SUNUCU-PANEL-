@@ -1,5 +1,25 @@
 # Değişiklikler
 
+## v3.0.0
+
+Yükseltme rehberi: [docs/UPGRADE_TO_V3_TR.md](docs/UPGRADE_TO_V3_TR.md)
+
+### Yenilikler
+- **Studio Teşhis:** 26 kanıtlı teşhis kuralı ile bir alan adındaki DNS, SSL, Nginx, PHP, Apache, izin, disk, veritabanı ve posta sorunlarını kanıtıyla açıklar; onaylı onarım, sonuç ölçümü, geri alma ve müşteri yanıt taslağı sunar.
+- **Çoklu PHP ve gelişmiş web barındırma:** Site başına PHP 8.3 / 8.4 / 8.5, ölçülen etkin ayarlar ve eklentiler, site kullanıcısıyla izole Apache (`.htaccess`) kipi, ek alan adları, alt alan adları, 301/302 yönlendirmeler ve özel hata sayfaları.
+- **WordPress Merkezi:** Kurulu WordPress sitelerini bulma, sağlık denetimi, önce deneme kopyasında (staging) uygulanan güvenli güncelleme ve otomatik geri dönüş, eklenti/tema yönetimi ve tek tıkla giriş.
+- **Gelişmiş e-posta yönetimi:** Dovecot Sieve yönlendirme/takma ad/tatil yanıtı/filtreler, yerel veya harici (Microsoft 365 / Google Workspace DNS önizlemeli) posta yönü, teslimat izi, Autoconfig/Autodiscover, TLS doğrulamalı dış SMTP aktarımı ve sürdürebilir IMAP posta taşıması.
+- **Taşıma Merkezi:** cPanel, Plesk, DirectAdmin, Studio Panel ve dosya+SQL yedeklerinden ön analizli, önizlemeli, son fark (delta) destekli, DNS/posta kesimli ve geri alınabilir taşıma.
+- **Gelişmiş yedekleme:** Artımlı yedek zinciri, site başına zamanlama ve saklama politikası, parça parça geri yükleme ve çakışma önizlemesi, tam hesap yedeği; `age` ile şifreli DNSSEC, güvenlik ve SMTP aktarım ayarları yedeği (kurtarma anahtarı arşiv dışında).
+- **Hesap, ekip ve kaynak yönetimi:** Alan/alan adı bazlı yetkili ekip üyeleri, abonelik yenileme/ek süre/askı etki önizlemesi, cgroup v2 CPU/bellek/süreç/G/Ç ve bağlantı sınırları, ilk kurulum rehberi, hesap kullanım/CSV raporu ve varsayılan kapalı lisans/abonelik sağlayıcısı arayüzü.
+- **Yeni arayüz ve dil desteği:** "Dinamik liste" odaklı yeni tasarım, koyu/açık tema, kurulum sihirbazı ve webmail uyumu, tam İngilizce sözlük ve otomatik tarayıcı test paketi (`tests/regression/ui.sh`).
+- **Altyapı güvenliği:** Güncelleme öncesi kapsamlı denetim (`update-check.sh`), `hidepid=2` süreç yalıtımı, `/dev/kmsg` 0600, IPv6 ziyaretçi adresi desteği ve tüm root betiklerini sınayan `root-gate` kapı testi.
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** oldu: v2.x sürümlerinden v3.0.0'a geçişte konteyner bir kez yeniden kurulur ve kısa bakım kesintisi yaşanır. Ayrıntı: [docs/UPGRADE_TO_V3_TR.md](docs/UPGRADE_TO_V3_TR.md).
+- Lisans/faturalama sağlayıcısı varsayılan olarak kapalıdır; etkinleştirilse bile çalışan siteleri ve veritabanlarını asla durdurmaz.
+- Sorun giderme için yeni [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) rehberi eklendi.
+
 ## v2.2.0
 
 ### Yenilikler

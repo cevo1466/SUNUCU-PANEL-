@@ -81,6 +81,9 @@ echo '» Veritabanları'
 must POST "/api/domains/$PHP/databases" "{\"engine\":\"postgres\",\"dbName\":\"pgdeneme\",\"dbUser\":\"pgdeneme\"}"
 PGPW="$(json .password)" PGPORT="$(json .connection.port)"
 is 'PostgreSQL hesabı çalışıyor' 7 "$(px env PGPASSWORD="$PGPW" psql -h 127.0.0.1 -p "$PGPORT" -U pgdeneme -d pgdeneme -tAc 'select 3+4' 2>&1)"
+px env PGPASSWORD="$PGPW" psql -h 127.0.0.1 -p "$PGPORT" -U pgdeneme -d pgdeneme -c 'CREATE TABLE olcu (v TEXT); INSERT INTO olcu SELECT repeat(md5(i::text), 4) FROM generate_series(1,50) i;' >/dev/null
+api GET "/api/domains/$PHP/databases"
+is 'PostgreSQL veritabanı boyutu ölçülüyor' true "$(json '.databases[] | select(.db_name=="pgdeneme") | (.size_bytes != null and .size_bytes > 0)')"
 api GET /adminer; [[ "$CODE" == 200 ]] && pass 'Adminer açılıyor' || fail "Adminer açılıyor — $CODE"
 for path in /adminer /adminer/ /Adminer /%61dminer /ADMINER/x /webmail/../adminer; do
   code="$(curl -s --path-as-is -o /dev/null -w '%{http_code}' -H 'Cookie: studio_session=uydurma' "http://$IP$path")"
@@ -93,6 +96,9 @@ new_domain wp.test; WP=$DOMAIN_ID
 must POST "/api/domains/$WP/databases" "{\"engine\":\"mysql\",\"dbName\":\"wpdeneme\",\"dbUser\":\"wpdeneme\"}"
 MYPW="$(json .password)"
 is 'MariaDB hesabı çalışıyor' 7 "$(px env MYSQL_PWD="$MYPW" mariadb -h 127.0.0.1 -u wpdeneme wpdeneme -N -e 'select 3+4' 2>&1)"
+px env MYSQL_PWD="$MYPW" mariadb -h 127.0.0.1 -u wpdeneme wpdeneme -e 'CREATE TABLE olcu (v TEXT); INSERT INTO olcu VALUES (REPEAT("x", 2048));' >/dev/null
+api GET "/api/domains/$WP/databases"
+is 'MariaDB veritabanı boyutu ölçülüyor' true "$(json '.databases[] | select(.db_name=="wpdeneme") | (.size_bytes != null and .size_bytes > 0)')"
 wp_version=7.1.5
 curl -fsSL -m 120 "https://wordpress.org/wordpress-$wp_version.tar.gz" -o "$WORK/wp.tar.gz" || die 'WordPress indirilemedi'
 [[ "$(sha1sum "$WORK/wp.tar.gz" | cut -d' ' -f1)" == "$(curl -fsSL "https://wordpress.org/wordpress-$wp_version.tar.gz.sha1")" ]] || die 'WordPress özeti tutmuyor'
@@ -140,3 +146,17 @@ is 'silinen domainin DNS bölgesi kaldırıldı' '' "$(dig +short +time=3 @"$IP"
 is 'diğer domainin DNS bölgesi duruyor' "$IP" "$(dig +short +time=3 @"$IP" statik.test A)"
 is 'diğer siteler silmeden etkilenmedi' '<h1>statik-site</h1>' "$(site statik.test)"
 has 'WordPress silmeden etkilenmedi' ci-wordpress "$(site wp.test)"
+
+echo '» Uzun alan adı'
+LONG=yesilbahce-mimarlik-ve-peyzaj-uygulamalari-tasarim-atolyesi.test
+new_domain "$LONG"; put_file "$DOMAIN_ID" public/index.html uzun-ad; publish "$DOMAIN_ID"
+is '64 karakteri geçen ad yayınlanıyor' uzun-ad "$(site "www.$LONG")"
+
+echo '» Görev listesi (/api/tasks)'
+must POST "/api/domains/$STATIC/backups"
+api GET /api/tasks
+is 'yönetici görev listesini görür' '200 true' "$CODE $(json '.tasks | any(.id != "" and .target == "statik.test")')"
+must POST /api/customers "$(jq -nc --arg p "$TEST_PASSWORD" '{username:"gorevmusteri",email:"gorev@example.com",password:$p,plan_id:null}')"
+GMJ="$WORK/gm.jar"; login "$GMJ" gorev@example.com "$TEST_PASSWORD"
+api_as "$GMJ" GET /api/tasks
+is 'müşteri başkasının görevini görmez' '200 false' "$CODE $(json '.tasks | any(.target == "statik.test")')"

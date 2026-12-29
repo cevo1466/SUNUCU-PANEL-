@@ -106,7 +106,7 @@ export function CustomerAccessManager({
       onChange?.();
       toast.ok(
         "Müşteri girişi kaldırıldı",
-        account_kept ? `${domain.domain_name} · hesap, diğer domainleri için duruyor` : domain.domain_name,
+        account_kept ? `${domain.domain_name} · hesap, diğer alan adları için duruyor` : domain.domain_name,
       );
     } catch (err) {
       toast.error(
@@ -142,12 +142,12 @@ export function CustomerAccessManager({
           <p className="sp-hint">
             {domain.has_customer_account ? (
               <>
-                Bu domain şu anda <strong className="sp-mono">{domain.customer_email}</strong>{" "}
-                hesabına bağlı. Bu hesap ana panel yöneticisinden bağımsızdır; yalnızca bu domaini
+                Bu alan adı şu anda <strong className="sp-mono">{domain.customer_email}</strong>{" "}
+                hesabına bağlı. Bu hesap ana panel yöneticisinden bağımsızdır; yalnızca bu alan adını
                 görüp yönetebilir. Bilgileri güncellemek için formu tekrar doldurun.
               </>
             ) : (
-              "Bu domain için ayrı, ana panelden bağımsız bir giriş açın. Bu hesap sadece bu domaini görür ve yönetir; yeni domain oluşturamaz veya bu domaini silemez."
+              "Bu alan adı için ayrı, ana panelden bağımsız bir giriş açın. Bu hesap sadece bu alan adını görür ve yönetir; yeni alan adı ekleyemez, bunu silemez."
             )}
           </p>
 
@@ -255,8 +255,8 @@ export function CustomerAccessManager({
         title="Müşteri girişini kaldır"
         description={
           <>
-            <span className="sp-mono">{domain.customer_email}</span> bu domaine erişemeyecek;
-            domain yeniden ana yönetici hesabına bağlanacak. Başka domaini yoksa hesap da silinir. Bu işlem geri
+            <span className="sp-mono">{domain.customer_email}</span> bu alan adına erişemeyecek;
+            alan adı yeniden ana yönetici hesabına bağlanacak. Başka alan adı yoksa hesap da silinir. Bu işlem geri
             alınamaz.
           </>
         }

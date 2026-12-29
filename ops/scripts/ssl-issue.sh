@@ -84,8 +84,8 @@ own_of() { stat -c '%u:%g' "$1" 2>/dev/null || true; }
 resolves_host() {
   _rh_host="$1"
   if command -v dig >/dev/null 2>&1; then
-    _rh_ns="$(dig +noall +authority +answer "$_rh_host" SOA 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
-    if [ -n "$_rh_ns" ] && [ -n "$(dig +short "@$_rh_ns" "$_rh_host" A 2>/dev/null | head -1)" ]; then
+    _rh_ns="$(dig +noall +authority +answer "$_rh_host" SOA +time=2 +tries=1 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
+    if [ -n "$_rh_ns" ] && [ -n "$(dig +short "@$_rh_ns" "$_rh_host" A +time=2 +tries=1 2>/dev/null | grep -m1 -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)" ]; then
       return 0
     fi
   fi
@@ -180,19 +180,52 @@ case "$DOMAIN" in
     ;;
 esac
 
+# --- Panelden eklenen ek adlar ---
+# Liste root'a ait, yayindaki dosyadan okunur. Cozumlenmeyen ad istenmez.
+ALIAS_ARGS=()
+while read -r _alias; do
+  [[ "$_alias" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] || continue
+  # Panelden az önce eklenen kayıt BIND'e birkaç saniyede yüklenir.
+  for _ in 1 2 3 4 5; do resolves_host "$_alias" && break; sleep 1; done
+  if resolves_host "$_alias"; then ALIAS_ARGS+=(-d "$_alias"); echo "» $_alias sertifikaya ekleniyor."
+  else echo "» $_alias cozumlenmiyor; sertifikaya eklenmiyor."; fi
+done < <(sed -n 's/^# sp-alias: //p' "$DEST_CONF" | tr ' ' '\n' | sort -u)
+
 # --cert-name "$DOMAIN": ad listesi degistiginde (ornegin www eklendiginde)
 # certbot YENI bir dizin acabiliyor (<domain>-0001) ve nginx eski yolu
 # okumaya devam ederdi — sertifika yenilenir, site eskisini sunar. Sabit
 # cert-name bunu imkansiz kilar.
 # --expand: ad listesi buyudugunde mevcut sertifikayi genisletir.
 run_certbot() {
-  certbot certonly --webroot -w "$ACME_WEBROOT" "$@" \
-    --cert-name "$DOMAIN" --non-interactive --agree-tos --expand \
-    --keep-until-expiring "${CERTBOT_EMAIL_ARGS[@]}" 2>&1
+  local _try
+  for _try in $(seq 1 13); do
+    if certbot certonly --webroot -w "$ACME_WEBROOT" "$@" \
+      --cert-name "$DOMAIN" --non-interactive --agree-tos --expand \
+      --keep-until-expiring "${CERTBOT_EMAIL_ARGS[@]}" > "$WORK/certbot.txt" 2>&1; then
+      cat "$WORK/certbot.txt"; return 0
+    fi
+    cat "$WORK/certbot.txt"
+    # Webmail veya gece yenilemesi ayni anda calisiyorsa certbot hemen vazgecer; bu bir dogrulama hatasi degildir.
+    grep -q 'Another instance of Certbot' "$WORK/certbot.txt" || return 1
+    sleep 5
+  done
+  return 1
+}
+# Az once eklenen adin DNS'i dogrulayan tarafa bir an sonra ulasabilir; ek adlardan vazgecmeden bir kez daha denenir.
+ALIAS_FAIL_NOTE=""
+with_aliases() {
+  run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}" && return 0
+  echo "» Ek adlarla dogrulama tamamlanamadi; 10 saniye sonra yeniden deneniyor."
+  sleep 10
+  if run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}"; then return 0; fi
+  ALIAS_FAIL_NOTE="$(grep -iE 'Detail:|Challenge failed|error|Another instance|unauthorized|Invalid' "$WORK/certbot.txt" | tail -n 3 | tr '\n' ' ' | cut -c1-240 || true)"
+  return 1
 }
 
 echo "» Let's Encrypt sertifikasi isteniyor: $DOMAIN"
-if ! run_certbot "${CERT_ARGS[@]}"; then
+if [ "${#ALIAS_ARGS[@]}" -gt 0 ] && with_aliases; then
+  echo "✓ Ek adlar sertifikada."
+elif ! run_certbot "${CERT_ARGS[@]}"; then
   # www yuzunden mi dustu? www BASKA bir sunucuyu gosteriyorsa dogrulama
   # basarisiz olur ve apex de birlikte batar. Asil alan adini kurtarmak
   # icin www'suz bir kez daha denenir — kullanicinin sitesi calissin,
@@ -259,7 +292,8 @@ else
   # biri degisirse digeri de degismeli; self-test ikisinin ayni sonucu
   # urettigini dogrular.
   panel_read "$GENERATED_CONF" > "$WORK/generated.old"
-  ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E 's/^# ?//')"
+  # Ek ad bloklari ("# sp-alias:") zaten etkindir; onlarin yorumlari acilirsa nginx -t patlar.
+  ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E '/^# sp-alias:/,$!s/^# ?//')"
   [ -n "$ACTIVATED" ] || fail "Sablonda HTTPS blogu bulunamadi — ops/nginx/templates/vhost.conf.tmpl degismis olabilir."
 
   printf '%s\n' "$ACTIVATED" > "$WORK/new.conf"
@@ -329,5 +363,6 @@ if [ -z "$EXPIRY_ISO" ]; then
 fi
 [ -n "$EXPIRY_ISO" ] || fail "Sertifika kuruldu ama bitis tarihi okunamadi: $CERT_DIR/fullchain.pem"
 
+[ -n "$ALIAS_FAIL_NOTE" ] && echo "» Ek ad sertifika notu: $ALIAS_FAIL_NOTE"
 echo "✓ $DOMAIN artik HTTPS uzerinden yayinda (HTTP -> HTTPS yonlendirmesi dahil)."
 echo "SSL_RESULT domain=$DOMAIN expiry=$EXPIRY_ISO www=$WWW_INCLUDED webmail=$WEBMAIL_STATUS"

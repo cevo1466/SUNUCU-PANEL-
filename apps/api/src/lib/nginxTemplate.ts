@@ -4,7 +4,9 @@ import path from "node:path";
 import { PROJECT_ROOT } from "../env.js";
 import { assertValidDomainName, domainConfPath, domainRootPath, GENERATED_DIR } from "./domain.js";
 import { buildLocationBlock, nodeProxy, type DomainRuntime } from "./runtime.js";
-import { phpSocket } from "./site-user.js";
+import { coveredNames } from "./served-cert.js";
+import { apachePort, phpSocket, siteUid } from "./site-user.js";
+import { DEFAULT_WEB } from "./web-settings.js";
 
 const TEMPLATE_PATH = path.join(
   PROJECT_ROOT,
@@ -128,10 +130,11 @@ export function activateHttps(content: string): string | null {
   if (index < 0) return null;
   const afterMarkerLine = content.indexOf("\n", index);
   if (afterMarkerLine < 0) return null;
+  let alias = false; // ek ad blokları ("# sp-alias:") zaten etkindir, yorumları yorum kalır
   const activated = content
     .slice(afterMarkerLine + 1)
     .split("\n")
-    .map((line) => line.replace(/^# ?/, ""))
+    .map((line) => ((alias ||= line.startsWith("# sp-alias:")) ? line : line.replace(/^# ?/, "")))
     .join("\n")
     .replace(/\n+$/, "");
   return activated.length > 0 ? activated + "\n" : null;
@@ -198,9 +201,14 @@ export async function buildVhostConfig(
 
   const template = await fs.readFile(TEMPLATE_PATH, "utf8");
   const socket = phpSocket(domainName);
+  const web = runtime.web ?? DEFAULT_WEB;
+  const aliases = runtime.aliases ?? [];
+  const uid = siteUid(domainName);
   const locationBlock = buildLocationBlock(
     runtime,
-    socket ? { root: domainRootPath(domainName), phpSocket: socket } : null,
+    socket
+      ? { root: domainRootPath(domainName), phpSocket: socket, ...(web.engine === "apache" && uid ? { apachePort: apachePort(uid) } : {}) }
+      : null,
     domainName,
   );
   // Uzak sunucu kendi sertifikasını yeniler; DNS buraya bakıyorsa doğrulama isteği de buraya gelir.
@@ -236,7 +244,130 @@ export async function buildVhostConfig(
       `${customCertDir(domainName)}/`,
     );
   }
+  // Varsayılan ayarda çıktı v2.x ile bayt bayt aynıdır; ekler yalnız istenince girer.
+  const covered = https && (aliases.length || web.canonical === "www") ? await coveredNames(domainName) : new Set<string>();
+  const names = canonicalNames(domainName, web.canonical, https, covered);
+  if (names.changed) content = applyCanonical(content, domainName, names.main, web.canonical, https);
+  if (https && !web.https_redirect) content = content.replace(/^( *)if \(\$sp_https_redirect\) \{ return 301 .*$/m, "$1# HTTPS yönlendirmesi kapalı (site ayarı).");
+  for (const alias of aliases) {
+    content += aliasBlocks({
+      domainName,
+      alias,
+      main: names.main,
+      documentRoot,
+      locationBlock,
+      acmeFallback,
+      certificate: https ? /^\s*ssl_certificate\s+(\S+);/m.exec(content)?.[1] : undefined,
+      covered,
+      httpsRedirect: web.https_redirect,
+    });
+  }
   return { content, https };
+}
+
+/** Sitenin asıl adresi. www, sertifika onu kapsamıyorsa seçilmez: tarayıcı uyarı verirdi. */
+function canonicalNames(domainName: string, choice: string, https: boolean, covered: Set<string>): { main: string; changed: boolean } {
+  if (domainName.startsWith("www.") || choice === "auto") return { main: domainName, changed: false };
+  if (choice === "www" && (!https || covered.has(`www.${domainName}`))) return { main: `www.${domainName}`, changed: true };
+  return { main: domainName, changed: choice === "both" || (choice === "apex" && !https) };
+}
+
+function applyCanonical(content: string, domain: string, main: string, choice: string, https: boolean): string {
+  const www = `www.${domain}`;
+  if (!https) {
+    if (choice === "both") return content;
+    const other = main === www ? domain : www;
+    // Sertifika doğrulaması yönlendirilmez; şema vekilin bildirdiğidir.
+    const lines = [
+      `    set $sp_main "";`,
+      `    if ($host = "${other}") { set $sp_main "\${sp_proto}://${main}"; }`,
+      `    if ($request_uri ~ "^/\\.well-known/acme-challenge/") { set $sp_main ""; }`,
+      `    if ($sp_main) { return 301 $sp_main$request_uri; }`,
+    ];
+    return content.replace(/^( *)server_name [^\n]*\n/m, (line) => `${line}\n    set $sp_proto $scheme;\n    if ($http_x_forwarded_proto = "https") { set $sp_proto https; }\n${lines.join("\n")}\n`);
+  }
+  if (choice === "both") {
+    // İçerik bloğu iki adı da açar; www yönlendirme bloğu kalkar, düz HTTP geldiği ada yönlenir.
+    return content
+      .replace(`    server_name ${domain};\n`, `    server_name ${domain} ${www};\n`)
+      .replace(new RegExp(`\\nserver \\{\\n    listen 443 ssl;\\n    listen \\[::\\]:443 ssl;\\n    http2 on;\\n    server_name ${www.replaceAll(".", "\\.")};[\\s\\S]*?\\n\\}\\n`), "\n")
+      .replace(`return 301 https://${domain}$request_uri; }`, "return 301 https://$host$request_uri; }");
+  }
+  return content
+    .replace(`    server_name ${domain};\n`, `    server_name ${www};\n`)
+    .replace(`    server_name ${www};\n\n    ssl_certificate `, `    server_name ${domain};\n\n    ssl_certificate `)
+    .replaceAll(`return 301 https://${domain}$request_uri;`, `return 301 https://${www}$request_uri;`);
+}
+
+interface AliasBlock {
+  domainName: string;
+  alias: { name: string; kind: "alias" | "redirect" };
+  main: string;
+  documentRoot: string;
+  locationBlock: string;
+  acmeFallback: string;
+  certificate?: string;
+  covered: Set<string>;
+  httpsRedirect: boolean;
+}
+/** Ek adın kendi server blokları. HTTPS yalnız yayındaki sertifika bu adı kapsıyorsa açılır. */
+function aliasBlocks({ domainName, alias, main, documentRoot, locationBlock, acmeFallback, certificate, covered, httpsRedirect }: AliasBlock): string {
+  const names = serverNamesFor(alias.name).split(" ");
+  const secure = certificate ? names.filter((name) => covered.has(name)) : [];
+  const plain = names.filter((name) => !secure.includes(name));
+  const acme = `    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/vhosts/_acme;
+        try_files $uri @acme-eski-konum;
+    }
+    location @acme-eski-konum {
+        ${acmeFallback}
+    }`;
+  const tail = `    include /etc/nginx/waf/sites/${domainName}.conf*;
+    include /etc/nginx/conf.d/access/${domainName}.conf*;
+    access_log /var/log/nginx/${domainName}.access.log;
+    error_log  /var/log/nginx/${domainName}.error.log;`;
+  const content = `    root ${documentRoot};
+    index index.html index.htm;
+
+${acme}
+
+${locationBlock}
+
+${tail}`;
+  const target = `${certificate ? "https" : "$scheme"}://${main}$request_uri`;
+  const redirect = `${acme}
+    location / { return 301 ${target}; }
+
+${tail}`;
+  const listen = "    listen 80;\n    listen [::]:80;\n    http2 on;";
+  const listenTls = `    listen 443 ssl;\n    listen [::]:443 ssl;\n    http2 on;`;
+  const tls = `    ssl_certificate     ${certificate};
+    ssl_certificate_key ${certificate?.replace(/fullchain\.pem$/, "privkey.pem")};
+
+    add_header Strict-Transport-Security "${HSTS_VALUE}" always;
+    add_header X-Content-Type-Options    "nosniff" always;`;
+  const block = (listenOn: string, serverNames: string[], body: string) => `
+# sp-alias: ${names.join(" ")}
+server {
+${listenOn}
+    server_name ${serverNames.join(" ")};
+
+${body}
+}
+`;
+  let out = "";
+  if (plain.length) out += block(listen, plain, alias.kind === "redirect" ? redirect : content);
+  if (secure.length) {
+    const upgrade = `    set $sp_https_redirect ${httpsRedirect ? 1 : 0};
+    if ($http_x_forwarded_proto = "https") { set $sp_https_redirect 0; }
+    if ($request_uri ~ "^/\\.well-known/acme-challenge/") { set $sp_https_redirect 0; }
+    if ($sp_https_redirect) { return 301 https://$host$request_uri; }
+
+${content}`;
+    out += block(listen, secure, alias.kind === "redirect" ? redirect : upgrade);
+    out += block(listenTls, secure, `${tls}\n\n${alias.kind === "redirect" ? redirect : content}`);
+  }
+  return out;
 }
 
 export async function renderVhostConfig(

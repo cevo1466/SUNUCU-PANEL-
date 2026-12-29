@@ -1,6 +1,25 @@
 # Uygulama durumu
 
-Son güncelleme: 29 Aralık 2026. v2.2.0, `main`'in v2.1.0 hâlinden geliştirildi.
+Son güncelleme: 29 Aralık 2026. v3.0.0, `main`'in v2.2.0 (`eb4f5f6`) hâlinden geliştirildi.
+
+## v3.0.0
+
+| Bölüm | Kod | CI'da doğrulandı | Yalnız sahada doğrulanabilir |
+| --- | --- | --- | --- |
+| Şifreli güvenlik/DNSSEC/SMTP aktarım yedeği (A1), ön denetim (A3a), süreç yalıtımı (A3b), root kapısı (A3c) | Bitti | `secure-backup` (43/0), `isolation` (82/0), `root-gate` (15/0), `update-recovery-test.sh` | Gerçek VDS'te kurtarma tatbikatı |
+| IPv6 ziyaretçi adresi (A2) | Bitti | `ipv6` (23/0) | Gerçek dış IPv6 trafiği ve Cloudflare |
+| Servis bazlı yükseltme kesinti ölçümü (A3d) | Bitti | `upgrade` (10/10 geçiş, 0 yazma kaybı; `v2.2.0 → v3.0.0` 21,8–30,0 sn; aynı düzey 0,0 sn) | Gerçek üretim VDS'te bakım süresi |
+| Çoklu PHP (8.3/8.4/8.5), ek ad, Apache `.htaccess`, WAF + ACME + ters vekil (B1–B2) | Bitti | `web-hosting` (90/0), `waf` (68/0), `ssl` | Gerçek Let's Encrypt üretim sertifikası |
+| WordPress Merkezi + güvenli güncelleme/geri dönüş (C1–C2) | Bitti | `wordpress-center` (48/0), `ui` (733/0) | Gerçek eklenti/tema ekosistemi |
+| Posta kuralları (Sieve), yön, teslimat izi, Autoconfig/Autodiscover, SMTP aktarımı, IMAP taşıma (D1–D5) | Bitti | `mail-rules` (57/0), `mail-import` (31/0), `ui` | Gerçek M365/Google MX, gerçek Outlook Autodiscover, dış SMTP aktarım sunucusu |
+| Taşıma Merkezi: 5 kaynak, ön analiz, kuyruk, önizleme, kesim, geri alma (E1–E4) | Bitti | `migration-center` (99/0), `ui` | Gerçek cPanel/Plesk/DirectAdmin sunucu yedeği |
+| Artımlı yedek, parça geri yükleme, hesap yedeği, boş sunucu tatbikatı (F1–F5) | Bitti | `backup-center` (85/0), `secure-backup` (43/0), `ui` | Gerçek uzak S3/R2/B2 deposu |
+| Studio Teşhis: 26 kural, kanıtlı neden, onaylı onarım, geri alma (G1–G2) | Bitti | `diagnose` (49/0), birim testi (0 kaçırılan / 0 yanlış alarm), `ui` | Gerçek internet DNS/SSL arızaları |
+| Ekip üyesi, abonelik, askı, cgroup v2 ve site sınırları, ext4 + XFS çekirdek kotası (H1–H7) | Bitti | `accounts` (69/0), `members` (43/0), `site-limits` (22/0), `quota-kernel` (`ext4` + `xfs`), `ui` | Uzun süreli çok müşterili üretim yükü |
+| İlk kurulum adımları, hesap raporu/CSV, isteğe bağlı lisans altyapısı (I1–I4) | Bitti | `product` (34/0), `ui` | Gerçek harici lisans sağlayıcısı |
+| Dinamik liste arayüzü, TR + EN sözlük, WCAG 2.2 AA ve tasarım/hareket denetimi (J) | Bitti | `ui` (733/0: 4 rol, 7 genişlik, açık/koyu, TR/EN, axe-core), `en.ts` (0 eksik), `next build` | Farklı gerçek masaüstü/mobil cihazlar |
+
+Ayrıntılı sonuçlar ve ölçümler: [TEST_REPORT.md](TEST_REPORT.md) ve [V3_ACCEPTANCE.md](V3_ACCEPTANCE.md).
 
 ## v2.2.0
 

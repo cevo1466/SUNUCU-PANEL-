@@ -60,7 +60,8 @@ traffic() { must GET "/api/customers/$ALI/usage"; json '.traffic.bytes'; }
 sleep 21; T0="$(traffic)"
 for _ in 1 2 3; do site ali.test /dosya.bin > /dev/null; done
 sleep 21; T1="$(traffic)"; near 'gönderilen 18 MB sayıldı' "$(in_mb "$T0" "$T1")" 18
-sleep 21; T2="$(traffic)"; is 'aynı satırlar ikinci kez sayılmıyor' "$T1" "$T2"
+px curl -s -o /dev/null -A StudioPanel-Kontrol -H 'Host: ali.test' http://172.19.0.2/dosya.bin
+sleep 21; T2="$(traffic)"; is 'aynı satırlar ikinci kez sayılmıyor, panelin kendi denetimi sayılmıyor' "$T1" "$T2"
 site ali.test /dosya.bin > /dev/null
 px env SITE_LOG_MAX=1 /opt/panel-template/ops/scripts/rotate-logs.sh
 site ali.test /dosya.bin > /dev/null

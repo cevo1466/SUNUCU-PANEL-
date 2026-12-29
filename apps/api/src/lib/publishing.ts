@@ -9,6 +9,7 @@ import { applyNginxConfig } from "./nginx-apply.js";
 import { buildVhostConfig, customCertIsLive, httpsIsLive, renderVhostConfig } from "./nginxTemplate.js";
 import { discoverPhpVersions, readRuntime, type DomainRuntime, type RuntimeType } from "./runtime.js";
 import { isIsolated, phpSocket } from "./site-user.js";
+import { parseWebSettings, type AliasRow } from "./web-settings.js";
 
 /**
  * Alan adının uygulamaya geçişi ve geri dönüşü.
@@ -54,12 +55,18 @@ interface DomainRow {
   php_version: string | null;
   proxy_port: number | null;
   previous_runtime: PreviousRuntime | null;
+  web_settings: unknown;
+  aliases: AliasRow[];
 }
 /** Uygulamaya bağlı olmayan site. */
 type SiteRow = DomainRow & RuntimeSelection;
+/** Site ayarları ve ek adlar uygulama bağlanıp ayrılınca da domainde kalır. */
+const siteExtras = (row: DomainRow) => ({ web: parseWebSettings(row.web_settings), aliases: row.aliases ?? [] });
+const ROW = `id, domain_name, directory_path, runtime_type, php_version, proxy_port, previous_runtime, web_settings,
+  (SELECT COALESCE(json_agg(json_build_object('name', x.name, 'kind', x.kind) ORDER BY x.name), '[]') FROM domain_aliases x WHERE x.domain_id = domains.id) AS aliases`;
 const isSite = (row: DomainRow): row is SiteRow => row.runtime_type !== "app";
 
-const liveConf = (name: string) => {
+export const liveConf = (name: string) => {
   try {
     return fsSync.readFileSync(path.join(LIVE_CONF_DIR, `${name}.conf`), "utf8");
   } catch {
@@ -71,8 +78,7 @@ const servesApp = (conf: string) =>
 
 async function lockDomain(db: Queryable, id: number): Promise<DomainRow | null> {
   const { rows } = await db.query<DomainRow>(
-    `SELECT id, domain_name, directory_path, runtime_type, php_version, proxy_port, previous_runtime
-       FROM domains WHERE id = $1 FOR UPDATE`,
+    `SELECT ${ROW} FROM domains WHERE id = $1 FOR UPDATE`,
     [id],
   );
   return rows[0] ?? null;
@@ -100,7 +106,7 @@ export async function republish(db: Queryable, domainId: number): Promise<void> 
 /** Yayındaki dosya panelin bu ayar için üreteceğiyle aynı mı? */
 async function rendersAs(row: SiteRow, live: string): Promise<boolean> {
   const { runtime_type, php_version, proxy_port } = row;
-  return (await buildVhostConfig(row.domain_name, row.directory_path, { runtime_type, php_version, proxy_port })).content === live;
+  return (await buildVhostConfig(row.domain_name, row.directory_path, { runtime_type, php_version, proxy_port, ...siteExtras(row) })).content === live;
 }
 
 /** Uygulamadan önceki ayarı ve varsa elle yapılmış Nginx düzenlemesini okur. */
@@ -167,7 +173,7 @@ async function detach(pg: Pool, db: Queryable, domainId: number, selection?: Run
     proxy_port,
   ]);
   const vhost = target.vhost && vhostStillFits(row.domain_name, target.vhost) ? target.vhost.content : undefined;
-  await applyRuntime(row, { runtime_type, php_version, proxy_port }, vhost);
+  await applyRuntime(row, { runtime_type, php_version, proxy_port, ...siteExtras(row) }, vhost);
 }
 
 interface Switch {
@@ -217,7 +223,7 @@ export async function switchPublishing(pg: Pool, run: (db: PoolClient, change: S
   }
 }
 
-async function restoreConf(pg: Pool, domainId: number, conf?: string): Promise<void> {
+export async function restoreConf(pg: Pool, domainId: number, conf?: string): Promise<void> {
   const { rows } = await pg.query<{ domain_name: string; directory_path: string }>(
     "SELECT domain_name, directory_path FROM domains WHERE id = $1",
     [domainId],
@@ -287,7 +293,7 @@ export interface PublishPreview {
 /** Bağlamadan veya ayırmadan önce ne olacağını gösterir; hiçbir şeyi değiştirmez. */
 export async function publishPreview(pg: Pool, domainId: number): Promise<PublishPreview | null> {
   const { rows } = await pg.query<DomainRow>(
-    "SELECT id, domain_name, directory_path, runtime_type, php_version, proxy_port, previous_runtime FROM domains WHERE id = $1",
+    `SELECT ${ROW} FROM domains WHERE id = $1`,
     [domainId],
   );
   const row = rows[0];

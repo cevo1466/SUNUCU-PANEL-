@@ -2,7 +2,8 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { discoverPhpVersions, isReservedPort, readRuntime, validateRuntimeInput, RuntimeError } from "../lib/runtime.js";
-import { ensureIsolatedForPhp, IsolationError } from "../lib/isolation.js";
+import { IsolationError } from "../lib/isolation.js";
+import { changeSite, WebHostingError } from "../lib/web-hosting.js";
 import { invalidInput } from "../lib/validation.js";
 
 const runtimeBodySchema = z.object({
@@ -18,12 +19,12 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     return {
       runtime: await readRuntime(fastify.pg, id),
@@ -35,12 +36,12 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const parsed = runtimeBodySchema.safeParse(request.body);
     if (!parsed.success) {
@@ -63,21 +64,16 @@ const runtimeRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(409);
         return { error: `Bu alan adı uzak sunucudaki ${remote[0].name} uygulamasına bağlı. Önce uygulamanın sayfasından ayırın; DNS de geri alınır.` };
       }
-      if (runtime.runtime_type === "php") await ensureIsolatedForPhp(fastify.pg, id, owned.domain_name);
-      await fastify.pg.query(
-        "UPDATE domains SET runtime_type = $1, php_version = $2, proxy_port = $3, previous_runtime = NULL WHERE id = $4",
-        [runtime.runtime_type, runtime.php_version, runtime.proxy_port, id],
+      // Yayındaki site hemen yeni türe geçer; kötüleşirse kayıt ve Nginx birlikte geri alınır.
+      const result = await changeSite(
+        fastify.pg,
+        id,
+        { runtime: { runtime_type: parsed.data.runtime_type, php_version: runtime.php_version, proxy_port: runtime.proxy_port } },
+        { admin: request.currentUser!.role === "admin" },
       );
-      // Başka bir tip seçildi: domain artık uygulamaya ait değil.
-      await fastify.pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [id]);
-      // Ayar kaydedildi ama nginx config'i HENÜZ yeniden üretilmedi — bunu
-      // yapmak için istemci POST /api/domains/:id/nginx-config çağırmalı
-      // (nginxTemplate.ts render sırasında güncel runtime'ı okur). İki işlemi
-      // burada birleştirmemek, kullanıcının önce ayarı görüp sonra bilinçli
-      // olarak "Nginx tamamla" ile uygulamasını sağlıyor.
-      return { ok: true, runtime };
+      return { ok: true, runtime, ...result };
     } catch (err) {
-      if (err instanceof RuntimeError || err instanceof IsolationError) {
+      if (err instanceof RuntimeError || err instanceof IsolationError || err instanceof WebHostingError) {
         reply.code(err.status);
         return { error: err.message };
       }

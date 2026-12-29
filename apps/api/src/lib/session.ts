@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
-import type { Role } from "@studio-panel/shared";
+import type { CurrentUser } from "../plugins/auth.js";
+import { memberScopeSchema } from "./members.js";
 
 export const SESSION_COOKIE_NAME = "studio_session";
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 gün
@@ -29,14 +30,28 @@ export async function createSession(
   return { token, expiresAt };
 }
 
+/** `users u` satırından oturumun sahibi; userOf ile okunur. */
+export const USER_SQL = `u.id, u.username, u.email, u.role, u.owner_id, u.member_scope, account_suspended(COALESCE(u.owner_id, u.id), 'panel') AS suspended`;
+
+/**
+ * Ekip üyesi, hesap sahibinin verilerini MÜŞTERİ yetkisiyle görür: bayinin veya yöneticinin ekibi, onların
+ * müşterilerine ve sunucu ayarlarına ulaşamaz. Yetkisi okunamayan üyenin oturumu yok sayılır.
+ */
+export function userOf(row: { id: number; username: string; email: string; role: string; owner_id: number | null; member_scope: unknown; suspended: "readonly" | "closed" | null }): CurrentUser | null {
+  const base = { loginId: row.id, username: row.username, email: row.email, suspended: row.suspended };
+  if (row.role !== "member") return { ...base, id: row.id, role: row.role as CurrentUser["role"], member: null };
+  const scope = memberScopeSchema.safeParse(row.member_scope);
+  return scope.success && row.owner_id ? { ...base, id: row.owner_id, role: "customer", member: scope.data } : null;
+}
+
 export interface ResolvedSession {
   sessionId: string;
-  user: { id: number; username: string; email: string; role: Role };
+  user: CurrentUser;
 }
 
 export async function resolveSession(pg: Pool, token: string): Promise<ResolvedSession | null> {
   const { rows } = await pg.query(
-    `SELECT s.id AS session_id, u.id, u.username, u.email, u.role,
+    `SELECT s.id AS session_id, ${USER_SQL},
             (s.last_seen_at IS NULL OR s.last_seen_at < NOW() - INTERVAL '5 minutes') AS stale
        FROM sessions s
        JOIN users u ON u.id = s.user_id
@@ -44,7 +59,9 @@ export async function resolveSession(pg: Pool, token: string): Promise<ResolvedS
     [hashToken(token)],
   );
   if (!rows[0]) return null;
-  const { session_id, stale, ...user } = rows[0];
+  const { session_id, stale, ...row } = rows[0];
+  const user = userOf(row);
+  if (!user) return null;
   // Panel kendini saniyeler içinde yokluyor; her istekte yazmak gereksiz.
   if (stale) await pg.query("UPDATE sessions SET last_seen_at = NOW() WHERE id = $1", [session_id]);
   return { sessionId: session_id, user };

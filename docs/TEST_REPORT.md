@@ -1,5 +1,70 @@
 # Test raporu
 
+## v3.0.0 (29 Aralık 2026)
+
+Sonuçlar GitHub Actions Ubuntu 24.04 / 22.04 makinelerinde ([PR 21](https://github.com/cevo1466/SUNUCU-PANEL-/pull/21), koşu [52477952583](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52477952583), commit `61ec9bf`), sahte verilerle ve ayrıcalıklı konteyner / sanal makine ortamında alındı. **Gerçek VDS, gerçek alan adı, gerçek dış e-posta ve gerçek üretim yedeği bu turda denenmedi**; bunlar aşağıda ayrı listelenir.
+
+### v3.0.0 yeni ve genişletilmiş paketler
+
+| Paket | Geçen / kalan | Kapsam |
+| --- | --- | --- |
+| `ui` (`tests/regression/ui.sh`, `tests/browser/audit.cjs`) | 733 / 0 (+1 özet) | 4 rol (yönetici, bayi, müşteri, ekip üyesi) + giriş/webmail; 320, 360, 390, 768, 1024, 1280, 1440 px; açık/koyu tema; TR/EN (`__spMissing() = 0`); WCAG 2.2 AA ve kontrast (`axe-core`); `#00a5df` metin yasağı; klavye, diyalog, dosya yükleme, `prefers-reduced-motion`, müşteri veri yalıtımı, 24 temiz ekran görüntüsü (`ui-ekranlari`) |
+| `web-hosting` | 90 / 0 | Çoklu PHP (8.3/8.4/8.5), ayar/eklenti, ek ad, yönlendirme, hata sayfası, WordPress `.htaccess`, Laravel `public`, ACME, ters vekil |
+| `waf` | 68 / 0 | ModSecurity + OWASP CRS 4, Apache/.htaccess, ACME, ters vekil, bozuk kural koruması |
+| `wordpress-center` | 48 / 0 | Bulma, sağlık, eklenti/tema/kullanıcı, tek tıkla giriş, güvenli güncelleme + deneme kopyası + geri dönüş |
+| `mail-rules` | 57 / 0 | Dovecot Sieve yönlendirme, yerel kopya, takma ad, tatil yanıtı, kişisel/alan adı süzgeçleri, yerel/harici posta yönü, DNS önizleme, teslimat izi, Autoconfig/Autodiscover |
+| `mail-import` | 31 / 0 | Kimlik doğrulamalı SMTP aktarımı (sertifika doğrulaması), IMAP taşıma (TLS, sürdürme, son fark, Türkçe klasör) |
+| `migration-center` | 99 / 0 | 5 kaynak okuyucu, ön analiz, eşleme, çakışma, kuyruk, durdurma/sürdürme, önizleme, son fark, DNS/posta kesimi, geri alma |
+| `backup-center` | 85 / 0 | Tam + artımlı yedek zinciri, plan ve saklama, parça parça geri yükleme, önizleme/fark, hesap yedeği, boş sunucu tatbikatı |
+| `secure-backup` | 43 / 0 | `age` şifreli güvenlik ayarları, DNSSEC anahtarları ve SMTP aktarım ayarının yedeği/geri yüklemesi (arşivde düz metin yok) |
+| `diagnose` | 49 / 0 | Studio Teşhis: 26 kural, kanıtlı neden, onaylı onarım, geri alma, müşteri yanıt taslağı (ek olarak birim testinde 44 sorunlu / 44 yetersiz örnekte 0 kaçırılan, 0 yanlış alarm) |
+| `accounts` | 69 / 0 | Abonelik, özel limit, paket değişimi, yenileme, ek süre, askı etki tablosu ve yalnız askının kapattığını açma |
+| `members` | 43 / 0 | Ekip üyesi alan/alan adı yetkisi, varsayılan kapalı, eşzamanlı istek ve bağlantı sınırı (429) |
+| `site-limits` | 22 / 0 | cgroup v2 CPU, bellek, süreç ve G/Ç sınırlarının gerçek ölçümü ve zorlanması |
+| `product` | 34 / 0 | İlk kurulum adımları, hesap raporu/CSV, isteğe bağlı lisans sağlayıcısı ve olay akışı |
+| `ipv6` | 23 / 0 | IPv6 dış/iç ağ, gerçek istemci adresi ve eksikliğinde "kesin değil" işareti |
+| `isolation` | 82 / 0 | `hidepid=2`, `/dev/kmsg` 0600, sudo daraltma, müşteri arası yalıtım |
+| `root-gate` | 15 / 0 | `ops/scripts/root.sh` tüm alt komutlarında yol kaçışı, seçenek ve kabuk enjeksiyonu |
+| `hosting` | 64 / 0 | Alan adı, dosya, MariaDB/PostgreSQL + `size_bytes`, `/api/tasks` rol kapsamı |
+| `quota-kernel` (`ext4` ve `xfs`) | 2 / 0 (iş) | Ayrı çekirdekli sanal makinede tam panelle `ext4` ve `xfs` proje kotası (`usrquota,prjquota`) |
+| `update-recovery-test.sh` | geçti (`build`) | Yarıda kesilme, geri dönüş, yetersiz disk, bozuk paket, etiketsiz kurulum |
+
+### Korunan önceki regresyon ve modül paketleri (koşu `52477952583`)
+
+- **Temel panel paketleri (tümü 0 hata):** `access` (37/0), `access-rules` (37/0), `app-domain` (55/0), `backup` (60/0), `cron` (40/0), `dns-advanced` (73/0), `identity` (68/0), `load` (12/0), `mail` (25/0), `mail-limits` (30/0), `mail-queue` (26/0), `monitoring` (23/0), `offsite` (46/0), `persistence` (18/0), `plans` (54/0), `quota` (43/0), `redis` (72/0), `scan` (42/0), `security` (69/0), `security-events` (29/0), `services` (45/0), `spam` (36/0), `tenants` (107/0).
+- **`ssl`:** 47/0 (ek ad, özel sertifika, yedekten geri kurma, yenileme, kalıcılık ve 5 sahiplik denetimi; `317eca0`, koşu [52485115362](https://github.com/cevo1466/SUNUCU-PANEL-/actions/runs/52485115362)).
+- **Uygulamalar modülü ve çoklu sunucu (16/16 iş geçti, 0 hata):** `apps-module` (22.04 ve 24.04, 63/0), `apps-deploy` (22.04 ve 24.04, 51/0), `apps-accept` (22.04 ve 24.04, 60/0), `apps-store` (22.04 ve 24.04, 67/0), `apps-stacks` (19/0), `apps-compose` (44/0), `apps-catalog` (53/0), `apps-database` (33/0), `apps-multiserver` (30/0), `apps-accounts` (71/0), `apps-update` (24/0), `node-vm` (82/0).
+- **Canlı güncelleme, derleme ve host paketleri:** `live-update` (3/3: `management` 45/0, `infrastructure` 26/0, `first-transition` 17/0), `build` (2/2: Ubuntu 22.04 ve 24.04, birim + kurulum + `en.ts` eksik 0 + lint 0 uyarı + `next build`), `host-packages` (4/4: Debian 12/13, AlmaLinux 9/10).
+
+### Yükseltme ve servis bazlı kesinti ölçümü (A3d — `tests/upgrade-test.sh`)
+
+Her geçişte eski sürüm dolu veriyle (2 müşteri, bayi, paket, PHP + canlı MariaDB/PostgreSQL yazma uçları, statik + HTTPS özel sertifika, posta, DNS, FTP, ters vekil, cron, yedek) kurulur; önce bozuk sürüm + yarıda kesilme kurtarması, ardından eski sürümün kendi `panel-updater.sh` güncelleyicisiyle gerçek yükseltme sınanır. Tüm 10 geçiş `52477952583` koşusunda geçti (**kabul edilen canlı yazmalarda kayıp: 0**; SHA256 içerik özetleri, dosya izin/ACL'leri ve müşteri yalıtımı korundu).
+
+v3.0.0 (`HEAD`) `deploy/infra-level` değerini `1 → 2` yükselttiği için eski sürümlerden geçişte panel konteyneri bir kez yeniden kurulur; bu nedenle her serviste **tek** kısa kesinti oluşur. Aynı altyapı düzeyindeki geçişlerde (`HEAD → HEAD`, `v2.1.0 → v2.2.0`) kesinti **0,0 sn**'dir.
+
+| Geçiş | Toplam süre | Yazma kaybı | HTTP statik | HTTPS | PHP | MariaDB | PostgreSQL | DNS | SMTP | IMAP | POP3 | FTP | Panel | Panel API |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `v2.2.0 → v3.0.0` | 142 sn | 0 | 21,8 sn | 21,8 sn | 22,3 sn | 22,5 sn | 24,0 sn | 30,0 sn | 26,2 sn | 26,1 sn | 26,1 sn | 26,0 sn | 27,6 sn | 26,8 sn |
+| `v2.1.0 → v3.0.0` | 147 sn | 0 | 26,0 sn | 26,0 sn | 26,5 sn | 27,0 sn | 28,5 sn | 30,0 sn | 32,2 sn | 30,1 sn | 30,1 sn | 32,1 sn | 31,8 sn | 31,0 sn |
+| `v2.0.1 → v3.0.0` | 153 sn | 0 | 20,8 sn | 20,8 sn | 21,3 sn | 23,0 sn | 24,5 sn | 25,0 sn | 27,2 sn | 25,1 sn | 25,1 sn | 27,0 sn | 27,2 sn | 26,3 sn |
+| `v2.0.0 → v3.0.0` | 154 sn | 0 | 22,0 sn | 22,0 sn | 22,5 sn | 24,5 sn | 25,5 sn | 30,0 sn | 33,0 sn | 31,0 sn | 31,0 sn | 28,0 sn | 28,5 sn | 27,5 sn |
+| `v1.0.0 → v3.0.0` | 97 sn | 0 | —* | —* | 16,0 sn | 18,5 sn | 19,0 sn | 20,0 sn | 21,1 sn | 18,1 sn | 18,0 sn | 21,0 sn | 19,9 sn | —* |
+| `v3.0.0 → v3.0.0` (aynı düzey) | 173 sn | 0 | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn |
+| `v2.1.0 → v2.2.0` (aynı düzey) | 125 sn | 0 | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn | 0,0 sn |
+| `v2.0.1 → v2.1.0` | 71 sn | 0 | 8,3 sn | 8,3 sn | 8,5 sn | 10,0 sn | 11,0 sn | 15,0 sn | 11,2 sn | 11,0 sn | 11,0 sn | 11,0 sn | 12,1 sn | 11,8 sn |
+| `v2.0.0 → v2.0.1` | 98 sn | 0 | 19,0 sn | 19,0 sn | 21,8 sn | 22,0 sn | 22,0 sn | 25,0 sn | 21,2 sn | 21,1 sn | 21,1 sn | 22,0 sn | 23,8 sn | 23,0 sn |
+| `v1.0.0 → v2.0.0` | 105 sn | 0 | —* | —* | 34,0 sn | 34,5 sn | 34,6 sn | 35,0 sn | 34,2 sn | 33,1 sn | 33,1 sn | 34,0 sn | 35,7 sn | —* |
+
+*\*`v1.0.0` sürümünde `/api/branding` ucu, özel SSL CSR ucu ve varsayılan statik barındırma bulunmadığından bu üç yoklama yalnızca `v2.0.0` ve sonrası kaynak sürümlerde koşturulur.*
+
+### Bu sürümde sınanmayanlar (yalnız sahada doğrulanabilir)
+
+- Gerçek üretim VDS üzerinde temiz kurulum veya kurulu panel yükseltmesi (gerçek sunucu donanımında süre farklı olur).
+- Gerçek dış IPv6 bağlantısı ve gerçek Cloudflare ön ucu.
+- Gerçek Microsoft 365 / Google Workspace MX yönlendirmesi ve gerçek Microsoft Outlook ile Autodiscover istemci kurulumu.
+- Gerçek üçüncü taraf sunuculardan alınmış canlı cPanel, Plesk ve DirectAdmin yedek arşivleri.
+- Gerçek Let's Encrypt üretim sertifikası, alan adı firmasında canlı DS kaydı, internete giden gerçek e-posta teslimatı ve gerçek harici SMTP aktarım / S3 / lisans sağlayıcısı hesapları.
+
 ## v2.2.0 (28 Aralık 2026)
 
 Sonuçlar tek bir geliştirme makinesinde (4 çekirdek, 16 GB, KVM yok), sahte verilerle alındı. **Gerçek VDS ve

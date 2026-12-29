@@ -113,7 +113,7 @@ export function enqueueJob(pg: Pool, job: DueJob, onError: (err: unknown) => voi
 async function runDue(pg: Pool, minute: Date, onError: (err: unknown) => void): Promise<void> {
   const { rows } = await pg.query<DueJob & { schedule: string }>(
     `SELECT j.id, j.schedule, j.command, d.domain_name
-       FROM cron_jobs j JOIN domains d ON d.id = j.domain_id WHERE j.enabled ORDER BY j.id`,
+       FROM cron_jobs j JOIN domains d ON d.id = j.domain_id WHERE j.enabled AND account_suspended(d.user_id, 'cron') IS DISTINCT FROM 'closed' ORDER BY j.id`,
   );
   for (const job of rows) {
     const schedule = parseCron(job.schedule);

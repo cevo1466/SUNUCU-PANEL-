@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { recordAuth } from "../lib/audit.js";
+import { addressSource } from "../lib/client-ip.js";
 import { askGuard, guardActor, GuardError } from "../lib/guard.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
@@ -259,6 +260,7 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
       request.auditTarget = await restoreFile(input.id);
     }),
   );
+  fastify.get("/api/security/addresses", async () => addressSource());
   fastify.get("/api/security/access", async (_request, reply) => relay(reply, () => accessStatus(fastify)));
   fastify.get("/api/security/access/stats", async (_request, reply) => relay(reply, accessStats));
   fastify.post("/api/security/access/test", async (request, reply) =>
@@ -301,7 +303,7 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
   }
   fastify.get("/api/security/terminal", async (request, reply) =>
     relay(reply, async () => {
-      const { rows } = await fastify.pg.query("SELECT totp_enabled_at FROM users WHERE id = $1", [request.currentUser!.id]);
+      const { rows } = await fastify.pg.query("SELECT totp_enabled_at FROM users WHERE id = $1", [request.currentUser!.loginId]);
       return { ...((await ask(request, "terminal.status")) as object), two_factor: rows[0]?.totp_enabled_at != null, secure: safeTransport(request) };
     }),
   );
@@ -309,7 +311,7 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
     handle(request, reply, terminalSchema, async ({ password: typed, code, cols, rows }) => {
       if (!safeTransport(request)) throw new GuardError("Web terminali yalnız HTTPS veya SSH tüneliyle açılır.", 403);
       if (!(await passwordOk(request, reply, typed))) return undefined;
-      const userId = request.currentUser!.id;
+      const userId = request.currentUser!.loginId;
       if (secondFactorLimited(userId)) throw new GuardError("Çok fazla deneme. On dakika sonra yeniden deneyin.", 429);
       // Kod istenmeyen hesap terminal açamaz: çalınan tek bir parola sunucuda kabuk vermesin.
       if (!(await verifyTotp(fastify.pg, userId, code))) {

@@ -51,12 +51,12 @@ const ftpRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const { rows } = await fastify.pg.query<FtpAccountRow>(
@@ -78,12 +78,12 @@ const ftpRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(400);
       // Mesaj SEMADAN uretiliyor; elle yazilmis sayilar kural degisince
       // eskiyor (bkz. routes/mail.ts ayni duzeltme).
-      return parsed.success ? { error: "Geçersiz domain id." } : invalidInput(parsed.error.issues);
+      return parsed.success ? { error: "Geçersiz alan adı numarası." } : invalidInput(parsed.error.issues);
     }
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     try {
@@ -133,7 +133,7 @@ const ftpRoutes: FastifyPluginAsync = async (fastify) => {
     }
     if (!(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const passwordHash = parsed.data.password ? await hashPassword(parsed.data.password) : null;
@@ -171,7 +171,7 @@ const ftpRoutes: FastifyPluginAsync = async (fastify) => {
     const accountId = parseIdParam((request.params as { accountId: string }).accountId);
     if (id === null || accountId === null || !(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) {
       reply.code(id === null || accountId === null ? 400 : 404);
-      return { error: id === null || accountId === null ? "Geçersiz hesap id." : "Domain bulunamadı." };
+      return { error: id === null || accountId === null ? "Geçersiz hesap id." : "Alan adı bulunamadı." };
     }
 
     const client = await fastify.pg.connect();

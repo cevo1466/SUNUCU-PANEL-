@@ -19,6 +19,14 @@
 #   cron    <domain> <no>    stdin'deki komutu sitenin kullanıcısıyla, sınırlı çalıştırır
 #   export  <domain>         site dosyalarını (posta hariç) tar olarak yazar
 #   sync                     açılışta kullanıcıları ve havuzları yeniden kurar
+#   php-set <domain>         stdin'deki PHP sürümü ve ayarlarını dener ve uygular
+#   php-finish <domain>      geçiş onaylandı: önceki sürümün havuzunu kapatır
+#   php-undo <domain>        önceki sürüm ve ayarlara döner
+#   pool <domain>            yanıt vermeyen havuzu yeniden kurar
+#   php-probe <domain>       havuzun içinden gerçek sürüm ve ayarları okur (JSON)
+#   php-ensure               sitelerin kullandığı PHP sürümlerini ve Apache'leri ayakta tutar
+#   rehome <domain>          hesabın işlem sınırı eklenince veya kalkınca PHP'yi doğru gruba taşır
+#   engine <domain> [klasör] siteye özel Apache'yi açar; klasör yoksa kapatır
 #
 # DİZİN DÜZENİ: domain kökü panel kullanıcısında kalır ve "diğerlerine" kapalıdır;
 # yalnız sitenin kullanıcısı ile Nginx ACL ile girer. İçerik sitenindir.
@@ -33,9 +41,13 @@ STATE=/var/lib/panel-state
 REGISTRY="$STATE/site-users"
 SITE_TMP="$STATE/site-tmp"
 SOCKETS="$VHOSTS/.sp-php"
-POOLS=/etc/php84/php-fpm.d
-FPM=/usr/sbin/php-fpm84
-FPM_CONF=/etc/php84/php-fpm.conf
+# Sitenin PHP sürümü ve ayarları: ilk satır "version=85", sonrakiler havuz satırı.
+SITE_PHP="$STATE/site-php"
+# Kaydı olmayan site bu sürümle çalışır; v2.x kurulumlarında tek sürüm buydu.
+DEFAULT_PHP=84
+PHP_VERSIONS="83 84 85"
+POOLS=/etc/php$DEFAULT_PHP/php-fpm.d
+APACHE="$STATE/site-apache"
 CONF_DIR=/etc/nginx/conf.d
 # proxy-server imajındaki (nginx:alpine) nginx kullanıcısı.
 NGINX_UID=101
@@ -44,7 +56,10 @@ MIN_UID=20000
 fail() { echo "HATA: $*" >&2; exit 1; }
 [ "$(id -u)" = "0" ] || fail "Bu script root gerektirir."
 
+HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 CMD="${1:-}" DOMAIN="${2:-}" ROOT="" SITE_UID=""
+# shellcheck source=ops/scripts/limits-lib.sh
+source "$HERE/limits-lib.sh"
 PANEL_UID="$(id -u "$PANEL_USER")"
 
 need_domain() {
@@ -72,8 +87,10 @@ ensure_user() {
 }
 
 forget_site() { # <uid>: kayıt, soket ve geçici dizin
-  rm -f "${REGISTRY:?}/${DOMAIN:?}" "${SOCKETS:?}/${1:?}.sock"
+  rm -f "${REGISTRY:?}/${DOMAIN:?}" "${SOCKETS:?}/${1:?}.sock" "${SOCKETS:?}/${1:?}"-[0-9]*.sock
+  rm -f "${SITE_PHP:?}/${DOMAIN:?}" "${SITE_PHP:?}/${DOMAIN:?}.old"
   rm -rf "${SITE_TMP:?}/${1:?}"
+  rm -f "${LIMITS:?}/sites/${1:?}"
 }
 
 close_gate() { setfacl -b "$ROOT"; chown "$PANEL_USER:$PANEL_USER" "$ROOT"; chmod 1700 "$ROOT"; }
@@ -126,29 +143,95 @@ kill_site() {
   fail "Site süreçleri durdurulamadı (uid $1)."
 }
 
+site_php() { # <domain>: 83 | 84 | 85
+  local line=""
+  if [ -f "$SITE_PHP/$1" ]; then read -r line < "$SITE_PHP/$1" || true; fi
+  case " $PHP_VERSIONS " in *" ${line#version=} "*) printf '%s' "${line#version=}" ;; *) printf '%s' "$DEFAULT_PHP" ;; esac
+}
+# Varsayılan sürümün soket adı v2.x ile aynıdır: yükseltmede Nginx ayarı değişmez.
+site_socket() { # <uid> <sürüm>
+  if [ "$2" = "$DEFAULT_PHP" ]; then printf '%s' "$SOCKETS/$1.sock"; else printf '%s' "$SOCKETS/$1-$2.sock"; fi
+}
+# Havuz dosyalarını siler (istenirse bir sürümü saklar) ve değişen sürümleri yazar.
+drop_pools() { # <uid> [saklanacak sürüm]
+  local v
+  for v in $PHP_VERSIONS; do
+    [ "$v" != "${2:-}" ] || continue
+    own_fpm_off "$1" "$v"
+    [ -f "/etc/php$v/php-fpm.d/site-$1.conf" ] || continue
+    rm -f "/etc/php${v:?}/php-fpm.d/site-${1:?}.conf"
+    printf '%s ' "$v"
+  done
+}
+
+# İşlem sınırı olan hesabın sitesi ortak PHP ana sürecinden ayrılır: işçiler, sınırların konduğu
+# gruba ancak o grupta başlayan bir ana süreçten doğar. Dosyası /etc/php altında durmaz ki ortak
+# ana süreç onu okumasın.
+own_conf() { printf '%s' "$LIMITS/fpm/$1-$2.conf"; } # <uid> <sürüm>
+own_master() { pgrep -o -f "^php-fpm: master process \($(own_conf "$1" "$2" | sed 's/\./\\./g')" || true; }
+own_fpm_off() { # <uid> <sürüm>
+  local pid i
+  rm -f "$(own_conf "${1:?}" "${2:?}")"
+  pid="$(own_master "$1" "$2")"
+  [ -n "$pid" ] || return 0
+  kill -QUIT "$pid" 2>/dev/null || true
+  for i in $(seq 1 60); do [ -n "$(own_master "$1" "$2")" ] || return 0; sleep 0.2; done
+  kill -KILL -- "$pid" 2>/dev/null || true
+}
+own_fpm_on() { # <uid> <sürüm>
+  local conf master i socket
+  conf="$(own_conf "$1" "$2")"; socket="$(site_socket "$1" "$2")"
+  "/usr/sbin/php-fpm$2" -t --fpm-config "$conf" >&2 || return 1
+  master="$(own_master "$1" "$2")"
+  if [ -n "$master" ]; then kill -USR2 "$master"
+  else ( enter_limits "$1"; exec "/usr/sbin/php-fpm$2" --fpm-config "$conf" ) >/dev/null 2>&1 9>&- || return 1; fi
+  for i in $(seq 1 100); do
+    if [ -n "$(own_master "$1" "$2")" ] && [ -S "$socket" ]; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+
 write_pool() { # <domain> <uid>
-  local uid="$2" tmp="$SITE_TMP/$2"
+  local uid="$2" tmp="$SITE_TMP/$2" version settings="" workers target
+  version="$(site_php "$1")"
+  if [ -f "$SITE_PHP/$1" ]; then settings="$(tail -n +2 "$SITE_PHP/$1")"; fi
+  target="/etc/php$version/php-fpm.d/site-$uid.conf"
+  if [ -n "$(limited_account "$uid")" ]; then
+    mkdir -p "$LIMITS/fpm"; rm -f "$target"; target="$(own_conf "$uid" "$version")"
+  else rm -f "$(own_conf "$uid" "$version")"; fi
+  workers="$(sed -n 's/^; workers=\([0-9]*\)$/\1/p' <<<"$settings")"
   mkdir -p "$SOCKETS"; chown root:root "$SOCKETS"; chmod 0711 "$SOCKETS"
-  cat > "$POOLS/site-$uid.conf" <<POOL
+  {
+    if [ "$target" = "$(own_conf "$uid" "$version")" ]; then
+      printf '[global]\nprocess_control_timeout = 10s\nerror_log = /var/log/php%s/error.log\n' "$version"
+    fi
+    cat <<POOL
 ; $1 — ops/scripts/site-user.sh üretir, elle değiştirmeyin.
 [sp$uid]
 user = sp$uid
 group = sp$uid
-listen = $SOCKETS/$uid.sock
+listen = $(site_socket "$uid" "$version")
 listen.owner = $NGINX_UID
-listen.group = $NGINX_UID
-listen.mode = 0600
+listen.group = sp$uid
+listen.mode = 0660
 pm = ondemand
-pm.max_children = 4
+pm.max_children = ${workers:-4}
+pm.status_path = /sp-status
+ping.path = /sp-ping
 pm.process_idle_timeout = 30s
 pm.max_requests = 500
 php_admin_value[open_basedir] = $VHOSTS/$1/:$tmp/
 php_admin_value[sys_temp_dir] = $tmp
 php_admin_value[upload_tmp_dir] = $tmp
 php_admin_value[session.save_path] = $tmp
-php_value[upload_max_filesize] = 64M
-php_value[post_max_size] = 64M
+php_admin_flag[log_errors] = on
+php_admin_value[error_log] = $tmp/php-error.log
 POOL
+    case "$settings" in *upload_max_filesize*) ;; *) printf 'php_value[upload_max_filesize] = 64M\nphp_value[post_max_size] = 64M\n' ;; esac
+    case "$settings" in *opcache.enable*) ;; *) echo 'php_admin_flag[opcache.enable] = off' ;; esac
+    printf '%s\n' "$settings"
+  } > "$target"
 }
 
 # Panel kullanıcısıyla çalışan ortak havuz yalnız henüz geçirilmemiş PHP sitesi
@@ -181,21 +264,175 @@ pm.max_spare_servers = 2
 pm.max_requests = 500
 php_value[upload_max_filesize] = 64M
 php_value[post_max_size] = 64M
+php_admin_flag[opcache.enable] = off
 POOL
 }
 
-fpm_master() { pgrep -o -f 'php-fpm: master' || true; }
-reload_fpm() { # [beklenecek soket]
-  local master i
-  "$FPM" -t --fpm-config "$FPM_CONF" >&2 || return 1
-  master="$(fpm_master)"
+# Her sürümün ayrı ana süreci vardır; varsayılan dışındakiler yalnız o sürümü
+# kullanan site varken çalışır.
+fpm_master() { pgrep -o -f "^php-fpm: master process \(/etc/php$1/" || true; }
+fpm_wanted() { [ "$1" = "$DEFAULT_PHP" ] || [ -n "$(find "/etc/php$1/php-fpm.d" -maxdepth 1 -name 'site-*.conf' -print -quit)" ]; }
+reload_fpm() { # [beklenecek soket] [sürüm]
+  local version="${2:-$DEFAULT_PHP}" conf master i
+  # Beklenen soket sınırlı bir siteninse onun kendi ana süreci yenilenir, ortak olan değil.
+  if [ -n "${1:-}" ] && [ -n "$SITE_UID" ] && [ -f "$(own_conf "$SITE_UID" "$version")" ]; then own_fpm_on "$SITE_UID" "$version"; return; fi
+  conf="/etc/php$version/php-fpm.conf"
+  master="$(fpm_master "$version")"
+  if ! fpm_wanted "$version"; then
+    if [ -n "$master" ]; then kill -QUIT "$master" 2>/dev/null || true; fi
+    return 0
+  fi
+  if [ "$version" != "$DEFAULT_PHP" ]; then
+    rm -f "/etc/php${version:?}/php-fpm.d/www.conf"
+    printf '[global]\nprocess_control_timeout = 10s\n' > "/etc/php$version/php-fpm.d/00-panel.conf"
+  fi
+  "/usr/sbin/php-fpm$version" -t --fpm-config "$conf" >&2 || return 1
   if [ -n "$master" ]; then kill -USR2 "$master"
-  else "$FPM" --fpm-config "$FPM_CONF" >/dev/null 2>&1 9>&- || return 1; fi
+  else "/usr/sbin/php-fpm$version" --fpm-config "$conf" >/dev/null 2>&1 9>&- || return 1; fi
   for i in $(seq 1 100); do
-    if [ -n "$(fpm_master)" ] && { [ -z "${1:-}" ] || [ -S "$1" ]; }; then return 0; fi
+    if [ -n "$(fpm_master "$version")" ] && { [ -z "${1:-}" ] || [ -S "$1" ]; }; then return 0; fi
     sleep 0.2
   done
   return 1
+}
+reload_versions() { local v; for v in "$@"; do reload_fpm "" "$v" || echo "  ! PHP $v yeniden yüklenemedi" >&2; done; }
+# Havuz gerçekten yanıt veriyor mu? Soketin varlığı tek başına kanıt değildir.
+fpm_answers() { # <soket>
+  local i
+  for i in $(seq 1 25); do
+    if [ "$(python3 "$HERE/fcgi.py" "$1" /sp-ping 2>/dev/null)" = pong ]; then return 0; fi
+    sleep 0.2
+  done
+  return 1
+}
+
+# Panelden gelen ayar satırı yalnız bu adlarla ve bu biçimde kabul edilir: dosya
+# root'un FPM ayarına eklendiği için başka hiçbir satır geçemez.
+check_php_settings() { # stdin
+  local line
+  local size='^php_admin_value\[(memory_limit|upload_max_filesize|post_max_size)\] = [0-9]{1,5}M$'
+  local number='^php_admin_value\[(max_input_vars|opcache\.revalidate_freq|session\.gc_maxlifetime)\] = [0-9]{1,6}$'
+  local value='^php_value\[(max_execution_time|max_input_time|error_reporting)\] = [0-9]{1,5}$'
+  local limit='^request_terminate_timeout = [0-9]{1,5}s$'
+  local flag='^php_admin_flag\[(display_errors|log_errors|opcache\.enable|opcache\.validate_timestamps|allow_url_fopen|short_open_tag)\] = (on|off)$'
+  local zone='^php_admin_value\[date\.timezone\] = [A-Za-z]{1,20}(/[A-Za-z_]{1,30}){0,2}$'
+  local functions='^php_admin_value\[disable_functions\] = [a-z_,]{1,300}$'
+  local workers='^; workers=[1-9][0-9]{0,2}$'
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    [[ "$line" =~ $size || "$line" =~ $number || "$line" =~ $value || "$line" =~ $limit || "$line" =~ $flag \
+      || "$line" =~ $zone || "$line" =~ $functions || "$line" =~ $workers ]] || fail "PHP ayarı kabul edilmedi: ${line:0:80}"
+    printf '%s\n' "$line"
+  done
+}
+
+# --- Siteye özel Apache ---
+# Seçilen sitede .htaccess çalışsın diye Nginx'in arkasında, SİTENİN KULLANICISIYLA
+# ayrı bir Apache açılır. Ortak bir Apache bütün sitelerin PHP soketlerine erişebilir;
+# .htaccess içindeki SetHandler bir siteyi komşusunun kullanıcısına geçirirdi.
+APACHE_MODULES="mpm_event unixd authz_core authz_host authz_user authz_groupfile authn_core authn_file auth_basic access_compat dir mime rewrite headers expires alias setenvif env filter deflate log_config remoteip proxy proxy_fcgi reqtimeout negotiation autoindex"
+# Site numarası 20000'den başlar; 40000 altındaki portlar panel ve uygulamalarındır.
+apache_port() { printf '%s' "$((40000 + $1 - MIN_UID))"; }
+as_site() { # <uid> <komut...>
+  local uid="$1"; shift
+  ( enter_limits "$uid"
+    exec setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
+      env -i PATH=/usr/sbin:/usr/bin:/bin LANG=C.UTF-8 "$@" 9>&- )
+}
+# Pid dosyasını site yazabilir; numara yalnız sitenin KENDİ süreciyse sayılır.
+apache_alive() { # <uid>
+  local pid
+  pid="$(head -c 10 "$SITE_TMP/$1/apache.pid" 2>/dev/null | tr -cd 0-9 || true)"
+  [ -n "$pid" ] && site_pids "$1" | grep -xF "$pid" >/dev/null
+}
+apache_start() { # <uid>
+  local i
+  as_site "$1" httpd -t -f "$APACHE/$1.conf" >&2 || return 1
+  if apache_alive "$1"; then as_site "$1" httpd -k graceful -f "$APACHE/$1.conf" >&2 || return 1; return 0; fi
+  rm -f "${SITE_TMP:?}/${1:?}/apache.pid"
+  as_site "$1" httpd -k start -f "$APACHE/$1.conf" >&2 || return 1
+  for i in $(seq 1 50); do if apache_alive "$1"; then return 0; fi; sleep 0.1; done
+  return 1
+}
+apache_off() { # <uid>
+  [ -f "$APACHE/$1.conf" ] || return 0
+  if apache_alive "$1"; then as_site "$1" httpd -k stop -f "$APACHE/$1.conf" >/dev/null 2>&1 || true; fi
+  rm -f "${APACHE:?}/${1:?}.conf" "${SITE_TMP:?}/${1:?}/apache.pid"
+}
+apache_conf() { # <site klasörü>
+  local tmp="$SITE_TMP/$SITE_UID" module
+  cat <<CONF
+# $DOMAIN — ops/scripts/site-user.sh üretir, elle değiştirmeyin.
+ServerRoot /usr
+ServerName $DOMAIN
+Listen 172.19.0.1:$(apache_port "$SITE_UID")
+CONF
+  for module in $APACHE_MODULES; do echo "LoadModule ${module}_module lib/apache2/mod_$module.so"; done
+  cat <<CONF
+PidFile $tmp/apache.pid
+DefaultRuntimeDir $tmp
+Mutex pthread
+ErrorLog $tmp/apache-error.log
+LogLevel warn
+ServerTokens Prod
+ServerSignature Off
+TraceEnable Off
+FileETag MTime Size
+StartServers 1
+ServerLimit 2
+ThreadsPerChild 25
+MaxRequestWorkers 50
+MinSpareThreads 5
+MaxSpareThreads 30
+TypesConfig /etc/apache2/mime.types
+RemoteIPHeader X-Real-IP
+RemoteIPInternalProxy 172.19.0.2
+SetEnvIf X-Forwarded-Proto ^https$ HTTPS=on
+DocumentRoot $1
+DirectoryIndex index.php index.html index.htm
+AccessFileName .htaccess
+# Yalnız Nginx bağlanabilir: güvenlik duvarı ve erişim kuralları oradadır.
+RewriteEngine On
+RewriteCond expr "%{CONN_REMOTE_ADDR} != '172.19.0.2'"
+RewriteRule ^ - [F]
+<Directory />
+  AllowOverride None
+  Options None
+  Require all denied
+</Directory>
+<Directory $1>
+  AllowOverride FileInfo AuthConfig Indexes Limit Options=Indexes,MultiViews,SymLinksIfOwnerMatch,FollowSymLinks
+  Options SymLinksIfOwnerMatch
+  Require all granted
+</Directory>
+<FilesMatch "^\.(ht|env|git|user\.ini)">
+  Require all denied
+</FilesMatch>
+<FilesMatch "\.php\$">
+  SetHandler "proxy:unix:$(site_socket "$SITE_UID" "$(site_php "$DOMAIN")")|fcgi://localhost"
+</FilesMatch>
+<Proxy "fcgi://localhost">
+  ProxySet timeout=3600
+</Proxy>
+CONF
+}
+apache_on() { # <site klasörü>
+  local conf="$APACHE/$SITE_UID.conf" old=""
+  mkdir -p "$APACHE"; chmod 0755 "$APACHE"
+  if [ -f "$conf" ]; then old="$(cat "$conf")"; fi
+  apache_conf "$1" > "$conf"
+  chmod 0644 "$conf"
+  if ! apache_start "$SITE_UID"; then
+    if [ -n "$old" ]; then printf '%s\n' "$old" > "$conf"; apache_start "$SITE_UID" || true; else rm -f "${conf:?}"; fi
+    fail "Apache bu site için açılamadı."
+  fi
+}
+# PHP sürümü değişince Apache yeni sokete bağlanır.
+apache_retarget() {
+  local docroot
+  [ -f "$APACHE/$SITE_UID.conf" ] || return 0
+  docroot="$(sed -n 's/^DocumentRoot //p' "$APACHE/$SITE_UID.conf")"
+  apache_on "$docroot"
 }
 
 lock() {
@@ -205,7 +442,11 @@ lock() {
 }
 
 do_release() {
-  rm -f "/etc/php84/php-fpm.d/site-${SITE_UID:?}.conf"
+  local dropped
+  apache_off "$SITE_UID"
+  dropped="$(drop_pools "$SITE_UID")"
+  # shellcheck disable=SC2086
+  reload_versions ${dropped//$DEFAULT_PHP/}
   # Bu site birazdan yeniden ortak havuzu kullanacak.
   write_shared_pool "$PANEL_USER"
   reload_fpm || echo "  ! PHP-FPM yeniden yüklenemedi" >&2
@@ -228,7 +469,10 @@ as_owner() {
 # index.php istisnadır: izole sitede bağ denetimi (disable_symlinks) yüzünden
 # Nginx klasörün ana sayfasını ararken onu açar, açamazsa 403 verir.
 unreadable() { # <find eylemi...>
-  local public="$ROOT/public"
+  local public="$ROOT/public" chosen
+  # Yayındaki site klasörü değiştirilmişse o okunur.
+  chosen="$(sed -n 's/^[[:space:]]*root[[:space:]]\{1,\}\(\/[^;]*\);.*/\1/p' "$CONF_DIR/$DOMAIN.conf" 2>/dev/null | grep -F "$ROOT/" | head -1 || true)"
+  if [ -n "$chosen" ]; then public="$chosen"; fi
   [ -d "$public" ] || return 0
   as_owner find "$public" -xdev -name '.*' -prune -o -type d ! -perm -005 "$@" 2>/dev/null || true
   as_owner find "$public" -xdev -name '.*' -prune -o -type f ! -perm -004 \
@@ -264,7 +508,8 @@ case "$CMD" in
     write_pool "$DOMAIN" "$SITE_UID"
     open_gate "$SITE_UID"
     open_reading
-    reload_fpm "$SOCKETS/$SITE_UID.sock"
+    version="$(site_php "$DOMAIN")"
+    reload_fpm "$(site_socket "$SITE_UID" "$version")" "$version"
     trap - EXIT
     echo "✓ $DOMAIN izole edildi (uid $SITE_UID)."
     gate_all
@@ -282,7 +527,137 @@ case "$CMD" in
     ;;
   reload)
     lock
-    reload_fpm || fail "PHP-FPM yeniden yüklenemedi."
+    for version in $PHP_VERSIONS; do reload_fpm "" "$version" || fail "PHP $version yeniden yüklenemedi."; done
+    # Eklenti ayarı değişmiş olabilir: sınırlı sitelerin ana süreçleri de yenilenir.
+    for entry in "$LIMITS"/fpm/*.conf; do
+      [ -f "$entry" ] || continue
+      entry="${entry##*/}"; entry="${entry%.conf}"
+      own_fpm_on "${entry%-*}" "${entry##*-}" || fail "PHP ${entry##*-} yeniden yüklenemedi."
+    done
+    ;;
+  php-ensure)
+    lock
+    for version in $PHP_VERSIONS; do
+      [ "$version" != "$DEFAULT_PHP" ] || continue
+      if fpm_wanted "$version" && [ -z "$(fpm_master "$version")" ]; then
+        echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] PHP $version çalışmıyor, başlatılıyor"
+        reload_fpm "" "$version" || true
+      fi
+    done
+    for entry in "$LIMITS"/fpm/*.conf; do
+      [ -f "$entry" ] || continue
+      entry="${entry##*/}"; entry="${entry%.conf}"; uid="${entry%-*}"
+      grep -q "^sp$uid:" /etc/passwd || continue
+      if [ -z "$(own_master "$uid" "${entry##*-}")" ]; then
+        echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] Sınırlı sitenin PHP'si ($uid) çalışmıyor, başlatılıyor"
+        own_fpm_on "$uid" "${entry##*-}" || true
+      fi
+    done
+    for entry in "$APACHE"/*.conf; do
+      [ -f "$entry" ] || continue
+      uid="${entry##*/}"; uid="${uid%.conf}"
+      # Kullanıcısı silinmiş sitenin artığı başlatılmaz.
+      grep -q "^sp$uid:" /etc/passwd || continue
+      if ! apache_alive "$uid"; then
+        echo "[$(date -u '+%Y-%m-%dT%H:%M:%SZ')] Apache ($uid) çalışmıyor, başlatılıyor"
+        apache_start "$uid" || true
+      fi
+    done
+    ;;
+  php-set)
+    need_domain; need_root_dir; lock; need_isolated
+    IFS= read -r first || true
+    [[ "$first" =~ ^version=([0-9]{2})$ ]] || fail "PHP sürümü belirtilmedi."
+    version="${BASH_REMATCH[1]}"
+    case " $PHP_VERSIONS " in *" $version "*) ;; *) fail "Desteklenmeyen PHP sürümü: $version" ;; esac
+    if [ "$version" != "$(site_php "$DOMAIN")" ] && python3 -c 'import json,sys; sys.exit(sys.argv[1] not in json.load(open("/var/lib/panel-state/php/php.json"))["off_versions"])' "$version" 2>/dev/null; then
+      fail "PHP ${version:0:1}.${version:1} yeni seçime kapalı."
+    fi
+    [ -x "/usr/sbin/php-fpm$version" ] || fail "PHP $version bu sunucuda kurulu değil. Altyapı güncellemesi gerekiyor."
+    settings="$(check_php_settings)"
+    mkdir -p "$SITE_PHP"; chmod 0755 "$SITE_PHP"
+    record="$SITE_PHP/$DOMAIN" before="$(site_php "$DOMAIN")"
+    if [ -f "$record" ]; then cp -p "$record" "$record.old"; else printf 'version=%s\n' "$before" > "$record.old"; fi
+    printf 'version=%s\n%s\n' "$version" "$settings" > "$record.new"
+    chmod 0644 "$record.new"; mv -f "$record.new" "$record"
+    socket="$(site_socket "$SITE_UID" "$version")"
+    write_pool "$DOMAIN" "$SITE_UID"
+    if ! reload_fpm "$socket" "$version" || ! fpm_answers "$socket"; then
+      # Eski sürümün havuzu hiç kapanmadı; yalnız kayıt ve yeni havuz geri alınır.
+      cp -p "$record.old" "$record"
+      write_pool "$DOMAIN" "$SITE_UID"
+      if [ -n "$(limited_account "$SITE_UID")" ]; then
+        if [ "$before" = "$version" ]; then own_fpm_on "$SITE_UID" "$version" || true; else own_fpm_off "$SITE_UID" "$version"; fi
+      elif [ "$before" = "$version" ]; then reload_versions "$before"
+      else rm -f "/etc/php${version:?}/php-fpm.d/site-${SITE_UID:?}.conf"; reload_versions "$before" "$version"; fi
+      fail "PHP bu ayarlarla açılmadı; önceki ayar korunuyor."
+    fi
+    apache_retarget
+    echo "previous=$before"
+    ;;
+  php-finish)
+    need_domain; lock; need_isolated
+    # shellcheck disable=SC2046
+    reload_versions $(drop_pools "$SITE_UID" "$(site_php "$DOMAIN")")
+    rm -f "${SITE_PHP:?}/${DOMAIN:?}.old"
+    ;;
+  php-undo)
+    need_domain; need_root_dir; lock; need_isolated
+    [ -f "$SITE_PHP/$DOMAIN.old" ] || fail "Geri dönülecek PHP ayarı yok."
+    mv -f "$SITE_PHP/$DOMAIN.old" "$SITE_PHP/$DOMAIN"
+    version="$(site_php "$DOMAIN")"
+    write_pool "$DOMAIN" "$SITE_UID"
+    reload_fpm "$(site_socket "$SITE_UID" "$version")" "$version" || fail "Önceki PHP havuzu açılamadı."
+    apache_retarget
+    ;;
+  pool)
+    need_domain; need_root_dir; lock; need_isolated
+    version="$(site_php "$DOMAIN")"; socket="$(site_socket "$SITE_UID" "$version")"
+    write_pool "$DOMAIN" "$SITE_UID"
+    # Ana süreç yeniden yüklenirken soketi eskisinden devralır: silinmiş soket dosyası geri gelmez.
+    # Yalnız o durumda sürümün ana süreci kapatılıp açılır; aynı sürümdeki siteler bir an bekler.
+    if ! { reload_fpm "$socket" "$version" && fpm_answers "$socket"; }; then
+      echo "» PHP $version ana süreci baştan başlatılıyor"
+      if [ -f "$(own_conf "$SITE_UID" "$version")" ]; then own_fpm_off "$SITE_UID" "$version"; write_pool "$DOMAIN" "$SITE_UID"; master=""
+      else master="$(fpm_master "$version")"; fi
+      if [ -n "$master" ]; then
+        kill -QUIT "$master" 2>/dev/null || true
+        for _ in $(seq 1 75); do [ -n "$(fpm_master "$version")" ] || break; sleep 0.2; done
+      fi
+      reload_fpm "$socket" "$version" || true
+      fpm_answers "$socket" || fail "PHP havuzu yanıt vermiyor. Ayrıntı: /var/log/php$version/error.log"
+    fi
+    echo "✓ $DOMAIN PHP havuzu yanıt veriyor."
+    ;;
+  rehome)
+    need_domain; need_root_dir; lock; need_isolated
+    version="$(site_php "$DOMAIN")"; socket="$(site_socket "$SITE_UID" "$version")"
+    # Aynı soketi iki ana süreç dinleyemez: önce eskisi bırakır, sonra yenisi açar (bir saniyenin altında).
+    own_fpm_off "$SITE_UID" "$version"
+    if [ -n "$(limited_account "$SITE_UID")" ]; then
+      write_pool "$DOMAIN" "$SITE_UID"
+      reload_fpm "" "$version" || fail "PHP $version yeniden yüklenemedi."
+      for _ in $(seq 1 50); do [ -S "$socket" ] || break; sleep 0.1; done
+    else write_pool "$DOMAIN" "$SITE_UID"; fi
+    reload_fpm "$socket" "$version" && fpm_answers "$socket" || fail "PHP havuzu yeni grupta açılamadı."
+    echo "✓ $DOMAIN PHP havuzu taşındı."
+    ;;
+  php-probe)
+    need_domain; need_root_dir; need_isolated
+    # Dosya web kökünün dışındadır ve yalnız sitenin kendi soketinden çağrılır; hemen silinir.
+    probe="$SITE_TMP/$SITE_UID/sp-probe-$$.php"
+    trap 'rm -f "${probe:?}"' EXIT
+    as_site "$SITE_UID" sh -c 'umask 077; cat > "$1"' sh "$probe" < "$HERE/php-probe.php"
+    python3 "$HERE/fcgi.py" "$(site_socket "$SITE_UID" "$(site_php "$DOMAIN")")" /sp-probe.php "$probe"
+    ;;
+  engine)
+    need_domain; need_root_dir; lock; need_isolated
+    if [ -z "${3:-}" ]; then apache_off "$SITE_UID"; exit 0; fi
+    docroot="$(as_owner readlink -f "$ROOT/$3" || true)"
+    case "$docroot/" in "$ROOT/mail/"*) fail "Posta klasörü yayınlanamaz." ;; "$ROOT"/*) ;; *) fail "Site klasörü domain dizininin dışında." ;; esac
+    [[ "$docroot" =~ ^[A-Za-z0-9._/-]+$ ]] || fail "Site klasörünün adında desteklenmeyen karakter var."
+    apache_on "$docroot"
+    echo "port=$(apache_port "$SITE_UID")"
     ;;
   adopt)
     need_domain; need_root_dir; lock; need_isolated
@@ -298,8 +673,9 @@ case "$CMD" in
     # Yalnız panelin karantina dizinindeki, bu domaine ait klasör.
     [[ "$ROOT" =~ ^/var/www/vhosts/\.studio-panel-trash/([A-Za-z0-9.-]+)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
       && [ "${BASH_REMATCH[1]}" = "$DOMAIN" ] || fail "Geçersiz karantina dizini."
-    rm -f "/etc/php84/php-fpm.d/site-${SITE_UID:?}.conf"
-    reload_fpm || echo "  ! PHP-FPM yeniden yüklenemedi" >&2
+    apache_off "$SITE_UID"
+    # shellcheck disable=SC2046
+    reload_versions $(drop_pools "$SITE_UID")
     kill_site "$SITE_UID"
     if [ -d "$ROOT" ] && [ ! -L "$ROOT" ]; then
       close_gate
@@ -362,7 +738,8 @@ case "$CMD" in
     flock -n 8 || fail "Önceki çalışma hâlâ sürüyor."
     cd "$ROOT"
     # Süreç sınırı sitenin bütün süreçlerini sayar. Bellek sınırı süreç başınadır.
-    ( ulimit -c 0 -u 64 -v 1048576
+    ( enter_limits "$SITE_UID"
+      ulimit -c 0 -u 64 -v 1048576
       exec setpriv --reuid="$SITE_UID" --regid="$SITE_UID" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
         env -i PATH=/usr/bin:/bin HOME="$SITE_TMP/$SITE_UID" LANG=C.UTF-8 TMPDIR="$SITE_TMP/$SITE_UID" \
         nice -n 10 setsid sh -c "$command" ) </dev/null 8>&- &
@@ -400,7 +777,12 @@ case "$CMD" in
     ;;
   sync)
     lock
-    find /etc/php84/php-fpm.d -maxdepth 1 -name 'site-*.conf' -delete
+    for version in $PHP_VERSIONS; do
+      find "/etc/php$version/php-fpm.d" -maxdepth 1 -name 'site-*.conf' -delete 2>/dev/null || true
+    done
+    rm -f "${LIMITS:?}"/fpm/*.conf
+    # Gruplar bellekte durur; havuzlar yazılmadan önce son ayarla yeniden kurulur.
+    "$HERE/limits-ctl.py" boot >/dev/null || echo "  ! hesap sınırları kurulamadı; panel birkaç dakika içinde yeniden dener" >&2
     isolated=0
     for entry in "$REGISTRY"/*; do
       [ -f "$entry" ] || continue
@@ -413,12 +795,15 @@ case "$CMD" in
     write_shared_pool
     # Nginx'in varsayılan 1 MB sınırı telefon fotoğrafına bile yetmez. PHP'deki
     # sınırla aynıdır; kendi sınırını yazan site ve panel etkilenmez.
-    echo 'client_max_body_size 64m;' > /etc/nginx/conf.d/upload-limit.conf
+    # Hash kovası varsayılan 64 bayttır: "www." ile 60 karakteri geçen alan adı nginx -t'yi düşürüyordu.
+    printf '%s\n' 'client_max_body_size 64m;' 'server_names_hash_bucket_size 512;' 'server_names_hash_max_size 4096;' > /etc/nginx/conf.d/upload-limit.conf
     if [ "$isolated" -gt 0 ]; then gate_all; fi
+    # Staging kopyaları ilk istekten önce dışarıya kapalı olsun.
+    "$HERE/wp-ctl.py" offline-sync - >/dev/null || echo "  ! kopyaların ağ engeli kurulamadı; panel birkaç dakika içinde yeniden dener" >&2
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;
   *)
-    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|redis-usage|cron|exec|export|sync} [domain]" >&2
+    echo "Kullanım: $0 {isolate|release|refresh|reload|adopt|remove|gate|check|repair|usage|redis-usage|cron|exec|export|sync|rehome|php-set|php-finish|php-undo|php-probe|php-ensure|engine} [domain]" >&2
     exit 2
     ;;
 esac

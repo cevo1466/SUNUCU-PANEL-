@@ -339,7 +339,9 @@ def apply(data):
 TRAFFIC_SH = r"""
 # Satirin istek ve kullanici adi bolumunu ziyaretci yazar, icinde bosluk olabilir.
 # Nginx degiskenlerdeki tirnagi kacirir: tirnaga gore bolununce yeri kesindir.
+# Panelin kendi denetim istekleri musterinin trafigi degildir; ad yetmez, adres de ic agin kapisi olmalidir.
 sum() { awk -F'"' '
+  $6 == "StudioPanel-Kontrol" && $1 ~ /^172\.19\.0\.1 / { next }
   { n = split($1, t, "["); split($3, s, " ") }
   t[n] ~ /^[0-9]+\/[A-Za-z]+\/[0-9]+:/ { split(t[n], d, /[\/:]/); if (s[2] ~ /^[0-9]+$/ && length(s[2]) < 16) { b[d[3] " " d[2]] += s[2] } r[d[3] " " d[2]]++ }
   END { for (m in r) printf "M %s %.0f %d\n", m, b[m] + 0, r[m] }'; }

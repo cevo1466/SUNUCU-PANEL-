@@ -16,12 +16,31 @@ RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
     tzdata unzip util-linux
 RUN if ! command -v php >/dev/null 2>&1; then ln -s /usr/bin/php84 /usr/bin/php; fi
 
+# Ayrı katman: ilk listeye eklenen paket, servis kullanıcılarının numarasını kaydırır ve
+# var olan kurulumun kalıcı dosyaları (veritabanı, posta kuyruğu) başka servise geçerdi.
+# PHP 8.3 ve 8.5, 8.4 ile aynı eklentilerle gelir; siteler kendiliğinden sürüm değiştirmez.
+# Resmî destek bitişi: 8.3 → 2027-12-31, 8.4 → 2028-12-31, 8.5 → 2029-12-31 (php.net/supported-versions.php).
+RUN set -e; \
+    ext="bcmath ctype curl dom exif fileinfo fpm gd iconv intl mbstring mysqli openssl pdo pdo_mysql pdo_pgsql pecl-redis pgsql phar session simplexml sodium tokenizer xml xmlreader xmlwriter zip"; \
+    list="php84-opcache php84-ftp php84-soap php84-gettext php84-calendar php83 php83-opcache php85"; \
+    for v in 83 85; do for e in $ext ftp soap gettext calendar; do list="$list php$v-$e"; done; done; \
+    apk add --no-cache $list apache2 apache2-proxy dovecot-pigeonhole-plugin age cyrus-sasl-login mariadb-backup patch; \
+    ln -sf php84 /usr/bin/php
+# WP-CLI: resmî GitHub sürümü, özetiyle sabit.
+ARG WP_CLI_VERSION=3.0.0
+ARG WP_CLI_SHA256=c34f478b7094c3495aa52b03dc8a1957cd8edbfe22c619b45d0796a1f3d35f99
+RUN curl -fsSL --retry 3 -o /usr/local/share/wp-cli.phar "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar" \
+    && echo "$WP_CLI_SHA256  /usr/local/share/wp-cli.phar" | sha256sum -c - >/dev/null && chmod 0644 /usr/local/share/wp-cli.phar
+
+# sudo yalnız panel kullanıcısına açıktır; kullanılmayan yetki yükselten dosyaların biti kaldırılır.
 ARG PANEL_SHELL_USER=devuser
 ENV PANEL_SHELL_USER="${PANEL_SHELL_USER}"
 RUN addgroup -g 1001 "$PANEL_SHELL_USER" \
     && adduser -D -u 1001 -G "$PANEL_SHELL_USER" -h "/home/$PANEL_SHELL_USER" -s /bin/sh "$PANEL_SHELL_USER" \
     && printf '%s ALL=(root) NOPASSWD: /opt/panel-template/ops/scripts/root.sh\n' "$PANEL_SHELL_USER" > "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && chmod 0440 "/etc/sudoers.d/$PANEL_SHELL_USER" \
+    && chgrp "$PANEL_SHELL_USER" /usr/bin/sudo && chmod 4750 /usr/bin/sudo \
+    && for file in /usr/sbin/suexec /usr/lib/mariadb/plugin/auth_pam_tool_dir/auth_pam_tool /usr/bin/crontab /usr/bin/wall /bin/mount /bin/umount; do if [ -e "$file" ]; then chmod a-s "$file"; fi; done \
     && printf '%s\n' 'if [ -r /var/www/vhosts/studio-panel/.env.loopkit ]; then set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a; fi' >> "/home/$PANEL_SHELL_USER/.profile" \
     && mkdir -p /opt/panel-releases/image /etc/opendkim \
     && ln -s /opt/panel-releases/image /opt/panel-template

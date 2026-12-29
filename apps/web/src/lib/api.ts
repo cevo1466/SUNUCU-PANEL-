@@ -153,6 +153,17 @@ export interface PlanLimits {
   build_minutes: number | null;
   max_builds: number | null;
   daily_deploys: number | null;
+  max_subdomains: number | null;
+  max_aliases: number | null;
+  php_memory_mb: number | null;
+  php_workers: number | null;
+  web_cpu_percent: number | null;
+  web_memory_mb: number | null;
+  web_processes: number | null;
+  web_io_mbps: number | null;
+  max_connections: number | null;
+  entry_processes: number | null;
+  db_connections: number | null;
 }
 export type TrafficPolicy = "warn" | "pause";
 /** Müşterinin kendi uygulamasını yayınlaması. Hepsi kapalı gelir. */
@@ -165,7 +176,7 @@ export interface PlanAppRights {
   /** 0 = panelin kendi sunucusu. */
   app_servers: number[];
 }
-export type PlanInput = PlanLimits & PlanAppRights & { name: string; traffic_policy: TrafficPolicy };
+export type PlanInput = PlanLimits & PlanAppRights & { name: string; traffic_policy: TrafficPolicy; php_version: string | null };
 export type HostingPlan = PlanInput & { id: number; customers: number };
 export interface PlanUsageCounts {
   domains: number;
@@ -177,6 +188,9 @@ export interface PlanUsageCounts {
   memory_mb?: number;
   cpus?: number;
   customers?: number;
+  subdomains?: number;
+  aliases?: number;
+  redis_mb?: number;
 }
 
 export interface Customer {
@@ -188,6 +202,9 @@ export interface Customer {
   reseller_username?: string | null;
   created_at: string;
   plan_id: number | null;
+  renews_at: string | null;
+  suspended_at: string | null;
+  custom_limits: boolean;
   two_factor: boolean;
   usage: PlanUsageCounts;
   domains: Array<{ id: number; domain_name: string }>;
@@ -268,10 +285,25 @@ export interface BackupVersion {
   verify_error: string | null;
   /** null = dış depoya gönderilmedi. */
   offsite_status: "running" | "ok" | "failed" | null;
+  /** Artımlı yedek yalnız değişen dosyaları taşır; `base` dayandığı yedektir. */
+  mode: "full" | "incremental";
+  base: string | null;
+  changed_files: number | null;
+}
+
+export interface BackupPolicy {
+  mode: "full" | "incremental";
+  /** Artımlı planda kaç yedekte bir tam yedek alınır. */
+  full_every: number;
+  keep: number | null;
+  frequency: "off" | "6h" | "daily" | "weekly";
+  /** UTC saati; yedek o saatin 40. dakikasında başlar. */
+  hour: number;
 }
 
 export interface BackupListResponse {
   retention: number;
+  policy: BackupPolicy & { inherited: boolean };
   backups: BackupVersion[];
 }
 
@@ -279,6 +311,7 @@ export interface BackupSchedule {
   enabled: boolean;
   backup_utc: string;
   verify_utc: string;
+  policy: BackupPolicy;
 }
 
 export interface BackupCreated {
@@ -289,6 +322,8 @@ export interface BackupCreated {
   warnings: string[];
   databases: Array<{ engine: string; name: string }>;
   rotated_out: string[];
+  mode: "full" | "incremental";
+  changed_files: number | null;
 }
 
 export interface BackupVerifyResult {
@@ -363,11 +398,17 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export type MemberArea = "files" | "web" | "dns" | "mail" | "databases" | "ftp" | "ssl" | "cron" | "backups" | "diagnose" | "wordpress" | "apps";
+
 export interface CurrentUser {
   id: number;
   username: string;
   email: string;
   role: "admin" | "reseller" | "customer";
+  /** Doluysa bu giriş sınırlı bir ekip üyesidir. */
+  member?: { areas: Partial<Record<MemberArea, "read" | "write">>; domains: number[] | null } | null;
+  /** Askıdaki hesabın panel erişimi. */
+  suspended?: "readonly" | "closed" | null;
 }
 
 /** Giriş yanıtı: oturum açıldı ya da ikinci adım bekleniyor. */
@@ -442,6 +483,16 @@ export interface Domain {
   runtime_type: "static" | "php" | "proxy" | "app";
   php_version: string | null;
   proxy_port: number | null;
+  /** Alt alan adıysa bağlı olduğu alan adı. */
+  parent_id: number | null;
+}
+
+export interface NginxConfigResult {
+  /** Dosya üretildi ve Nginx'e uygulandı. false ise site eski yapılandırmayla yayında kalır. */
+  applied: boolean;
+  apply_error?: string;
+  https: boolean;
+  content: string;
 }
 
 export interface IsolationCheck {
@@ -856,6 +907,8 @@ export interface PanelDatabase {
   db_name: string;
   db_user: string;
   created_at: string;
+  /** null: motor yanıt vermediği için ölçülemedi. */
+  size_bytes?: number | null;
 }
 
 export const DB_ENGINE_LABEL: Record<DbEngine, string> = {
@@ -1228,7 +1281,7 @@ export const api = {
   metricsHistory: (range: MetricsRange) =>
     request<MetricsHistory>(`/api/metrics/history?range=${range}`),
   uptimeMetrics: () => request<UptimeMetrics>("/api/metrics/uptime"),
-  listDomains: () => request<{ domains: Domain[] }>("/api/domains"),
+  listDomains: () => request<{ domains: Domain[]; server_ip: string | null }>("/api/domains"),
 
   /**
    * Domain başına disk kullanımı — domain listesinden AYRI çağrılır.
@@ -1266,16 +1319,7 @@ export const api = {
       { method: "POST" },
     ),
   generateNginxConfig: (id: number) =>
-    request<{
-      ok: boolean;
-      generated_path: string;
-      nginx_deployed: boolean;
-      applied: boolean;
-      apply_error?: string;
-      /** Sertifikasi olan domainlerde HTTPS blogu korunarak uretildi mi. */
-      https: boolean;
-      content: string;
-    }>(`/api/domains/${id}/nginx-config`, { method: "POST" }),
+    request<NginxConfigResult>(`/api/domains/${id}/nginx-config`, { method: "POST" }),
   listFiles: (id: number, path: string) =>
     request<{ path: string; entries: FileEntry[] }>(
       `/api/domains/${id}/files?path=${encodeURIComponent(path)}`,
@@ -1423,11 +1467,11 @@ export const api = {
    */
   listBackups: (id: number) => request<BackupListResponse>(`/api/domains/${id}/backups`),
   backupSchedule: () => request<BackupSchedule>("/api/backups/schedule"),
-  setBackupSchedule: (enabled: boolean) => request<BackupSchedule>("/api/backups/schedule", {
+  setBackupSchedule: (enabled: boolean, policy?: BackupPolicy) => request<BackupSchedule>("/api/backups/schedule", {
     method: "PUT",
-    body: JSON.stringify({ enabled }),
+    body: JSON.stringify({ enabled, policy }),
   }),
-  createBackup: (id: number) => request<BackupCreated>(`/api/domains/${id}/backups`, { method: "POST" }),
+  createBackup: (id: number, mode?: BackupPolicy["mode"]) => request<BackupCreated>(`/api/domains/${id}/backups`, { method: "POST", body: JSON.stringify({ mode }) }),
   backupDownloadUrl: (id: number, name?: string) =>
     `${API_BASE}/api/domains/${id}/backups/download${name ? `?name=${encodeURIComponent(name)}` : ""}`,
   deleteBackup: (id: number, name: string) =>

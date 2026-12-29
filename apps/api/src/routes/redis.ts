@@ -36,7 +36,7 @@ const redisRoutes: FastifyPluginAsync = async (fastify) => {
     const user = request.currentUser!;
     const id = parseIdParam((request.params as { id: string }).id);
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, user.id, user.role);
-    if (!domain) reply.code(404).send({ error: "Domain bulunamadı." });
+    if (!domain) reply.code(404).send({ error: "Alan adı bulunamadı." });
     return domain;
   }
   const isAdmin = (request: FastifyRequest) => request.currentUser!.role === "admin";

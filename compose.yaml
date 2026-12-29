@@ -37,6 +37,9 @@ services:
       - ALLOW_PUBLIC_REGISTRATION=false
       - DOCKER_TLS_CERTDIR=
       - NGINX_UPSTREAM_HOST=172.19.0.1
+      - PANEL_IPV6
+    # IPv6'lı ağda Docker ziyaretçinin adresini değiştirmeden iletir (host-network.sh karar verir).
+    networks: [edge]
     ports:
       - "80:80/tcp"
       - "443:443/tcp"
@@ -80,3 +83,7 @@ services:
       - ./data/state/apps:/var/lib/apps
       - ./data/vhosts/_apps:/var/lib/apps-sockets
       - /var/lib/sp-apps/agent:/work
+
+networks:
+  edge:
+    enable_ipv6: ${PANEL_IPV6:-false}

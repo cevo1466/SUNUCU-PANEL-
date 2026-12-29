@@ -9,6 +9,7 @@ const SOCKET = "/var/lib/panel-state/apps/agent.sock";
 const RELAYS = "/var/www/vhosts/_apps";
 const releases = new Map();
 const live = new Map();
+const parked = new Set();
 fs.mkdirSync("/var/lib/panel-state/apps", { recursive: true, mode: 0o755 });
 fs.mkdirSync(RELAYS, { recursive: true, mode: 0o755 });
 
@@ -58,7 +59,13 @@ http
       return send(slow && !fs.existsSync("/tmp/agent-bitir") ? { ...value, status: "building" } : value);
     }
     if (request.method === "GET" && path === "/apps") {
-      return send([...live.keys()].map((name) => ({ name, active: 1, container: "x", releases: [1], version: null, services: [], has_volumes: false })));
+      return send([...live.keys()].map((name) => ({ name, active: 1, container: "x", releases: [1], version: null, services: [], has_volumes: false, parked: parked.has(name) })));
+    }
+    const park = /^\/apps\/([a-z0-9-]+)\/(park|unpark)$/.exec(path);
+    if (park && request.method === "POST") {
+      if (park[2] === "park") parked.add(park[1]);
+      else parked.delete(park[1]);
+      return send({ ok: true });
     }
     const app = /^\/apps\/([a-z0-9-]+)$/.exec(path);
     if (app && request.method === "DELETE") {

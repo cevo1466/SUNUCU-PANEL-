@@ -38,6 +38,7 @@ case "${1:-}" in
     code=0
     ensure_syslog || { echo "günlük toplayıcı başlatılamadı"; code=1; }
     for ctl in dns mail ftp redis; do "$HERE/$ctl-ctl.sh" ensure 9>&- || code=1; done
+    "$HERE/site-user.sh" php-ensure 9>&- || code=1
     exit "$code"
     ;;
   restart)

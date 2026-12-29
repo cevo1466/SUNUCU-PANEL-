@@ -6,6 +6,8 @@ import { generateDbPassword } from "../lib/databases.js";
 import { parseIdParam } from "../lib/domain.js";
 import { hashPassword } from "../lib/password.js";
 import { accountPlan, accountsDisk, accountsTraffic, limitMessage, PLAN_COLUMNS, planSchema, USAGE_SQL } from "../lib/plans.js";
+import { addEvent, getSubscription, resume } from "../lib/subscriptions.js";
+import { emit, requireRoom } from "../lib/entitlements.js";
 import { invalidInput } from "../lib/validation.js";
 
 const id = z.number().int().positive();
@@ -16,6 +18,10 @@ const customerSchema = z.object({
   plan_id: id.nullable(),
   role: z.enum(["customer", "reseller"]).optional().default("customer"),
 });
+/** Listede görünen abonelik özeti; kaydı olmayan hesapta hepsi boştur. */
+const TERM_SQL = `(SELECT to_char(s.renews_at, 'YYYY-MM-DD') FROM subscriptions s WHERE s.user_id = users.id) AS renews_at,
+                  (SELECT s.suspended_at FROM subscriptions s WHERE s.user_id = users.id) AS suspended_at,
+                  (SELECT s.overrides <> '{}' FROM subscriptions s WHERE s.user_id = users.id) IS TRUE AS custom_limits`;
 const pgCode = (err: unknown) => (err as { code?: string }).code;
 
 /** Müşteri/bayi hesapları ve hosting paketleri. */
@@ -107,14 +113,14 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
       ? await fastify.pg.query(
           `SELECT id, username, email, role, reseller_id,
                   (SELECT r.username FROM users r WHERE r.id = users.reseller_id) AS reseller_username,
-                  created_at, plan_id, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
+                  created_at, plan_id, ${TERM_SQL}, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
                   (SELECT COALESCE(json_agg(json_build_object('id', d.id, 'domain_name', d.domain_name) ORDER BY d.domain_name), '[]')
                      FROM domains d WHERE d.user_id = users.id) AS domains
              FROM users WHERE role IN ('customer', 'reseller') ORDER BY role DESC, username`,
         )
       : await fastify.pg.query(
           `SELECT id, username, email, role, reseller_id, NULL::text AS reseller_username,
-                  created_at, plan_id, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
+                  created_at, plan_id, ${TERM_SQL}, totp_enabled_at IS NOT NULL AS two_factor, ${USAGE_SQL} AS usage,
                   (SELECT COALESCE(json_agg(json_build_object('id', d.id, 'domain_name', d.domain_name) ORDER BY d.domain_name), '[]')
                      FROM domains d WHERE d.user_id = users.id) AS domains
              FROM users WHERE role = 'customer' AND reseller_id = $1 ORDER BY username`,
@@ -172,6 +178,11 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
         return { error: limitMessage(plan, plan.max_customers, "müşteri") };
       }
     }
+    const full = await requireRoom(fastify.pg, "accounts");
+    if (full) {
+      reply.code(409);
+      return { error: full };
+    }
     const password = input.data.password ?? generateDbPassword();
     try {
       const { rows } = await fastify.pg.query<{ id: number }>(
@@ -179,6 +190,7 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
          VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
         [username, email, await hashPassword(password), role, plan_id, isAdmin ? null : actor.id],
       );
+      await emit(fastify.pg, "account.created", rows[0].id, { role, plan_id });
       reply.code(201);
       return { id: rows[0].id, email, role, password };
     } catch (err) {
@@ -209,6 +221,9 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
           );
       if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
       request.auditTarget = rows[0].email;
+      const customerId = parseIdParam((request.params as { id: string }).id)!;
+      const { rows: named } = await fastify.pg.query<{ name: string }>("SELECT name FROM hosting_plans WHERE id = $1", [input.data.plan_id]);
+      await addEvent(fastify.pg, customerId, actor.email, "plan", { plan: named[0]?.name ?? null });
       return { ok: true };
     } catch (err) {
       if (pgCode(err) !== "23503") throw err;
@@ -256,7 +271,7 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
           );
       if (!rowCount) {
         reply.code(409);
-        return { error: "Domain bulunamadı veya başka bir hesaba ait." };
+        return { error: "Alan adı bulunamadı veya başka bir hesaba ait." };
       }
       await client.query("COMMIT");
       return { ok: true };
@@ -282,7 +297,7 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
             WHERE domains.id = $2 AND domains.user_id = $3 AND u.id = $3 AND u.role = 'customer' AND u.reseller_id = $1 RETURNING domain_name`,
           [actor.id, parseIdParam(params.domainId), parseIdParam(params.id)],
         );
-    if (!rows[0]) return missing(reply, "Bu müşteride böyle bir domain yok.");
+    if (!rows[0]) return missing(reply, "Bu müşteride böyle bir alan adı yok.");
     request.auditTarget = rows[0].domain_name;
     return { ok: true };
   });
@@ -292,6 +307,18 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     const customerId = parseIdParam((request.params as { id: string }).id);
     const actor = request.currentUser!;
     const isAdmin = actor.role === "admin";
+    // Silinen hesabın alan adları işlemi yapana geçer; askının kapattıkları açık olarak devredilir.
+    const { rowCount: mine } = await fastify.pg.query(
+      "SELECT 1 FROM users WHERE id = $1 AND role IN ('customer', 'reseller') AND ($2 OR (role = 'customer' AND reseller_id = $3))", [customerId, isAdmin, actor.id],
+    );
+    const held = mine && customerId ? await getSubscription(fastify.pg, customerId) : null;
+    if (held?.suspended_at) {
+      if (held.suspended_by_admin && !isAdmin) {
+        reply.code(409);
+        return { error: "Bu hesabı yönetici askıya aldı; silmek için yöneticinize başvurun." };
+      }
+      await resume(fastify.pg, customerId!, actor.email, { deleting: true });
+    }
     const client = await fastify.pg.connect();
     try {
       await client.query("BEGIN");

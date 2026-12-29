@@ -8,7 +8,10 @@ import { rootArgs } from "../lib/root.js";
 import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
 import { certificateIsRemote, retryCertificate, syncDomain } from "../lib/node-publishing.js";
+import { applyNginxConfig } from "../lib/nginx-apply.js";
+import { coveredNames } from "../lib/served-cert.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
+import { DEFAULT_WEB } from "../lib/web-settings.js";
 import { readRuntime } from "../lib/runtime.js";
 import { parseInfo, parseResult, runSslCustom, scriptFailureReason } from "../lib/ssl-custom.js";
 
@@ -118,21 +121,9 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
 
   fastify.get("/api/domains/:id/ssl", async (request, reply) => {
-    const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) {
-      reply.code(400);
-      return { error: "Geçersiz domain id." };
-    }
-
-    const { rows } = await fastify.pg.query(
-      `SELECT id, domain_name, ssl_status, ssl_expiry, ssl_type, ssl_issuer
-         FROM domains WHERE id = $1 AND user_id = $2`,
-      [id, request.currentUser!.id],
-    );
-    if (!rows[0]) {
-      reply.code(404);
-      return { error: "Domain bulunamadı." };
-    }
+    const owned = await ownedOr404(request, reply);
+    if ("error" in owned) return owned;
+    const { rows } = await fastify.pg.query("SELECT id, domain_name, ssl_status, ssl_expiry, ssl_type, ssl_issuer FROM domains WHERE id = $1", [owned.domain.id]);
     return { ssl: rows[0] };
   });
 
@@ -150,13 +141,13 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
 
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const { rows: typeRows } = await fastify.pg.query("SELECT ssl_type FROM domains WHERE id = $1", [domain.id]);
@@ -166,7 +157,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(409);
       return {
         error:
-          "Bu domain ücretli (özel) sertifika kullanıyor. Let's Encrypt'e geçmek için önce özel sertifikayı kaldırın.",
+          "Bu alan adı ücretli (özel) sertifika kullanıyor. Let's Encrypt'e geçmek için önce özel sertifikayı kaldırın.",
       };
     }
 
@@ -238,6 +229,19 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       };
     }
 
+    // Betik HTTPS'i yalnız asıl ad için açar; ek adlar ve www tercihi, yeni sertifikanın
+    // gerçekten kapsadığı adlara göre burada yazılır.
+    const runtime = await readRuntime(fastify.pg, domain.id);
+    if (runtime.aliases?.length || (runtime.web && JSON.stringify(runtime.web) !== JSON.stringify(DEFAULT_WEB))) {
+      await renderVhostConfig(domain.domain_name, domain.directory_path, runtime);
+      const applied = await applyNginxConfig(domain.domain_name);
+      if (!applied.applied) request.log.warn({ error: applied.error }, "ek adlar yeni sertifikayla yayına alınamadı");
+    }
+
+    // Doğrulaması tutmayan ek ad, sitenin sertifikasını düşürmez; hangisinin dışarıda kaldığı bildirilir.
+    const covered = runtime.aliases?.length ? await coveredNames(domain.domain_name) : new Set<string>();
+    const missing = (runtime.aliases ?? []).map((alias) => alias.name).filter((name) => !covered.has(name));
+
     const { rows } = await fastify.pg.query(
       `UPDATE domains SET ssl_status = TRUE, ssl_expiry = $1
          WHERE id = $2
@@ -261,6 +265,8 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       ssl: rows[0],
       /** Sertifika www adini da kapsiyor mu. */
       www: parseWww(stdout),
+      /** Sertifikaya giremeyen ek adlar: DNS kaydı bu sunucuyu göstermiyor veya doğrulanamadı. */
+      aliases_missing: missing,
       /** SSL oncesi DNS hazirligi — hangi ad acildi, hangisi acilamadi. */
       dns: dnsPrep,
       /** webmail.<domain> sertifikasinin sonucu — bkz. WebmailOutcome. */
@@ -289,12 +295,12 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." } as const;
+      return { error: "Geçersiz alan adı numarası." } as const;
     }
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." } as const;
+      return { error: "Alan adı bulunamadı." } as const;
     }
     return { domain } as const;
   }
@@ -468,7 +474,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = markIssuedSchema.safeParse(request.body);
     if (id === null || !parsed.success) {
       reply.code(400);
-      return { error: "Geçerli bir domain id ve ISO expiresAt değeri gerekli." };
+      return { error: "Geçerli bir alan adı numarası ve ISO expiresAt değeri gerekli." };
     }
     const expiresAt = new Date(parsed.data.expiresAt);
     if (expiresAt.getTime() <= Date.now()) {
@@ -484,7 +490,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!rows[0]) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     return { ssl: rows[0] };
   });

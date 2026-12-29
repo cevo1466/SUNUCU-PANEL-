@@ -25,11 +25,13 @@ export FAKE="$work" DISPLAY=:9 PATH="$work:$PATH"
 
 run_bash() { bash "$ROOT/kur.sh" "$@"; }
 run_pwsh() { pwsh -NoProfile -File "$ROOT/kur.ps1" "$@"; }
+# Tarayıcı arka planda açılır; yavaş makinede adresin yazılması beklenir.
+opened() { local i; for ((i=0; i<100; i++)); do [[ -s "$work/url" ]] && return; sleep 0.1; done; touch "$work/url"; }
 suite() { # suite <ad> <komut> <kullanıcı hedefi…>
   local name=$1 run=$2
   rm -f "$work"/{args,runs,url}
   MODE=ok "$run" "melih@203.0.113.10" > "$work/out" 2>&1 < /dev/null || true
-  sleep 0.5
+  opened
   check "$name: tarayıcı kodla açıldı" '^http://127\.0\.0\.1:[0-9]+/#k=ABCD-EFGH-JKMN&p=[0-9]+$' "$work/url"
   check "$name: sunucu iletileri görünüyor" 'Panel imajı oluşturuluyor' "$work/out"
   absent "$name: iç işaret satırı görünmüyor" 'STUDIO-PANEL-' "$work/out"
@@ -50,7 +52,7 @@ suite kur.sh run_bash
 # Kopma: soru /dev/tty'den okunur, bu yüzden sahte terminal gerekir.
 rm -f "$work"/{args,runs,url}
 MODE=drop script -qec "bash '$ROOT/kur.sh' 203.0.113.10" /dev/null > "$work/out" 2>&1 <<< $'e\n' || true
-sleep 0.5
+opened
 check 'kur.sh: kopunca yeniden bağlanıp yeni kodla açıyor' 'k=ZZZZ-EFGH-JKMN' "$work/url"
 if command -v pwsh >/dev/null 2>&1; then suite kur.ps1 run_pwsh; else echo '- kur.ps1 atlandı: pwsh yok'; fi
 if LC_ALL=C grep -nP '[^\x00-\x7F]' "$ROOT/kur.ps1"; then failed=$((failed+1)); echo '✗ kur.ps1 saf ASCII değil'; else passed=$((passed+1)); echo '✓ kur.ps1 saf ASCII'; fi

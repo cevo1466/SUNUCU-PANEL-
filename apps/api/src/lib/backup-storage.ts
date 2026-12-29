@@ -41,7 +41,7 @@ export interface StoredBackup {
  */
 export interface BackupTarget {
   /** Ad verilmezse su anki zaman; o ad doluysa sonraki bos saniye kullanilir. */
-  put(domainName: string, archiveTmpPath: string, manifest: unknown, finalName?: string): Promise<StoredBackup>;
+  put(domainName: string, archiveTmpPath: string, manifest: unknown, finalName?: string, incremental?: boolean): Promise<StoredBackup>;
   list(domainName: string): Promise<StoredBackup[]>;
   resolve(domainName: string, name: string): Promise<StoredBackup | null>;
   remove(domainName: string, name: string): Promise<void>;
@@ -68,13 +68,47 @@ function domainDir(domainName: string): string {
   return path.join(BACKUP_ROOT, domainName);
 }
 
+/**
+ * Artimli yedegin uzantisi bilerek farkli: v2.x yalniz `.tar.gz` dosyalarini
+ * listeler, yani eski surume donulurse zincirin bir halkasi tam yedek sanilmaz.
+ */
+export const FULL_SUFFIX = ".tar.gz";
+export const INCREMENTAL_SUFFIX = ".inc.tgz";
+export const isIncremental = (name: string): boolean => name.endsWith(INCREMENTAL_SUFFIX);
+const stem = (name: string): string => name.replace(/(\.tar\.gz|\.inc\.tgz)$/, "");
+
 /** Arsiv adi: zaman damgasi. Dosya sisteminde ':' sorunlu, '-' ile degistirildi. */
-export function backupNameForNow(now: Date = new Date()): string {
-  return `${now.toISOString().replace(/[:.]/g, "-").replace(/-\d{3}Z$/, "Z")}.tar.gz`;
+export function backupNameForNow(now: Date = new Date(), suffix = FULL_SUFFIX): string {
+  return `${now.toISOString().replace(/[:.]/g, "-").replace(/-\d{3}Z$/, "Z")}${suffix}`;
 }
 
 function manifestPathFor(archivePath: string): string {
-  return archivePath.replace(/\.tar\.gz$/, ".manifest.json");
+  return `${stem(archivePath)}.manifest.json`;
+}
+
+/** Dosya listesinin arsiv disindaki kopyasi; dosya secerken buyuk arsiv bastan taranmaz. Silinirse yeniden uretilir. */
+export const indexPathFor = (archivePath: string): string => `${stem(archivePath)}.files.gz`;
+
+/**
+ * Bir surumu acmak icin gereken arsivler, eskiden yeniye. Artimli yedek hep
+ * kendinden onceki yedegin uzerine alinir; zincir en yakin tam yedekte baslar.
+ * `names` siralamasi onemsizdir. Tam yedek yoksa null doner: surum acilamaz.
+ */
+export function chainNames(names: Iterable<string>, target: string): string[] | null {
+  const older = [...new Set(names)].filter((name) => stem(name) < stem(target)).sort().reverse();
+  const chain = [target];
+  if (!isIncremental(target)) return chain;
+  for (const name of older) {
+    chain.unshift(name);
+    if (!isIncremental(name)) return chain;
+  }
+  return null;
+}
+
+/** Saklanacak surumler ve onlarin dayandigi arsivler: zincirin ortasindan arsiv silinmez. */
+export function withChains(names: Iterable<string>, kept: Iterable<string>): Set<string> {
+  const all = [...names];
+  return new Set([...kept].flatMap((name) => chainNames(all, name) ?? [name]));
 }
 
 export const localTarget: BackupTarget = {
@@ -91,12 +125,15 @@ export const localTarget: BackupTarget = {
    * yedegin uzerine yazilmis oluyordu. Yani basarisiz bir yedekleme, elindeki
    * saglam yedegi yok ediyordu.
    */
-  async put(domainName, archiveTmpPath, manifest, finalName) {
+  async put(domainName, archiveTmpPath, manifest, finalName, incremental = false) {
     const dir = domainDir(domainName);
     await fs.mkdir(dir, { recursive: true, mode: 0o750 });
     let name = "";
     for (let at = Date.now(); ; at += 1000) {
-      name = finalName ?? backupNameForNow(new Date(at));
+      name = finalName ?? backupNameForNow(new Date(at), incremental ? INCREMENTAL_SUFFIX : FULL_SUFFIX);
+      // Ayni saniyede alinan tam ve artimli yedegin sirasi belirsiz kalmasin.
+      const twin = path.join(dir, `${stem(name)}${isIncremental(name) ? FULL_SUFFIX : INCREMENTAL_SUFFIX}`);
+      if (!finalName && fsSync.existsSync(twin)) continue;
       try {
         await fs.link(archiveTmpPath, path.join(dir, name));
         break;
@@ -128,7 +165,7 @@ export const localTarget: BackupTarget = {
     }
     const out: StoredBackup[] = [];
     for (const name of entries) {
-      if (!name.endsWith(".tar.gz")) continue;
+      if (!name.endsWith(FULL_SUFFIX) && !isIncremental(name)) continue;
       const absolutePath = path.join(dir, name);
       try {
         const stat = await fs.stat(absolutePath);
@@ -168,6 +205,7 @@ export const localTarget: BackupTarget = {
     if (!found) return;
     await fs.rm(found.absolutePath, { force: true });
     await fs.rm(found.manifestPath, { force: true });
+    await fs.rm(indexPathFor(found.absolutePath), { force: true });
   },
 };
 
@@ -178,8 +216,14 @@ export const localTarget: BackupTarget = {
  * yazamadigi icin boyle bir klasoru olan sitenin yedegi hic acilamiyordu.
  * -p izinleri oldugu gibi korur.
  */
-export async function extractArchive(archivePath: string, destination: string): Promise<void> {
-  await execFileAsync("bsdtar", ["-xpf", archivePath, "-C", destination], { maxBuffer: 1024 * 1024 });
+export async function extractArchive(archivePath: string, destination: string, only: string[] = []): Promise<void> {
+  // Desen karakterleri kacirilir: "[yeni].txt" bir desen degil, dosya adidir.
+  const wanted = only.flatMap((name) => ["--include", name.replace(/[\\*?[\]]/g, "\\$&")]);
+  await execFileAsync("bsdtar", ["-xpf", archivePath, "-C", destination, ...wanted], { maxBuffer: 1024 * 1024 }).catch((err: Error & { stderr?: string }) => {
+    // Artimli arsivde secilen dosya olmayabilir; eksik kalani cagiran listeyle olcer.
+    const lines = (err.stderr ?? "").split("\n").filter(Boolean);
+    if (!only.length || !lines.length || !lines.every((line) => /Not found in archive$|Error exit delayed from previous errors/.test(line))) throw err;
+  });
 }
 
 /** Acilmis bir arsivi siler; yazmaya kapali klasorlerin ici dogrudan silinemez. */
@@ -228,8 +272,10 @@ export async function rotateBackups(
   // (Sinir icindekiler zaten korunuyor.)
   const protectedName = list.slice(keep).find((b) => verifiedNames.has(b.name))?.name;
 
+  // Kalan surumlerin dayandigi eski arsivler de kalir (bkz. chainNames).
+  const needed = withChains(list.map((b) => b.name), [...list.slice(0, keep).map((b) => b.name), ...(protectedName ? [protectedName] : [])]);
   for (const candidate of candidates) {
-    if (candidate.name === protectedName) continue;
+    if (needed.has(candidate.name)) continue;
     await localTarget.remove(domainName, candidate.name);
     removed.push(candidate.name);
   }

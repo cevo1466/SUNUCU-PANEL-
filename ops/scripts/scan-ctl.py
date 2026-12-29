@@ -245,7 +245,7 @@ def scan(_) -> None:
     data = json.loads(sys.stdin.read(10_000))
     domain = data.get("domain")
     # Kalan denetimler işin içindedir: istek beklemediği için hata yalnız orada görünür.
-    scan_job(need_domain(domain) if domain else None, str(data.get("path") or ""), "manual")
+    scan_job(None if domain is None else need_domain(domain), str(data.get("path") or ""), "manual")
 
 
 def cancel(_) -> dict:

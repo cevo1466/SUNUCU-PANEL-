@@ -48,6 +48,12 @@ export const env = {
     "SESSION_SECRET",
     "dev-only-insecure-secret-change-me-32chars!",
   ),
+  /** Panelin alan adı; kurulumda verilmediyse veya henüz bağlanmadıysa boştur. */
+  PANEL_HOSTNAME: optional("PANEL_DOMAIN_PENDING") === "1" || !/\.(?!invalid$)[a-z][a-z0-9-]+$/i.test(optional("PANEL_HOSTNAME") ?? "") ? undefined : optional("PANEL_HOSTNAME")?.toLowerCase(),
+  /** Sunucunun kendi posta adı; sertifikası her zaman vardır. */
+  MAIL_HOSTNAME: optional("MAIL_HOSTNAME"),
+  /** IMAP taşımasında iç ağdaki kaynağa izin verir. Müşteriler iç ağı tarayamasın diye kapalıdır. */
+  MAIL_IMPORT_PRIVATE: boolean("MAIL_IMPORT_PRIVATE", false),
   HETRIX_API_KEY: optional("HETRIX_API_KEY"),
   CLOUDFLARE_API_TOKEN: optional("CLOUDFLARE_API_TOKEN"),
   // Testte gerçek api.cloudflare.com yerine yerel bir mock sunucuya

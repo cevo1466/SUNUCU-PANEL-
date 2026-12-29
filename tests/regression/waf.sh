@@ -84,8 +84,9 @@ if install_wordpress "$WP" wp.test; then
   NONCE="$(wp http://wp.test/wp-admin/admin-ajax.php?action=rest-nonce)"; [ "${#NONCE}" = 10 ] && pass 'oturum açık' || fail "oturum açık — $NONCE"
   CONTENT='<!-- wp:paragraph --><p>SELECT ürün <strong>FROM</strong> menü; <a href="https://ornek.test/?a=1&b=2">bağ</a></p><!-- /wp:paragraph --><!-- wp:html --><script>console.log("sayaç")</script><iframe src="https://ornek.test/embed"></iframe><!-- /wp:html -->'
   post() { wp -H "X-WP-Nonce: $NONCE" -H 'Content-Type: application/json' -w '\n%{http_code}' "$@" | tail -1; }
-  is 'blok düzenleyici yazıyı kaydeder' 201 "$(post --data-binary "$(jq -nc --arg c "$CONTENT" '{title:"Deneme",content:$c,status:"publish"}')" http://wp.test/index.php?rest_route=/wp/v2/posts)"
-  is 'yazıyı günceller (PUT başlığıyla)' 200 "$(post -H 'X-HTTP-Method-Override: PUT' --data-binary "$(jq -nc --arg c "$CONTENT" '{content:$c}')" http://wp.test/index.php?rest_route=/wp/v2/posts/4)"
+  SAVED="$(wp -H "X-WP-Nonce: $NONCE" -H 'Content-Type: application/json' -w '\n%{http_code}' --data-binary "$(jq -nc --arg c "$CONTENT" '{title:"Deneme",content:$c,status:"publish"}')" http://wp.test/index.php?rest_route=/wp/v2/posts)"
+  is 'blok düzenleyici yazıyı kaydeder' 201 "${SAVED##*$'\n'}"; POST_ID="$(jq -r .id <<< "${SAVED%$'\n'*}")"
+  is 'yazıyı günceller (PUT başlığıyla)' 200 "$(post -H 'X-HTTP-Method-Override: PUT' --data-binary "$(jq -nc --arg c "$CONTENT" '{content:$c}')" "http://wp.test/index.php?rest_route=/wp/v2/posts/$POST_ID")"
   printf '\x89PNG\r\n\x1a\n' > "$WORK/a.png"; head -c 300000 /dev/urandom >> "$WORK/a.png"
   hasnt 'ortam yükleme engellenmez' 403 "$(post -F "file=@$WORK/a.png;type=image/png" -H 'Content-Type:' http://wp.test/index.php?rest_route=/wp/v2/media)"
   is 'yönetim sayfaları açılır' '200 200 200' "$(for u in index.php plugins.php options-general.php; do wp -o /dev/null -w '%{http_code} ' "http://wp.test/wp-admin/$u"; done | xargs)"
@@ -93,6 +94,22 @@ if install_wordpress "$WP" wp.test; then
   is 'WordPress aramasında saldırı engellenir' 403 "$(site_code wp.test '/?s=%27%20UNION%20SELECT%20user_pass%20FROM%20wp_users--%20-')"
   api GET $W; note "WordPress'te takılan istekler: $(json '[.events[]|select(.domain=="wp.test")|{path,rules:[.rules[].id]}]' | jq -c .)"
 else note 'WordPress imajı indirilemedi; bu bölüm atlandı'; fi
+
+echo '» WAF ile Apache/.htaccess, ACME ve ters proxy birlikte'
+put_file "$P" public/.htaccess $'RewriteEngine On\nRewriteRule ^temiz/(.*)$ index.php?yol=$1 [L,QSA]\n'
+api PUT "/api/domains/$P/web" '{"engine":"apache"}'; is 'WAF varken Apache kipine geçiş' 200 "$CODE"
+mode api.test block; is 'Apache sitesinde WAF engelleme açıldı' 200 "$CODE"
+is 'WAF + Apache temiz URL açık' 200 "$(site_code api.test /temiz/merhaba)"
+is 'WAF + Apache saldırıyı engeller' 403 "$(site_code api.test "/temiz/merhaba$SQLI")"
+px sh -c 'mkdir -p /var/www/vhosts/_acme/.well-known/acme-challenge && printf waf-acme-ok > /var/www/vhosts/_acme/.well-known/acme-challenge/waf-token'
+is 'WAF engelleme açıkken ACME doğrulaması geçer' '200 waf-acme-ok' "$(site_code api.test /.well-known/acme-challenge/waf-token) $(site api.test /.well-known/acme-challenge/waf-token)"
+new_domain vekilwaf.test; VW=$DOMAIN_ID
+must PUT "/api/domains/$VW/runtime" '{"runtime_type":"proxy","proxy_port":8211}'; publish "$VW"
+docker exec -d -u 1001 "$NAME" node -e 'require("http").createServer((q,r)=>r.end("vekilwaf-ok")).listen(8211,"0.0.0.0")'
+until_ok 15 sh -c "curl -s -H 'Host: vekilwaf.test' http://$IP/ | grep -qx vekilwaf-ok"
+mode vekilwaf.test block; is 'ters proxy sitesinde WAF engelleme açıldı' 200 "$CODE"
+is 'WAF + ters proxy normal istek geçer' '200 vekilwaf-ok' "$(site_code vekilwaf.test /) $(site vekilwaf.test /)"
+is 'WAF + ters proxy saldırıyı engeller' 403 "$(site_code vekilwaf.test "$SQLI")"
 
 echo '» Hata siteleri kapatmaz'
 px docker exec proxy-server sh -c 'cp /etc/nginx/waf/sites/a.test.conf /tmp/a; echo "bozuk" >> /etc/nginx/waf/main.conf'

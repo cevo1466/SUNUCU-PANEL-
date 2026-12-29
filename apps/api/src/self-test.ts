@@ -18,6 +18,7 @@ import { activateHttps, serverNamesFor } from "./lib/nginxTemplate.js";
 import { parseInfo, parseResult } from "./lib/ssl-custom.js";
 import { buildLocationBlock } from "./lib/runtime.js";
 import type { Response as InjectResponse } from "light-my-request";
+import { runAccountsSelfTest } from "./lib/accounts-self-test.js";
 import { runQuotaSelfTest } from "./lib/quota-self-test.js";
 import { runPublishingSelfTest } from "./lib/publishing-self-test.js";
 import { runRedisSelfTest } from "./lib/redis-self-test.js";
@@ -25,6 +26,8 @@ import { runMailHealthSelfTest } from "./lib/mail-health-self-test.js";
 import { runDnsPlanSelfTest } from "./lib/dns-plan-self-test.js";
 import { runSecuritySignalsSelfTest } from "./lib/security-signals-self-test.js";
 import { runWafSelfTest } from "./lib/waf-self-test.js";
+import { runDiagnoseSelfTest } from "./lib/diagnose/self-test.js";
+import { runWebSelfTest } from "./lib/web-self-test.js";
 import { runCronSelfTest } from "./lib/cron-self-test.js";
 import { runMonitoringSelfTest } from "./lib/monitoring-self-test.js";
 import { checkResources, checkUptime, checkLocalServices, isBadWithDeadband } from "./lib/alerts.js";
@@ -237,9 +240,12 @@ async function main() {
 
     runMonitoringSelfTest();
     runQuotaSelfTest();
+    runAccountsSelfTest(path.join(PROJECT_ROOT, "apps", "api", "src", "routes"));
     runPublishingSelfTest();
     runRedisSelfTest();
     runWafSelfTest();
+    await runWebSelfTest();
+  runDiagnoseSelfTest();
     runSecuritySignalsSelfTest();
     await runMailHealthSelfTest();
     runDnsPlanSelfTest();
@@ -2017,7 +2023,7 @@ async function main() {
       // /server artik Panel ozeti'ndeki kaynak grafigini TEKRAR ETMEMELI.
       {
         const serverPage = await fs.readFile(
-          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "server", "page.tsx"),
+          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "(panel)", "server", "page.tsx"),
           "utf8",
         );
         // KOD aranir, yorum degil: aciklama metninde de "ResourceCharts"
@@ -2028,7 +2034,7 @@ async function main() {
           "/server kaynak grafigini tekrar etmemeli — o Panel ozeti'nde",
         );
         const dashboard = await fs.readFile(
-          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "dashboard", "page.tsx"),
+          path.join(PROJECT_ROOT, "apps", "web", "src", "app", "(panel)", "dashboard", "page.tsx"),
           "utf8",
         );
         assert.ok(
@@ -2474,14 +2480,15 @@ async function main() {
           .replaceAll(
             "{{LOCATION_BLOCK_HTTPS}}",
             "#     location / {\n#         try_files $uri $uri/ =404;\n#     }",
-          );
+          )
+          .concat("\n# sp-alias: ek.test.invalid www.ek.test.invalid\nserver {\n    listen 80;\n}\n");
         const scratch = path.join(GENERATED_DIR, `https-activate-${Date.now()}.conf`);
         await fs.mkdir(GENERATED_DIR, { recursive: true });
         await fs.writeFile(scratch, rendered, "utf8");
         try {
           const { stdout: viaSed } = await execFileAsync("sh", [
             "-c",
-            `sed -n '/--- HTTPS (443, HTTP\\/2)/,$p' ${JSON.stringify(scratch)} | tail -n +2 | sed -E 's/^# ?//'`,
+            `sed -n '/--- HTTPS (443, HTTP\\/2)/,$p' ${JSON.stringify(scratch)} | tail -n +2 | sed -E '/^# sp-alias:/,$!s/^# ?//'`,
           ]);
           const viaTs = activateHttps(rendered);
           assert.ok(viaTs, "activateHttps sablondaki HTTPS blogunu bulmali");
@@ -2490,6 +2497,7 @@ async function main() {
             viaSed.trimEnd(),
             "nginxTemplate.activateHttps() ile ssl-issue.sh'in sed hatti AYNI ciktiyi uretmeli",
           );
+          assert.ok(viaTs!.includes("\n# sp-alias: ek.test.invalid"), "ek ad bloğunun yorumu yorum kalmali");
           assert.ok(viaTs!.includes("listen 443 ssl"), "aktiflestirilmis config 443 dinlemeli");
           assert.ok(
             !viaTs!.includes("# server {"),
@@ -2550,7 +2558,7 @@ async function main() {
       {
         const customScriptPath = path.join(PROJECT_ROOT, "ops", "scripts", "ssl-custom.sh");
         const customScript = await fs.readFile(customScriptPath, "utf8");
-        const sedRule = "sed -n '/--- HTTPS (443, HTTP\\/2)/,$p'";
+        const sedRule = "sed -n '/--- HTTPS (443, HTTP\\/2)/,$p' \"$WORK/generated.old\" | tail -n +2 | sed -E '/^# sp-alias:/,$!s/^# ?//'";
         assert.ok(
           customScript.includes(sedRule) && sslIssueScript.includes(sedRule),
           "ssl-custom.sh ve ssl-issue.sh HTTPS aktivasyon sed hattini AYNI kullanmali",

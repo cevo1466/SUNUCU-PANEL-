@@ -13,6 +13,21 @@ rm -f /run/panel-boot-failed /run/panel-boot-done
 need() { [[ -n "${!1:-}" ]] || die "$1 eksik"; }
 for key in PANEL_HOSTNAME MAIL_HOSTNAME SERVER_PUBLIC_IP PANEL_OWNER_EMAIL DATABASE_URL STUDIO_PG_PASSWORD SESSION_SECRET PANEL_SHELL_USER MYSQL_ADMIN_PASSWORD; do need "$key"; done
 
+# Site kullanıcısı başka sitenin ya da servisin süreçlerini, komut satırlarını ve çekirdek günlüğünü görmesin.
+mount -o "remount,hidepid=2,gid=$(id -g "$PANEL_SHELL_USER")" /proc 2>/dev/null || log "UYARI: Süreç listesi siteler arasında gizlenemedi"
+chmod 0600 /dev/kmsg 2>/dev/null || true
+
+# cgroup v2'de içinde süreç duran grubun alt gruplarına sınır konamaz. Açılıştaki süreçler ayrı bir gruba alınır;
+# hesap sınırları (limits-ctl.py) ve iç Docker'ın kendi sınırları ancak böyle çalışır. Konteynerin kendi cgroup
+# ad alanı yoksa kök, sunucunun köküdür ve dokunulmaz.
+if [[ -f /sys/fs/cgroup/cgroup.controllers && "$(cat /proc/self/cgroup)" == '0::/' ]]; then
+  mkdir -p /sys/fs/cgroup/panel
+  while read -r pid; do echo "$pid" > /sys/fs/cgroup/panel/cgroup.procs || true; done 2>/dev/null < <(cat /sys/fs/cgroup/cgroup.procs)
+  for controller in $(cat /sys/fs/cgroup/cgroup.controllers); do
+    echo "+$controller" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null || true
+  done
+fi
+
 mkdir -p "$STATE" /var/www/vhosts /etc/nginx
 # Domain creation runs as the panel account; the bind-mount root must be
 # writable even when Docker created the host directory as root.
@@ -212,6 +227,16 @@ fi
 # beklesin ve yer açılınca teslim edilsin. Eski kurulumlara da eklenir.
 grep -q '^quota_full_tempfail' /etc/dovecot/dovecot.conf || printf 'quota_full_tempfail = yes\n' >> /etc/dovecot/dovecot.conf
 
+# Çekirdeğinde IPv6 bulunmayan sunucuda Dovecot [::] adresini dinleyemediği için hiç açılmıyordu.
+sed -i '/# ipv6-yok$/d' /etc/dovecot/dovecot.conf
+[[ -e /proc/net/if_inet6 ]] || printf 'listen = * # ipv6-yok\n' >> /etc/dovecot/dovecot.conf
+
+# Dış ağda IPv6 varsa ziyaretçi buraya kendi adresiyle gelir; posta da orada dinlemelidir.
+# Giden posta IPv4'te kalır: IPv6 adresinin ters kaydı (PTR) çoğu sunucuda yoktur ve ileti reddedilir.
+ipv6_ready() { awk '$4 == "00" && $6 != "lo" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; }
+if ipv6_ready; then postconf -e 'inet_protocols = all'; else postconf -e 'inet_protocols = ipv4'; fi
+postconf -P 'smtp/unix/inet_protocols=ipv4' 'relay/unix/inet_protocols=ipv4'
+
 if [[ ! -f "$STATE/opendkim/.panel-configured" ]]; then
   cat > /etc/opendkim/opendkim.conf <<'EOF'
 BaseDirectory /run/opendkim
@@ -256,12 +281,14 @@ chmod 0751 /etc/bind /etc/bind/zones
 
 # PHP-FPM ayarı konteynerin katmanındadır; ortak havuz ve izole siteler her
 # açılışta kayıttan yeniden kurulur.
+/opt/panel-template/ops/scripts/php-ctl.py restore >/dev/null || log "UYARI: PHP eklenti seçimleri tam uygulanamadı"
 /opt/panel-template/ops/scripts/site-user.sh sync || die "PHP havuzları kurulamadı"
 
 if [[ ! -f /etc/nginx/conf.d/studio-panel.conf ]]; then
   cat > /etc/nginx/conf.d/studio-panel.conf <<'EOF'
 server {
   listen 80 default_server;
+  listen [::]:80 default_server;
   server_name _;
   client_max_body_size 2048m;
   location ^~ /.well-known/acme-challenge/ { root /var/www/vhosts/_acme; }
@@ -291,6 +318,11 @@ if ! grep -q proxy_read_timeout /etc/nginx/conf.d/studio-panel.conf; then
   sed -i 's|^\( *\)proxy_pass http://172\.19\.0\.1:3001;$|&\n\1proxy_read_timeout 3600s;|' /etc/nginx/conf.d/studio-panel.conf
 fi
 
+# IPv6 ile sunucu adresine gelen istek panel yerine listedeki ilk siteye düşüyordu.
+if grep -q '^ *listen 80 default_server;' /etc/nginx/conf.d/studio-panel.conf && ! grep -qF 'listen [::]:80 default_server;' /etc/nginx/conf.d/studio-panel.conf; then
+  sed -i 's|^\( *\)listen 80 default_server;$|&\n\1listen [::]:80 default_server;|' /etc/nginx/conf.d/studio-panel.conf
+fi
+
 log "İç Docker başlıyor"
 # Çökmüş ya da çalışırken kopyalanmış konteynerden kalan izler; o süreçler artık yok,
 # bağlı bir şey de kalmaz (her açılış yeni ad alanıdır).
@@ -315,10 +347,30 @@ trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || 
 trap shut_down TERM INT
 for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid" || die "İç Docker açılmadı"; sleep 1; done
 docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
-docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
+# Sitelerin ağı. IPv6 sonradan geldiyse ağ yenilenir; bağlı konteynerler aynı adresle geri bağlanır.
+PROXY6=fd53:7475:6469:6f::2
+create_network() { docker network create --subnet 172.19.0.0/16 "$@" routing-net >/dev/null; }
+with_ipv6=(--ipv6 --subnet "${PROXY6%2}/64")
+if ! docker network inspect routing-net >/dev/null 2>&1; then
+  if ipv6_ready; then create_network "${with_ipv6[@]}" || create_network; else create_network; fi
+elif ipv6_ready && [[ "$(docker network inspect -f '{{.EnableIPv6}}' routing-net)" != true ]]; then
+  log "Sitelerin ağına IPv6 ekleniyor"
+  attached=$(docker ps -a --filter network=routing-net --format '{{.Names}}' \
+    | while read -r name; do printf '%s %s\n' "$name" "$(docker inspect -f '{{(index .NetworkSettings.Networks "routing-net").IPAMConfig.IPv4Address}}' "$name" 2>/dev/null || true)"; done)
+  while read -r name _; do [[ -z "$name" ]] || { docker stop "$name" >/dev/null 2>&1 || true; docker network disconnect -f routing-net "$name" >/dev/null 2>&1 || true; }; done <<<"$attached"
+  docker network rm routing-net >/dev/null && { create_network "${with_ipv6[@]}" || create_network; }
+  while read -r name address; do
+    [[ -n "$name" ]] || continue
+    extra=(); [[ ! "$address" =~ ^172\.19\. ]] || extra=(--ip "$address")
+    if [[ "$name" == proxy-server && "$(docker network inspect -f '{{.EnableIPv6}}' routing-net)" == true ]]; then extra+=(--ip6 "$PROXY6"); fi
+    docker network connect "${extra[@]}" routing-net "$name" || log "UYARI: $name sitelerin ağına bağlanamadı"
+    docker start "$name" >/dev/null || true
+  done <<<"$attached"
+fi
+proxy6=(); [[ "$(docker network inspect -f '{{.EnableIPv6}}' routing-net)" != true ]] || proxy6=(--ip6 "$PROXY6")
 proxy_image=$(sed -n 's/^FROM //p' /usr/local/share/panel/proxy.Dockerfile)
 create_proxy() {
-  docker create --name proxy-server --log-opt max-size=10m --log-opt max-file=3 --restart unless-stopped --network routing-net --ip 172.19.0.2 \
+  docker create --name proxy-server --log-opt max-size=10m --log-opt max-file=3 --restart unless-stopped --network routing-net --ip 172.19.0.2 "${proxy6[@]}" \
     -p 80:80 -p 443:443 \
     -v /etc/nginx/conf.d:/etc/nginx/conf.d \
     -v /var/www/vhosts:/var/www/vhosts \
@@ -387,6 +439,8 @@ fi
 # Siteler panelden ve veritabanlarından önce açılır: güncelleme ve yeniden
 # başlatmada kesinti Nginx ile PHP'nin açılışı kadar sürer.
 (umask 022; /usr/sbin/php-fpm84 --fpm-config /etc/php84/php-fpm.conf) >/dev/null 2>&1 || log "UYARI: PHP açılamadı; gözetmen yeniden deneyecek"
+# Diğer PHP sürümleri ve siteye özel Apache'ler yalnız onları kullanan site varsa açılır.
+/opt/panel-template/ops/scripts/site-user.sh php-ensure || log "UYARI: Bazı site servisleri açılamadı; gözetmen yeniden deneyecek"
 log "Siteler açık"
 
 # Parolasız ortak Redis yalnız onu kullanan eski kurulumlarda sürer.

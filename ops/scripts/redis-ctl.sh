@@ -31,6 +31,8 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 [ "$(id -u)" = "0" ] || fail "Bu script root gerektirir."
 install -d -m 0755 "$STATE"
 
+# shellcheck source=ops/scripts/limits-lib.sh
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/limits-lib.sh"
 CMD="${1:-}" DOMAIN="${2:-}" DIR="" SOCKET="" SITE_UID="" REDIS_UID=""
 
 use_domain() {
@@ -91,7 +93,7 @@ start_site() {
   install -d "$dir"; chown "$REDIS_UID:$SITE_UID" "$dir"; chmod 0710 "$dir"
   chown "root:$REDIS_UID" "$DIR"; chmod 0750 "$DIR"
   rm -f "$SOCKET"
-  (cd / && ulimit -n 1024 -c 0 && exec setpriv --reuid="$REDIS_UID" --regid="$REDIS_UID" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
+  (enter_limits "$SITE_UID"; cd / && ulimit -n 1024 -c 0 && exec setpriv --reuid="$REDIS_UID" --regid="$REDIS_UID" --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all \
     nice -n 5 redis-server "$DIR/redis.conf") >/dev/null 2>&1 9>&- || return 1
   for i in $(seq 1 50); do if alive; then return 0; fi; sleep 0.1; done
   return 1

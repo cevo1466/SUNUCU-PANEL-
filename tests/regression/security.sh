@@ -95,6 +95,15 @@ api GET $G/ssh; is 'SSH bilgisi okunur' 200 "$CODE"
 api POST $G/ssh/keys '{"user":"root","key":"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA","password":"yanlis"}'; is 'yanlış parolayla anahtar eklenemez' 403 "$CODE"
 api POST $G/ssh/keys "{\"user\":\"daemon\",\"key\":\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\",\"password\":\"$ADMIN_PASSWORD\"}"; is 'sistem hesabına anahtar eklenemez' 400 "$CODE"
 
+echo '» Güvenlik duvarı kurallarının yedeği'
+api GET $G/firewall; if [[ "$(json .enabled)" != true ]]; then apply '{"kind":"enable"}'; must POST $G/firewall/confirm "{\"token\":\"$(json .pending.token)\"}"; fi
+apply '{"kind":"block_add","data":{"address":"203.0.113.77","note":"yedek"}}'; must POST /api/backups/panel; api GET /api/backups/panel; STATE="$(json '.backups[0].name')"
+api GET $G/firewall; row="$(json '.blocks[]|select(.address=="203.0.113.77").id')"; apply "{\"kind\":\"block_remove\",\"data\":{\"id\":\"$row\"}}"
+restore_rules() { local i; for i in 1 2 3 4 5; do api POST /api/backups/panel/restore-security "{\"name\":\"$STATE\",\"password\":\"$ADMIN_PASSWORD\"}"; [[ "$CODE" == 429 ]] || return 0; sleep 20; done; }
+restore_rules; is 'kurallar geçici uygulanır, onay ister' '200 true' "$CODE $(json '.firewall_pending != null')"
+must POST $G/firewall/rollback; api GET $G/firewall; is 'onaylanmazsa eski kurallar döner' 0 "$(json '[.blocks[]|select(.address=="203.0.113.77")]|length')"
+restore_rules; must POST $G/firewall/confirm "{\"token\":\"$(json .firewall_pending.token)\"}"; api GET $G/firewall; is 'onaylanınca kural geri gelir' 1 "$(json '[.blocks[]|select(.address=="203.0.113.77")]|length')"
+
 echo '» Web terminali'
 T=$G/terminal
 # curl, çerezi Host başlığına göre seçer; tünelden gelen istekte elle eklenir.

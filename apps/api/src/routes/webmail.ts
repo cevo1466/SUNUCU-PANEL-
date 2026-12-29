@@ -3,6 +3,9 @@ import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
 import { z } from "zod";
 import { env } from "../env.js";
+import { MailError, applyMailReload, writeDovecotUsers } from "../lib/mail.js";
+import { accountRulesSchema, parseAccountRules, refuseLoop } from "../lib/mail-rules.js";
+import { invalidInput } from "../lib/validation.js";
 import { verifyImapLogin, releaseImap } from "../lib/webmail-imap.js";
 import {
   WEBMAIL_COOKIE_NAME,
@@ -187,6 +190,41 @@ const webmailRoutes: FastifyPluginAsync = async (fastify) => {
     }
     reply.clearCookie(WEBMAIL_COOKIE_NAME, { path: "/" });
     return { ok: true };
+  });
+
+  // --- Kutunun kendi ayarları: yönlendirme, tatil yanıtı, filtreler ---
+
+  fastify.get("/api/webmail/settings", async (request, reply) => {
+    const identity = await requireWebmail(request, reply);
+    if (!identity) return reply;
+    const { rows } = await fastify.pg.query<{ rules: unknown }>("SELECT rules FROM mail_accounts WHERE id = $1", [identity.accountId]);
+    return { rules: parseAccountRules(rows[0]?.rules) };
+  });
+
+  fastify.put("/api/webmail/settings", async (request, reply) => {
+    const identity = await requireWebmail(request, reply);
+    if (!identity) return reply;
+    const parsed = accountRulesSchema.safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const client = await fastify.pg.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("UPDATE mail_accounts SET rules = $1 WHERE id = $2", [JSON.stringify(parsed.data), identity.accountId]);
+      await refuseLoop(client);
+      await writeDovecotUsers(client, env.VHOSTS_ROOT);
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK");
+      if (!(err instanceof MailError)) throw err;
+      reply.code(err.status);
+      return { error: err.message };
+    } finally {
+      client.release();
+    }
+    return { rules: parsed.data, reload: await applyMailReload() };
   });
 
   fastify.get("/api/webmail/me", async (request, reply) => {

@@ -114,7 +114,7 @@ const offsiteRoutes: FastifyPluginAsync = async (fastify) => {
       .safeParse(request.body);
     if (!body.success) {
       reply.code(400);
-      return { error: "Domain adı ve yedek adı gerekli." };
+      return { error: "Alan adı ve yedek adı gerekli." };
     }
     try {
       const stored = await fetchOffsite(fastify.pg, body.data.domain_name, body.data.name);

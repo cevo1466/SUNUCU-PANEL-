@@ -9,6 +9,7 @@ import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/Modal";
+import { PasswordField } from "@/components/ui/PasswordField";
 import { useToast } from "@/components/ui/Toast";
 import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
 
@@ -110,18 +111,18 @@ export function FtpManager({ domainId }: { domainId: number }) {
         )}
         <PanelBody flush>
           {accounts === null ? <LoadingRow label="FTP hesapları okunuyor" /> : accounts.length === 0 ? (
-            <EmptyState icon={ServerStackIcon} title="Henüz FTP hesabı yok" text="Bu domainin dosyalarına erişecek ilk hesabı oluşturun." />
+            <EmptyState icon={ServerStackIcon} title="Henüz FTP hesabı yok" text="Bu sitenin dosyalarına erişecek ilk hesabı oluşturun." />
           ) : (
             <div className="sp-table-wrap">
-              <table className="sp-table">
+              <table className="sp-table sp-table--stack">
                 <thead><tr><th>Kullanıcı</th><th>Ana dizin</th><th>Kota</th><th>Oluşturma</th><th>Durum</th><th className="sp-cell-actions">İşlem</th></tr></thead>
                 <tbody>{accounts.map((account) => (
                   <tr key={account.id}>
-                    <td className="sp-mono">{account.username}</td>
-                    <td className="sp-mono">{account.home_dir}</td>
-                    <td>{account.quota_mb ? `${account.quota_mb} MB` : "Sınırsız"}</td>
-                    <td>{formatDate(account.created_at)}</td>
-                    <td><Badge tone={account.enabled ? "ok" : "neutral"}>{account.enabled ? "Etkin" : "Kapalı"}</Badge></td>
+                    <td data-label="Kullanıcı" className="sp-mono">{account.username}</td>
+                    <td data-label="Ana dizin" className="sp-mono">{account.home_dir}</td>
+                    <td data-label="Kota">{account.quota_mb ? `${account.quota_mb} MB` : "Sınırsız"}</td>
+                    <td data-label="Oluşturma">{formatDate(account.created_at)}</td>
+                    <td data-label="Durum"><Badge tone={account.enabled ? "ok" : "neutral"}>{account.enabled ? "Etkin" : "Kapalı"}</Badge></td>
                     <td className="sp-cell-actions">
                       <Button size="sm" variant="ghost" onClick={() => void toggle(account)}>{account.enabled ? "Durdur" : "Etkinleştir"}</Button>
                       <Button size="icon" variant="ghost" aria-label={`${account.username} hesabını sil`} onClick={() => setDeleting(account)}><TrashIcon aria-hidden="true" /></Button>
@@ -137,26 +138,8 @@ export function FtpManager({ domainId }: { domainId: number }) {
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="FTP hesabı oluştur" footer={<><Button variant="secondary" onClick={() => setCreateOpen(false)} disabled={busy}>Vazgeç</Button><Button variant="primary" type="submit" form="ftp-create-form" loading={busy}>Oluştur</Button></>}>
         <form id="ftp-create-form" className="sp-stack" onSubmit={create}>
           <Field label="Kullanıcı adı" hint="3-32 karakter; küçük harf, rakam, _ ve - kullanın."><input className="sp-input sp-mono" value={username} onChange={(event) => setUsername(event.target.value)} required /></Field>
-          {/* minLength YOK: kural saglanmayinca tarayici formu SESSIZCE
-              gondermiyor ve gonder butonu diyalogun altbilgisinde oldugu icin
-              uyari baloncugu cogu zaman gorunmuyordu — kullanici "Olustur"a
-              basiyor, hicbir sey olmuyordu (ayni tuzak e-posta formunda da
-              vardi). Dogrulama artik alanin altinda, Turkce ve gorunur. */}
-          <Field
-            label="Parola"
-            hint={`${PASSWORD_HINT} Boş bırakırsanız güvenli bir parola üretilir ve yalnızca bir kez gösterilir.`}
-            error={passwordError ?? undefined}
-          >
-            <input
-              className="sp-input"
-              type="password"
-              value={password}
-              onChange={(event) => {
-                setPassword(event.target.value);
-                if (passwordError) setPasswordError(null);
-              }}
-            />
-          </Field>
+          {/* Kural sağlanmayınca hata alanın altında görünür; tarayıcının kendi uyarısı pencerede çoğu zaman gözden kaçıyordu. */}
+          <PasswordField label="Parola" value={password} generate hint={`${PASSWORD_HINT} Boş bırakırsanız panel üretir ve bir kez gösterir.`} error={passwordError ?? undefined} onChange={(value) => { setPassword(value); if (passwordError) setPasswordError(null); }} />
           <Field label="Kota (MB)" hint="Boş bırakırsanız kota uygulanmaz."><input className="sp-input" type="number" min={10} max={1048576} value={quota} onChange={(event) => setQuota(event.target.value)} /></Field>
         </form>
       </Modal>

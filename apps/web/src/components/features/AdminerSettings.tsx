@@ -118,26 +118,17 @@ export function AdminerSettings() {
             </div>
           )}
 
-          {/*
-            "Neden veritabanları sayfasında PHP soruluyor?" — Adminer tek
-            dosyalık bir PHP uygulaması ve panel onu PHP'nin kendi geliştirme
-            sunucusuyla (`php -S`) çalıştırıyor. Yani buradaki seçim sitelerin
-            PHP sürümüyle ilgili DEĞİL, yalnızca bu aracı hangi PHP ikilisinin
-            başlatacağıyla ilgili. Etiket bunu söylemiyordu ve "php84" ham bir
-            dosya adı olarak görünüp kafa karıştırıyordu (kullanıcı sordu,
-            2026-09-02). Sitelerin PHP sürümü domain detayındaki Çalışma
-            ortamı sekmesinde seçilir.
-          */}
+          {/* Adminer tek dosyalık bir PHP uygulamasıdır; buradaki sürüm yalnız onu başlatır, siteleri etkilemez. */}
           <Field
-            label="Adminer'ı başlatacak PHP çalıştırılabiliri"
+            label="Adminer'ın kullandığı PHP sürümü"
             hint={
               available.length > 0
-                ? "Adminer tek dosyalık bir PHP uygulamasıdır; panel onu `php -S` ile çalıştırır. Buradaki seçim sitelerinizin PHP sürümünü ETKİLEMEZ — o, domain detayındaki Çalışma ortamı sekmesindedir."
-                : "Sunucuda çalıştırılabilir bir PHP bulunamadı (`sudo apk add php84` ile kurun). Adminer tek dosyalık bir PHP uygulamasıdır; onsuz başlatılamaz."
+                ? "Yalnız Adminer'ı etkiler. Sitelerin sürümü her sitenin PHP ve çalışma ortamı sayfasından seçilir."
+                : "Sunucuda PHP bulunamadığı için Adminer başlatılamaz."
             }
           >
             {available.length > 0 ? (
-              <select className="sp-input" value={selected} onChange={(event) => setSelected(event.target.value)}>
+              <select className="sp-select" value={selected} onChange={(event) => setSelected(event.target.value)}>
                 {available.map((bin) => (
                   <option key={bin} value={bin}>
                     {phpBinaryLabel(bin)}
@@ -150,7 +141,7 @@ export function AdminerSettings() {
           </Field>
 
           <div>
-            <Button variant="primary" size="sm" onClick={save} loading={busy} disabled={!selected}>
+            <Button size="sm" onClick={save} loading={busy} disabled={!selected}>
               Kaydet ve yeniden başlat
             </Button>
           </div>

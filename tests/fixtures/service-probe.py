@@ -12,6 +12,9 @@ import base64, collections, ftplib, hashlib, http.client, imaplib, io, json, os,
 
 IP, CONFIG, STOP, OUT = sys.argv[1], json.load(open(sys.argv[2])), sys.argv[3], sys.argv[4]
 TIMEOUT, PASSWORD = 5, CONFIG["password"]
+PHP_HOST = CONFIG.get("php_host", "php.test")
+FTP_USER = CONFIG.get("ftp_user", "probeftp")
+SKIP = set(CONFIG.get("skip", []))
 TLS = ssl.create_default_context(); TLS.check_hostname = False; TLS.verify_mode = ssl.CERT_NONE
 stats, written, lock = {}, collections.defaultdict(list), threading.Lock()
 
@@ -31,7 +34,7 @@ def http_get(host, path="/", tls=False, expect=None):
 
 def write_row(kind, path):
     number = f"{kind}-{time.time_ns()}"
-    http_get("php.test", f"/{path}?kayit={number}", expect=f"yazildi {number}")
+    http_get(PHP_HOST, f"/{path}?kayit={number}", expect=f"yazildi {number}")
     written[kind].append(number)
 
 
@@ -65,7 +68,7 @@ def pop3():
 def ftp():
     number = f"ftp-{time.time_ns()}"
     with ftplib.FTP(timeout=TIMEOUT) as server:
-        server.connect(IP, 21); server.login("probeftp", PASSWORD)
+        server.connect(IP, 21); server.login(FTP_USER, PASSWORD)
         server.storbinary(f"STOR public/yuklenen/{number}", io.BytesIO(number.encode()))
     written["ftp"].append(number)
 
@@ -79,23 +82,33 @@ def panel_api():
 
 
 def loop(name, action, period):
-    fails, down_since, longest, count, errors = 0, None, 0.0, 0, collections.Counter()
+    fails, down_since, longest, total_down, outages, count, errors = 0, None, 0.0, 0.0, 0, 0, collections.Counter()
     while not os.path.exists(STOP):
         begin = time.time(); count += 1
         try:
             action()
-            if down_since is not None: longest = max(longest, time.time() - down_since); down_since = None
+            if down_since is not None:
+                dur = time.time() - down_since
+                longest = max(longest, dur); total_down += dur; down_since = None
         except Exception as error:  # noqa: BLE001 — her hata türü ölçümün kendisidir
             fails += 1; errors[f"{type(error).__name__}: {str(error)[:90]}"] += 1
-            down_since = down_since if down_since is not None else begin
+            if down_since is None:
+                down_since = begin; outages += 1
         time.sleep(max(0, period - (time.time() - begin)))
-    if down_since is not None: longest = max(longest, time.time() - down_since)
-    with lock: stats[name] = {"requests": count, "failed": fails, "outage": round(longest, 1), "errors": dict(errors.most_common(5))}
+    if down_since is not None:
+        dur = time.time() - down_since
+        longest = max(longest, dur); total_down += dur
+    with lock:
+        stats[name] = {
+            "requests": count, "failed": fails, "outage_count": outages,
+            "outage": round(longest, 1), "total_outage": round(total_down, 1),
+            "errors": dict(errors.most_common(5)),
+        }
 
 
 def websocket():
     """Tek bağlantı baştan sona açık kalır; saniyede iki ileti gidip gelir. Koparsa yeniden kurar ve sayar."""
-    drops, messages, down_since, longest, errors, sock = 0, 0, None, 0.0, collections.Counter(), None
+    drops, messages, down_since, longest, total_down, outages, errors, sock = 0, 0, None, 0.0, 0.0, 0, collections.Counter(), None
     while not os.path.exists(STOP):
         begin = time.time()
         try:
@@ -118,20 +131,30 @@ def websocket():
                 got += part
             if got[2:] != text: raise RuntimeError("yankı farklı")
             messages += 1
-            if down_since is not None: longest = max(longest, time.time() - down_since); down_since = None
+            if down_since is not None:
+                dur = time.time() - down_since
+                longest = max(longest, dur); total_down += dur; down_since = None
         except Exception as error:  # noqa: BLE001
             drops += 1; errors[f"{type(error).__name__}: {str(error)[:90]}"] += 1
-            down_since = down_since if down_since is not None else begin
+            if down_since is None:
+                down_since = begin; outages += 1
             if sock is not None: sock.close(); sock = None
         time.sleep(0.5)
-    if down_since is not None: longest = max(longest, time.time() - down_since)
-    with lock: stats["websocket"] = {"requests": messages + drops, "failed": drops, "outage": round(longest, 1), "errors": dict(errors.most_common(5))}
+    if down_since is not None:
+        dur = time.time() - down_since
+        longest = max(longest, dur); total_down += dur
+    with lock:
+        stats["websocket"] = {
+            "requests": messages + drops, "failed": drops, "outage_count": outages,
+            "outage": round(longest, 1), "total_outage": round(total_down, 1),
+            "errors": dict(errors.most_common(5)),
+        }
 
 
 PROBES = {
     "statik": (lambda: http_get("duz.test", expect="statik-site"), 0.25),
     "https": (lambda: http_get("statik.test", tls=True, expect="statik-site"), 0.25),
-    "php": (lambda: http_get("php.test", "/index.php", expect="php-site"), 0.25),
+    "php": (lambda: http_get(PHP_HOST, "/index.php", expect=CONFIG.get("php_expect", "php-site")), 0.25),
     "mariadb": (lambda: write_row("mariadb", "mariadb.php"), 0.5),
     "postgresql": (lambda: write_row("postgresql", "postgresql.php"), 0.5),
     "vekil": (lambda: http_get("ws.test", expect="vekil-site"), 0.25),
@@ -140,7 +163,9 @@ PROBES = {
     "panel": (panel_login, 0.5), "panel-api": (panel_api, 0.25),
 }
 if CONFIG.get("wordpress"): PROBES["wordpress"] = (lambda: http_get("wp.test", expect="wp-"), 0.5)
-threads = [threading.Thread(target=loop, args=(name, action, period)) for name, (action, period) in PROBES.items()] + [threading.Thread(target=websocket)]
+threads = [threading.Thread(target=loop, args=(name, action, period)) for name, (action, period) in PROBES.items() if name not in SKIP]
+if "websocket" not in SKIP:
+    threads.append(threading.Thread(target=websocket))
 for thread in threads: thread.start()
 for thread in threads: thread.join()
 json.dump({"services": stats, "written": written}, open(OUT, "w"), ensure_ascii=False, indent=1)

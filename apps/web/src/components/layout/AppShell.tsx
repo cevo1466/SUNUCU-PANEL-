@@ -1,24 +1,30 @@
 "use client";
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useState,
-  type ReactNode,
-} from "react";
-import { usePathname, useRouter } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError, type CurrentUser, type Domain } from "@/lib/api";
-import { Sidebar, SidebarContent } from "./Sidebar";
+import { Button } from "@/components/ui/button";
+import { Note } from "@/components/ui/Bits";
+import { SimpleViewContext, useSimpleView } from "./simpleView";
+import { Drawer, Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
+
+export type DbState = "ok" | "err" | "idle";
 
 interface ShellContextValue {
   user: CurrentUser | null;
   domains: Domain[] | null;
   domainsError: string | null;
+  /** Sunucunun genel adresi; A kayıtlarının göstereceği yer. */
+  serverIp: string | null;
+  /** Uygulama yayınlanabiliyor mu: yöneticide modül, müşteride paket. */
+  appsModule: boolean;
   /** Domain listesini yeniden çeker. Ekleme/silme sonrası çağrılır. */
   reloadDomains: () => Promise<void>;
+  /** Üst çubukta seçili alan adı; servis sayfaları bununla açılır. */
+  domain: Domain | null;
+  selectDomain: (id: number) => void;
 }
 
 const ShellContext = createContext<ShellContextValue | null>(null);
@@ -30,115 +36,146 @@ export function useShell(): ShellContextValue {
   return context;
 }
 
+const DOMAIN_KEY = "studio-panel:domain";
+function remembered(): number | null {
+  try {
+    return Number(localStorage.getItem(DOMAIN_KEY)) || null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Panelin dış kabuğu: sol menü, üst bar, mobil çekmece.
- * Oturum, domain listesi ve servis sağlığı burada bir kez yüklenir; her sayfa
- * ayrı ayrı /api/auth/me çağırmaz.
+ * Panelin dış kabuğu: sol menü, üst bar, mobil çekmece. app/(panel)/layout.tsx içinde bir kez durur; sayfa değişince
+ * yeniden kurulmaz, oturum ve domain listesi yeniden çekilmez.
  */
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const params = useParams<{ id?: string }>();
+  const query = useSearchParams();
   const [user, setUser] = useState<CurrentUser | null>(null);
   const [domains, setDomains] = useState<Domain[] | null>(null);
   const [domainsError, setDomainsError] = useState<string | null>(null);
-  const [dbState, setDbState] = useState<"ok" | "err" | "idle">("idle");
+  const [serverIp, setServerIp] = useState<string | null>(null);
+  const [dbState, setDbState] = useState<DbState>("idle");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [appsModule, setAppsModule] = useState(false);
-  // Oturum çözülene kadar sayfa içeriği ÇİZİLMEZ. Aksi halde boş verilerle
-  // dolu bir panel bir an görünür, sonra /login'e atlanırdı — panel "sanki
-  // ilk kurulmuş" gibi duruyordu. middleware.ts çerezi olmayanı zaten
-  // sunucuda çeviriyor; bu, çerezi olup da oturumu geçersiz olan durumu
-  // (süresi dolmuş / silinmiş oturum) kapatır.
-  const [sessionState, setSessionState] = useState<"loading" | "ready">("loading");
+  const [lastDomain, setLastDomain] = useState<number | null>(null);
+  // Oturum çözülene kadar sayfa içeriği ÇİZİLMEZ. middleware.ts çerezi olmayanı sunucuda çeviriyor; bu, çerezi olup
+  // da oturumu geçersiz olan durumu (süresi dolmuş / silinmiş oturum) kapatır.
+  const [session, setSession] = useState<"loading" | "ready" | "failed">("loading");
+  const [attempt, setAttempt] = useState(0);
+  const main = useRef<HTMLElement>(null);
+  const simple = useSimpleView();
 
   const reloadDomains = useCallback(async () => {
-    const result = await api.listDomains();
-    setDomains(result.domains);
-    setDomainsError(null);
+    try {
+      const list = await api.listDomains();
+      setDomains(list.domains);
+      setServerIp(list.server_ip);
+      setDomainsError(null);
+    } catch (err) {
+      setDomainsError(err instanceof ApiError ? err.message : "Domain listesi alınamadı.");
+    }
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-
-    async function load() {
-      try {
-        const [me, domainList] = await Promise.all([api.me(), api.listDomains()]);
+    setLastDomain(remembered());
+    setSession("loading");
+    api.me().then(
+      (me) => {
         if (cancelled) return;
         setUser(me.user);
-        setDomains(domainList.domains);
-        setSessionState("ready");
-      } catch (err) {
-        if (cancelled) return;
-        if (err instanceof ApiError && err.status === 401) {
-          // "loading" halinde bırakıyoruz: yönlendirme tamamlanana kadar
-          // içerik çizilmesin.
-          router.replace("/login");
-          return;
+        setSession("ready");
+        void reloadDomains();
+        // Okunamazsa menü modülsüz kalır; panelin geri kalanı etkilenmez.
+        if (!me.user.member || me.user.member.areas.apps) {
+          api.appAccess().then(
+            (access) => !cancelled && setAppsModule(access.admin ? access.module_enabled || access.servers.length > 0 : access.rights?.enabled === true),
+            () => undefined,
+          );
         }
-        setDomainsError(err instanceof ApiError ? err.message : "Domain listesi alınamadı.");
-        // Oturum geçerli ama domain listesi alınamadı olabilir; kabuk yine de
-        // açılır, hata Note olarak sayfada görünür.
-        setSessionState("ready");
-      }
-
-    }
-
-    void load();
+      },
+      (err: unknown) => {
+        if (cancelled) return;
+        // Yönlendirme tamamlanana kadar "loading" kalır, içerik çizilmez.
+        if (err instanceof ApiError && err.status === 401) router.replace("/login");
+        else setSession("failed");
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, reloadDomains, attempt]);
 
-  const isAdmin = user?.role === "admin";
-  useEffect(() => {
-    if (!user) return;
-    // Okunamazsa menü modülsüz kalır; panelin geri kalanı etkilenmez.
-    api.appAccess().then(
-      (access) => setAppsModule(access.admin ? access.module_enabled || access.servers.length > 0 : access.rights?.enabled === true),
-      () => undefined,
-    );
-  }, [user]);
-
-  // Sağlık durumu tek seferlik değildir: API/DB toparlandığında sayfayı elle
-  // yenilemeden üst çubuk yeniden normale döner.
+  // Sağlık durumu tek seferlik değildir: API/DB toparlandığında sayfayı elle yenilemeden göstergeler normale döner.
   useEffect(() => {
     let cancelled = false;
-
     async function checkHealth() {
-      try {
-        const health = await api.health();
-        if (!cancelled) setDbState(health.db === "connected" ? "ok" : "err");
-      } catch {
-        if (!cancelled) setDbState("err");
-      }
+      if (document.hidden) return;
+      const state: DbState = await api.health().then((health) => (health.db === "connected" ? "ok" : "err"), () => "err");
+      if (!cancelled) setDbState(state);
     }
-
     void checkHealth();
-    const timer = window.setInterval(() => void checkHealth(), 15_000);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void checkHealth();
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(() => void checkHealth(), 30_000);
+    document.addEventListener("visibilitychange", checkHealth);
     window.addEventListener("online", checkHealth);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", checkHealth);
       window.removeEventListener("online", checkHealth);
     };
   }, []);
 
-  // Sayfa değişince mobil çekmece kapansın.
-  useEffect(() => setDrawerOpen(false), [pathname]);
-
+  // Sayfa değişince çekmece kapanır ve klavye odağı yeni içeriğe geçer; ilk açılışta odak yerinden oynatılmaz.
+  const previousPath = useRef(pathname);
   useEffect(() => {
-    if (!drawerOpen) return;
-    function onKey(event: KeyboardEvent) {
-      if (event.key === "Escape") setDrawerOpen(false);
+    setDrawerOpen(false);
+    if (previousPath.current === pathname) return;
+    previousPath.current = pathname;
+    main.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [pathname]);
+
+  // Adres hangi siteyi gösteriyorsa seçili site odur; adreste yoksa son seçilen.
+  const inPath = pathname.startsWith("/domains/") ? Number(params.id) || null : null;
+  const inQuery = Number(query.get("domain")) || null;
+  const wanted = inPath ?? inQuery ?? lastDomain;
+  const domain = useMemo(() => domains?.find((item) => item.id === wanted) ?? domains?.[0] ?? null, [domains, wanted]);
+  useEffect(() => {
+    const id = inPath ?? inQuery;
+    if (id === null) return;
+    setLastDomain(id);
+    try {
+      localStorage.setItem(DOMAIN_KEY, String(id));
+    } catch {
+      /* saklanamadı: seçim bu sekmede geçerli */
     }
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
+  }, [inPath, inQuery]);
+
+  /** Aynı aracı başka sitede açar: /domains/1?tab=dns → /domains/2?tab=dns, /files → /files?domain=2. */
+  const selectDomain = useCallback(
+    (id: number) => {
+      const next = new URLSearchParams(query.toString());
+      if (inPath !== null) {
+        next.delete("domain");
+        const tab = next.get("tab");
+        router.push(`/domains/${id}${tab ? `?tab=${tab}` : ""}`);
+      } else if (/^\/(files|databases|mail|dns)(\/(history|dnssec|health))?$/.test(pathname)) {
+        next.set("domain", String(id));
+        router.push(`${pathname}?${next}`);
+      } else router.push(`/domains/${id}`);
+    },
+    [router, query, pathname, inPath],
+  );
+
+  const context = useMemo(
+    () => ({ user, domains, domainsError, serverIp, appsModule, reloadDomains, domain, selectDomain }),
+    [user, domains, domainsError, serverIp, appsModule, reloadDomains, domain, selectDomain],
+  );
 
   async function logout() {
     try {
@@ -148,69 +185,70 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }
 
-  // Oturum doğrulanmadan hiçbir panel içeriği çizilmez.
-  if (sessionState === "loading") {
+  if (session !== "ready") {
     return (
       <div className="sp-boot" role="status" aria-live="polite">
-        <span className="sp-boot-spinner" aria-hidden="true" />
-        <span className="sp-boot-text">Oturum doğrulanıyor</span>
+        {session === "loading" ? (
+          <>
+            <span className="sp-boot-spinner" aria-hidden="true" />
+            <span className="sp-boot-text">Oturum doğrulanıyor</span>
+          </>
+        ) : (
+          <div className="sp-stack" style={{ maxWidth: 420, padding: 16 }}>
+            <Note tone="err">Panel şu anda yanıt vermiyor. Siteleriniz ve e-postalarınız panelden ayrı çalışır; bu durum onları durdurmaz.</Note>
+            <Button variant="primary" onClick={() => setAttempt((value) => value + 1)}>
+              Yeniden dene
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
 
+  const nav = { pathname, domainCount: domains?.length ?? null, dbState, user, appsModule };
   return (
-    <ShellContext.Provider value={{ user, domains, domainsError, reloadDomains }}>
-      <div className="sp-shell">
-        <Sidebar pathname={pathname} domainCount={domains?.length ?? null} dbState={dbState} isAdmin={isAdmin} role={user?.role} appsModule={appsModule} />
-
-        {drawerOpen && (
-          <>
-            <div className="sp-drawer-backdrop" onClick={() => setDrawerOpen(false)} />
-            <div className="sp-drawer" role="dialog" aria-modal="true" aria-label="Menü">
-              <SidebarContent
-                pathname={pathname}
-                domainCount={domains?.length ?? null}
-                dbState={dbState}
-                isAdmin={isAdmin}
-                role={user?.role}
-                appsModule={appsModule}
-                onNavigate={() => setDrawerOpen(false)}
-              />
-            </div>
-          </>
-        )}
-
-        <div className="sp-main">
-          <Topbar
-            user={user}
-            domains={domains}
-            dbState={dbState}
-            appsModule={appsModule}
-            onOpenMenu={() => setDrawerOpen(true)}
-            onLogout={logout}
-          />
-          <main className="sp-content" tabIndex={-1}>{children}</main>
+    <SimpleViewContext.Provider value={simple}>
+      <ShellContext.Provider value={context}>
+        <a className="sp-skip" href="#icerik">
+          İçeriğe geç
+        </a>
+        <div className="sp-shell">
+          <Sidebar {...nav} />
+          {drawerOpen && <Drawer {...nav} onClose={() => setDrawerOpen(false)} />}
+          <div className="sp-main" inert={drawerOpen}>
+            <Topbar onOpenMenu={() => setDrawerOpen(true)} menuOpen={drawerOpen} onLogout={logout} />
+            <main className="sp-content" id="icerik" ref={main} tabIndex={-1}>
+              {user?.suspended && (
+                <div role="status" style={{ marginBottom: 16 }}>
+                  <Note tone="warn">
+                    <strong>Aboneliğiniz askıda.</strong> Verilerinizi görebilir, yedek alıp indirebilirsiniz; değişiklik yapamazsınız. Yeniden açılması için hosting sağlayıcınızla görüşün.
+                  </Note>
+                </div>
+              )}
+              {children}
+            </main>
+          </div>
         </div>
-      </div>
-    </ShellContext.Provider>
+      </ShellContext.Provider>
+    </SimpleViewContext.Provider>
   );
 }
 
+/** Yalnız araç dizininden açılan sayfaların üst bağlantısı. */
+export const ToolsCrumb = <Link href="/tools">Araçlar ve ayarlar</Link>;
+
 /** Sayfa başlığı. İçeriğin ilk elemanı olarak sayfanın kendisi render eder. */
-export function PageHeader({
-  title,
-  breadcrumb,
-  actions,
-}: {
-  title: ReactNode;
-  breadcrumb?: ReactNode;
-  actions?: ReactNode;
-}) {
+export function PageHeader({ title, breadcrumb, sub, actions }: { title: ReactNode; breadcrumb?: ReactNode; sub?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="sp-page-head">
-      <div style={{ minWidth: 0 }}>
-        {breadcrumb && <div className="sp-crumb">{breadcrumb}</div>}
+      <div>
+        {breadcrumb && (
+          <nav className="sp-crumb" aria-label="Bulunduğunuz yer">
+            {breadcrumb}
+          </nav>
+        )}
         <h1 className="sp-page-title">{title}</h1>
+        {sub && <p className="sp-page-sub">{sub}</p>}
       </div>
       {actions && <div className="sp-page-actions">{actions}</div>}
     </div>

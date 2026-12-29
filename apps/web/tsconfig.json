@@ -26,7 +26,8 @@
       "@/*": [
         "./src/*"
       ]
-    }
+    },
+    "jsxImportSource": "@/lib/i18n"
   },
   "include": [
     "**/*.ts",

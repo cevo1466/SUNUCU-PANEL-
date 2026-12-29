@@ -153,7 +153,7 @@ api_as() {
 }
 api() { api_as "$JAR" "$@"; }
 must() { api "$@"; [[ "$CODE" == 2* ]] || die "$1 $2: $CODE $BODY"; }
-json() { jq -r "$1" <<<"$BODY"; }
+json() { jq -r "$@" <<<"$BODY"; }
 login() { api_as "$1" POST /api/auth/login "$(jq -nc --arg e "$2" --arg p "$3" '{email:$e,password:$p}')"; }
 
 # Kodu panelin kendi koduyla değil, bağımsız bir uygulamayla (openssl) üretir.

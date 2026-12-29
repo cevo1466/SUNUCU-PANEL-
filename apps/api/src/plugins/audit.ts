@@ -64,7 +64,7 @@ const auditPlugin: FastifyPluginAsync = async (fastify) => {
       kind: "change",
       action,
       actor: request.apiKeyName ? `${request.currentUser!.email} (API: ${request.apiKeyName})` : request.currentUser!.email,
-      userId: request.currentUser!.id,
+      userId: request.currentUser!.loginId,
       target: request.auditTarget,
       outcome: reply.statusCode < 400 ? "ok" : reply.statusCode === 401 || reply.statusCode === 403 ? "denied" : "error",
     });

@@ -229,7 +229,7 @@ class EngineRuns(unittest.TestCase):
     def test_inner_network_is_reserved_before_start(self):
         """Başka bir Docker projesi varken panelin dış ağı 172.19.0.0/16'yı alırsa panel yanıt vermez."""
         init = (REPO / "deploy/container-init.sh").read_text()
-        self.assertIn("--subnet 172.19.0.0/16 routing-net", init)
+        self.assertIn("docker network create --subnet 172.19.0.0/16", init)
         calls, original = [], (engine.facts.run, engine.Engine.compose)
         engine.facts.run = lambda *args, **_: calls.append(args) or (1, "")
         engine.Engine.compose = lambda _self, *args, **_: calls.append(("compose", *args)) or ""

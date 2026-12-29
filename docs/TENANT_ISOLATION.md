@@ -20,6 +20,9 @@ Bayi, kendi paketinde olmayan izni müşterisine veremez: geçerli yetki, müşt
 | Kaynak | Sınırı uygulayan | Test |
 | --- | --- | --- |
 | Site dosyaları, PHP | Site başına Linux kullanıcısı, PHP havuzu ve `open_basedir` | `isolation` |
+| Süreç listesi, çekirdek günlüğü | `/proc` `hidepid=2`; site kullanıcısı yalnız kendi süreçlerini görür, `/dev/kmsg` kapalıdır | `isolation` |
+| Yetki yükselten dosyalar | `sudo` yalnız panel kullanıcısına açıktır; diğer setuid dosyalar kaldırıldı (`postdrop`, `postqueue`, `unix_chkpwd` posta ve parola denetimi için kalır) | `isolation` |
+| Panelin root işlemleri | Tek kapı `ops/scripts/root.sh`; işlem listesi sabittir, her betik girdisini kendisi doğrular | `root-gate` (yaklaşık 2.000 kötü niyetli çağrı) |
 | Redis | Site başına ayrı süreç, kullanıcı, parola ve yalnız o sitenin girebildiği Unix soketi | `redis` |
 | Disk | Dosya sistemi proje kotası (açıksa); yoksa yalnız ölçüm ([QUOTA_MANAGEMENT.md](QUOTA_MANAGEMENT.md)) | `quota`, `quota-kernel-test.sh` |
 | Uygulama sahipliği | API'de her uçta sahiplik sorgusu; veritabanında `app_owner_guard` tetikleyicisi | `tenants` |

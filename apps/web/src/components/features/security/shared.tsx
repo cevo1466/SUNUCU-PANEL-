@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ShieldCheckIcon, LockClosedIcon } from "@heroicons/react/24/outline";
+import Link from "next/link";
+import { ChevronRightIcon, ShieldCheckIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { ApiError } from "@/lib/api";
 import {
   ruleDiff,
@@ -11,9 +12,10 @@ import {
   type PendingChange,
 } from "@/lib/security";
 import { errorText } from "@/components/features/docker/shared";
-import { AppShell, PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, ToolsCrumb, useShell } from "@/components/layout/AppShell";
 import { EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { Modal } from "@/components/ui/Modal";
 import { Panel } from "@/components/ui/Panel";
 import { useToast } from "@/components/ui/Toast";
@@ -52,22 +54,23 @@ export function useGuard<T>(read: () => Promise<T>, everyMs = 15_000) {
 /** Sunucu genelindeki (yalnız yöneticinin gördüğü) sayfaların ortak kabuğu: yetki, kurulu değil ve okunamadı durumları. */
 export function SecurityPage<T>({
   title,
-  section = "Güvenlik Merkezi",
+  section,
   guard,
   actions,
   children,
 }: {
   title: string;
-  section?: string;
+  /** Başka bölüme ait sayfanın üst bağlantısı; verilmezse Güvenlik Merkezi. */
+  section?: ReactNode;
   guard: { data: T | null; error: string | null; absent: boolean };
   actions?: ReactNode;
   children: (data: T) => ReactNode;
 }) {
   return (
-    <AppShell>
-      <PageHeader title={title} breadcrumb={section} actions={guard.data && !guard.absent ? actions : undefined} />
+    <>
+      <PageHeader title={title} breadcrumb={section ?? <>{ToolsCrumb}<ChevronRightIcon aria-hidden="true" /><Link href="/security">Güvenlik Merkezi</Link></>} actions={guard.data && !guard.absent ? actions : undefined} />
       <Guarded guard={guard}>{children}</Guarded>
-    </AppShell>
+    </>
   );
 }
 
@@ -104,9 +107,10 @@ export function NotInstalled() {
         title="Güvenlik servisi bu sunucuda açık değil"
         text="Sunucuda bir kez şu komutu çalıştırın. Hiçbir portu kapatmaz; güvenlik duvarını sonra buradan açarsınız."
         action={
-          <code className="sp-mono" style={{ overflowWrap: "anywhere", userSelect: "all" }}>
-            {ENABLE_COMMAND}
-          </code>
+          <div className="sp-stack">
+            <code className="sp-mono" style={{ overflowWrap: "anywhere", userSelect: "all" }} translate="no">{ENABLE_COMMAND}</code>
+            <div><CopyButton size="sm" text={ENABLE_COMMAND} label="Komutu kopyala" /></div>
+          </div>
         }
       />
     </Panel>

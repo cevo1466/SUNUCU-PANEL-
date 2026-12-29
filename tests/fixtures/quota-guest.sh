@@ -41,7 +41,8 @@ is 'önceki dosyalar bozulmadı' "$(sha256sum < /tmp/altı.bin)" "$(sha256sum < 
 BEFORE=$(posta); teslim 3000000 >/dev/null; sleep 6
 is 'dolu hesaba gelen posta kutuya yarım yazılmıyor' "$BEFORE" "$(posta)"
 is 'posta kaybolmadı, kuyrukta bekliyor' 1 "$(postqueue -j | grep -c '"address": "kutu@kota.test"')"
-is 'site hâlâ açılıyor' yazildi "$(yaz 0)"
+# XFS dolu hesapta boş dosya da açtırmaz (klasör bloğu gerekir), ext4 açtırır; ikisinde de PHP yanıt vermelidir.
+case "$(yaz 0)" in yazildi | reddedildi) echo '✓ site hâlâ açılıyor' ;; *) echo '✗ site hâlâ açılıyor'; FAILED=1 ;; esac
 FREE=$(df /var/www/vhosts | awk 'NR==2 {print ($4 > 500000)}'); is 'diskin kendisi dolu değil' 1 "$FREE"
 api PUT /api/plans/$PLAN "{\"name\":\"Kota\",\"disk_mb\":100,$S}" >/dev/null; sleep 8
 is 'paket yükselince yazılabiliyor' yazildi "$(yaz 15)"

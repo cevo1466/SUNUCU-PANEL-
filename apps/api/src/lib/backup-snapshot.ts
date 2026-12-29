@@ -18,7 +18,8 @@ import { pgDumpBinary } from "./backup-pg.js";
 import { readAccountHash, type DbEngine } from "./databases.js";
 import { exportCertificates } from "./ssl-backup.js";
 import { exportSiteFiles, isIsolated, siteUserCtl } from "./site-user.js";
-import { BACKUP_ROOT, freeBytes, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
+import { detachChanging, formatIndex, incrementalStep, INDEX_NAME, indexTree } from "./backup-chain.js";
+import { BACKUP_ROOT, chainNames, freeBytes, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -59,6 +60,10 @@ export interface BackupManifest {
    * Artik eksikler burada kayda gecer ve `complete` false olur.
    */
   warnings: string[];
+  /** Artimli yedek: hangi yedegin uzerine alindigi ve tam yedekten uzakligi. Tam yedekte yok. */
+  incremental?: { base: string; depth: number; changed_files: number; changed_bytes: number };
+  /** Alan adinin sahibi (panel hesabinin e-postasi). v3'ten onceki yedekte yok. */
+  owner?: string;
   /** Beklenen her parca alindiysa true. Panel yalnizca true olani yesil gosterir. */
   complete: boolean;
 }
@@ -155,6 +160,7 @@ async function linkDomainTree(sourceDir: string, linkedDomain: string): Promise<
 export async function createDomainSnapshot(
   pg: Pool,
   domainName: string,
+  options: { incremental?: boolean; fullEvery?: number } = {},
 ): Promise<{ stored: StoredBackup; manifest: BackupManifest }> {
   assertValidDomainName(domainName);
   const sourceDir = domainRootPath(domainName);
@@ -276,14 +282,25 @@ export async function createDomainSnapshot(
     // sifirlamak demektir. Duz parola YOK, yalnizca dogrulanabilir hash.
     const domainRow = await pg.query(
       `SELECT domain_name, directory_path, ssl_status, ssl_expiry, ssl_type, ssl_issuer, runtime_type, php_version,
-              proxy_port, previous_runtime, dns_provider, mail_quota_default_mb, created_at
+              proxy_port, previous_runtime, dns_provider, mail_quota_default_mb, mail_routing, mail_filters, web_settings, created_at,
+              (SELECT p.domain_name FROM domains p WHERE p.id = domains.parent_id) AS parent,
+              (SELECT json_build_object('email', u.email, 'username', u.username, 'role', u.role) FROM users u WHERE u.id = domains.user_id) AS owner
          FROM domains WHERE domain_name = $1`,
       [domainName],
     );
     const mailRows = await pg.query(
-      `SELECT m.local_part, m.password_hash, m.quota_mb, m.enabled, m.created_at
+      `SELECT m.local_part, m.password_hash, m.quota_mb, m.enabled, m.rules, m.created_at
          FROM mail_accounts m JOIN domains d ON d.id = m.domain_id
         WHERE d.domain_name = $1 ORDER BY m.local_part`,
+      [domainName],
+    );
+    const aliasRows = await pg.query(
+      `SELECT a.local_part, a.targets, a.enabled FROM mail_aliases a JOIN domains d ON d.id = a.domain_id
+        WHERE d.domain_name = $1 ORDER BY a.local_part`,
+      [domainName],
+    );
+    const nameRows = await pg.query(
+      "SELECT a.name, a.kind FROM domain_aliases a JOIN domains d ON d.id = a.domain_id WHERE d.domain_name = $1 ORDER BY a.name",
       [domainName],
     );
     const ftpRows = await pg.query(
@@ -324,6 +341,8 @@ export async function createDomainSnapshot(
         {
           domain: domainRow.rows[0] ?? null,
           mail_accounts: mailRows.rows,
+          mail_aliases: aliasRows.rows,
+          domain_aliases: nameRows.rows,
           ftp_accounts: ftpRows.rows,
           databases: dbAccounts,
           cron_jobs: cronRows.rows,
@@ -388,8 +407,20 @@ export async function createDomainSnapshot(
       await linkDomainTree(sourceDir, linkedDomain);
     }
 
+    // --- Dosya listesi ---
+    // Her dosyanin ozeti arsivde durur: artimli yedek farki buradan bulur,
+    // geri yuklemede dosya secilir ve onizleme bugunku dosyayla kiyaslanir.
+    await detachChanging(linkedDomain);
+    const index = await indexTree(linkedDomain);
+    const indexFile = path.join(metaDir, INDEX_NAME);
+    await fs.writeFile(indexFile, formatIndex(index), { mode: 0o600 });
+    await addPart(indexFile, `_studio-panel/${INDEX_NAME}`, "dosya listesi ve özetleri");
+    const step = options.incremental ? await incrementalStep(domainName, index, options.fullEvery ?? 7) : null;
+
     const manifest: BackupManifest = {
-      version: MANIFEST_VERSION,
+      ...(step ? { incremental: step.info } : {}),
+      ...(domainRow.rows[0]?.owner?.email ? { owner: String(domainRow.rows[0].owner.email) } : {}),
+      version: step ? 2 : MANIFEST_VERSION,
       kind: "domain",
       domain_name: domainName,
       created_at: new Date().toISOString(),
@@ -416,11 +447,28 @@ export async function createDomainSnapshot(
     // Cozum: domain dizini yukarida stage'e baglandi, meta yanina kondu;
     // tek bir -C ile hepsi arsivlenir.
     const tmpArchive = path.join(stage, "archive.tar.gz.tmp");
-    await execFileAsync("tar", ["-czf", tmpArchive, "-C", stage, domainName, "_studio-panel"], {
-      maxBuffer: 1024 * 1024,
-    });
+    if (step) {
+      const list = path.join(stage, "changed.list");
+      await fs.writeFile(list, [domainName, ...step.changed.map((name) => `${domainName}/${name}`)].map((name) => `${name}\0`).join(""));
+      const plain = path.join(stage, "archive.tar");
+      // -n: listedeki klasorun icindekiler kendiliginden eklenmez.
+      await execFileAsync("bsdtar", ["-cf", plain, "-n", "--null", "-C", stage, "-T", list], { maxBuffer: 1024 * 1024 });
+      await execFileAsync("bsdtar", ["-czf", tmpArchive, "-C", stage, `@${plain}`, "_studio-panel"], { maxBuffer: 1024 * 1024 });
+    } else {
+      await execFileAsync("tar", ["-czf", tmpArchive, "-C", stage, domainName, "_studio-panel"], {
+        maxBuffer: 1024 * 1024,
+      });
+    }
 
-    const stored = await localTarget.put(domainName, tmpArchive, manifest);
+    const stored = await localTarget.put(domainName, tmpArchive, manifest, undefined, step !== null);
+    if (step) {
+      // Bu sirada baska bir yedek araya girdiyse zincir kopuktur: tam yedek alinir.
+      const names = (await localTarget.list(domainName)).map((item) => item.name);
+      if (chainNames(names, stored.name)?.at(-2) !== step.info.base) {
+        await localTarget.remove(domainName, stored.name);
+        return await createDomainSnapshot(pg, domainName);
+      }
+    }
     return { stored, manifest };
   } finally {
     // Hazirlik dizini her durumda temizlenir — icinde DKIM ozel anahtari ve

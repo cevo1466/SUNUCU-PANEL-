@@ -131,7 +131,7 @@ export async function repairPermissions(
 }
 
 /** Sitenin ana sayfası şu an hangi kodu veriyor? Ulaşılamazsa null. */
-function probe(domainName: string): Promise<number | null> {
+export function probe(domainName: string): Promise<number | null> {
   return new Promise((resolve) => {
     const request = http.get(
       {
@@ -139,7 +139,7 @@ function probe(domainName: string): Promise<number | null> {
         path: "/",
         timeout: 20_000,
         // Bu başlıkla HTTPS yönlendirmesine takılmadan içeriğe ulaşılır.
-        headers: { Host: domainName, "X-Forwarded-Proto": "https" },
+        headers: { Host: domainName, "X-Forwarded-Proto": "https", "User-Agent": "StudioPanel-Kontrol" },
       },
       (response) => {
         response.resume();
@@ -151,14 +151,14 @@ function probe(domainName: string): Promise<number | null> {
   });
 }
 
-function isWorse(before: number | null, after: number | null): boolean {
+export function isWorse(before: number | null, after: number | null): boolean {
   const works = (code: number | null) => code !== null && code < 400;
   if (works(after)) return false;
   // Önce de bozuk olan bir site aynı kodu veriyorsa geçiş onu bozmamıştır.
   return works(before) || after !== before;
 }
 
-async function probeUntilSettled(domainName: string, before: number | null): Promise<number | null> {
+export async function probeUntilSettled(domainName: string, before: number | null): Promise<number | null> {
   let after = await probe(domainName);
   for (let i = 0; i < 4 && isWorse(before, after); i++) {
     await new Promise((resolve) => setTimeout(resolve, 1000));

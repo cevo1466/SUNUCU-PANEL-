@@ -36,7 +36,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     confirmPassword(fastify, request, reply, password);
 
   async function secondFactorOk(request: FastifyRequest, reply: FastifyReply, code: string): Promise<boolean> {
-    const userId = request.currentUser!.id;
+    const userId = request.currentUser!.loginId;
     if (secondFactorLimited(userId)) {
       reply.code(429).send({ error: "Çok fazla hatalı kod. On dakika sonra yeniden deneyin." });
       return false;
@@ -48,7 +48,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
   }
 
   fastify.get("/api/account/security", guard, async (request) => {
-    const userId = request.currentUser!.id;
+    const userId = request.currentUser!.loginId;
     const [account, codes, sessions, events] = await Promise.all([
       fastify.pg.query("SELECT totp_enabled_at FROM users WHERE id = $1", [userId]),
       fastify.pg.query(
@@ -82,7 +82,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = passwordSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send(invalidInput(parsed.error.issues));
     if (!(await passwordOk(request, reply, parsed.data.password))) return reply;
-    const setup = await beginSetup(fastify.pg, request.currentUser!);
+    const setup = await beginSetup(fastify.pg, { id: request.currentUser!.loginId, email: request.currentUser!.email });
     if (!setup) return reply.code(409).send({ error: "İki adımlı giriş zaten açık." });
     return setup;
   });
@@ -90,7 +90,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/api/account/two-factor/enable", guard, async (request, reply) => {
     const parsed = codeSchema.safeParse(request.body);
     if (!parsed.success) return reply.code(400).send(invalidInput(parsed.error.issues));
-    const userId = request.currentUser!.id;
+    const userId = request.currentUser!.loginId;
     if (secondFactorLimited(userId)) {
       return reply.code(429).send({ error: "Çok fazla hatalı kod. On dakika sonra yeniden deneyin." });
     }
@@ -110,7 +110,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) return reply.code(400).send(invalidInput(parsed.error.issues));
     if (!(await passwordOk(request, reply, parsed.data.password))) return reply;
     if (!(await secondFactorOk(request, reply, parsed.data.code))) return reply;
-    await disableTwoFactor(fastify.pg, request.currentUser!.id);
+    await disableTwoFactor(fastify.pg, request.currentUser!.loginId);
     await recordAuth(fastify, request, "2fa.disabled");
     return { ok: true };
   });
@@ -120,7 +120,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) return reply.code(400).send(invalidInput(parsed.error.issues));
     if (!(await passwordOk(request, reply, parsed.data.password))) return reply;
     if (!(await secondFactorOk(request, reply, parsed.data.code))) return reply;
-    const recoveryCodes = await renewRecoveryCodes(fastify.pg, request.currentUser!.id);
+    const recoveryCodes = await renewRecoveryCodes(fastify.pg, request.currentUser!.loginId);
     await recordAuth(fastify, request, "2fa.codes");
     return { recovery_codes: recoveryCodes };
   });
@@ -131,15 +131,15 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     if (!(await passwordOk(request, reply, parsed.data.password))) return reply;
     await fastify.pg.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
       await hashPassword(parsed.data.new_password),
-      request.currentUser!.id,
+      request.currentUser!.loginId,
     ]);
-    const closed = await destroyUserSessions(fastify.pg, request.currentUser!.id, request.sessionId);
+    const closed = await destroyUserSessions(fastify.pg, request.currentUser!.loginId, request.sessionId);
     await recordAuth(fastify, request, "password.changed");
     return { ok: true, closed_sessions: closed };
   });
 
   fastify.get("/api/account/api-keys", guard, async (request) => ({
-    keys: await listApiKeys(fastify.pg, request.currentUser!.id),
+    keys: await listApiKeys(fastify.pg, request.currentUser!.loginId),
   }));
 
   fastify.post("/api/account/api-keys", guard, async (request, reply) => {
@@ -147,7 +147,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) return reply.code(400).send(invalidInput(parsed.error.issues));
     const { password, ...input } = parsed.data;
     if (!(await passwordOk(request, reply, password))) return reply;
-    const created = await createApiKey(fastify.pg, request.currentUser!.id, input);
+    const created = await createApiKey(fastify.pg, request.currentUser!.loginId, input);
     if (!created) return reply.code(409).send({ error: `Bir hesapta en çok ${MAX_KEYS_PER_USER} API anahtarı olabilir.` });
     await recordAuth(fastify, request, "apikey.created", { target: input.name });
     return reply.code(201).send(created);
@@ -155,7 +155,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.delete("/api/account/api-keys/:id", guard, async (request, reply) => {
     const id = parseIdParam((request.params as { id: string }).id);
-    if (!(await deleteApiKey(fastify.pg, request.currentUser!.id, id))) {
+    if (!(await deleteApiKey(fastify.pg, request.currentUser!.loginId, id))) {
       return reply.code(404).send({ error: "API anahtarı bulunamadı." });
     }
     await recordAuth(fastify, request, "apikey.deleted");
@@ -163,7 +163,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.delete("/api/account/sessions", guard, async (request) => {
-    const closed = await destroyUserSessions(fastify.pg, request.currentUser!.id, request.sessionId);
+    const closed = await destroyUserSessions(fastify.pg, request.currentUser!.loginId, request.sessionId);
     if (closed > 0) await recordAuth(fastify, request, "session.closed");
     return { ok: true, closed_sessions: closed };
   });
@@ -171,7 +171,7 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.delete("/api/account/sessions/:sessionId", guard, async (request, reply) => {
     const parsed = z.uuid().safeParse((request.params as { sessionId: string }).sessionId);
     const { rowCount } = parsed.success
-      ? await fastify.pg.query("DELETE FROM sessions WHERE id = $1 AND user_id = $2", [parsed.data, request.currentUser!.id])
+      ? await fastify.pg.query("DELETE FROM sessions WHERE id = $1 AND user_id = $2", [parsed.data, request.currentUser!.loginId])
       : { rowCount: 0 };
     if (!rowCount) return reply.code(404).send({ error: "Oturum bulunamadı; süresi dolmuş olabilir." });
     await recordAuth(fastify, request, "session.closed");

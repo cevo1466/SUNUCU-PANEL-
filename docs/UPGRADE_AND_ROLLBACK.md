@@ -14,6 +14,17 @@ aynıysa yönetim güncellemesi yapar. Farklıysa altyapıyı da yeniler; panel 
 
 Ölçülen kesintiler [TEST_REPORT.md](TEST_REPORT.md) içindedir.
 
+### Güncelleme öncesi denetim
+
+`update.sh` hiçbir şeye dokunmadan önce `update-check.sh`'ı çalıştırır: işletim sistemi, bellek, boş disk ve dosya
+sayısı, IPv6 çekirdek desteği, şemanın bu sürüme yükseltilebilir olması, MariaDB/PostgreSQL sürümü, altyapı
+kesintisi gerekip gerekmediği ve son yedeğin yaşı. Engel varsa nedenini ve çözümünü yazıp durur; o ana kadar hiçbir
+şey değişmemiştir. Denetimi tek başına, istediğiniz zaman çalıştırabilirsiniz:
+
+```bash
+cd /opt/studio-panel-installer && sudo bash update-check.sh
+```
+
 ### Yönetim güncellemesi adım adım
 
 1. Yeni imaj derlenir. MariaDB ve PostgreSQL'in dökümü alınır (`data/upgrade-backups/<zaman>`).
@@ -69,6 +80,12 @@ kaldığını söyler.
 Altyapı güncellemesinden (`--infra`) hemen önce çalışan konteynerin bir kopyası `<konteyner>:infra-previous` olarak
 saklanır. Önceki imaj açılmazsa bu kopyaya dönülür; güncelleme başarıyla bitince silinir.
 Kopya ve dosya yedeği siteler açıkken alınır; kesinti yalnız dosyalar kopyalanıp konteyner yeniden açılırken sürer.
+
+## v3.0.0'a geçiş
+
+Adım adım hazırlık, sürüme göre yükseltme yolları (`v1.0.0`, `v2.0.0`, `v2.0.1`, `v2.1.0`, `v2.2.0` ve etiketsiz
+kurulum), beklenen kısa bakım penceresi (`deploy/infra-level = 2`), kurtarma ve yükseltme sonrası kontroller için
+[UPGRADE_TO_V3_TR.md](UPGRADE_TO_V3_TR.md) rehberine bakın.
 
 ## v2.2.0'dan v2.1.0'a elle dönmek
 

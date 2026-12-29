@@ -4,7 +4,7 @@ import net from "node:net";
 import { promisify } from "node:util";
 import { rootArgs } from "./root.js";
 import type { LogSource } from "./server-logs.js";
-import { getBackupSchedule } from "./backup-schedule.js";
+import { automaticBackups } from "./backup-schedule.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -269,7 +269,7 @@ export async function readServerHealth(): Promise<ServerHealth> {
   const jobs: ScheduledJob[] = [];
   let certificateError: string | undefined;
   let jobsError: string | undefined;
-  const backupSchedule = await getBackupSchedule();
+  const backupSchedule = { enabled: await automaticBackups() };
 
   try {
     const { stdout } = await execFileAsync("sudo", rootArgs("server-status.sh"), {

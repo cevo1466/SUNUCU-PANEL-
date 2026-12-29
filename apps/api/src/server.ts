@@ -23,9 +23,18 @@ import dnsServerRoutes from "./routes/dns-server.js";
 import sslRoutes from "./routes/ssl.js";
 import ftpRoutes from "./routes/ftp.js";
 import mailRoutes from "./routes/mail.js";
+import mailRulesRoutes from "./routes/mail-rules.js";
+import wordpressCenterRoutes from "./routes/wordpress.js";
+import diagnoseRoutes from "./routes/diagnose.js";
+import migrationsRoutes from "./routes/migrations.js";
+import { resumeMigrations } from "./lib/migration.js";
+import { closeStaleJobs } from "./lib/backup-jobs.js";
+import { startDiagnosis } from "./lib/diagnose/incidents.js";
+import { startWordPressCenter } from "./lib/wp-center.js";
 import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
+import webRoutes from "./routes/web.js";
 import isolationRoutes from "./routes/isolation.js";
 import { quotaChanged, startQuotaMonitor } from "./lib/quota.js";
 import quotaRoutes from "./routes/quota.js";
@@ -40,6 +49,9 @@ import serversRoutes from "./routes/servers.js";
 import githubAppsRoutes from "./routes/github-apps.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
+import productRoutes from "./routes/product.js";
+import tasksRoutes from "./routes/tasks.js";
+import subscriptionsRoutes from "./routes/subscriptions.js";
 import { startSecurityEvents } from "./lib/security-events.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startReleaseSync } from "./lib/apps.js";
@@ -88,6 +100,9 @@ export async function buildServer() {
   // ancak elle deneme yanılmayla bulunabiliyordu. Artık hata sınıfı, kodu ve
   // yığını loga düşer.
   fastify.addHook("onError", async (request, reply, error) => {
+    // Rotanın bilerek döndüğü "bulunamadı", "çakışıyor" gibi yanıtlar arıza değildir.
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === "number" && status < 500) return;
     request.log.error(
       {
         method: request.method,
@@ -177,6 +192,9 @@ export async function buildServer() {
   await fastify.register(cronRoutes);
   await fastify.register(domainsRoutes);
   await fastify.register(customersRoutes);
+  await fastify.register(subscriptionsRoutes);
+  await fastify.register(productRoutes);
+  await fastify.register(tasksRoutes);
   await fastify.register(brandingRoutes);
   await fastify.register(filesRoutes);
   await fastify.register(backupsRoutes);
@@ -187,10 +205,12 @@ export async function buildServer() {
   await fastify.register(sslRoutes);
   await fastify.register(ftpRoutes);
   await fastify.register(mailRoutes);
+  await fastify.register(mailRulesRoutes);
   // Webmail: panel kimliginden AYRI bir dunya (bkz. routes/webmail.ts basligi).
   await fastify.register(webmailRoutes);
   await fastify.register(databasesRoutes);
   await fastify.register(runtimeRoutes);
+  await fastify.register(webRoutes);
   await fastify.register(isolationRoutes);
   await fastify.register(redisRoutes);
   await fastify.register(quotaRoutes);
@@ -201,6 +221,9 @@ export async function buildServer() {
   await fastify.register(appsRoutes);
   await fastify.register(webhookRoutes);
   await fastify.register(wordpressRoutes);
+  await fastify.register(wordpressCenterRoutes);
+  await fastify.register(diagnoseRoutes);
+  await fastify.register(migrationsRoutes);
   await fastify.register(panelUpdateRoutes);
   await fastify.register(securityRoutes);
   await fastify.register(mailServerRoutes);
@@ -248,6 +271,10 @@ async function main() {
   startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
   startServerHealthMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu sağlık kontrolü hatası"));
   startNodeSync(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu yayınları eşitlenemedi"));
+  startWordPressCenter(fastify.pg, (err) => fastify.log.error({ err }, "WordPress merkezi turu tamamlanamadı"));
+  await closeStaleJobs(fastify.pg);
+  await resumeMigrations(fastify.pg, fastify.log);
+  startDiagnosis(fastify.pg, (err) => fastify.log.error({ err }, "zamanlanmış teşhis tamamlanamadı"));
   startTelegramBot();
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { locale } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeftIcon,
@@ -22,6 +23,7 @@ import {
 } from "@heroicons/react/24/outline";
 import { StarIcon as StarSolid } from "@heroicons/react/24/solid";
 import { formatBytes } from "@/lib/format";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import {
@@ -58,10 +60,10 @@ function shortDate(iso: string | null): string {
     d.getDate() === now.getDate() &&
     d.getMonth() === now.getMonth() &&
     d.getFullYear() === now.getFullYear();
-  if (sameDay) return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });
   if (d.getFullYear() === now.getFullYear())
-    return d.toLocaleDateString("tr-TR", { day: "2-digit", month: "short" });
-  return d.toLocaleDateString("tr-TR", { day: "2-digit", month: "2-digit", year: "numeric" });
+    return d.toLocaleDateString(locale(), { day: "2-digit", month: "short" });
+  return d.toLocaleDateString(locale(), { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
 function fullDate(iso: string | null): string {
@@ -69,7 +71,7 @@ function fullDate(iso: string | null): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? ""
-    : d.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
+    : d.toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
 }
 
 function displayName(person: { name: string; address: string } | null): string {
@@ -94,6 +96,7 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
   const [offset, setOffset] = useState(0);
   const [selectedUids, setSelectedUids] = useState<number[]>([]);
   const [deleting, setDeleting] = useState(false);
+  const [confirming, setConfirming] = useState<number[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<MessageDetail | null>(null);
   const [loadingList, setLoadingList] = useState(false);
@@ -193,9 +196,14 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
     setSelectedUids((prev) => prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]);
   }
 
-  async function removeMessages(uids: number[]) {
+  /** Çöp kutusundan silme geri alınamaz; önce sorulur. */
+  function askRemove(uids: number[]) {
     if (!uids.length || deleting) return;
-    if (permanentDeletion && !window.confirm(`${uids.length} mesaj kalıcı olarak silinecek. Devam etmek istiyor musunuz?`)) return;
+    if (permanentDeletion) setConfirming(uids);
+    else void removeMessages(uids);
+  }
+
+  async function removeMessages(uids: number[]) {
     setDeleting(true);
     setError(null);
     setNotice(null);
@@ -334,19 +342,16 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
             <span className="sp-mono">
               {quota && quota.usedBytes !== null && quota.limitBytes
                 ? `${formatBytes(quota.usedBytes)} / ${formatBytes(quota.limitBytes)}`
-                : "ölçülemedi"}
+                : quota && quota.usedBytes !== null
+                  ? `${formatBytes(quota.usedBytes)}, sınırsız`
+                  : "Ölçülemedi"}
             </span>
           </div>
-          <div
-            className="wm-quota-track"
-            role="progressbar"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={quotaPercent ?? 0}
-            aria-label="Posta kutusu doluluk oranı"
-          >
-            <div className="wm-quota-fill" style={{ width: `${quotaPercent ?? 0}%` }} />
-          </div>
+          {quotaPercent !== null && (
+            <div className="wm-quota-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(quotaPercent)} aria-label="Posta kutusu doluluk oranı">
+              <div className="wm-quota-fill" style={{ width: `${quotaPercent}%` }} />
+            </div>
+          )}
           {quotaState === "err" && (
             <p className="wm-quota-warn">Kutu neredeyse dolu. Yer açmazsanız yeni mail alamazsınız.</p>
           )}
@@ -425,7 +430,7 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
               Bu sayfadakileri seç
             </label>
             {selectedUids.length > 0 && (
-              <Button size="sm" variant="danger" disabled={deleting} onClick={() => void removeMessages(selectedUids)}>
+              <Button size="sm" variant="danger" disabled={deleting} onClick={() => askRemove(selectedUids)}>
                 <TrashIcon aria-hidden="true" />
                 {deleting ? "Siliniyor…" : `${selectedUids.length} mesajı sil`}
               </Button>
@@ -534,7 +539,7 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
                 <Button
                   size="sm"
                   variant="danger"
-                  onClick={() => void removeMessages([selected.uid])}
+                  onClick={() => askRemove([selected.uid])}
                   title="Sil"
                 >
                   <TrashIcon aria-hidden="true" />
@@ -583,13 +588,23 @@ export function WebmailApp({ address, onSignedOut }: { address: string; onSigned
         )}
       </section>
 
+      <ConfirmDialog
+        open={confirming !== null}
+        onClose={() => setConfirming(null)}
+        onConfirm={() => removeMessages(confirming ?? [])}
+        title={`${confirming?.length ?? 0} mesaj kalıcı olarak silinsin mi?`}
+        description="Çöp kutusundan silinen mesaj geri getirilemez."
+        confirmLabel="Kalıcı olarak sil"
+      />
+
       {composer && (
-        <div className="wm-composer-backdrop" onClick={(e) => e.target === e.currentTarget && setComposer(null)}>
+        <div className="wm-composer-backdrop">
           <Composer
             seed={composer}
             onClose={() => setComposer(null)}
-            onSent={() => {
+            onSent={(saved) => {
               setComposer(null);
+              setNotice(saved ? "Mesaj gönderildi." : "Mesaj gönderildi ama Gönderilenler klasörüne kopyalanamadı.");
               void loadMailboxes();
               void loadMessages(current, activeSearch);
             }}

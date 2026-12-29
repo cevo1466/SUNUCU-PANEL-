@@ -1,5 +1,6 @@
 "use client";
 
+import { formatCount } from "@/lib/format";
 import type { RestoreResult } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/Bits";
@@ -14,7 +15,7 @@ import { Modal } from "@/components/ui/Modal";
 export function RestoreOutcome({ result, onClose }: { result: RestoreResult | null; onClose: () => void }) {
   const failed = [...(result?.databases_failed ?? []), ...(result?.settings?.failed ?? [])];
   const restored = [
-    ...(result ? [`${result.file_count.toLocaleString("tr")} dosya`] : []),
+    ...(result ? [`${formatCount(result.file_count)} dosya`] : []),
     ...(result?.databases_restored.length ? [`${result.databases_restored.length} veritabanı`] : []),
     ...(result?.settings?.restored ?? []),
   ];

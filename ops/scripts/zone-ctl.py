@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """ops/scripts/zone-ctl.py status | zone <alan adı> | dnssec-enable|dnssec-disable|dnssec-rollover <alan adı>
-                         | primary | pairing | join | leave | sync | check
+                         | primary | pairing | join | leave | sync | check | export | restore
 
 BIND'in panelden yönetilen ileri ayarları: DNSSEC ve ikincil DNS. Bölge içeriği
 deploy-zone.sh'in işidir.
@@ -15,6 +15,8 @@ DNSSEC   Anahtarları ve imzaları BIND üretir ve yeniler (dnssec-policy). Üst
   join     stdin: {"code": "<birincil sunucunun verdiği eşleştirme kodu>"}
   sync     bölge eklenip silinince katalog yenilenir
   check    saatlik: DS kaydının durumunu ölçer, BIND'e bildirir
+  export   state-ctl.py için: imza anahtarları ve aktarım ayarı. Çıktısı GİZLİDİR.
+  restore  stdin: export çıktısı. Anahtarı yalnız DS zinciri bozulmayacaksa değiştirir.
 """
 import base64
 import calendar
@@ -497,7 +499,154 @@ def check(_) -> dict:
     return result
 
 
+# --- yedek ---
+
+KEY_FILE = re.compile(r"^K(?P<domain>[a-z0-9.-]+)\.\+013\+\d{5}\.(?:key|private|state)$")
+
+
+def key_files(domain: str) -> dict:
+    return {path.name: path.read_text() for path in sorted(KEYS.glob(f"K{domain}.+*")) if KEY_FILE.match(path.name)}
+
+
+def ds_of(files: dict, domain: str) -> set:
+    """Yedekteki KSK'ların DS değerleri; dosya diske yazılmadan hesaplanır."""
+    found = set()
+    for name, text in files.items():
+        row = next((line.split() for line in text.splitlines() if line and not line.startswith(";")), []) if name.endswith(".key") else []
+        if "DNSKEY" not in row or row[row.index("DNSKEY") + 1] != "257" or name[:-4] + ".private" not in files:
+            continue
+        flags, protocol, algorithm, *key = row[row.index("DNSKEY") + 1:]
+        rdata = int(flags).to_bytes(2, "big") + bytes([int(protocol), int(algorithm)]) + base64.b64decode("".join(key))
+        wire = b"".join(bytes([len(label)]) + label.encode() for label in domain.split(".")) + b"\0"
+        found.add(f"{key_tag(rdata)} {algorithm} 2 {hashlib.sha256(wire + rdata).hexdigest().upper()}")
+    return found
+
+
+def export(_) -> dict:
+    zones = local_zones()
+    # DNSSEC'i kapatılmış bölgenin anahtarı da saklanır: yeniden açılınca aynı DS geçerli olur.
+    found = {domain: {"signed": signed, "files": files} for domain, signed in zones.items() if (files := key_files(domain)) or signed}
+    return {"zones": found, "transfer": config(), "ds": read_json(DS_STATE, {})}
+
+
+def clean_keys(domain: str, item) -> dict:
+    files = item.get("files") if isinstance(item, dict) else None
+    if not isinstance(files, dict) or len(files) > 60:
+        raise Failure(f"{domain}: yedekteki anahtar listesi okunamadı.")
+    for name, text in files.items():
+        match = KEY_FILE.match(str(name))
+        if not match or match["domain"] != domain or not isinstance(text, str) or len(text) > 8192:
+            raise Failure(f"{domain}: yedekte beklenmeyen anahtar dosyası.")
+    return files
+
+
+def install_keys(domain: str, files: dict) -> None:
+    """Var olan anahtarlar silinmez, kenara konur. BIND bölgeyi imzalamazsa eski hâl geri gelir."""
+    was_signed, old, aside = local_zones()[domain], key_files(domain), KEYS / f"degisen-{int(time.time())}-{domain}"
+
+    def stop() -> None:
+        if local_zones()[domain]:
+            apply({ZONES_CONF: replace_block(domain, False)})
+        for path in SIGNED.glob(f"{domain}.zone*"):
+            path.unlink(missing_ok=True)
+        for name in key_files(domain):
+            (KEYS / name).unlink(missing_ok=True)
+
+    def put(items: dict) -> None:
+        for name, text in items.items():
+            write(KEYS / name, text, 0o640 if name.endswith(".key") else 0o600)
+            shutil.chown(KEYS / name, "named", "named")
+
+    KEYS.mkdir(exist_ok=True)
+    shutil.chown(KEYS, "root", "named")
+    KEYS.chmod(0o770)
+    if old:
+        aside.mkdir(mode=0o700)
+        for name, text in old.items():
+            write(aside / name, text, 0o600)
+    stop()
+    try:
+        put(files)
+        dnssec_enable([domain])
+        if not ds_of(files, domain) & {key["ds"] for key in signing_keys(domain)}:
+            raise Failure("BIND yedekteki anahtarı kullanmadı.")
+    except Failure:
+        stop()
+        put(old)
+        if was_signed:
+            dnssec_enable([domain])
+        raise
+
+
+def plan_zone(domain: str, item: dict) -> dict:
+    """Yedekteki anahtar kurulmalı mı? action: install | keep | wait | manual"""
+    files, zones = clean_keys(domain, item), local_zones()
+    if domain not in zones:
+        return {"action": "wait", "why": "Alan adı bu sunucunun DNS'inde henüz yok. Alan adını geri yükledikten sonra bu işlemi yineleyin."}
+    saved = ds_of(files, domain)
+    if not saved:
+        return {"action": "manual", "why": "Yedekte bu alan adının kullanılabilir imza anahtarı yok."}
+    view, current = parent_view(domain), {key["ds"] for key in signing_keys(domain)} if zones[domain] else set()
+    parent = set(view["ds"])
+    if zones[domain] and saved & current:
+        return {"action": "keep", "why": "Aynı anahtar zaten kullanılıyor."}
+    if not view["reachable"]:
+        return {"action": "manual", "why": "Üst bölge sorgulanamadı; hangi anahtarın geçerli olduğu bilinmeden mevcut anahtar değiştirilmedi."} if zones[domain] else \
+            {"action": "install", "why": "Üst bölge sorgulanamadı; imzasız bölge yedekteki anahtarla imzalanır."} if item.get("signed") else \
+            {"action": "keep", "why": "Yedek alındığında DNSSEC kapalıydı."}
+    if parent & saved:
+        return {"action": "install", "why": "Üst bölgedeki DS kaydı yedekteki anahtara ait."}
+    if parent & current:
+        return {"action": "keep", "why": "Üst bölgedeki DS kaydı bu sunucudaki anahtara ait; değiştirmek alan adını erişilmez kılardı."}
+    if parent:
+        return {"action": "manual", "why": "Üst bölgedeki DS kaydı ne yedekteki ne de bu sunucudaki anahtara uyuyor. DS kaydını alan adı firmanızdan düzeltin."}
+    if zones[domain]:
+        return {"action": "keep", "why": "Üst bölgede DS yok; mevcut anahtarla devam edilir."}
+    return {"action": "install", "why": "Üst bölgede DS yok; bölge yedekteki anahtarla imzalanır."} if item.get("signed") else {"action": "keep", "why": "Yedek alındığında DNSSEC kapalıydı."}
+
+
+def restore(_) -> dict:
+    data = json.loads(sys.stdin.read(4_000_000))
+    dry, zones, result = data.get("dry") is True, data.get("zones") or {}, {"zones": [], "transfer": None, "broken": []}
+    if not isinstance(zones, dict):
+        raise Failure("Yedekteki DNS bölümü okunamadı.")
+    for domain, item in sorted(zones.items()):
+        domain = need_domain(domain)
+        row = {"domain": domain, **plan_zone(domain, item)}
+        if row["action"] == "install" and not dry:
+            try:
+                install_keys(domain, clean_keys(domain, item))
+            except Failure as error:
+                row.update(action="failed", why=str(error))
+        result["zones"].append(row)
+    transfer, here = data.get("transfer") or {}, config()
+    if transfer.get("secondaries") or transfer.get("primary"):
+        if here["secondaries"] or here["primary"]:
+            result["transfer"] = {"action": "keep", "why": "Bu sunucuda ikincil DNS zaten kurulu; değiştirilmedi."}
+        elif transfer.get("primary"):
+            result["transfer"] = {"action": "manual", "why": "Yedek alındığında bu sunucu ikincildi. Birincilden yeni eşleştirme kodu alıp yeniden bağlayın."}
+        else:
+            result["transfer"] = {"action": "install", "why": "İkincil sunucu listesi ve aktarım anahtarı yüklenir; ikincil sunucular yeniden eşleştirme istemez."}
+            if not dry:
+                items = [{"name": str(item["name"]), "ip": public_ip(item["ip"])} for item in transfer["secondaries"][:MAX_SECONDARIES] if DOMAIN.match(str(item["name"]))]
+                if len(base64.b64decode(str(transfer.get("secret")), validate=True)) != 32:
+                    raise Failure("Yedekteki aktarım anahtarı bozuk.")
+                saved = {**DEFAULTS, "secret": transfer["secret"], "secondaries": items}
+                write_catalog()
+                apply({**with_includes(), **render(saved)})
+                write(CONFIG, json.dumps(saved), 0o600)
+                write(NAMES, json.dumps([item["name"] for item in items]), 0o644)
+    # Anahtarı yedekte olmayan ama DS'i üst bölgede duran alan adı: doğrulama yapan çözümleyiciler onu açamaz.
+    for domain, signed in local_zones().items():
+        view = parent_view(domain)
+        if view["ds"] and not {key["ds"] for key in (signing_keys(domain) if signed else [])} & set(view["ds"]):
+            row = next((item for item in result["zones"] if item["domain"] == domain), None)
+            if not (dry and row and row["action"] == "install"):
+                result["broken"].append(domain)
+    return result
+
+
 if __name__ == "__main__":
-    sys.exit(main(__doc__, {"status": status, "zone": zone, "pairing": pairing}, {
+    sys.exit(main(__doc__, {"status": status, "zone": zone, "pairing": pairing, "export": export}, {
         "dnssec-enable": dnssec_enable, "dnssec-disable": dnssec_disable, "dnssec-rollover": dnssec_rollover,
-        "primary": primary, "join": join, "leave": leave, "sync": sync, "check": check}, LOCK))
+        "primary": primary, "join": join, "leave": leave, "sync": sync, "check": check, "restore": restore}, LOCK))

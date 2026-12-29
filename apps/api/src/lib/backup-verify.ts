@@ -8,10 +8,12 @@ import type { Pool } from "pg";
 import { env } from "../env.js";
 import { withMysql } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
-import { BACKUP_ROOT, extractArchive, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
+import { openBackup } from "./backup-chain.js";
+import { BACKUP_ROOT, localTarget, removeTree, type StoredBackup } from "./backup-storage.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 import { readAppState } from "./app-backup.js";
 import { readPanelState } from "./panel-backup.js";
+import { checkSecureState } from "./secure-state.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -43,6 +45,9 @@ export interface VerifyDetail {
   /** SQL dokumleri gecici bir veritabanina GERCEKTEN yuklendi mi. */
   databases_loaded: string[];
   databases_failed: Array<{ name: string; error: string }>;
+  /** Acilan arsiv sayisi (artimli yedekte zincir) ve denemenin toplam suresi. */
+  archives?: number;
+  duration_ms?: number;
 }
 
 export interface VerifyResult {
@@ -94,6 +99,13 @@ async function loadMysqlDump(dumpPath: string, tempDbName: string): Promise<void
 
 /** Tek bir yedegi dogrular. Canli veriye dokunmaz. */
 export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> {
+  const started = performance.now();
+  const result = await tryRestore(stored);
+  result.detail.duration_ms = Math.round(performance.now() - started);
+  return result;
+}
+
+async function tryRestore(stored: StoredBackup): Promise<VerifyResult> {
   const detail: VerifyDetail = {
     archive_readable: false,
     manifest_found: false,
@@ -113,7 +125,7 @@ export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> 
   try {
     // 1) Arsiv gercekten aciliyor mu (bozuk gzip / kesik tar burada yakalanir)
     try {
-      await extractArchive(stored.absolutePath, work);
+      detail.archives = (await openBackup(path.basename(path.dirname(stored.absolutePath)), stored, work)).archives;
       detail.archive_readable = true;
     } catch (err) {
       return { ok: false, error: `Arşiv açılamadı: ${(err as Error).message}`, detail };
@@ -172,6 +184,7 @@ export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> 
     const problems: string[] = [];
     if (manifest.kind === "panel-state") {
       await readPanelState(work).catch((err: Error) => problems.push(err.message));
+      await checkSecureState(work).catch((err: Error) => problems.push(err.message));
     }
     if (manifest.kind === "app") {
       await readAppState(work).catch((err: Error) => problems.push(err.message));

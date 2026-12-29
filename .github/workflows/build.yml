@@ -206,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
+        suite: [ui, web-hosting, accounts, members, product, site-limits, root-gate, ipv6, mail-rules, mail-import, secure-backup, wordpress-center, diagnose, backup-center, migration-center, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -216,10 +216,26 @@ jobs:
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
       - if: matrix.suite == 'security'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq nftables fail2ban python3-systemd
+      - if: matrix.suite == 'ui'
+        name: Browser dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
+          npm init -y >/dev/null && npm install --no-audit --no-fund playwright@1.63.0 @axe-core/playwright
+          npx playwright install --with-deps chromium
       - name: ${{ matrix.suite }}
         env:
           RESULTS: ${{ github.workspace }}/${{ matrix.suite }}.tsv
+          NODE_PATH: ${{ matrix.suite == 'ui' && format('{0}/pw/node_modules', runner.temp) || '' }}
+          UI_SHOTS: ${{ matrix.suite == 'ui' && format('{0}/ui-ekranlari', runner.temp) || '' }}
         run: tests/regression/${{ matrix.suite }}.sh
+      - name: Keep UI screenshots
+        if: always() && matrix.suite == 'ui'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-ekranlari
+          path: ${{ runner.temp }}/ui-ekranlari
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Summary
         if: always()
         run: |
@@ -233,6 +249,10 @@ jobs:
   # Disk sınırını çekirdek uygular mı? Ayrı çekirdekli sanal makinede, tam panelle.
   quota-kernel:
     needs: regression-image
+    strategy:
+      fail-fast: false
+      matrix: { fs: [ext4, xfs] }
+    name: quota-kernel (${{ matrix.fs }})
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -240,7 +260,7 @@ jobs:
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
-      - run: tests/quota-kernel-test.sh
+      - run: FS=${{ matrix.fs }} tests/quota-kernel-test.sh
   # Güncelleme sürerken müşteri servisleri sürekli yoklanır ve veri yazılır.
   live-update:
     needs: regression-image
@@ -372,12 +392,19 @@ jobs:
         env:
           FROM: ${{ matrix.pair.from }}
           TO: ${{ matrix.pair.to }}
+          UPGRADE_REPORT: ${{ github.workspace }}/upgrade-report.json
         run: |
           for side in FROM TO; do
             mkdir "$RUNNER_TEMP/$side"
             git archive "${!side}" | tar -x -C "$RUNNER_TEMP/$side"
           done
-          sudo tests/upgrade-test.sh "$RUNNER_TEMP/FROM" "$RUNNER_TEMP/TO"
+          sudo FROM="$FROM" TO="$TO" UPGRADE_REPORT="$UPGRADE_REPORT" tests/upgrade-test.sh "$RUNNER_TEMP/FROM" "$RUNNER_TEMP/TO"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-report-${{ matrix.pair.from }}-to-${{ matrix.pair.to }}
+          path: upgrade-report.json
+          if-no-files-found: ignore
   host-packages:
     strategy:
       fail-fast: false

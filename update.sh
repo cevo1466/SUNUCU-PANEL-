@@ -36,6 +36,7 @@ image="$container_name:local"
 PANEL_RELEASE=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null \
   || git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d)
 export PANEL_RELEASE
+bash "$ROOT/host-network.sh" .env >/dev/null
 docker compose --env-file .env config -q
 # Paketler sürümle yenilenir; --infra aynı sürümde de günceli kurar.
 BUILD_RELEASE="$PANEL_RELEASE"
@@ -281,6 +282,12 @@ complete() {
   if [[ -n "$older_image" && "$older_image" != "$(docker image inspect "$container_name:previous" --format '{{.Id}}' 2>/dev/null)" ]]; then
     docker rmi "$older_image" >/dev/null 2>&1 || true
   fi
+  # v2.3 öncesinin kullanılmayan varsayılan ağı kalmasın; içinde konteyner varsa Docker silmez.
+  local project network
+  project=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$container_name" 2>/dev/null || true)
+  if [[ -n "$project" ]] && docker inspect -f '{{json .NetworkSettings.Networks}}' "$container_name" | grep -q "\"${project}_edge\""; then
+    for network in $(docker network ls -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.network=default); do docker network rm "$network" >/dev/null 2>&1 || true; done
+  fi
   docker builder prune -f --filter until=336h >/dev/null 2>&1 || true
   note_infra || true
 
@@ -356,12 +363,8 @@ phase="" backup_dir=""
 [[ -d "$pgdata" ]] || err "Panel veritabanı dizini bulunamadı: $pgdata"
 previous_image=$(docker image inspect "$image" --format '{{.Id}}') \
   || err "Mevcut panel imajı bulunamadı: $image"
-# Yeni imaj ve veritabanı yedekleri sığmazsa hiçbir şeye başlamadan dur.
-data_kib=$(du -skc "$pgdata" "$ROOT/data/state/mysql" 2>/dev/null | tail -1 | cut -f1)
-needed_kib=$(( data_kib * 2 + 5 * 1024 * 1024 ))
-free_kib=$(df -Pk "$ROOT" | awk 'NR == 2 {print $4}')
-(( free_kib >= needed_kib )) \
-  || err "Boş disk yetersiz: $(( needed_kib / 1048576 + 1 )) GB gerekli, $(( free_kib / 1048576 )) GB var."
+# Sürüm, sistem, bellek, disk, şema ve altyapı uygun değilse hiçbir şeye başlamadan dur.
+bash "$ROOT/update-check.sh" || exit 1
 
 # Başarısızlıkta eski sürüme döner.
 rollback() {
@@ -397,6 +400,14 @@ backup_dir="$upgrades/$(date -u +%Y%m%dT%H%M%SZ)-$$"
 mkdir -p "$backup_dir"
 chmod 0700 "$backup_dir"
 
+# Veri dosyaları daha yeni bir MariaDB ile açılmışsa eskisi onları okuyamaz; panel durmadan anlaşılsın.
+engine_of() { sed -nE 's/.*Ver ([0-9]+\.[0-9]+).*/\1/p'; }
+new_engine=$(docker run --rm --entrypoint mariadbd "$image" --version 2>/dev/null | engine_of || true)
+running_engine=$(panel_exec mariadbd --version 2>/dev/null | engine_of || true)
+if [[ -n "$new_engine" && -n "$running_engine" && "$new_engine" != "$running_engine" && "$(printf '%s\n' "$new_engine" "$running_engine" | sort -V | tail -1)" == "$running_engine" ]]; then
+  err "Çalışan MariaDB $running_engine, bu sürümdeki $new_engine. Eskiye dönüş veri dosyalarını bozar; güncelleme başlamadı."
+fi
+
 # Yeni imaj aynı altyapı düzeyindeyse ve panel sağlıklıysa konteyner durdurulmaz.
 new_level=$(image_level "$image") running_level=0
 if panel_running; then running_level=$(panel_exec sh -c 'head -n1 /etc/panel-infra-level 2>/dev/null || echo 0'); fi
@@ -414,6 +425,8 @@ if panel_running; then
     'set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a
      PGPASSWORD="$STUDIO_PG_PASSWORD" pg_dumpall -h 127.0.0.1 -p 5433 -U "$STUDIO_PG_USER" | gzip' \
     > "$backup_dir/postgres-all.sql.gz" || err "PostgreSQL yedeği alınamadı; güncelleme başlamadı."
+  # Yazılan dosya gerçekten açılıyor mu? Dolan disk ya da bozuk aktarım yarım dosya bırakabilir.
+  gzip -t "$backup_dir/mysql-all.sql.gz" "$backup_dir/postgres-all.sql.gz" || err "Veritabanı yedeği açılamıyor; güncelleme başlamadı."
 else
   # Panel kapalıysa döküm alınamaz; durmuş veritabanının dosyaları kopyalanır.
   cp -a "$ROOT/data/state/mysql" "$backup_dir/mysql"

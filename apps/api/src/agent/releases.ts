@@ -422,6 +422,7 @@ export class Releases {
     return Object.entries(this.state).map(([name, { active, releases }]) => ({
       name,
       halted: this.policies[name]?.halted ?? null,
+      parked: this.state[name].parked ?? false,
       active,
       container: releases.find((release) => release.id === active)?.container ?? null,
       releases: releases.map((release) => release.id),

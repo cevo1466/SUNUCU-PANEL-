@@ -1,191 +1,100 @@
 "use client";
 
 import { useState } from "react";
-import { CheckIcon, ClipboardDocumentIcon, Cog6ToothIcon } from "@heroicons/react/24/outline";
-import { api, ApiError, type Domain } from "@/lib/api";
-import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
-import { Button } from "@/components/ui/button";
+import { Cog6ToothIcon } from "@heroicons/react/24/outline";
+import { api, type Domain, type NginxConfigResult } from "@/lib/api";
+import { useAction } from "@/lib/useResource";
 import { Badge, Note } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { CopyButton } from "@/components/ui/CopyButton";
+import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { useToast } from "@/components/ui/Toast";
 
-export function NginxConfigView({
-  domainName,
-  content,
-  applied,
-  applyError,
-}: {
-  domainName: string;
-  content: string;
-  applied?: boolean;
-  applyError?: string;
-}) {
-  const toast = useToast();
-  const [copied, setCopied] = useState(false);
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error("Kopyalanamadı", "Tarayıcı panoya yazma izni vermedi. Metni seçip elle kopyalayın.");
-    }
-  }
-
+/** Dosyanın üretilmesi ile Nginx'e uygulanması ayrı sonuçlardır; biri olup öteki olmadıysa açıkça yazar. */
+function Result({ name, result }: { name: string; result: NginxConfigResult }) {
   return (
     <div className="sp-stack">
-      <div className="sp-row">
-        <span className="sp-hint sp-mono">ops/generated/{domainName}.conf</span>
-        <div style={{ marginLeft: "auto" }}>
-          <Button size="sm" variant="secondary" onClick={copy}>
-            {copied ? <CheckIcon aria-hidden="true" /> : <ClipboardDocumentIcon aria-hidden="true" />}
-            {copied ? "Kopyalandı" : "Kopyala"}
-          </Button>
-        </div>
-      </div>
-      <pre className="sp-code">{content}</pre>
-      {applied ? (
-        <Note tone="ok">
-          Config <span className="sp-mono">/etc/nginx/conf.d/{domainName}.conf</span> dosyasına
-          uygulandı ve <span className="sp-mono">proxy-server</span> container&apos;ında Nginx yeniden
-          yüklendi.
-        </Note>
+      {result.applied ? (
+        <Note tone="ok">Yapılandırma sınandı ve Nginx&apos;e uygulandı.{result.https && " HTTPS ayarı korundu."}</Note>
       ) : (
-        <Note tone="warn">
-          Config yalnızca <span className="sp-mono">ops/generated/</span> altına yazıldı; canlı Nginx
-          yapılandırması DEĞİŞMEDİ.
-          {applyError && (
-            <>
-              {" "}
-              Otomatik uygulama başarısız oldu: <span className="sp-mono">{applyError}</span>.
-            </>
-          )}{" "}
-          Yayına almak için sunucuda{" "}
-          <span className="sp-mono">sudo ops/scripts/deploy-vhost.sh {domainName}</span> çalıştırın —
-          script <span className="sp-mono">nginx -t</span> başarısız olursa eski config&apos;i geri
-          yükler.
+        <Note tone="err">
+          Dosya hazırlandı ama Nginx&apos;e uygulanamadı; site önceki yapılandırmayla yayında.
+          {result.apply_error && <> Neden: <span className="sp-mono" translate="no">{result.apply_error}</span></>}
         </Note>
       )}
+      <details className="sp-details">
+        <summary>Üretilen dosyayı göster</summary>
+        <div className="sp-row"><CopyButton size="sm" text={result.content} /></div>
+        <pre className="sp-code" tabIndex={0} aria-label={`${name} Nginx yapılandırması`} translate="no">{result.content}</pre>
+      </details>
     </div>
   );
 }
 
 export function NginxPanel({ domain, onGenerated }: { domain: Domain; onGenerated?: () => void }) {
   const toast = useToast();
-  const [content, setContent] = useState<string | null>(null);
-  const [applied, setApplied] = useState(false);
-  const [applyError, setApplyError] = useState<string | undefined>(undefined);
-  const [busy, setBusy] = useState(false);
+  const { busy, error, run } = useAction();
+  const [pausing, setPausing] = useState(false);
+  const [result, setResult] = useState<NginxConfigResult | null>(null);
 
-  async function togglePublish() {
-    const pausing = !domain.publish_paused;
-    if (pausing && !window.confirm(`${domain.domain_name} yayından kaldırılsın mı? Dosyalar, posta ve DNS silinmez.`)) {
-      return;
-    }
-    setBusy(true);
-    try {
-      await api.setPublishPaused(domain.id, pausing);
+  const publish = (paused: boolean) =>
+    run(async () => {
+      await api.setPublishPaused(domain.id, paused);
       onGenerated?.();
-      toast.ok(pausing ? "Yayın durduruldu" : "Yayın devam ediyor", domain.domain_name);
-    } catch (err) {
-      toast.error("İşlem yapılamadı", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
-    } finally {
-      setBusy(false);
-    }
-  }
+      toast.ok(paused ? "Yayın durduruldu" : "Site yeniden yayında", domain.domain_name);
+    }, undefined, "publish");
 
-  async function generate() {
-    setBusy(true);
-    try {
-      const result = await api.generateNginxConfig(domain.id);
-      setContent(result.content);
-      setApplied(result.applied);
-      setApplyError(result.apply_error);
+  const rebuild = () =>
+    run(async () => {
+      setResult(await api.generateNginxConfig(domain.id));
       onGenerated?.();
-      if (result.applied) {
-        // HTTPS'in korunduğunu SÖYLEMEK önemli: sertifikası olan bir domainde
-        // config yenilemek eskiden siteyi sessizce düz HTTP'ye düşürüyordu.
-        toast.ok(
-          "Nginx'e uygulandı",
-          result.https
-            ? `${domain.domain_name} canlı yapılandırmada; HTTPS bloğu korundu.`
-            : `${domain.domain_name} artık canlı Nginx yapılandırmasında.`,
-        );
-      } else {
-        toast.error(
-          "Config üretildi, Nginx'e uygulanamadı",
-          result.apply_error ?? "Sunucuda manuel deploy-vhost.sh çalıştırılmalı.",
-        );
-      }
-    } catch (err) {
-      toast.error("Config üretilemedi", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
-    } finally {
-      setBusy(false);
-    }
-  }
+    }, undefined, "build");
 
+  const live = domain.nginx_deployed && !domain.publish_paused;
   return (
-    <Panel>
-      <PanelHead
-        title={
-          <>
-            <Cog6ToothIcon aria-hidden="true" />
-            Nginx yapılandırması
-          </>
-        }
-        actions={
-          <>
-            <Badge tone={domain.publish_paused ? "warn" : domain.nginx_deployed ? "ok" : domain.config_generated ? "info" : "neutral"}>
-              {domain.publish_paused
-                ? "Yayın durduruldu"
-                : domain.nginx_deployed
-                ? "Nginx'te yayında"
-                : domain.config_generated
-                  ? "Config üretildi"
-                  : "Config üretilmedi"}
-            </Badge>
-            {domain.nginx_deployed && (
-              <Button variant="ghost" size="sm" onClick={togglePublish} loading={busy}>
-                {domain.publish_paused ? "Yayını devam ettir" : "Yayını durdur"}
-              </Button>
-            )}
-            <Button variant="primary" size="sm" onClick={generate} loading={busy} disabled={domain.publish_paused}>
-              {domain.config_generated ? "Yeniden üret" : "Config üret"}
-            </Button>
-          </>
-        }
-      />
-      <PanelBody>
-        {content ? (
-          <NginxConfigView
-            domainName={domain.domain_name}
-            content={content}
-            applied={applied}
-            applyError={applyError}
-          />
-        ) : (
+    <>
+      <Panel>
+        <PanelHead
+          title={<><Cog6ToothIcon aria-hidden="true" />Yayın</>}
+          actions={<Badge tone={domain.publish_paused ? "warn" : live ? "ok" : "neutral"}>{domain.publish_paused ? "Durduruldu" : live ? "Yayında" : "Yayında değil"}</Badge>}
+        />
+        <PanelBody>
           <div className="sp-stack">
+            {error && <div role="alert"><Note tone="err">{error}</Note></div>}
+            <dl className="sp-kv">
+              <dt>Site klasörü</dt>
+              <dd className="sp-mono" translate="no">{domain.directory_path}</dd>
+              <dt>Klasör durumu</dt>
+              <dd>{domain.directory_exists ? "Sunucuda var" : "Bulunamadı"}</dd>
+            </dl>
             <p className="sp-hint">
-              Domain için HTTP/2 hazır bir Nginx sunucu bloğu üretilir. Dosya{" "}
-              <span className="sp-mono">ops/generated/{domain.domain_name}.conf</span> altına yazılır;
-              canlı yapılandırmaya operatör onayıyla alınır.
+              {domain.publish_paused
+                ? "Ziyaretçiler bakım sayfası görüyor. Dosyalar, veritabanları, posta ve DNS çalışmaya devam eder."
+                : "Barındırma ayarları kaydedildiğinde Nginx dosyası kendiliğinden yenilenir. Elle yenilemek yalnız dosya bozulduysa gerekir; geçersiz dosya uygulanmaz."}
             </p>
-            <table className="sp-table" style={{ border: "1px solid var(--sp-line)" }}>
-              <tbody>
-                <tr>
-                  <th style={{ width: 160 }}>Belge kökü</th>
-                  {/* directory_path zaten domainin belge kökünü (`.../public`) taşır. */}
-                  <td className="sp-mono">{domain.directory_path}</td>
-                </tr>
-                <tr>
-                  <th>Dizin durumu</th>
-                  <td>{domain.directory_exists ? "Sunucuda mevcut" : "Dizin bulunamadı"}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div className="sp-row">
+              {domain.publish_paused ? (
+                <Button variant="primary" loading={busy === "publish"} disabled={busy !== null} onClick={() => void publish(false)}>Yayını devam ettir</Button>
+              ) : (
+                <>
+                  <Button variant={live ? "secondary" : "primary"} loading={busy === "build"} disabled={busy !== null} onClick={() => void rebuild()}>{live ? "Nginx dosyasını yenile" : "Siteyi yayına al"}</Button>
+                  {domain.nginx_deployed && <Button disabled={busy !== null} onClick={() => setPausing(true)}>Yayını durdur</Button>}
+                </>
+              )}
+            </div>
+            {result && <Result name={domain.domain_name} result={result} />}
           </div>
-        )}
-      </PanelBody>
-    </Panel>
+        </PanelBody>
+      </Panel>
+      <ConfirmDialog
+        open={pausing}
+        onClose={() => setPausing(false)}
+        onConfirm={async () => { await publish(true); }}
+        title={`${domain.domain_name} yayından kaldırılsın mı?`}
+        description="Ziyaretçiler siteyi açamaz, bakım sayfası görür. Dosyalar, veritabanları, posta ve DNS kayıtları silinmez; yayını istediğiniz an geri açarsınız."
+        confirmLabel="Yayını durdur"
+      />
+    </>
   );
 }

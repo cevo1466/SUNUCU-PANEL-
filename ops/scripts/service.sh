@@ -577,8 +577,9 @@ case "$CMD" in
     # İlk kurulumda DNS hazır değilse 15 dakikada bir tekrar dene. A kaydı
     # doğru IP'ye dönmeden Certbot çağrılmadığı için gereksiz istek gönderilmez.
     echo "*/15 * * * * sudo -n $ROOT_CTL ssl-bootstrap.sh >> $PROJECT_ROOT/ops/ssl-bootstrap.log 2>&1" >> "$TMP"
-    # Gunluk yedek, gece 02:40 (SSL yenilemesinden once, cakismasin diye).
-    echo "40 2 * * * $PROJECT_ROOT/ops/scripts/backup-scheduled.sh run >> $PROJECT_ROOT/ops/backup.log 2>&1" >> "$TMP"
+    # Yedek plani saat basini 40 gece okunur; varsayilan plan gece 02:40'tir
+    # (SSL yenilemesinden once, cakismasin diye).
+    echo "40 * * * * $PROJECT_ROOT/ops/scripts/backup-scheduled.sh run >> $PROJECT_ROOT/ops/backup.log 2>&1" >> "$TMP"
     # HAFTALIK GERI YUKLEME TESTI (pazar 04:20). Bu satir olmadan yedekler
     # "dogrulanmadi" olarak kalir ve panel onlari yesil GOSTERMEZ — cunku
     # denenmemis yedek, calisir yedek degildir.

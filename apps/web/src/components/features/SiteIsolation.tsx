@@ -13,7 +13,7 @@ import { useToast } from "@/components/ui/Toast";
 function findings(check: IsolationCheck): string[] {
   const list: string[] = [];
   if (check.other_paths > 0)
-    list.push(`PHP kodunda başka bir domainin klasörü geçiyor (${check.other_paths} yol). Site o klasörleri artık okuyamaz.`);
+    list.push(`PHP kodunda başka bir sitenin klasörü geçiyor (${check.other_paths} yol). Site o klasörleri artık okuyamaz.`);
   if (check.outside_links > 0)
     list.push(`${check.outside_links} sembolik bağ domain klasörünün dışını gösteriyor. Bu bağlar artık açılmaz.`);
   if (check.shell_calls > 0)

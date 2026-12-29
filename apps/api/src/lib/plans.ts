@@ -47,6 +47,21 @@ export const planSchema = z.object({
   build_minutes: optionalInt(1, 60),
   max_builds: optionalInt(1, 10),
   daily_deploys: optionalInt(0, 10_000),
+  max_subdomains: optionalInt(0),
+  max_aliases: optionalInt(0),
+  /** Yeni PHP sitesinin sürümü; boşsa panelin varsayılanı. Var olan siteyi değiştirmez. */
+  php_version: z.string().regex(/^\d\.\d$/).nullish().transform((value) => value ?? null),
+  php_memory_mb: optionalInt(32, 4096),
+  php_workers: optionalInt(1, 100),
+  /** Hesabın PHP, Apache, Redis ve görev süreçlerinin toplamı; 100 = bir çekirdek (lib/site-limits.ts). */
+  web_cpu_percent: optionalInt(10, 6400),
+  web_memory_mb: optionalInt(128, 10_000_000),
+  web_processes: optionalInt(20),
+  web_io_mbps: optionalInt(1),
+  /** Site başına eşzamanlı istek ve eşzamanlı dinamik istek. */
+  max_connections: optionalInt(1),
+  entry_processes: optionalInt(1, 10_000),
+  db_connections: optionalInt(1, 10_000),
 }).superRefine((plan, context) => {
   if (!plan.apps_enabled) return;
   // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
@@ -69,7 +84,9 @@ export type Counted = keyof typeof COUNTED;
 
 /** Hesabın bütün domainlerindeki kaynak sayıları; `users.id` ile kullanılır. */
 export const USAGE_SQL = `json_build_object(
-  'domains', (SELECT COUNT(*) FROM domains d WHERE d.user_id = users.id)${Object.entries(COUNTED)
+  'domains', (SELECT COUNT(*) FROM domains d WHERE d.user_id = users.id AND d.parent_id IS NULL),
+  'subdomains', (SELECT COUNT(*) FROM domains d WHERE d.user_id = users.id AND d.parent_id IS NOT NULL),
+  'aliases', (SELECT COUNT(*) FROM domain_aliases x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)${Object.entries(COUNTED)
     .map(
       ([key, { table }]) =>
         `,\n  '${key}', (SELECT COUNT(*) FROM ${table} x JOIN domains d ON d.id = x.domain_id WHERE d.user_id = users.id)`,
@@ -81,12 +98,12 @@ export const USAGE_SQL = `json_build_object(
   'redis_mb', (SELECT COALESCE(SUM(r.memory_mb), 0) FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.user_id = users.id),
   'customers', (SELECT COUNT(*) FROM users c WHERE c.reseller_id = users.id))`;
 
-export type Usage = Record<Counted | "domains" | "apps" | "memory_mb" | "cpus" | "redis_mb" | "customers", number>;
+export type Usage = Record<Counted | "domains" | "subdomains" | "aliases" | "apps" | "memory_mb" | "cpus" | "redis_mb" | "customers", number>;
 export type Plan = PlanInput & { id: number };
 
 export async function accountPlan(pg: Pool | PoolClient, userId: number): Promise<{ plan: Plan | null; usage: Usage }> {
   const { rows } = await pg.query<{ plan: Plan | null; usage: Usage }>(
-    `SELECT (SELECT to_jsonb(p) - 'created_at' FROM hosting_plans p WHERE p.id = users.plan_id) AS plan,
+    `SELECT (SELECT to_jsonb(p) - 'created_at' FROM account_plan(users.id) p) AS plan,
             ${USAGE_SQL} AS usage
        FROM users WHERE id = $1`,
     [userId],
@@ -160,7 +177,7 @@ async function diskScopes(pg: Pool, userId: number): Promise<Array<{ name: strin
   const { rows } = await pg.query<{ name: string; disk_mb: number; ids: number[]; reseller: boolean }>(
     `SELECT p.name, p.disk_mb, owner.id <> $1 AS reseller,
             ARRAY(SELECT x.id FROM users x WHERE x.id = owner.id OR x.reseller_id = owner.id) AS ids
-       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) JOIN hosting_plans p ON p.id = owner.plan_id
+       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) CROSS JOIN LATERAL account_plan(owner.id) p
       WHERE me.id = $1 AND p.disk_mb IS NOT NULL ORDER BY reseller`,
     [userId],
   );

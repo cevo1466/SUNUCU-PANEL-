@@ -20,6 +20,10 @@ const SESSION_COOKIE = "studio_session";
  * giris ekranini gorur.
  */
 const WEBMAIL_HOST_PREFIX = "webmail.";
+const MAIL_SETUP: Record<string, string> = {
+  "/mail/config-v1.1.xml": "/api/mail/autoconfig",
+  "/autodiscover/autodiscover.xml": "/api/mail/autodiscover",
+};
 
 /**
  * CSP nonce'unu ve baslik degerini uretir. Nonce HER ISTEKTE farkli — ayni
@@ -41,7 +45,8 @@ const WEBMAIL_HOST_PREFIX = "webmail.";
 function cspHeader(nonce: string): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    // next dev kaynak haritalarını eval ile yükler; yayın derlemesinde bu izin yoktur.
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data:",
     "font-src 'self' data:",
@@ -104,6 +109,14 @@ async function sessionIsValid(request: NextRequest): Promise<boolean> {
  */
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+
+  // Posta programlarının otomatik ayarı (Thunderbird, Outlook): oturumsuzdur ve her alan adından gelebilir.
+  const automatic = MAIL_SETUP[pathname.toLowerCase()];
+  if (automatic) {
+    const url = request.nextUrl.clone();
+    url.pathname = automatic;
+    return NextResponse.rewrite(url);
+  }
 
   /*
    * WEBMAIL HOSTNAME'I EN BASTA AYRILIR.

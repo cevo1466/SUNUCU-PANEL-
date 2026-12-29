@@ -5,6 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { databaseSizes } from "../lib/database-sizes.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { MAX_IMPORT_BYTES, importSqlDump } from "../lib/db-import.js";
 import { env } from "../env.js";
@@ -55,12 +56,12 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const { rows } = await fastify.pg.query<PanelDatabaseRow>(
@@ -68,8 +69,10 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
       [id],
     );
 
+    const sizes = rows.length ? await databaseSizes(fastify.pg) : null;
     return {
-      databases: rows.map(publicRow),
+      // null: ölçülemedi. MySQL'de tablosu olmayan veritabanı listede yer almaz, o sıfırdır.
+      databases: rows.map((row) => ({ ...publicRow(row), size_bytes: sizes?.[row.engine] ? (sizes[row.engine]!.get(row.db_name) ?? 0) : null })),
       // Kullanıcı adı uydurmak zorunda kalmasın: domain adından türetilmiş
       // bir öneri veriyoruz. Çakışma varsa istemci sonuna sayı ekler.
       suggestion: suggestDbName(domain.domain_name),
@@ -82,12 +85,12 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const parsed = createSchema.safeParse(request.body);
@@ -231,7 +234,7 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
 
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
-      reply.code(404).send({ error: "Domain bulunamadı." });
+      reply.code(404).send({ error: "Alan adı bulunamadı." });
       return null;
     }
 

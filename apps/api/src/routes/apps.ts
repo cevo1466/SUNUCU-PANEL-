@@ -104,7 +104,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/apps/runtimes", { preHandler: fastify.requireAdmin }, async () => {
     const { rows } = await fastify.pg.query<{ id: number; username: string; disk_mb: number | null; apps: number; isolated: number }>(
       `SELECT u.id, u.username, p.disk_mb, COUNT(a.id)::int AS apps, COUNT(a.id) FILTER (WHERE a.runtime = u.id)::int AS isolated
-         FROM users u LEFT JOIN hosting_plans p ON p.id = u.plan_id LEFT JOIN apps a ON a.user_id = u.id AND a.server_id IS NULL
+         FROM users u LEFT JOIN LATERAL account_plan(u.id) p ON TRUE LEFT JOIN apps a ON a.user_id = u.id AND a.server_id IS NULL
         WHERE u.role IN ('customer', 'reseller') GROUP BY u.id, p.disk_mb ORDER BY u.username`,
     );
     const disks = await runtimeDisks();
@@ -539,7 +539,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   const domainParam = async (request: FastifyRequest) => {
     const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) throw new AppError(400, "Geçersiz domain id.");
+    if (id === null) throw new AppError(400, "Geçersiz alan adı numarası.");
     if (!(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) throw new AppError(404, "Alan adı bulunamadı.");
     return id;
   };
@@ -736,7 +736,7 @@ export const wordpressRoutes: FastifyPluginAsync = async (fastify) => {
     const owned = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const body = z
       .object({

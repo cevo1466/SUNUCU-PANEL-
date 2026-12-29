@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowPathIcon, ClockIcon, LockClosedIcon, ServerStackIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type ServerHealth } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { AppShell, PageHeader } from "@/components/layout/AppShell";
+import { PageHeader, ToolsCrumb } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -52,23 +52,23 @@ export function ServerPageFrame({
 }) {
   if (state.denied) {
     return (
-      <AppShell>
-        <PageHeader title={title} breadcrumb="Sunucu" />
+      <>
+        <PageHeader title={title} breadcrumb={ToolsCrumb} />
         <Panel>
           <EmptyState
             icon={LockClosedIcon}
             title="Bu sayfa yalnız yöneticiye açık"
-            text="Sunucu bilgileri diğer sitelerin adreslerini de içerir. Kendi sitelerinizin durumunu Domainler sayfasında görebilirsiniz."
+            text="Sunucu bilgileri diğer sitelerin adreslerini de içerir. Kendi sitelerinizin durumunu Alan adları sayfasında görebilirsiniz."
           />
         </Panel>
-      </AppShell>
+      </>
     );
   }
   return (
-    <AppShell>
+    <>
       <PageHeader
         title={title}
-        breadcrumb="Sunucu"
+        breadcrumb={ToolsCrumb}
         actions={
           <Button variant="secondary" size="sm" onClick={state.load} loading={state.refreshing}>
             <ArrowPathIcon aria-hidden="true" />
@@ -84,7 +84,7 @@ export function ServerPageFrame({
         )}
         {children}
       </div>
-    </AppShell>
+    </>
   );
 }
 
@@ -280,7 +280,7 @@ export function JobsPanel({
         ) : (
           <>
             <div className="sp-table-wrap">
-              <table className="sp-table">
+              <table className="sp-table sp-table--stack">
                 <thead>
                   <tr>
                     <th>İş</th>
@@ -294,7 +294,7 @@ export function JobsPanel({
                 <tbody>
                   {health.jobs.map((job) => (
                     <tr key={`${job.label}-${job.schedule}`}>
-                      <td>
+                      <td data-label="İş">
                         <strong>{job.label}</strong>
                         {!job.enabled && <span className="sp-hint"> (kapalı)</span>}
                         {job.quiet && (
@@ -304,10 +304,10 @@ export function JobsPanel({
                           </>
                         )}
                       </td>
-                      <td className="sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
+                      <td data-label="Zamanlama" className="sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
                         {job.schedule}
                       </td>
-                      <td style={{ color: "var(--sp-ink-muted)" }}>
+                      <td data-label="Son çıktı" style={{ color: "var(--sp-ink-muted)" }}>
                         {job.lastOutputAt ? formatDateTime(job.lastOutputAt) : "hiç yazmadı"}
                       </td>
                       <td className="sp-cell-actions">

@@ -1,6 +1,6 @@
 # Studio Panel
 
-Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten hosting paneli. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
+Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten Türkçe öncelikli hosting paneli (Türkçe ve İngilizce arayüz). Ayırt edici özelliği, bir alan adının sorununu kanıtıyla açıklayan ve onaylı onarım sunan **Studio Teşhis**'tir. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
 
 ![Kurulum sihirbazı, ilerleme ekranı](docs/images/kurulum-ilerleme.webp)
 
@@ -77,7 +77,7 @@ Güncelle butonu olmayan eski kurulumlarda bir kez şu komutu çalıştır; sonr
 sudo bash -c 'cd /opt/studio-panel-installer && git pull --ff-only origin main && bash update.sh'
 ```
 
-Panel güncellemesi yeni sürümü çalışan panelin yanında açar, verilerin kopyasıyla dener ve istekleri ona aktarır; siteler, posta, DNS, FTP ve veritabanları çalışmaya devam eder. Yeni sürüm denemeyi geçemezse eski panel hizmeti sürdürür. Veritabanları her güncellemeden önce yedeklenir, ama hiçbir geri dönüş müşteri verisini eski yedekle değiştirmez. **v2.0.0'dan ilk geçişte** ve Nginx, PHP, veritabanı gibi altyapı paketleri yenilenirken siteler kısa süre kapanır; panel bunu baştan söyler ([geçiş rehberi](docs/MIGRATION_V2_TO_V2_1.md), [güncelleme türleri](docs/UPGRADE_AND_ROLLBACK.md)). Altyapı güvenlik düzeltmeleri için ayda bir bakım saatinde `sudo bash update.sh --infra` çalıştırın. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
+Panel güncellemesi yeni sürümü çalışan panelin yanında açar, verilerin kopyasıyla dener ve istekleri ona aktarır; siteler, posta, DNS, FTP ve veritabanları çalışmaya devam eder. Yeni sürüm denemeyi geçemezse eski panel hizmeti sürdürür. Veritabanları her güncellemeden önce yedeklenir, ama hiçbir geri dönüş müşteri verisini eski yedekle değiştirmez. **v2.x → v3.0.0** (`deploy/infra-level = 2`), **v2.0.0'dan ilk geçişte** ve Nginx, PHP, veritabanı gibi altyapı paketleri yenilenirken siteler bir kez kısa süre kapanır; panel bunu baştan söyler ([v3.0.0 yükseltme rehberi](docs/UPGRADE_TO_V3_TR.md), [güncelleme türleri](docs/UPGRADE_AND_ROLLBACK.md)). Altyapı güvenlik düzeltmeleri için ayda bir bakım saatinde `sudo bash update.sh --infra` çalıştırın. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
 
 ### Yeni sürüm yayınlama
 
@@ -103,7 +103,7 @@ Depo özel tutulursa yukarıdaki kurulum komutları çalışmaz. Bu durumda yeni
 
 ## Kurulan bileşenler
 
-Next.js web ve webmail, Fastify API, PostgreSQL 16, MariaDB, Redis, PHP-FPM 8.4, Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot, OpenDKIM, Pure-FTPd, Certbot ve cron. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
+Next.js web ve webmail (Türkçe ve İngilizce), Fastify API, PostgreSQL 16, MariaDB, Redis, çoklu PHP-FPM (8.3, 8.4, 8.5), site bazlı isteğe bağlı Apache (`.htaccess`), Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot (Sieve kuralları dahil), OpenDKIM, Pure-FTPd, Certbot, `age` şifreli ayar yedeği ve cron. Studio Teşhis, WordPress Merkezi, Taşıma Merkezi, artımlı/parça parça yedekleme, ekip üyeleri, abonelik yönetimi ve cgroup v2 kaynak sınırları kurulumla hazır gelir. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
 
 Dosya yöneticisinde `.zip`, `.tar.gz` ve `.tgz` arşivleri yüklenip bulundukları klasöre çıkartılabilir. Yedekleme her domainin dosyalarını, paneldeki domain ayarlarını, posta/FTP hesap özetlerini ve tanımlı veritabanlarının dökümlerini kapsar. Yedekler aynı VDS üzerinde tutulur; başka VDS'ye kopyalama için ayrıca uzak yedek hedefi gerekir.
 
@@ -138,7 +138,7 @@ Sertifikalar `/etc/letsencrypt/custom/<alan-adı>/` altında (yalnızca root) tu
 
 ## Yedek kontrolü
 
-Yeni kurulumda otomatik yedekleme kapalıdır. Yönetici panelin **Yedekler** ekranından açtığında tüm domainler günlük 02:40 UTC'de yedeklenir, son yedekler pazar 04:20 UTC'de doğrulanır. Aynı düğmeden kapatılabilir. Ekranda her domain için **Yedek al** düğmesi de vardır; otomatik zamanlayıcıdan bağımsızdır. SSH üzerinden elle çalıştırmak için:
+Yeni kurulumda otomatik yedekleme kapalıdır. Yönetici panelin **Yedekler** ekranından açtığında tüm domainler günlük 02:40 UTC'de yedeklenir, son yedekler pazar 04:20 UTC'de doğrulanır. Saat, sıklık, saklama sayısı ve artımlı yedek site başına değiştirilebilir. Neyin yedekte olup olmadığı [yedeğin kapsamı](docs/BACKUP_SCOPE.md) belgesindedir. Aynı düğmeden kapatılabilir. Ekranda her domain için **Yedek al** düğmesi de vardır; otomatik zamanlayıcıdan bağımsızdır. SSH üzerinden elle çalıştırmak için:
 
 ```bash
 docker exec <konteyner-adı> su - <kullanıcı-adı> -c 'cd /var/www/vhosts/studio-panel && ops/scripts/backup-run.sh'
@@ -167,6 +167,8 @@ Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` d
 - [Yol haritası](docs/ROADMAP.md) ve [uygulama durumu](docs/IMPLEMENTATION_STATUS.md)
 - [Güvenlik](docs/SECURITY.md): [güvenlik duvarı](docs/FIREWALL.md), [Fail2ban](docs/FAIL2BAN.md), [WAF ve zararlı yazılım taraması](docs/WAF.md), [e-posta koruması](docs/MAIL_SECURITY.md), [DNSSEC ve ikincil DNS](docs/DNSSEC.md)
 - [Test raporu](docs/TEST_REPORT.md)
+- [v3.0.0 yükseltme rehberi](docs/UPGRADE_TO_V3_TR.md) ve [sorun giderme](docs/TROUBLESHOOTING.md)
 - [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.1.0'dan](docs/MIGRATION_V2_1_TO_V2_2.md) ve [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md), [değişiklikler](CHANGELOG.md)
+- [Yedeğin kapsamı](docs/BACKUP_SCOPE.md), [Taşıma Merkezi](docs/MIGRATION_CENTER.md), [Hesaplar ve abonelikler](docs/ACCOUNTS.md), [Lisanslama](docs/LICENSING.md)
 - [Disk kotası](docs/QUOTA_MANAGEMENT.md), [müşteri yalıtımı](docs/TENANT_ISOLATION.md), [uzak sunucuda yayın](docs/MULTI_SERVER_DEPLOYMENT.md)
 - [Felaketten kurtarma](docs/DISASTER_RECOVERY.md) ve [API](docs/API.md)

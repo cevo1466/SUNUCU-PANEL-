@@ -1,85 +1,35 @@
 "use client";
 
+import type { ReactNode } from "react";
+import Link from "next/link";
 import { GlobeAltIcon } from "@heroicons/react/24/outline";
 import type { Domain } from "@/lib/api";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
+import { EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
+import { Button } from "@/components/ui/button";
 import { Panel, PanelBody } from "@/components/ui/Panel";
-import { EmptyState, LoadingRow } from "@/components/ui/Bits";
-import Link from "next/link";
 
-/**
- * Servis sayfalarında (dosya, yedek) hangi domain üzerinde çalışılacağını
- * seçtirir. Tek domain varsa seçici yerine doğrudan o domain kullanılır.
- */
-export function DomainPicker({
-  domains,
-  selectedId,
-  onSelect,
-  label,
-}: {
-  domains: Domain[];
-  selectedId: number | null;
-  onSelect: (id: number) => void;
-  label: string;
-}) {
-  if (domains.length <= 1) return null;
-
+/** Alan adı listesi yüklenirken, okunamadığında veya boşken servis sayfalarının ortak durumu. */
+export function DomainGate({ domains, children }: { domains: Domain[] | null; children: (domains: Domain[]) => ReactNode }) {
+  const { domainsError, reloadDomains } = useShell();
+  if (domains?.length) return <>{children(domains)}</>;
+  if (domains === null && domainsError) return <Note tone="err">{domainsError} <Button size="sm" onClick={() => void reloadDomains()}>Yeniden dene</Button></Note>;
   return (
-    <div className="sp-row">
-      <label className="sp-row" style={{ gap: 8 }}>
-        <span className="sp-label">{label}</span>
-        <select
-          className="sp-select"
-          style={{ width: "auto", minWidth: 220 }}
-          value={selectedId ?? ""}
-          onChange={(event) => onSelect(Number(event.target.value))}
-        >
-          {domains.map((domain) => (
-            <option key={domain.id} value={domain.id}>
-              {domain.domain_name}
-            </option>
-          ))}
-        </select>
-      </label>
-    </div>
+    <Panel>
+      <PanelBody flush>
+        {domains === null ? <LoadingRow label="Alan adları yükleniyor" /> : <EmptyState icon={GlobeAltIcon} title="Önce bir alan adı ekleyin" text="Bu sayfa, üst çubukta seçili alan adıyla çalışır." action={<Link className="sp-btn sp-btn--primary" href="/domains">Alan adlarına git</Link>} />}
+      </PanelBody>
+    </Panel>
   );
 }
 
-/** Domain listesi boş/yükleniyorken servis sayfalarının ortak durumu. */
-export function DomainGate({
-  domains,
-  children,
-}: {
-  domains: Domain[] | null;
-  children: (domains: Domain[]) => React.ReactNode;
-}) {
-  if (domains === null) {
-    return (
-      <Panel>
-        <PanelBody flush>
-          <LoadingRow label="Domainler yükleniyor" />
-        </PanelBody>
-      </Panel>
-    );
-  }
-
-  if (domains.length === 0) {
-    return (
-      <Panel>
-        <PanelBody flush>
-          <EmptyState
-            icon={GlobeAltIcon}
-            title="Önce bir domain ekleyin"
-            text="Bu sayfa domain başına çalışır. Domain eklendiğinde burada görünür."
-            action={
-              <Link className="sp-btn sp-btn--primary" href="/domains">
-                Domainlere git
-              </Link>
-            }
-          />
-        </PanelBody>
-      </Panel>
-    );
-  }
-
-  return <>{children(domains)}</>;
+/** Tek alan adı üzerinde çalışan sayfa. Site üst çubuktan seçilir; seçim değişince içerik baştan kurulur. */
+export function SitePage({ title, breadcrumb, children }: { title: string; breadcrumb?: ReactNode; children: (domain: Domain) => ReactNode }) {
+  const { domains, domain } = useShell();
+  return (
+    <>
+      <PageHeader title={title} breadcrumb={breadcrumb} sub={domain && <Link className="sp-link" href={`/domains/${domain.id}`} translate="no">{domain.domain_name}</Link>} />
+      <DomainGate domains={domains}>{(list) => { const current = domain ?? list[0]; return <div className="sp-stack" key={current.id}>{children(current)}</div>; }}</DomainGate>
+    </>
+  );
 }

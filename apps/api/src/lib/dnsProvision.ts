@@ -1,6 +1,8 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
+import { env } from "../env.js";
+import { generateDkimKeyPair } from "./dkim.js";
 import { rootArgs } from "./root.js";
 import type { CloudflareClient, DnsRecordInput } from "./cloudflare.js";
 import { CloudflareError } from "./cloudflare.js";
@@ -52,7 +54,7 @@ const TTL = 3600;
  */
 export function buildDefaultDnsRecords(
   domainName: string,
-  opts: { serverIp: string | null; dkimTxtValue: string },
+  opts: { serverIp: string | null; dkimTxtValue: string; panelHost?: string },
 ): BuildDefaultDnsRecordsResult {
   const { serverIp, dkimTxtValue } = opts;
   const warnings: string[] = [];
@@ -117,6 +119,12 @@ export function buildDefaultDnsRecords(
       weight: 1,
       port,
     });
+  }
+
+  // Outlook ve Thunderbird ayarı panelin adresinden alır (routes/mail-rules.ts).
+  if (opts.panelHost && opts.panelHost !== domainName) {
+    records.push({ record_type: "SRV", name: `_autodiscover._tcp.${domainName}`, content: opts.panelHost, ttl: TTL, priority: 0, weight: 0, port: 443 });
+    records.push({ record_type: "CNAME", name: `autoconfig.${domainName}`, content: opts.panelHost, ttl: TTL, proxied: false });
   }
 
   return { records, warnings };
@@ -377,4 +385,60 @@ export async function applyDomainLocalDns(
     warnings,
     content,
   };
+}
+
+/**
+ * Domain oluşturulduktan sonra öneri DNS kayıtlarını (A/CNAME/MX/SPF/DKIM/
+ * DMARC/SRV) YEREL dns_records tablosuna cloudflare_id=NULL ile ekler.
+ * Gerçek Cloudflare'e gönderim burada YAPILMAZ — guard.json'daki "Cloudflare
+ * DNS kaydı ekleme/değişiklik/silme" onay şartı ve mevcut kod temkini
+ * gereği bu, admin'in ayrı tetiklediği bir aksiyon (dns.ts push-to-cloudflare
+ * route'u) olmalı. Hata durumunda domain oluşturmayı ENGELLEMEZ — sadece
+ * warnings olarak döner (nginx config'in "üretildi ama uygulanamadı"
+ * deseniyle aynı felsefe).
+ */
+export async function provisionDefaultDns(
+  pg: { query: (text: string, params?: unknown[]) => Promise<unknown> },
+  domainId: number,
+  domainName: string,
+): Promise<{ warnings: string[] }> {
+  const warnings: string[] = [];
+  let dkimTxtValue = "";
+  try {
+    const dkim = await generateDkimKeyPair(domainName);
+    dkimTxtValue = dkim.dnsTxtValue;
+  } catch (err) {
+    warnings.push(`DKIM anahtarı üretilemedi: ${(err as Error).message}`);
+  }
+
+  const { records, warnings: buildWarnings } = buildDefaultDnsRecords(domainName, {
+    serverIp: env.SERVER_PUBLIC_IP ?? null,
+    dkimTxtValue: dkimTxtValue || "v=DKIM1; k=rsa; p=",
+    panelHost: env.PANEL_HOSTNAME,
+  });
+  warnings.push(...buildWarnings);
+
+  try {
+    for (const record of records) {
+      await pg.query(
+        `INSERT INTO dns_records (domain_id, record_type, name, content, ttl, priority, weight, port, proxied, cloudflare_id, synced_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, NULL, NOW())`,
+        [
+          domainId,
+          record.record_type,
+          record.name,
+          record.content,
+          record.ttl,
+          record.priority ?? null,
+          record.weight ?? null,
+          record.port ?? null,
+          record.proxied ?? false,
+        ],
+      );
+    }
+  } catch (err) {
+    warnings.push(`Öneri DNS kayıtları yazılamadı: ${(err as Error).message}`);
+  }
+
+  return { warnings };
 }
