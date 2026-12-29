@@ -40,6 +40,9 @@ denied 'B sitesinin geçici dosyaları kapalı' "ls /var/lib/panel-state/site-tm
 denied 'kendi posta kutuları PHP ye kapalı' 'ls /var/www/vhosts/a.test/mail'
 denied 'posta dizini değiştirilemiyor' 'mv /var/www/vhosts/a.test/mail /var/www/vhosts/a.test/eski'
 denied 'SSL anahtarları kapalı' 'ls /etc/letsencrypt/live /var/lib/panel-state/ssl/mail-key.pem'
+denied 'sunucunun süreçleri görünmüyor' 'test -e /proc/1/cmdline || ps -o args | grep -qE "[m]ariadbd|[d]ovecot"'
+denied 'çekirdek günlüğü kapalı' 'head -c 1 /dev/kmsg'
+is 'yetki yükselten dosya yalnız posta ve parola denetimi için var' '/usr/sbin/postdrop /usr/sbin/postqueue /usr/sbin/unix_chkpwd' "$(run_in a.test 'find / -xdev -perm /6000 -type f -perm -o+x 2>/dev/null | sort | xargs')"
 denied 'site kaydı değiştirilemiyor' 'rm /var/lib/panel-state/site-users/a.test'
 put_file "$A" public/ac.php '<?php echo @file_get_contents("/etc/passwd") === false ? "kapali" : "acik";'
 is 'open_basedir domain dışını kapatıyor' kapali "$(site a.test /ac.php)"

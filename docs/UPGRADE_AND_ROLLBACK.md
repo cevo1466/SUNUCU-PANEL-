@@ -14,6 +14,17 @@ aynıysa yönetim güncellemesi yapar. Farklıysa altyapıyı da yeniler; panel 
 
 Ölçülen kesintiler [TEST_REPORT.md](TEST_REPORT.md) içindedir.
 
+### Güncelleme öncesi denetim
+
+`update.sh` hiçbir şeye dokunmadan önce `update-check.sh`'ı çalıştırır: işletim sistemi, bellek, boş disk ve dosya
+sayısı, IPv6 çekirdek desteği, şemanın bu sürüme yükseltilebilir olması, MariaDB/PostgreSQL sürümü, altyapı
+kesintisi gerekip gerekmediği ve son yedeğin yaşı. Engel varsa nedenini ve çözümünü yazıp durur; o ana kadar hiçbir
+şey değişmemiştir. Denetimi tek başına, istediğiniz zaman çalıştırabilirsiniz:
+
+```bash
+cd /opt/studio-panel-installer && sudo bash update-check.sh
+```
+
 ### Yönetim güncellemesi adım adım
 
 1. Yeni imaj derlenir. MariaDB ve PostgreSQL'in dökümü alınır (`data/upgrade-backups/<zaman>`).

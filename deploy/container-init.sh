@@ -13,6 +13,21 @@ rm -f /run/panel-boot-failed /run/panel-boot-done
 need() { [[ -n "${!1:-}" ]] || die "$1 eksik"; }
 for key in PANEL_HOSTNAME MAIL_HOSTNAME SERVER_PUBLIC_IP PANEL_OWNER_EMAIL DATABASE_URL STUDIO_PG_PASSWORD SESSION_SECRET PANEL_SHELL_USER MYSQL_ADMIN_PASSWORD; do need "$key"; done
 
+# Site kullanıcısı başka sitenin ya da servisin süreçlerini, komut satırlarını ve çekirdek günlüğünü görmesin.
+mount -o "remount,hidepid=2,gid=$(id -g "$PANEL_SHELL_USER")" /proc 2>/dev/null || log "UYARI: Süreç listesi siteler arasında gizlenemedi"
+chmod 0600 /dev/kmsg 2>/dev/null || true
+
+# cgroup v2'de içinde süreç duran grubun alt gruplarına sınır konamaz. Açılıştaki süreçler ayrı bir gruba alınır;
+# hesap sınırları (limits-ctl.py) ve iç Docker'ın kendi sınırları ancak böyle çalışır. Konteynerin kendi cgroup
+# ad alanı yoksa kök, sunucunun köküdür ve dokunulmaz.
+if [[ -f /sys/fs/cgroup/cgroup.controllers && "$(cat /proc/self/cgroup)" == '0::/' ]]; then
+  mkdir -p /sys/fs/cgroup/panel
+  while read -r pid; do echo "$pid" > /sys/fs/cgroup/panel/cgroup.procs || true; done 2>/dev/null < <(cat /sys/fs/cgroup/cgroup.procs)
+  for controller in $(cat /sys/fs/cgroup/cgroup.controllers); do
+    echo "+$controller" > /sys/fs/cgroup/cgroup.subtree_control 2>/dev/null || true
+  done
+fi
+
 mkdir -p "$STATE" /var/www/vhosts /etc/nginx
 # Domain creation runs as the panel account; the bind-mount root must be
 # writable even when Docker created the host directory as root.

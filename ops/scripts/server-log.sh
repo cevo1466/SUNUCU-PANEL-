@@ -29,7 +29,7 @@ show() {
     docker) files "$STATE/dockerd.log" ;;
     nginx) docker logs --tail "$LINES_MAX" proxy-server 2>&1 ;;
     site)
-      [[ "${2:-}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && "$2" != *..* ]] || fail "Geçersiz domain."
+      [[ "${2:-}" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ && "$2" != *..* && "${#2}" -le 253 ]] || fail "Geçersiz domain."
       case "${3:-}" in access|error) ;; *) fail "Geçersiz günlük türü." ;; esac
       docker exec proxy-server sh -c 'cat "$1.1" "$1" 2>/dev/null; true' sh "/var/log/nginx/$2.$3.log"
       ;;

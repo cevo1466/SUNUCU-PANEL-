@@ -67,14 +67,14 @@ append INBOX sonradan '10 Jun 2025' ''; resume; is 'yalnız yeni ileti geldi' '6
 # Kayıt defteri kaybolsa bile (yarıda kesilme) kutudaki iletiler tanınır.
 px sh -c "rm -f /var/lib/panel-state/mail-import/$JOB/done.sqlite"; resume
 is 'kayıt kaybolunca da çoğalmıyor' '6 6' "$(total) $(status skipped)"
-docker exec -u 1001 "$OTHER" sh -c 'd=/var/www/vhosts/kaynak.test/mail/eski/cur; for i in $(seq 1 1500); do printf "From: a@dis.test\r\nSubject: toplu$i\r\nMessage-ID: <t$i@kaynak.test>\r\n\r\ngovde $i\r\n" > "$d/1700000000.t$i.kaynak:2,S"; done'
+docker exec -u 1001 "$OTHER" sh -c 'd=/var/www/vhosts/kaynak.test/mail/eski/cur; for i in $(seq 1 4000); do printf "From: a@dis.test\r\nSubject: toplu$i\r\nMessage-ID: <t$i@kaynak.test>\r\n\r\ngovde $i\r\n" > "$d/1700000000.t$i.kaynak:2,S"; done'
 must POST "/api/domains/$H/mail/imports/$JOB/resume" "{\"password\":\"$TEST_PASSWORD\"}"
 moving() { (( $(status copied) > 20 )); }; until_ok 40 moving
 must POST "/api/domains/$H/mail/imports/$JOB/stop"; until_ok 30 finished; is 'iş durduruldu' stopped "$(status state)"; note "durdurulduğunda aktarılan: $(status copied)"
 must POST "/api/domains/$H/mail/imports/$JOB/resume" "{\"password\":\"$TEST_PASSWORD\"}"; until_ok 40 moving
 px sh -c "pkill -9 -f 'imap-import.py run' || true"; sleep 1
 is 'öldürülen iş yarıda kaldı diye görünüyor' failed "$(status state)"
-resume; is 'kesilen iş sürdürüldü, çift ya da eksik ileti yok' 1506 "$(total)"
+resume; is 'kesilen iş sürdürüldü, çift ya da eksik ileti yok' 4006 "$(total)"
 is 'hiçbir konu iki kez yok' 0 "$(px doveadm fetch -u yeni@hedef.test hdr.message-id mailbox INBOX ALL | grep -i kaynak.test | sort | uniq -d | wc -l)"
 hasnt 'parola diske veya günlüğe yazılmadı' "$TEST_PASSWORD" "$(px sh -c "grep -rl -- '$TEST_PASSWORD' /var/lib/panel-state/mail-import /var/lib/panel-state/log $PANEL/ops/*.log 2>/dev/null | head; grep -rh -- '$TEST_PASSWORD' /var/lib/panel-state/mail-import 2>/dev/null | head -c 200")"
 

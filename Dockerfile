@@ -32,12 +32,15 @@ ARG WP_CLI_SHA256=c34f478b7094c3495aa52b03dc8a1957cd8edbfe22c619b45d0796a1f3d35f
 RUN curl -fsSL --retry 3 -o /usr/local/share/wp-cli.phar "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar" \
     && echo "$WP_CLI_SHA256  /usr/local/share/wp-cli.phar" | sha256sum -c - >/dev/null && chmod 0644 /usr/local/share/wp-cli.phar
 
+# sudo yalnız panel kullanıcısına açıktır; kullanılmayan yetki yükselten dosyaların biti kaldırılır.
 ARG PANEL_SHELL_USER=devuser
 ENV PANEL_SHELL_USER="${PANEL_SHELL_USER}"
 RUN addgroup -g 1001 "$PANEL_SHELL_USER" \
     && adduser -D -u 1001 -G "$PANEL_SHELL_USER" -h "/home/$PANEL_SHELL_USER" -s /bin/sh "$PANEL_SHELL_USER" \
     && printf '%s ALL=(root) NOPASSWD: /opt/panel-template/ops/scripts/root.sh\n' "$PANEL_SHELL_USER" > "/etc/sudoers.d/$PANEL_SHELL_USER" \
     && chmod 0440 "/etc/sudoers.d/$PANEL_SHELL_USER" \
+    && chgrp "$PANEL_SHELL_USER" /usr/bin/sudo && chmod 4750 /usr/bin/sudo \
+    && for file in /usr/sbin/suexec /usr/lib/mariadb/plugin/auth_pam_tool_dir/auth_pam_tool /usr/bin/crontab /usr/bin/wall /bin/mount /bin/umount; do if [ -e "$file" ]; then chmod a-s "$file"; fi; done \
     && printf '%s\n' 'if [ -r /var/www/vhosts/studio-panel/.env.loopkit ]; then set -a; . /var/www/vhosts/studio-panel/.env.loopkit; set +a; fi' >> "/home/$PANEL_SHELL_USER/.profile" \
     && mkdir -p /opt/panel-releases/image /etc/opendkim \
     && ln -s /opt/panel-releases/image /opt/panel-template

@@ -139,7 +139,7 @@ export function probe(domainName: string): Promise<number | null> {
         path: "/",
         timeout: 20_000,
         // Bu başlıkla HTTPS yönlendirmesine takılmadan içeriğe ulaşılır.
-        headers: { Host: domainName, "X-Forwarded-Proto": "https" },
+        headers: { Host: domainName, "X-Forwarded-Proto": "https", "User-Agent": "StudioPanel-Kontrol" },
       },
       (response) => {
         response.resume();

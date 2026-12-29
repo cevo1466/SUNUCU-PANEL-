@@ -97,7 +97,7 @@ printf '#!/bin/sh\necho dump\n' > "$ROOT/stubs/pg_dumpall"
 chmod +x "$ROOT"/stubs/*
 printf 'detect_host_os() { :; }\ninstall_updater_tools() { :; }\n' > "$ROOT/host-packages.sh"
 printf 'exit 0\n' > "$ROOT/panel-updater.sh"
-cp "$SOURCE"/{update.sh,host-network.sh} "$ROOT/"
+cp "$SOURCE"/{update.sh,update-check.sh,host-network.sh} "$ROOT/"
 git -C "$ROOT" init -q
 printf 'data/\n.env\n' > "$ROOT/.gitignore"
 
@@ -254,6 +254,28 @@ scenario_yedek_yok() {
   (cd "$ROOT" && bash update.sh) >> "$WORK/log" 2>&1 && fail 'yedek alınamadan güncelleme sürdü' || true
   expect_version v1.0.0 'yedek alınamayınca'
   pass 'yedek alınamazsa eski sürüm ve imaj etiketi yerinde'
+}
+
+# Uygun olmayan sunucuda derlemeye bile başlanmaz.
+scenario_on_denetim() {
+  install_old; source_version v1.1.0
+  before=$(docker image inspect "$NAME:local" --format '{{.Id}}')
+  printf 'MemAvailable: 200000 kB\nSwapFree: 0 kB\n' > "$WORK/meminfo"
+  (cd "$ROOT" && PANEL_MEMINFO="$WORK/meminfo" bash update.sh) > "$WORK/out" 2>&1 && fail 'bellek yetmezken güncelleme sürdü' || true
+  grep -q 'en az 700 MB' "$WORK/out" || fail "bellek nedeni yazılmadı: $(cat "$WORK/out")"
+  (cd "$ROOT" && PANEL_IF_INET6="$WORK/yok" bash update.sh) > "$WORK/out" 2>&1 && fail 'IPv6 modülü yokken güncelleme sürdü' || true
+  grep -q 'ipv6.disable=1' "$WORK/out" || fail 'IPv6 nedeni yazılmadı'
+  # Sahte veritabanı kaydı: önce v1.0.0'dan eski, sonra bu sürümden yeni.
+  for case in 'eski|1700000000000_ilk|v1.0.0.dan eski' "yeni|1788300000000_ssl-custom\n9900000000000_gelecek|bu sürümden yeni"; do
+    IFS='|' read -r label rows text <<<"$case"
+    printf '#!/bin/sh\nprintf "%s\\n"\n' "$rows" > "$WORK/psql"; docker cp "$WORK/psql" "$NAME:/usr/local/bin/psql" >/dev/null; docker exec "$NAME" chmod +x /usr/local/bin/psql
+    (cd "$ROOT" && bash update.sh) > "$WORK/out" 2>&1 && fail "$label şemayla güncelleme sürdü" || true
+    grep -q "$text" "$WORK/out" || fail "$label şema nedeni yazılmadı: $(cat "$WORK/out")"
+  done
+  [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$before" ]] || fail 'denetim geçmeden imaj değişti'
+  [[ ! -e "$ROOT/data/upgrade-backups/progress" ]] || fail 'denetim geçmeden güncelleme kaydı açıldı'
+  expect_version v1.0.0 'ön denetim'
+  pass 'uygun olmayan sunucuda güncelleme hiçbir şeyi değiştirmeden durdu'
 }
 
 "scenario_$1"

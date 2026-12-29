@@ -305,12 +305,17 @@ def status(_) -> dict:
 
 def site(_) -> dict:
     data = request()
-    set_site(need_domain(data.get("domain")), clean_policy(data.get("policy")))
+    if "policy" not in data:
+        raise Failure("Erişim kuralı eksik.")
+    set_site(need_domain(data.get("domain")), clean_policy(data["policy"]))
     return {"ok": True}
 
 
 def panel(_) -> dict:
-    policy = clean_policy(request().get("policy"))
+    data = request()
+    if "policy" not in data:  # Eksik alan "kısıtlama yok" sayılmaz; kural ancak açıkça null verilerek kaldırılır.
+        raise Failure("Erişim kuralı eksik.")
+    policy = clean_policy(data["policy"])
     if policy and policy["codes"] and not info():
         raise Failure("Ülke verisi henüz indirilmedi. Önce veriyi indirin.")
     write(POLICIES, json.dumps({**policies(), "panel": policy}))
