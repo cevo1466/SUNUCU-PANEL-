@@ -50,6 +50,7 @@ import githubAppsRoutes from "./routes/github-apps.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
 import productRoutes from "./routes/product.js";
+import tasksRoutes from "./routes/tasks.js";
 import subscriptionsRoutes from "./routes/subscriptions.js";
 import { startSecurityEvents } from "./lib/security-events.js";
 import { startAlertMonitor } from "./lib/alerts.js";
@@ -193,6 +194,7 @@ export async function buildServer() {
   await fastify.register(customersRoutes);
   await fastify.register(subscriptionsRoutes);
   await fastify.register(productRoutes);
+  await fastify.register(tasksRoutes);
   await fastify.register(brandingRoutes);
   await fastify.register(filesRoutes);
   await fastify.register(backupsRoutes);

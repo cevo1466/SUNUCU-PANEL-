@@ -109,7 +109,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
               [request.currentUser!.id],
             );
     const allowed = request.currentUser!.member?.domains ?? null;
-    return { domains: rows.filter((row) => allowed === null || allowed.includes(row.id)).map(serializeDomain) };
+    return { domains: rows.filter((row) => allowed === null || allowed.includes(row.id)).map(serializeDomain), server_ip: env.SERVER_PUBLIC_IP ?? null };
   });
 
   /**
