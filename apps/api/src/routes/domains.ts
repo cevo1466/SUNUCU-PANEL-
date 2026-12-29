@@ -4,9 +4,6 @@ import { destroyUserSessions } from "../lib/session.js";
 import { disableTwoFactor } from "../lib/two-factor.js";
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import type { Role } from "@studio-panel/shared";
-import fs from "node:fs/promises";
-import path from "node:path";
-import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createDomainInputSchema, passwordField } from "@studio-panel/shared";
@@ -15,66 +12,32 @@ import {
   InvalidDomainError,
   createDomainDirectory,
   directoryExists,
-  domainBackupPath,
-  domainConfPath,
-  domainRootPath,
-  GENERATED_DIR,
   getOwnedDomain,
   isConfigGenerated,
   isNginxDeployed,
   isPublishPaused,
   parseIdParam,
-  VHOSTS_ROOT,
 } from "../lib/domain.js";
-import { zoneFilePath } from "../lib/localDns.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { readRuntime, type RuntimeType } from "../lib/runtime.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
-import { redisCtl } from "../lib/redis.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
 import { env } from "../env.js";
-import { applyPureFtpdReload, writePureFtpdPasswd } from "../lib/ftp.js";
-import { applyMailReload, writeDovecotUsers } from "../lib/mail.js";
-import { dropDatabasesForDomain, generateDbPassword, withAccountLock } from "../lib/databases.js";
+import { generateDbPassword, withAccountLock } from "../lib/databases.js";
 import { accountPlan, limitMessage } from "../lib/plans.js";
 import { nameInUse } from "../lib/web-hosting.js";
 import { hashPassword } from "../lib/password.js";
-import { generateDkimKeyPair } from "../lib/dkim.js";
-import { applyDomainLocalDns, buildDefaultDnsRecords, pushDomainDnsToCloudflare } from "../lib/dnsProvision.js";
+import { applyDomainLocalDns, provisionDefaultDns, pushDomainDnsToCloudflare } from "../lib/dnsProvision.js";
 import { getCloudflareClient } from "../lib/cloudflare.js";
+import { deleteDomain } from "../lib/domain-delete.js";
 import { domainsDiskUsage } from "../lib/disk-usage.js";
 import { initializeClaudeMemory } from "../lib/claude-mem.js";
 import { z } from "zod";
 import { invalidInput } from "../lib/validation.js";
-import { syncDomain, syncNode } from "../lib/node-publishing.js";
+import { syncDomain } from "../lib/node-publishing.js";
 
 const execFileAsync = promisify(execFile);
-
-const PENDING_DELETIONS_LOG = path.join(GENERATED_DIR, "pending-directory-deletions.jsonl");
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await fs.access(target);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function recordPendingCleanup(domainName: string, targets: string[], errors: string[]) {
-  await fs.mkdir(GENERATED_DIR, { recursive: true });
-  await fs.appendFile(
-    PENDING_DELETIONS_LOG,
-    JSON.stringify({
-      domain_name: domainName,
-      targets,
-      errors,
-      recorded_at: new Date().toISOString(),
-    }) + "\n",
-    "utf8",
-  );
-}
 
 function serializeDomain(row: {
   id: number;
@@ -109,62 +72,6 @@ function serializeDomain(row: {
     php_version: row.php_version ?? null,
     proxy_port: row.proxy_port ?? null,
   };
-}
-
-/**
- * Domain oluşturulduktan sonra öneri DNS kayıtlarını (A/CNAME/MX/SPF/DKIM/
- * DMARC/SRV) YEREL dns_records tablosuna cloudflare_id=NULL ile ekler.
- * Gerçek Cloudflare'e gönderim burada YAPILMAZ — guard.json'daki "Cloudflare
- * DNS kaydı ekleme/değişiklik/silme" onay şartı ve mevcut kod temkini
- * gereği bu, admin'in ayrı tetiklediği bir aksiyon (dns.ts push-to-cloudflare
- * route'u) olmalı. Hata durumunda domain oluşturmayı ENGELLEMEZ — sadece
- * warnings olarak döner (nginx config'in "üretildi ama uygulanamadı"
- * deseniyle aynı felsefe).
- */
-async function provisionDefaultDns(
-  pg: { query: (text: string, params?: unknown[]) => Promise<unknown> },
-  domainId: number,
-  domainName: string,
-): Promise<{ warnings: string[] }> {
-  const warnings: string[] = [];
-  let dkimTxtValue = "";
-  try {
-    const dkim = await generateDkimKeyPair(domainName);
-    dkimTxtValue = dkim.dnsTxtValue;
-  } catch (err) {
-    warnings.push(`DKIM anahtarı üretilemedi: ${(err as Error).message}`);
-  }
-
-  const { records, warnings: buildWarnings } = buildDefaultDnsRecords(domainName, {
-    serverIp: env.SERVER_PUBLIC_IP ?? null,
-    dkimTxtValue: dkimTxtValue || "v=DKIM1; k=rsa; p=",
-    panelHost: env.PANEL_HOSTNAME,
-  });
-  warnings.push(...buildWarnings);
-
-  try {
-    for (const record of records) {
-      await pg.query(
-        `INSERT INTO dns_records (domain_id, record_type, name, content, ttl, priority, weight, port, proxied, cloudflare_id, synced_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, NULL, NOW())`,
-        [
-          domainId,
-          record.record_type,
-          record.name,
-          record.content,
-          record.ttl,
-          record.priority ?? null,
-          record.weight ?? null,
-          record.port ?? null,
-          record.proxied ?? false,
-        ],
-      );
-    }
-  } catch (err) {
-    warnings.push(`Öneri DNS kayıtları yazılamadı: ${(err as Error).message}`);
-  }
-
-  return { warnings };
 }
 
 const domainsRoutes: FastifyPluginAsync = async (fastify) => {
@@ -437,156 +344,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "Domain adı doğrulanmadı. Silme işlemi yapılmadı." };
     }
 
-    // Gerçek veritabanları HER ŞEYDEN ÖNCE düşürülür.
-    //
-    // Neden burada: ON DELETE CASCADE yalnızca panel_databases SATIRINI siler;
-    // PostgreSQL/MySQL sunucusundaki gerçek veritabanı ve rol öksüz kalırdı.
-    // Neden dizin karantinasından önce: bu adım başarısız olursa henüz hiçbir
-    // şey yok edilmemiş olur, silme işlemi hiç başlamadan durur.
-    // Neden transaction dışında: CREATE/DROP DATABASE transaction içinde
-    // çalışamaz.
-    const dbFailures = await dropDatabasesForDomain(fastify.pg, id);
-    if (dbFailures.length > 0) {
-      reply.code(500);
-      return {
-        error: "Domaine bağlı veritabanları düşürülemedi, silme işlemi yapılmadı.",
-        detail: dbFailures,
-      };
-    }
-
-    const { rows: placed } = await fastify.pg.query<{ server_id: number }>("SELECT server_id FROM apps WHERE domain_id = $1 AND server_id IS NOT NULL", [id]);
-    const domainRoot = domainRootPath(owned.domain_name);
-    const trashRoot = path.join(VHOSTS_ROOT.resolved, ".studio-panel-trash");
-    const quarantinedRoot = path.join(
-      trashRoot,
-      `${owned.domain_name}-${crypto.randomUUID()}`,
-    );
-    let quarantined = false;
-    const client = await fastify.pg.connect();
-
-    try {
-      // PostgreSQL rollback, fs.rm işlemini geri alamaz. Domain kökü bu yüzden
-      // önce aynı filesystem içindeki karantinaya atomik taşınır; DB adımı
-      // başarısız olursa eski yerine geri konabilir.
-      if (await pathExists(domainRoot)) {
-        await fs.mkdir(trashRoot, { recursive: true, mode: 0o700 });
-        await fs.rename(domainRoot, quarantinedRoot);
-        quarantined = true;
-      }
-
-      await client.query("BEGIN");
-      // Silme, YETKILENDIRMEYLE AYNI KURALI kullanmak zorunda.
-      //
-      // BUG (2026-08-28'de e-posta self-test'i yakaladi): burada
-      // `AND user_id = $2` vardi ve $2 admin'in kendi id'siydi. Rota zaten
-      // `requireAdmin` ile korunuyor ve yukaridaki getOwnedDomain() admin
-      // icin user_id filtresi UYGULAMIYOR — yani admin, bir MUSTERIYE
-      // atanmis domaini silmeye yetkili sayiliyor ama DELETE hicbir satira
-      // dokunmuyordu. Sonuc yalnizca "silinemedi" degildi:
-      // dropDatabasesForDomain() bu noktadan ONCE ve transaction DISINDA
-      // calisiyor, yani GERCEK VERITABANLARI ZATEN DUSURULMUS oluyordu;
-      // ardindan transaction geri alinip kullaniciya yaniltici bir
-      // "Domain bulunamadi." donuyordu. Domain duruyor, veritabanlari yok.
-      // Musteri hesabi acilmis her domain bu durumdaydi.
-      const { rows } = await client.query(
-        `DELETE FROM domains WHERE id = $1 RETURNING domain_name, directory_path`,
-        [id],
-      );
-      if (rows.length === 0) {
-        await client.query("ROLLBACK");
-        if (quarantined) {
-          await fs.rename(quarantinedRoot, domainRoot);
-          quarantined = false;
-        }
-        reply.code(404);
-        return { error: "Domain bulunamadı." };
-      }
-
-      // ON DELETE CASCADE FTP satırlarını da kaldırır; üretilen kaynak dosya
-      // aynı transaction görünümünden yenilenmezse silinen hesap giriş yapmaya
-      // devam ederdi.
-      await writePureFtpdPasswd(client, env.VHOSTS_ROOT);
-      // Ayni gerekce e-posta icin de gecerli: ON DELETE CASCADE yalnizca
-      // mail_accounts SATIRLARINI siler; uretilen dosya bu transaction'in
-      // gorunumunden yenilenmezse SILINEN DOMAIN'IN POSTA KUTUSU IMAP'e
-      // giris yapmaya devam ederdi.
-      await writeDovecotUsers(client, env.VHOSTS_ROOT);
-      await client.query("COMMIT");
-      await applyPureFtpdReload();
-      await applyMailReload();
-
-      const cleanupTargets = [
-        ...(quarantined ? [quarantinedRoot] : []),
-        domainBackupPath(rows[0].domain_name),
-        domainConfPath(rows[0].domain_name),
-        zoneFilePath(rows[0].domain_name),
-      ];
-      const isolationErrors: string[] = [];
-      if (isIsolated(rows[0].domain_name)) {
-        // Site süreçlerini durdurur ve dosyaları panele devreder; yoksa
-        // aşağıdaki silme başka bir kullanıcının dosyalarında takılırdı.
-        await redisCtl(["remove", rows[0].domain_name]).catch((err: Error) => {
-          isolationErrors.push(`Redis: ${err.message}`);
-        });
-        await siteUserCtl("remove", rows[0].domain_name, quarantinedRoot).catch((err: Error) => {
-          isolationErrors.push(`site kullanıcısı: ${err.message}`);
-        });
-      }
-      const cleanupResults = await Promise.allSettled(
-        cleanupTargets.map((target) => fs.rm(target, { recursive: true, force: true })),
-      );
-      const cleanupErrors = cleanupResults.flatMap((result, index) =>
-        result.status === "rejected"
-          ? [`${cleanupTargets[index]}: ${String(result.reason)}`]
-          : [],
-      );
-      cleanupErrors.push(...isolationErrors);
-
-      // Canlıya alınmış olabilecek /etc/nginx/conf.d/<domain>.conf, deploy-vhost.sh
-      // gibi dar kapsamlı sudo kuralıyla (remove-vhost.sh) kaldırılır — reload
-      // deploy-vhost.sh'te olduğu gibi burada da YAPILMAZ, operatör elle tetikler.
-      try {
-        await execFileAsync("sudo", rootArgs("remove-vhost.sh", rows[0].domain_name), { timeout: 15_000 });
-      } catch (err) {
-        const message =
-          err && typeof err === "object" && "stderr" in err && (err as { stderr?: string }).stderr
-            ? (err as { stderr: string }).stderr.trim()
-            : (err as Error).message;
-        cleanupErrors.push(`/etc/nginx/conf.d/${rows[0].domain_name}.conf: ${message}`);
-      }
-      for (const { server_id } of placed) await syncNode(fastify.pg, server_id);
-      const cleanupStatus = cleanupErrors.length === 0 ? "completed" : "pending";
-      if (cleanupErrors.length > 0) {
-        await recordPendingCleanup(rows[0].domain_name, cleanupTargets, cleanupErrors);
-        request.log.error({ cleanupErrors, domain: rows[0].domain_name }, "domain cleanup pending");
-      }
-
-      return {
-        ok: true,
-        cleanup_status: cleanupStatus,
-        directory_removal: cleanupStatus,
-        directory_path: rows[0].directory_path,
-        domain_root_path: domainRoot,
-        data_removal: "completed",
-        note:
-          cleanupStatus === "completed"
-            ? "Domain, hesapları, DNS kayıtları ve dosyaları silindi. Alınmış yedekleri Yedekler sayfasında duruyor."
-            : "Domain kayıtları silindi; kalan dosya temizliği operatör kuyruğuna alındı.",
-      };
-    } catch (err) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      if (quarantined && (await pathExists(quarantinedRoot)) && !(await pathExists(domainRoot))) {
-        await fs.rename(quarantinedRoot, domainRoot).catch((restoreError) => {
-          request.log.fatal(
-            { restoreError, domainRoot, quarantinedRoot },
-            "domain quarantine restore failed",
-          );
-        });
-      }
-      throw err;
-    } finally {
-      client.release();
-    }
+    const { code, ...result } = await deleteDomain(fastify.pg, owned, request.log);
+    reply.code(code);
+    return result;
   });
 
   fastify.post("/api/domains/:id/nginx-config", async (request, reply) => {

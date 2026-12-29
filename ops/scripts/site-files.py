@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
-"""ops/scripts/site-files.py index|import <alan adı>
+"""ops/scripts/site-files.py index|import|database <alan adı>
 
 Parça parça geri yüklemenin dosya işleri. Site kendi kullanıcısındaysa onun yetkisiyle, değilse panel
 kullanıcısıyla çalışır; root yalnız kullanıcıyı seçer. Hiçbir bağ (symlink) izlenmez, `mail/` klasörüne girilmez.
 
   index   stdin: {"paths": ["public/a", ...]}. Bugünkü dosyaları özetleriyle yazar (satır başına bir JSON).
-  import  stdin: tek satır ayar ({"dest": "", "conflict": "replace|skip|both", "stamp": "..."}) ve ardından tar.
+  import  stdin: tek satır ayar ({"dest": "", "conflict": "replace|skip|both", "stamp": "...", "fast": false}) ve ardından tar.
+          fast: boyutu ve tarihi aynı olan dosya yeniden yazılmaz (taşımada son fark).
           Değişecek dosya silinmez; `geri-yukleme-oncesi-<stamp>/` klasörüne taşınır.
+  database stdin: {"root": "public", "from": {"name", "user"}, "to": {"name", "user", "password"}}. Taşınan sitenin wp-config.php ve
+          .env dosyasındaki veritabanı adını düzeltir; yalnız eski adı kullanan dosyaya dokunur.
 """
 import errno
 import hashlib
 import json
 import os
-import pwd
 import re
 import stat
 import sys
@@ -30,7 +32,7 @@ def drop(domain: str) -> None:
     try:
         uid = int((USERS / domain).read_text())
     except (OSError, ValueError):
-        uid = pwd.getpwnam("devuser").pw_uid
+        uid = VHOSTS.stat().st_uid  # yalıtılmamış sitenin dosyaları panel kullanıcısınındır; adı kurulumdan kuruluma değişir
     if uid < 1000:
         raise SystemExit("HATA: Site kullanıcısı okunamadı.")
     os.setgroups([])
@@ -121,6 +123,39 @@ def index(root: int, options: dict) -> None:
             os.close(at)
 
 
+def database(root: int, options: dict) -> None:
+    before, after, folder = options["from"], options["to"], parts(options.get("root") or "")
+    php = lambda key, value: (re.compile(r"(define\(\s*['\"]" + key + r"['\"]\s*,\s*)(['\"])((?:(?!\2).)*)\2"), lambda found: f"{found[1]}'{value}'")
+    env = lambda key, value: (re.compile(rf"^({key}=)(.*)$", re.M), lambda found: f'{found[1]}"{value}"')
+    changed = []
+    for name, rules, old in (
+        ("wp-config.php", [php("DB_NAME", after["name"]), php("DB_USER", after["user"]), *([php("DB_PASSWORD", after["password"])] if after.get("password") else [])], re.compile(r"define\(\s*['\"]DB_NAME['\"]\s*,\s*['\"]" + re.escape(before["name"]) + r"['\"]")),
+        (".env", [env("DB_DATABASE", after["name"]), env("DB_USERNAME", after["user"]), *([env("DB_PASSWORD", after["password"])] if after.get("password") else [])], re.compile(rf"^DB_DATABASE=['\"]?{re.escape(before['name'])}['\"]?\s*$", re.M)),
+    ):
+        for place_ in ([*folder], [*folder][:-1]):  # ayar dosyası yayın klasörünün bir üstünde de durabilir
+            try:
+                at = enter(root, place_)
+            except OSError:
+                continue
+            try:
+                with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=at), "r", encoding="utf-8", errors="surrogateescape", newline="") as handle:
+                    content, mode = handle.read(1 << 20), stat.S_IMODE(os.fstat(handle.fileno()).st_mode)
+                if not old.search(content):
+                    continue
+                for pattern, value in rules:
+                    content = pattern.sub(value, content, count=1)
+                temporary = f".sp-ayar-{os.getpid()}"
+                with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode, dir_fd=at), "w", encoding="utf-8", errors="surrogateescape", newline="") as out:
+                    out.write(content)
+                os.rename(temporary, name, src_dir_fd=at, dst_dir_fd=at)
+                changed.append("/".join([*place_, name]))
+            except OSError:
+                continue
+            finally:
+                os.close(at)
+    print(json.dumps({"changed": changed}))
+
+
 def exists(at: int, name: str):
     try:
         return os.stat(name, dir_fd=at, follow_symlinks=False)
@@ -139,7 +174,7 @@ def receive(root: int, options: dict) -> None:
             if not names:
                 continue
             try:
-                place(root, archive, item, names, conflict, stamp, safe, done)
+                place(root, archive, item, names, conflict, stamp, safe, done, options.get("fast") is True)
             except OSError as err:
                 # Bir dosya yazılamadı diye geri kalanı yarıda bırakılmaz; hangisi olduğu sonuçta görünür.
                 if err.errno == errno.ENOSPC or len(done["failed"]) >= 50:
@@ -148,7 +183,7 @@ def receive(root: int, options: dict) -> None:
     print(json.dumps({**done, "kept_in": safe if done["kept_old"] else None}))
 
 
-def place(root: int, archive, item, names: list, conflict: str, stamp: str, safe: str, done: dict) -> None:
+def place(root: int, archive, item, names: list, conflict: str, stamp: str, safe: str, done: dict, fast: bool) -> None:
     at = enter(root, names[:-1], create=True)
     try:
         name, live = names[-1], exists(at, names[-1])
@@ -165,7 +200,7 @@ def place(root: int, archive, item, names: list, conflict: str, stamp: str, safe
             return
         if not (item.isfile() or item.issym()):
             return  # sabit bağ ve aygıt dosyası geri yüklenmez
-        if live and conflict == "skip":
+        if live and (conflict == "skip" or fast and item.isfile() and stat.S_ISREG(live.st_mode) and live.st_size == item.size and int(live.st_mtime) == int(item.mtime)):
             done["skipped"] += 1
             return
         temporary = f".sp-geri-{os.getpid()}"
@@ -209,7 +244,7 @@ def away(root: int, at: int, names: list, safe: str) -> None:
 
 if __name__ == "__main__":
     command = (sys.argv + [""])[1]
-    if command not in ("index", "import"):
+    if command not in ("index", "import", "database"):
         sys.exit(__doc__)
     try:
         domain = need_domain((sys.argv + ["", ""])[2])
@@ -223,6 +258,6 @@ if __name__ == "__main__":
     except OSError:
         sys.exit("HATA: Site klasörü açılamadı.")
     try:
-        {"index": index, "import": receive}[command](folder, given)
+        {"index": index, "import": receive, "database": database}[command](folder, given)
     except (OSError, tarfile.TarError) as err:
         sys.exit(f"HATA: {err.strerror if isinstance(err, OSError) and err.strerror else err}")

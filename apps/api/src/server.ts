@@ -26,6 +26,8 @@ import mailRoutes from "./routes/mail.js";
 import mailRulesRoutes from "./routes/mail-rules.js";
 import wordpressCenterRoutes from "./routes/wordpress.js";
 import diagnoseRoutes from "./routes/diagnose.js";
+import migrationsRoutes from "./routes/migrations.js";
+import { resumeMigrations } from "./lib/migration.js";
 import { closeStaleJobs } from "./lib/backup-jobs.js";
 import { startDiagnosis } from "./lib/diagnose/incidents.js";
 import { startWordPressCenter } from "./lib/wp-center.js";
@@ -212,6 +214,7 @@ export async function buildServer() {
   await fastify.register(wordpressRoutes);
   await fastify.register(wordpressCenterRoutes);
   await fastify.register(diagnoseRoutes);
+  await fastify.register(migrationsRoutes);
   await fastify.register(panelUpdateRoutes);
   await fastify.register(securityRoutes);
   await fastify.register(mailServerRoutes);
@@ -261,6 +264,7 @@ async function main() {
   startNodeSync(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu yayınları eşitlenemedi"));
   startWordPressCenter(fastify.pg, (err) => fastify.log.error({ err }, "WordPress merkezi turu tamamlanamadı"));
   await closeStaleJobs(fastify.pg);
+  await resumeMigrations(fastify.pg, fastify.log);
   startDiagnosis(fastify.pg, (err) => fastify.log.error({ err }, "zamanlanmış teşhis tamamlanamadı"));
   startTelegramBot();
 }
