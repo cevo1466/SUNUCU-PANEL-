@@ -27,7 +27,7 @@ const dnsChangeRoutes: FastifyPluginAsync = async (fastify) => {
   async function ownDomain(request: FastifyRequest, reply: FastifyReply) {
     const id = parseIdParam((request.params as { id: string }).id);
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!domain) reply.code(404).send({ error: "Domain bulunamadı." });
+    if (!domain) reply.code(404).send({ error: "Alan adı bulunamadı." });
     return domain;
   }
 

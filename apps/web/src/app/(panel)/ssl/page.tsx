@@ -1,123 +1,83 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { LockClosedIcon } from "@heroicons/react/24/outline";
+import { LockClosedIcon, MagnifyingGlassIcon } from "@heroicons/react/24/outline";
 import type { Domain } from "@/lib/api";
 import { formatDate, relativeDays } from "@/lib/format";
-import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { DomainGate } from "@/components/domain/DomainPicker";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
+import { Badge, EmptyState, Note } from "@/components/ui/Bits";
+import { Pager, usePages } from "@/components/ui/Pager";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
-import { Badge, Note } from "@/components/ui/Bits";
 
-/** Sertifika durumu: yok / geçerli / 30 günden az kaldı / süresi dolmuş. */
-function certState(domain: Domain): { tone: "ok" | "warn" | "err" | "neutral"; label: string } {
-  if (!domain.ssl_status) return { tone: "neutral", label: "Sertifika yok" };
-  if (!domain.ssl_expiry) return { tone: "ok", label: "Geçerli" };
-  const daysLeft = (new Date(domain.ssl_expiry).getTime() - Date.now()) / 86_400_000;
-  if (daysLeft < 0) return { tone: "err", label: "Süresi doldu" };
-  if (daysLeft < 30) return { tone: "warn", label: "Yakında bitiyor" };
-  return { tone: "ok", label: "Geçerli" };
+type State = { key: "none" | "ok" | "soon" | "expired"; tone: "ok" | "warn" | "err" | "neutral"; label: string };
+
+function certState(domain: Domain): State {
+  if (!domain.ssl_status) return { key: "none", tone: "neutral", label: "Sertifika yok" };
+  const left = domain.ssl_expiry ? (new Date(domain.ssl_expiry).getTime() - Date.now()) / 86_400_000 : Infinity;
+  if (left < 0) return { key: "expired", tone: "err", label: "Süresi doldu" };
+  if (left < 30) return { key: "soon", tone: "warn", label: "30 günden az kaldı" };
+  return { key: "ok", tone: "ok", label: "Geçerli" };
 }
 
-function SslView() {
-  const { domains } = useShell();
-
+function Certificates({ domains }: { domains: Domain[] }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState("");
+  const all = domains.map((domain) => ({ domain, state: certState(domain) }));
+  const text = query.trim().toLowerCase();
+  const rows = all.filter(({ domain, state }) => domain.domain_name.includes(text) && (!filter || state.key === filter || (filter === "due" && ["soon", "expired"].includes(state.key))));
+  const pages = usePages(rows, 25, `${text}|${filter}`);
+  const due = all.filter(({ state }) => state.key === "soon" || state.key === "expired").length;
   return (
-    <>
-      <PageHeader title="SSL sertifikaları" breadcrumb="Hosting servisleri" />
-      <DomainGate domains={domains}>
-        {(list) => {
-          const expiringSoon = list.filter((domain) => {
-            const state = certState(domain);
-            return state.tone === "warn" || state.tone === "err";
-          });
-
-          return (
-            <div className="sp-stack">
-              {expiringSoon.length > 0 && (
-                <Note tone="warn">
-                  {expiringSoon.length} sertifikanın süresi dolmuş veya 30 günden az kalmış:{" "}
-                  {expiringSoon.map((domain) => domain.domain_name).join(", ")}. Otomatik yenileme
-                  gecelik çalışır; beklemeden yenilemek için domainin SSL sekmesinden
-                  &quot;Sertifikayı yenile&quot; deyin.
-                </Note>
-              )}
-
-              <Panel>
-                <PanelHead
-                  title={
-                    <>
-                      <LockClosedIcon aria-hidden="true" />
-                      Sertifika durumu
-                    </>
-                  }
-                  note={`${list.filter((d) => d.ssl_status).length} / ${list.length} domainde etkin`}
-                />
-                <PanelBody flush>
-                  <div className="sp-table-wrap">
-                    <table className="sp-table">
-                      <thead>
-                        <tr>
-                          <th>Domain</th>
-                          <th style={{ width: 150 }}>Durum</th>
-                          <th style={{ width: 180 }}>Bitiş tarihi</th>
-                          <th className="sp-cell-actions">İşlem</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {list.map((domain) => {
-                          const state = certState(domain);
-                          const relative = relativeDays(domain.ssl_expiry);
-                          return (
-                            <tr key={domain.id}>
-                              <td>
-                                <Link className="sp-link" href={`/domains/${domain.id}?tab=ssl`}>
-                                  {domain.domain_name}
-                                </Link>
-                              </td>
-                              <td>
-                                <Badge tone={state.tone}>{state.label}</Badge>
-                              </td>
-                              <td style={{ color: "var(--sp-ink-muted)" }}>
-                                {domain.ssl_expiry ? (
-                                  <>
-                                    {formatDate(domain.ssl_expiry)}
-                                    {relative && ` · ${relative}`}
-                                  </>
-                                ) : (
-                                  "—"
-                                )}
-                              </td>
-                              <td className="sp-cell-actions">
-                                <Link
-                                  className="sp-btn sp-btn--secondary sp-btn--sm"
-                                  href={`/domains/${domain.id}?tab=ssl`}
-                                >
-                                  Yönet
-                                </Link>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </PanelBody>
-              </Panel>
-
-              <Note>
-                Sertifika, domainin SSL sekmesindeki &quot;Sertifikayı al ve kur&quot; butonuyla
-                alınır ve nginx&apos;e kurulur; bitiş tarihi sertifikadan okunur. Süresi dolmadan
-                30 gün önce otomatik yenilenir.
-              </Note>
-            </div>
-          );
-        }}
-      </DomainGate>
-    </>
+    <div className="sp-stack">
+      {due > 0 && <Note tone="warn">{due} sertifikanın süresi dolmuş ya da bitmesine 30 günden az kalmış. Let&apos;s Encrypt sertifikaları her gece yenilenir; hâlâ burada görünen sitede yenileme başarısız olmuştur.</Note>}
+      <Panel>
+        <PanelHead title={<><LockClosedIcon aria-hidden="true" />Sertifikalar</>} note={`${all.filter(({ domain }) => domain.ssl_status).length} / ${all.length} alan adında kurulu`} />
+        <div className="sp-toolbar">
+          <label className="sp-toolbar-search">
+            <MagnifyingGlassIcon aria-hidden="true" />
+            <span className="sp-visually-hidden">Alan adı ara</span>
+            <input className="sp-input" type="search" placeholder="Alan adı ara" value={query} onChange={(event) => setQuery(event.target.value)} />
+          </label>
+          <select className="sp-select" aria-label="Duruma göre süz" value={filter} onChange={(event) => setFilter(event.target.value)}>
+            <option value="">Bütün durumlar</option>
+            <option value="due">Yenilenmesi gerekenler</option>
+            <option value="none">Sertifikası olmayanlar</option>
+            <option value="ok">Geçerli olanlar</option>
+          </select>
+        </div>
+        <PanelBody flush>
+          {rows.length === 0 ? (
+            <EmptyState icon={LockClosedIcon} title="Eşleşen alan adı yok" text="Aramayı veya durum süzgecini değiştirin." />
+          ) : (
+            <table className="sp-table sp-table--stack">
+              <thead><tr><th>Alan adı</th><th>Durum</th><th>Bitiş tarihi</th><th className="sp-cell-actions">İşlem</th></tr></thead>
+              <tbody>
+                {pages.items.map(({ domain, state }) => (
+                  <tr key={domain.id}>
+                    <td data-label="Alan adı"><Link className="sp-link" href={`/domains/${domain.id}?tab=ssl`} translate="no">{domain.domain_name}</Link></td>
+                    <td data-label="Durum"><Badge tone={state.tone}>{state.label}</Badge></td>
+                    <td data-label="Bitiş tarihi">{domain.ssl_expiry ? <>{formatDate(domain.ssl_expiry)} <span className="sp-hint">{relativeDays(domain.ssl_expiry)}</span></> : <span className="sp-hint">{domain.ssl_status ? "Okunamadı" : "Yok"}</span>}</td>
+                    <td className="sp-cell-actions"><Link className="sp-btn sp-btn--secondary sp-btn--sm" href={`/domains/${domain.id}?tab=ssl`}>{domain.ssl_status ? "Yönet" : "Sertifika kur"}</Link></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <Pager {...pages} />
+        </PanelBody>
+      </Panel>
+    </div>
   );
 }
 
 export default function SslPage() {
-  return <SslView />;
+  const { domains } = useShell();
+  return (
+    <>
+      <PageHeader title="SSL sertifikaları" />
+      <DomainGate domains={domains}>{(list) => <Certificates domains={list} />}</DomainGate>
+    </>
+  );
 }

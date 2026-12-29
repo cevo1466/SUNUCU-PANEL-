@@ -5,7 +5,6 @@ import {
   ArrowTopRightOnSquareIcon,
   ArrowUpTrayIcon,
   CircleStackIcon,
-  ClipboardIcon,
   KeyIcon,
   PlusIcon,
   TrashIcon,
@@ -24,7 +23,9 @@ import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { Modal } from "@/components/ui/Modal";
+import { PasswordField } from "@/components/ui/PasswordField";
 import { useToast } from "@/components/ui/Toast";
 
 /** Parola + bağlantı bilgisi, yalnızca bir kez gösterilir. */
@@ -198,7 +199,7 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
         // Uyarilar YUTULMAZ: "yuklendi" deyip sessizce eksik birakmak, bu
         // panelde tekrar tekrar duzeltilen hata sinifinin ta kendisi.
         toast.error(
-          `${result.database} yüklendi — uyarılarla`,
+          `${result.database} uyarılarla yüklendi`,
           result.warnings.slice(0, 3).join(" · "),
         );
       } else {
@@ -265,64 +266,55 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
             <EmptyState
               icon={CircleStackIcon}
               title="Henüz veritabanı yok"
-              text="Bu domainin uygulaması için bir veritabanı ve ona özel bir kullanıcı oluşturun."
+              text="Site veya uygulamanız için bir veritabanı ve ona özel bir kullanıcı oluşturun."
             />
           ) : (
-            <div className="sp-table-wrap">
-              <table className="sp-table">
-                <thead>
-                  <tr>
-                    <th>Motor</th>
-                    <th>Veritabanı</th>
-                    <th>Kullanıcı</th>
-                    <th>Oluşturma</th>
-                    <th className="sp-cell-actions">İşlem</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {databases.map((database) => {
-                    const status = engines.find((item) => item.engine === database.engine);
-                    return (
-                      <tr key={database.id}>
-                        <td>
-                          <Badge tone={status?.available ? "ok" : "warn"}>
-                            {status ? engineLabel(status) : DB_ENGINE_LABEL[database.engine]}
-                          </Badge>
-                        </td>
-                        <td className="sp-mono">{database.db_name}</td>
-                        <td className="sp-mono">{database.db_user}</td>
-                        <td>{formatDate(database.created_at)}</td>
-                        <td className="sp-cell-actions">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => {
-                              setImportFile(null);
-                              setImporting(database);
-                            }}
-                          >
-                            <ArrowUpTrayIcon aria-hidden="true" />
-                            SQL yükle
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => openReset(database)}>
-                            <KeyIcon aria-hidden="true" />
-                            Parola
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            aria-label={`${database.db_name} veritabanını sil`}
-                            onClick={() => setDeleting(database)}
-                          >
-                            <TrashIcon aria-hidden="true" />
-                          </Button>
-                        </td>
+            engines
+              .map((status) => ({ status, rows: databases.filter((item) => item.engine === status.engine) }))
+              .filter((group) => group.rows.length)
+              .map(({ status, rows }) => (
+                <section key={status.engine} aria-label={engineLabel(status)}>
+                  <h3 className="sp-group-title">
+                    {engineLabel(status)}
+                    <span className="sp-hint sp-mono" translate="no">{status.host}:{status.port}</span>
+                    {!status.available && <Badge tone="warn">Yanıt vermiyor</Badge>}
+                  </h3>
+                  <table className="sp-table sp-table--stack">
+                    <thead>
+                      <tr>
+                        <th>Veritabanı</th>
+                        <th>Kullanıcı</th>
+                        <th className="sp-num">Boyut</th>
+                        <th>Oluşturma</th>
+                        <th className="sp-cell-actions">İşlem</th>
                       </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                    </thead>
+                    <tbody>
+                      {rows.map((database) => (
+                        <tr key={database.id}>
+                          <td className="sp-mono" data-label="Veritabanı" translate="no">{database.db_name}</td>
+                          <td className="sp-mono" data-label="Kullanıcı" translate="no">{database.db_user}</td>
+                          <td className="sp-num" data-label="Boyut">{database.size_bytes == null ? "Ölçülemedi" : formatBytes(database.size_bytes)}</td>
+                          <td data-label="Oluşturma">{formatDate(database.created_at)}</td>
+                          <td className="sp-cell-actions">
+                            <Button size="sm" variant="ghost" onClick={() => { setImportFile(null); setImporting(database); }}>
+                              <ArrowUpTrayIcon aria-hidden="true" />
+                              SQL yükle
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => openReset(database)}>
+                              <KeyIcon aria-hidden="true" />
+                              Parola
+                            </Button>
+                            <Button size="icon" variant="ghost" title="Veritabanını sil" aria-label={`${database.db_name} veritabanını sil`} onClick={() => setDeleting(database)}>
+                              <TrashIcon aria-hidden="true" />
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              ))
           )}
         </PanelBody>
       </Panel>
@@ -358,7 +350,7 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
               {engines.map((item) => (
                 <option key={item.engine} value={item.engine} disabled={!item.available}>
                   {engineLabel(item)}
-                  {item.available ? "" : " — kurulu değil"}
+                  {item.available ? "" : " (kurulu değil)"}
                 </option>
               ))}
             </select>
@@ -393,20 +385,7 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
             />
           </Field>
 
-          <Field
-            label="Parola (opsiyonel)"
-            hint="Boş bırakılırsa güvenli bir parola otomatik üretilir. Doldurursanız 8-72 karakter, harf/rakam/!@#$%^&*_+=- içerebilir."
-          >
-            <input
-              className="sp-input sp-mono"
-              type="text"
-              value={customPassword}
-              onChange={(event) => setCustomPassword(event.target.value)}
-              placeholder="otomatik üretilecek"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Field>
+          <PasswordField label="Parola (isteğe bağlı)" value={customPassword} onChange={setCustomPassword} generate hint="Boş bırakırsanız panel üretir. 8-72 karakter; harf, rakam ve !@#$%^&amp;*_+=- kullanılabilir." />
 
           <Note tone="info">
             Parola yalnızca bir kez gösterilir. Panel parolayı saklamaz; kaybederseniz sıfırlarsınız.
@@ -435,20 +414,7 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
               <span className="sp-mono">{resetting.db_user}</span> kullanıcısının parolasını
               değiştirin.
             </p>
-            <Field
-              label="Yeni parola (opsiyonel)"
-              hint="Boş bırakılırsa güvenli bir parola otomatik üretilir."
-            >
-              <input
-                className="sp-input sp-mono"
-                type="text"
-                value={resetPasswordValue}
-                onChange={(event) => setResetPasswordValue(event.target.value)}
-                placeholder="otomatik üretilecek"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </Field>
+            <PasswordField label="Yeni parola (isteğe bağlı)" value={resetPasswordValue} onChange={setResetPasswordValue} generate hint="Boş bırakırsanız panel üretir. Bu veritabanını kullanan sitelerin ayar dosyasını da güncelleyin." />
           </div>
         )}
       </Modal>
@@ -499,33 +465,12 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
               DBeaver'a girip "bağlanamıyorum" ile karşılaşır.
             */}
             <Note>
-              Bu adres sunucunun kendi içinden geçerlidir — yukarıdaki
-              &quot;Adminer&apos;ı aç&quot; bağlantısıyla doğrudan kullanabilirsiniz.
-              Kendi bilgisayarınızdaki bir istemciyle (DBeaver, TablePlus)
-              bağlanmak için SSH tüneli gerekir; veritabanı sunucuları dışarıya
-              kapalıdır.
+              Bu adres sunucudaki siteler ve Adminer içindir. Kendi bilgisayarınızdan bağlanmak için SSH tüneli
+              kurun; veritabanı sunucuları dışarıya kapalıdır.
             </Note>
             <div className="sp-row">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => void navigator.clipboard.writeText(revealed.password)}
-              >
-                <ClipboardIcon aria-hidden="true" />
-                Parolayı kopyala
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() =>
-                  void navigator.clipboard.writeText(
-                    connectionString(revealed.database, revealed.password, revealed.connection),
-                  )
-                }
-              >
-                <ClipboardIcon aria-hidden="true" />
-                Bağlantı dizesini kopyala
-              </Button>
+              <CopyButton size="sm" text={revealed.password} label="Parolayı kopyala" />
+              <CopyButton size="sm" text={connectionString(revealed.database, revealed.password, revealed.connection)} label="Bağlantı dizesini kopyala" />
             </div>
           </div>
         )}

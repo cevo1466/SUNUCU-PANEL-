@@ -85,7 +85,7 @@ export function UsageDetails({ customerId }: { customerId?: number }) {
       {group && <p className="sp-hint">Yukarıdaki toplamlar {group.customers} müşterinizi de içerir. Aşağıdaki bölümler yalnız kendi hesabınızındır.</p>}
       {parts && (
         <div className="sp-table-wrap">
-          <table className="sp-table">
+          <table className="sp-table sp-table--stack">
             <thead>
               <tr>
                 <th>Bölüm</th>
@@ -95,16 +95,16 @@ export function UsageDetails({ customerId }: { customerId?: number }) {
             <tbody>
               {PARTS.map(([key, label]) => (
                 <tr key={key}>
-                  <td>{label}</td>
-                  <td>{parts[key] === null ? "Ölçülemedi" : formatBytes(parts[key])}</td>
+                  <td data-label="Bölüm">{label}</td>
+                  <td data-label="Alan">{parts[key] === null ? "Ölçülemedi" : formatBytes(parts[key])}</td>
                 </tr>
               ))}
               {EXTRA.map(([key, label]) => (
                 <tr key={key}>
-                  <td>
+                  <td data-label="Bölüm">
                     {label} <span className="sp-hint">pakete sayılmaz</span>
                   </td>
-                  <td>{parts[key] === null ? "Ölçülemedi" : formatBytes(parts[key])}</td>
+                  <td data-label="Alan">{parts[key] === null ? "Ölçülemedi" : formatBytes(parts[key])}</td>
                 </tr>
               ))}
             </tbody>
@@ -113,7 +113,7 @@ export function UsageDetails({ customerId }: { customerId?: number }) {
       )}
       {data.months.length > 0 && (
         <div className="sp-table-wrap">
-          <table className="sp-table">
+          <table className="sp-table sp-table--stack">
             <thead>
               <tr>
                 <th>Ay</th>
@@ -124,9 +124,9 @@ export function UsageDetails({ customerId }: { customerId?: number }) {
             <tbody>
               {data.months.map((row) => (
                 <tr key={row.month}>
-                  <td>{row.month}</td>
-                  <td>{formatBytes(row.bytes)}</td>
-                  <td>{count(row.requests)}</td>
+                  <td data-label="Ay">{row.month}</td>
+                  <td data-label="Trafik">{formatBytes(row.bytes)}</td>
+                  <td data-label="İstek">{count(row.requests)}</td>
                 </tr>
               ))}
             </tbody>

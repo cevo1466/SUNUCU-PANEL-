@@ -105,9 +105,9 @@ export function SiteDiagnosis({ domain }: { domain: Domain }) {
                   <PanelHead title="Kapanan olaylar" />
                   <PanelBody flush>
                     <div className="sp-table-wrap">
-                      <table className="sp-table">
+                      <table className="sp-table sp-table--stack">
                         <thead><tr><th>Olay</th><th>Alan</th><th>Açıldı</th><th>Kapandı</th></tr></thead>
-                        <tbody>{closed.map((item) => <tr key={item.id}><td>{item.title}</td><td>{SERVICE_LABEL[item.service]}</td><td>{formatDateTime(item.opened_at)}</td><td>{formatDateTime(item.closed_at)}</td></tr>)}</tbody>
+                        <tbody>{closed.map((item) => <tr key={item.id}><td data-label="Olay">{item.title}</td><td data-label="Alan">{SERVICE_LABEL[item.service]}</td><td data-label="Açıldı">{formatDateTime(item.opened_at)}</td><td data-label="Kapandı">{formatDateTime(item.closed_at)}</td></tr>)}</tbody>
                       </table>
                     </div>
                   </PanelBody>
@@ -118,15 +118,15 @@ export function SiteDiagnosis({ domain }: { domain: Domain }) {
                   <PanelHead title="Önceki ölçümler" />
                   <PanelBody flush>
                     <div className="sp-table-wrap">
-                      <table className="sp-table">
+                      <table className="sp-table sp-table--stack">
                         <thead><tr><th>Zaman</th><th>Kontrol</th><th>Neden</th><th>Sonuç</th><th className="sp-cell-actions">İşlem</th></tr></thead>
                         <tbody>
                           {runs.map((item) => (
                             <tr key={item.id} aria-current={item.id === current.id || undefined}>
-                              <td>{formatDateTime(item.created_at)}</td>
-                              <td>{item.symptom_label}</td>
-                              <td>{REASON_LABEL[item.reason]}</td>
-                              <td>{item.problems ? <Badge tone="warn">{item.problems} sorun</Badge> : <Badge tone="ok">Sorun yok</Badge>}</td>
+                              <td data-label="Zaman">{formatDateTime(item.created_at)}</td>
+                              <td data-label="Kontrol">{item.symptom_label}</td>
+                              <td data-label="Neden">{REASON_LABEL[item.reason]}</td>
+                              <td data-label="Sonuç">{item.problems ? <Badge tone="warn">{item.problems} sorun</Badge> : <Badge tone="ok">Sorun yok</Badge>}</td>
                               <td className="sp-cell-actions">
                                 <Button size="sm" variant="ghost" disabled={item.id === current.id} loading={busy === item.id} onClick={async () => { const value = await run(() => diagnosisRun(domain.id, item.id), undefined, item.id); if (value) setShown(value); }}>Göster</Button>
                               </td>
@@ -166,7 +166,7 @@ function CheckList({ checks }: { checks: Check[] }) {
       <PanelHead title="Yapılan kontroller" note={`${checks.filter((check) => check.state === "ok").length} / ${checks.length} sağlıklı`} />
       <PanelBody flush>
         <div className="sp-table-wrap">
-          <table className="sp-table">
+          <table className="sp-table sp-table--stack">
             <thead><tr><th>Kontrol</th><th>Durum</th><th>Ayrıntı</th></tr></thead>
             {services.map((service) => (
               <tbody key={service}>
@@ -175,9 +175,9 @@ function CheckList({ checks }: { checks: Check[] }) {
                   const state = STATE[check.state];
                   return (
                     <tr key={check.key}>
-                      <td>{check.label}</td>
-                      <td><Badge tone={state.tone} icon={state.icon}>{state.label}</Badge></td>
-                      <td title={`${check.source}, ${check.vantage}`}>{check.detail}</td>
+                      <td data-label="Kontrol">{check.label}</td>
+                      <td data-label="Durum"><Badge tone={state.tone} icon={state.icon}>{state.label}</Badge></td>
+                      <td data-label="Ayrıntı" title={`${check.source}, ${check.vantage}`}>{check.detail}</td>
                     </tr>
                   );
                 })}

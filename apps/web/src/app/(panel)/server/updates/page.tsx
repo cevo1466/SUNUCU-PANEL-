@@ -1,7 +1,7 @@
 "use client";
 
 import { LockClosedIcon } from "@heroicons/react/24/outline";
-import { PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell, ToolsCrumb } from "@/components/layout/AppShell";
 import { PanelUpdate } from "@/components/features/PanelUpdate";
 import { Panel } from "@/components/ui/Panel";
 import { EmptyState } from "@/components/ui/Bits";
@@ -10,7 +10,7 @@ import { EmptyState } from "@/components/ui/Bits";
 export default function UpdatesPage() {
   return (
     <>
-      <PageHeader title="Güncellemeler" breadcrumb="Sunucu" />
+      <PageHeader title="Güncellemeler" breadcrumb={ToolsCrumb} />
       <Content />
     </>
   );

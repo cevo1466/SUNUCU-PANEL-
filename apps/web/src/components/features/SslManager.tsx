@@ -7,6 +7,8 @@ import { formatDate, relativeDays } from "@/lib/format";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
 import { Badge, Field, LoadingRow, Note } from "@/components/ui/Bits";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { CopyButton } from "@/components/ui/CopyButton";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/Toast";
 
@@ -65,8 +67,6 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
   const [installing, setInstalling] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const [removeOpen, setRemoveOpen] = useState(false);
-  const [removeConfirm, setRemoveConfirm] = useState("");
-  const [removing, setRemoving] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -163,24 +163,20 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
   }
 
   async function removeCustom() {
-    setRemoving(true);
     try {
       const result = await api.removeCustomSsl(domainId);
       setSsl(result.ssl);
       setRemoveOpen(false);
-      setRemoveConfirm("");
       onChange?.();
       void loadDetails();
       toast.ok(
         "Özel sertifika kaldırıldı",
         result.fallback === "letsencrypt"
-          ? "Domain Let's Encrypt sertifikasına döndü."
-          : "Geri dönülecek Let's Encrypt sertifikası yoktu; domain düz HTTP olarak yayında.",
+          ? "Alan adı Let's Encrypt sertifikasına döndü."
+          : "Geri dönülecek Let's Encrypt sertifikası yoktu; site düz HTTP olarak yayında.",
       );
     } catch (err) {
       toast.error("Kaldırılamadı", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
-    } finally {
-      setRemoving(false);
     }
   }
 
@@ -222,7 +218,7 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
       }
       if (result.webmail === "basarisiz") {
         gaps.push(
-          `webmail.${result.ssl.domain_name} sertifikası alınamadı — 80 portundan dışarıdan erişilebildiğini doğrulayın.`,
+          `webmail.${result.ssl.domain_name} sertifikası alınamadı; 80 portundan dışarıdan erişilebildiğini doğrulayın.`,
         );
       } else if (result.webmail === "dns-yok") {
         gaps.push(`webmail.${result.ssl.domain_name} hâlâ çözümlenmiyor; webmail HTTPS kurulamadı.`);
@@ -243,7 +239,7 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
   const relative = relativeDays(ssl?.ssl_expiry);
 
   return (
-    <>
+    <div className="sp-stack">
       <Panel>
         <PanelHead
           title={
@@ -272,59 +268,35 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
             <LoadingRow label="SSL durumu okunuyor" />
           ) : (
             <div className="sp-stack">
-              <p className="sp-hint">
-                {ssl?.ssl_status ? (
-                  <>
-                    {isCustom
-                      ? `Ücretli sertifika etkin${ssl.ssl_issuer ? ` (${ssl.ssl_issuer})` : ""}.`
-                      : "Let's Encrypt sertifikası etkin."}{" "}
-                    {ssl.ssl_expiry ? (
-                      <>
-                        Bitiş tarihi <strong>{formatDate(ssl.ssl_expiry)}</strong>
-                        {relative && ` (${relative})`}.
-                      </>
-                    ) : (
-                      "Bitiş tarihi kayıtlı değil."
-                    )}
-                  </>
-                ) : (
-                  "Bu domain için sertifika kurulu değil. Ücretsiz Let's Encrypt alabilir veya ücretli bir CA'dan aldığınız sertifikayı yükleyebilirsiniz."
-                )}
-              </p>
-
-              {lastError ? (
-                <Note tone="err">{lastError}</Note>
-              ) : isCustom ? (
-                <Note tone="warn">
-                  Bu sertifika otomatik yenilenmez. Bitişinden önce CA&apos;dan yenileyin, yeni bir CSR
-                  oluşturup gelen sertifikayı buradan yükleyin. Bitişe 30, 14 ve 7 gün kala
-                  Telegram&apos;dan uyarı gelir.
-                </Note>
-              ) : gapNote ? (
-                <Note tone="warn">{gapNote}</Note>
+              {lastError && <div role="alert"><Note tone="err">{lastError}</Note></div>}
+              {gapNote && !lastError && <Note tone="warn">{gapNote}</Note>}
+              {ssl?.ssl_status ? (
+                <dl className="sp-kv">
+                  <dt>Kapsadığı adlar</dt>
+                  <dd translate="no">{details?.sans.length ? details.sans.join(", ") : ssl.domain_name}</dd>
+                  <dt>Veren</dt>
+                  <dd>{details?.issuer ?? ssl.ssl_issuer ?? (isCustom ? "Ücretli sertifika kurumu" : "Let's Encrypt")}</dd>
+                  <dt>Bitiş tarihi</dt>
+                  <dd>{ssl.ssl_expiry ? <>{formatDate(ssl.ssl_expiry)}{relative && <span className="sp-hint"> ({relative})</span>}</> : "Okunamadı"}</dd>
+                  <dt>Yenileme</dt>
+                  <dd>{isCustom ? "Kendiliğinden yenilenmez. Bitmeden önce kurumdan yeni sertifika alıp buradan yükleyin; 30, 14 ve 7 gün kala uyarı gelir." : "Bitişine 30 gün kala kendiliğinden yenilenir."}</dd>
+                </dl>
               ) : (
-                <Note>
-                  Let&apos;s Encrypt tek sertifikayla üç adresi birden kapsar: alan adının kendisi,{" "}
-                  <span className="sp-mono">www.</span> ve <span className="sp-mono">webmail.</span> — her
-                  biri için A kaydı bu sunucuyu göstermeli ve 80 portundan erişilebilmelidir. HTTPS
-                  kurulduktan sonra <span className="sp-mono">http</span>, <span className="sp-mono">www</span>{" "}
-                  ve <span className="sp-mono">https://www</span> adreslerinin hepsi 301 ile ana adrese
-                  yönlenir. Bitiş tarihi sertifikadan okunur ve 30 gün kala otomatik yenilenir.
-                </Note>
+                <p>
+                  Ücretsiz Let&apos;s Encrypt sertifikası alan adını, <span className="sp-mono">www</span> ve{" "}
+                  <span className="sp-mono">webmail</span> adreslerini kapsar. Kurmak için bu adresler sunucuyu göstermeli
+                  ve 80 numaralı port dışarıya açık olmalıdır.
+                </p>
               )}
 
               <div className="sp-row">
-                {isCustom ? (
-                  <Button variant="secondary" onClick={() => setRemoveOpen(true)}>
-                    Özel sertifikayı kaldır
-                  </Button>
-                ) : (
-                  <Button variant="primary" onClick={requestCertificate} loading={requesting}>
+                {!isCustom && (
+                  <Button variant={ssl?.ssl_status ? "secondary" : "primary"} onClick={requestCertificate} loading={requesting}>
                     {requesting
                       ? "Sertifika kuruluyor…"
                       : ssl?.ssl_status
-                        ? "Sertifikayı yenile"
-                        : "Let's Encrypt sertifikası al ve kur"}
+                        ? "Şimdi yenile"
+                        : "Ücretsiz sertifika kur"}
                   </Button>
                 )}
               </div>
@@ -334,71 +306,34 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
       </Panel>
 
       <Panel>
-        <PanelHead
-          title="Sertifika yönetimi"
-          actions={
-            details?.present ? (
-              <Badge tone={details.type === "custom" ? "info" : "neutral"}>
-                {details.type === "custom" ? "Ücretli CA" : "Let's Encrypt"}
-              </Badge>
-            ) : null
-          }
-        />
+        <PanelHead title="Kendi sertifikanız" note="Ücretli bir kurumdan aldıysanız" />
         <PanelBody>
           <div className="sp-stack">
-            <p className="sp-hint">
-              Ücretli bir CA&apos;dan (Sectigo, DigiCert, GlobalSign…) sertifika alacaksanız önce
-              <strong> CSR oluşturun</strong>, CA&apos;ya gönderin; size ilettiği sertifikayı (CRT) ve CA
-              paketini <strong>Sertifikayı yükle</strong> ile kurun. Özel anahtar sunucudan çıkmaz.
-            </p>
-
             {details?.pendingCsr && !isCustom ? (
-              <Note>
-                Bu domain için oluşturulmuş bir CSR var ve CA&apos;dan gelen sertifika bekleniyor. CRT&apos;yi
-                yüklediğinizde anahtar otomatik eşleşir.
-              </Note>
-            ) : null}
-
-            {details?.present ? (
-              <dl className="sp-kv">
-                <dt>Konu</dt>
-                <dd className="sp-mono">{details.subject}</dd>
-                <dt>Veren</dt>
-                <dd className="sp-mono">{details.issuer}</dd>
-                <dt>Alternatif adlar</dt>
-                <dd className="sp-mono">{details.sans.length ? details.sans.join(", ") : "—"}</dd>
-                <dt>Geçerlilik</dt>
-                <dd>
-                  {details.notBefore ? formatDate(details.notBefore) : "—"} –{" "}
-                  {details.notAfter ? formatDate(details.notAfter) : "—"}
-                </dd>
-                <dt>Anahtar</dt>
-                <dd>
-                  {details.keyAlgo ?? "—"}
-                  {details.keyBits ? ` · ${details.keyBits} bit` : ""}
-                  {details.chainLength ? ` · zincir: ${details.chainLength} sertifika` : ""}
-                </dd>
-                <dt>SHA-256</dt>
-                <dd className="sp-mono">{details.fingerprint}</dd>
-              </dl>
+              <Note>Sertifika isteği (CSR) hazır. Kurumun gönderdiği sertifikayı yüklediğinizde anahtarı kendiliğinden eşleşir.</Note>
             ) : (
-              <p className="sp-hint">Sertifika ayrıntısı yok.</p>
+              <p className="sp-hint">Önce sertifika isteği (CSR) oluşturup kuruma gönderin. Gelen sertifikayı ve ara sertifika paketini buradan yükleyin. Özel anahtar sunucudan çıkmaz.</p>
             )}
-
             <div className="sp-row">
-              <Button variant="secondary" onClick={openCsr}>
-                CSR oluştur
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  setInstallError(null);
-                  setInstallOpen(true);
-                }}
-              >
-                Sertifikayı yükle (CRT / CA)
-              </Button>
+              <Button onClick={openCsr}>CSR oluştur</Button>
+              <Button onClick={() => { setInstallError(null); setInstallOpen(true); }}>Sertifika yükle</Button>
+              {isCustom && <Button variant="danger" onClick={() => setRemoveOpen(true)}>Ücretli sertifikayı kaldır</Button>}
             </div>
+            {details?.present && (
+              <details className="sp-details">
+                <summary>Teknik ayrıntılar</summary>
+                <dl className="sp-kv">
+                  <dt>Konu</dt>
+                  <dd className="sp-mono" translate="no">{details.subject}</dd>
+                  <dt>Başlangıç</dt>
+                  <dd>{details.notBefore ? formatDate(details.notBefore) : "Okunamadı"}</dd>
+                  <dt>Anahtar</dt>
+                  <dd>{details.keyAlgo ?? "Okunamadı"}{details.keyBits ? ` ${details.keyBits} bit` : ""}{details.chainLength ? `, zincirde ${details.chainLength} sertifika` : ""}</dd>
+                  <dt>SHA-256 parmak izi</dt>
+                  <dd className="sp-mono" translate="no">{details.fingerprint}</dd>
+                </dl>
+              </details>
+            )}
           </div>
         </PanelBody>
       </Panel>
@@ -434,17 +369,7 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
             </Note>
             <textarea className="sp-textarea sp-mono" rows={12} readOnly value={csrText} onFocus={(e) => e.currentTarget.select()} />
             <div className="sp-row">
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(csrText).then(
-                    () => toast.ok("Kopyalandı", "CSR panoya alındı."),
-                    () => toast.error("Kopyalanamadı", "Metni elle seçip kopyalayın."),
-                  );
-                }}
-              >
-                Kopyala
-              </Button>
+              <CopyButton text={csrText} />
               <Button variant="secondary" onClick={() => downloadText(`${csrForm.commonName.replace(/\*/g, "wildcard")}.csr`, csrText)}>
                 .csr indir
               </Button>
@@ -526,32 +451,16 @@ export function SslManager({ domainId, onChange }: { domainId: number; onChange?
         </div>
       </Modal>
 
-      <Modal
+      <ConfirmDialog
         open={removeOpen}
         onClose={() => setRemoveOpen(false)}
-        title="Özel sertifikayı kaldır"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setRemoveOpen(false)} disabled={removing}>
-              Vazgeç
-            </Button>
-            <Button variant="primary" onClick={removeCustom} loading={removing} disabled={removeConfirm !== ssl?.domain_name}>
-              Kaldır
-            </Button>
-          </>
-        }
-      >
-        <div className="sp-stack">
-          <p className="sp-hint">
-            Ücretli sertifika ve özel anahtarı sunucudan silinir. Domain varsa Let&apos;s Encrypt
-            sertifikasına döner; yoksa düz HTTP olarak yayınlanır. Anahtarın bir kopyası sizde değilse
-            bu işlem geri alınamaz.
-          </p>
-          <Field label={`Onaylamak için ${ssl?.domain_name ?? "alan adını"} yazın`}>
-            <input className="sp-input" value={removeConfirm} onChange={(e) => setRemoveConfirm(e.target.value)} />
-          </Field>
-        </div>
-      </Modal>
-    </>
+        onConfirm={removeCustom}
+        title="Ücretli sertifikayı kaldır"
+        description="Sertifika ve özel anahtarı sunucudan silinir. Varsa Let's Encrypt sertifikasına dönülür, yoksa site HTTPS olmadan yayınlanır. Anahtarın kopyası sizde değilse geri alınamaz."
+        confirmPhrase={ssl?.domain_name}
+        confirmLabel="Sertifikayı kaldır"
+      />
+
+    </div>
   );
 }

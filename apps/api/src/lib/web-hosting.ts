@@ -56,7 +56,7 @@ export async function readSite(pg: Pool, id: number): Promise<Site> {
     "SELECT id, user_id, domain_name, directory_path, runtime_type, php_version, proxy_port, previous_runtime, web_settings FROM domains WHERE id = $1",
     [id],
   );
-  if (!rows[0]) throw new WebHostingError("Domain bulunamadı.", 404);
+  if (!rows[0]) throw new WebHostingError("Alan adı bulunamadı.", 404);
   return rows[0];
 }
 

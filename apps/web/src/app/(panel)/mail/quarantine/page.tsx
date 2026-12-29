@@ -24,7 +24,7 @@ export default function QuarantinePage() {
   const chosen = (guard.data?.messages ?? []).filter((item) => picked.includes(item.id));
 
   return (
-    <SecurityPage title="Karantina" section="E-posta" guard={guard} actions={<Button size="sm" onClick={() => void guard.reload()}>Yenile</Button>}>
+    <SecurityPage title="Karantina" section={<Link href="/mail">E-posta</Link>} guard={guard} actions={<Button size="sm" onClick={() => void guard.reload()}>Yenile</Button>}>
       {({ messages, results, installed }) => (
         <>
           {!installed && <Note>Spam filtresi kurulu değil, yeni ileti karantinaya alınmaz. <Link href="/mail/spam">Spam yönetimi</Link></Note>}

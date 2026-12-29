@@ -46,7 +46,7 @@ const dnsServerRoutes: FastifyPluginAsync = async (fastify) => {
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     if (!isZoneDeployed(domain.domain_name)) return { domain: domain.domain_name, deployed: false };
     return relay(reply, async () => ({ ...(await dnsZone(domain.domain_name)), deployed: true }));
@@ -57,7 +57,7 @@ const dnsServerRoutes: FastifyPluginAsync = async (fastify) => {
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const body = await confirmed(dnssecSchema)(request, reply);
     if (!body) return reply;

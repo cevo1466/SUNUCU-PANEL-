@@ -127,22 +127,22 @@ function Aliases({ domain, web, onChange }: { domain: Domain; web: WebState; onC
       {(web.aliases.length > 0 || web.subdomains.length > 0) && (
         <PanelBody flush>
           <div className="sp-table-wrap">
-            <table className="sp-table">
+            <table className="sp-table sp-table--stack">
               <thead><tr><th>Ad</th><th>Tür</th><th>HTTPS</th><th className="sp-cell-actions">İşlem</th></tr></thead>
               <tbody>
                 {web.aliases.map((alias) => (
                   <tr key={`a${alias.id}`}>
-                    <td translate="no">{alias.name}</td>
-                    <td>{alias.kind === "alias" ? "Aynı site" : "Yönlendirme"}</td>
-                    <td>{alias.https ? <Badge tone="ok">Sertifikada</Badge> : <Badge tone="warn">Sertifikada yok</Badge>}</td>
+                    <td data-label="Ad" translate="no">{alias.name}</td>
+                    <td data-label="Tür">{alias.kind === "alias" ? "Aynı site" : "Yönlendirme"}</td>
+                    <td data-label="HTTPS">{alias.https ? <Badge tone="ok">Sertifikada</Badge> : <Badge tone="warn">Sertifikada yok</Badge>}</td>
                     <td className="sp-cell-actions"><Button size="sm" variant="ghost" aria-label={`${alias.name} ek adını kaldır`} onClick={() => setRemoving(alias)}><TrashIcon aria-hidden="true" />Kaldır</Button></td>
                   </tr>
                 ))}
                 {web.subdomains.map((item) => (
                   <tr key={`s${item.id}`}>
-                    <td><Link className="sp-link" href={`/domains/${item.id}`} translate="no">{item.domain_name}</Link></td>
-                    <td>Alt alan adı</td>
-                    <td><Badge>Kendi sertifikası</Badge></td>
+                    <td data-label="Ad"><Link className="sp-link" href={`/domains/${item.id}`} translate="no">{item.domain_name}</Link></td>
+                    <td data-label="Tür">Alt alan adı</td>
+                    <td data-label="HTTPS"><Badge>Kendi sertifikası</Badge></td>
                     <td className="sp-cell-actions"><Link className="sp-btn sp-btn--ghost sp-btn--sm" href={`/domains/${item.id}`}>Yönet</Link></td>
                   </tr>
                 ))}
@@ -216,14 +216,14 @@ function Redirects({ domain, web, onSaved }: { domain: Domain; web: WebState; on
           <EmptyState icon={ArrowUturnRightIcon} title="Yönlendirme yok" text="Taşınan veya adı değişen sayfaları yeni adresine gönderin." />
         ) : (
           <div className="sp-table-wrap">
-            <table className="sp-table">
+            <table className="sp-table sp-table--stack">
               <thead><tr><th>Eski adres</th><th>Yeni adres</th><th>Tür</th><th className="sp-cell-actions">İşlem</th></tr></thead>
               <tbody>
                 {list.map((rule, index) => (
                   <tr key={`${rule.from}-${index}`}>
-                    <td className="sp-mono" translate="no">{rule.from}{rule.match === "prefix" && "…"}</td>
-                    <td className="sp-mono" translate="no">{rule.to}</td>
-                    <td>{rule.code === 301 ? "Kalıcı (301)" : "Geçici (302)"}</td>
+                    <td data-label="Eski adres" className="sp-mono" translate="no">{rule.from}{rule.match === "prefix" && "…"}</td>
+                    <td data-label="Yeni adres" className="sp-mono" translate="no">{rule.to}</td>
+                    <td data-label="Tür">{rule.code === 301 ? "Kalıcı (301)" : "Geçici (302)"}</td>
                     <td className="sp-cell-actions">
                       <div className="sp-row-actions">
                         <Button size="sm" variant="ghost" onClick={() => { clear(); setEdit({ index, rule }); }}>Düzenle</Button>

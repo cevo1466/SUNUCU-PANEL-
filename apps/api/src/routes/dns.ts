@@ -49,9 +49,9 @@ const dnsRoutes: FastifyPluginAsync = async (fastify) => {
 
   async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: Role } | null }) {
     const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) return { error: { status: 400, body: { error: "Geçersiz domain id." } } };
+    if (id === null) return { error: { status: 400, body: { error: "Geçersiz alan adı numarası." } } };
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!owned) return { error: { status: 404, body: { error: "Domain bulunamadı." } } };
+    if (!owned) return { error: { status: 404, body: { error: "Alan adı bulunamadı." } } };
     return { domain: owned };
   }
 

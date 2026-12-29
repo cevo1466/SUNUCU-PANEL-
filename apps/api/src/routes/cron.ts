@@ -23,7 +23,7 @@ const cronRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     const { id: userId, role } = request.currentUser!;
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, userId, role);
-    if (!domain) reply.code(404).send({ error: "Domain bulunamadı." });
+    if (!domain) reply.code(404).send({ error: "Alan adı bulunamadı." });
     return domain;
   }
 
@@ -90,7 +90,7 @@ const cronRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!rows[0]) {
       reply.code(409);
-      return { error: `Bir domainde en çok ${MAX_JOBS_PER_DOMAIN} görev olabilir.` };
+      return { error: `Bir alan adında en çok ${MAX_JOBS_PER_DOMAIN} görev olabilir.` };
     }
     reply.code(201);
     return { job: rows[0] };

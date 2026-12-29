@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowPathIcon, ClipboardDocumentListIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type AuditEvent, type AuditOutcome } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
-import { PageHeader } from "@/components/layout/AppShell";
+import { PageHeader, ToolsCrumb } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelFoot } from "@/components/ui/Panel";
 import { Badge, EmptyState, LoadingRow, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -71,7 +71,7 @@ export default function AuditPage() {
   if (denied) {
     return (
       <>
-        <PageHeader title="İşlem geçmişi" breadcrumb="Sunucu" />
+        <PageHeader title="İşlem geçmişi" breadcrumb={ToolsCrumb} />
         <Panel>
           <EmptyState
             icon={LockClosedIcon}
@@ -87,7 +87,7 @@ export default function AuditPage() {
     <>
       <PageHeader
         title="İşlem geçmişi"
-        breadcrumb="Sunucu"
+        breadcrumb={ToolsCrumb}
         actions={
           <Button size="sm" onClick={() => load(view)} loading={busy}>
             <ArrowPathIcon aria-hidden="true" />
@@ -116,7 +116,7 @@ export default function AuditPage() {
                   />
                 ) : (
                   <div className="sp-table-wrap">
-                    <table className="sp-table">
+                    <table className="sp-table sp-table--stack">
                       <thead>
                         <tr>
                           <th>Zaman</th>
@@ -130,14 +130,14 @@ export default function AuditPage() {
                       <tbody>
                         {events.map((event) => (
                           <tr key={event.id}>
-                            <td style={{ whiteSpace: "nowrap" }}>{formatDateTime(event.created_at)}</td>
-                            <td>
+                            <td data-label="Zaman" style={{ whiteSpace: "nowrap" }}>{formatDateTime(event.created_at)}</td>
+                            <td data-label="İşlem">
                               <strong>{event.label}</strong>
                             </td>
-                            <td className="sp-mono">{event.target ?? "—"}</td>
-                            <td>{event.actor}</td>
-                            <td className="sp-mono">{event.ip ?? "Sunucu"}</td>
-                            <td>
+                            <td data-label="Hedef" className="sp-mono">{event.target ?? "—"}</td>
+                            <td data-label="Kullanıcı">{event.actor}</td>
+                            <td data-label="IP adresi" className="sp-mono">{event.ip ?? "Sunucu"}</td>
+                            <td data-label="Sonuç">
                               <Badge tone={OUTCOMES[event.outcome].tone}>{OUTCOMES[event.outcome].label}</Badge>
                             </td>
                           </tr>

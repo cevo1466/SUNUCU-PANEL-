@@ -8,7 +8,7 @@ import { errorText } from "@/components/features/docker/shared";
 import { BrandMark, useBrand } from "@/components/layout/Brand";
 import { EmptyState, Field, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
-import { PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell, ToolsCrumb } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { readOnboarding } from "@/lib/onboarding";
@@ -138,7 +138,7 @@ function SettingsContent() {
   const { user } = useShell();
   return (
     <>
-      <PageHeader title="Panel ayarları" breadcrumb="Sunucu" />
+      <PageHeader title="Panel ayarları" breadcrumb={ToolsCrumb} />
       {user?.role === "admin" ? <div className="sp-stack"><AddressPanel /><BrandingPanel /></div> : <EmptyState icon={SwatchIcon} title="Bu sayfa yalnız yöneticiye açık" />}
     </>
   );

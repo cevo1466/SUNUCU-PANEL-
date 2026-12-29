@@ -8,6 +8,7 @@ import { describeUserAgent, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/layout/AppShell";
 import { ApiKeysPanel } from "@/components/features/ApiKeysPanel";
 import { TwoFactorPanel } from "@/components/features/TwoFactorPanel";
+import { Pager, usePages } from "@/components/ui/Pager";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
@@ -18,6 +19,7 @@ const errorText = (err: unknown) => (err instanceof ApiError ? err.message : "Pa
 function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onChange: () => Promise<void> }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
+  const pages = usePages(sessions, 10);
 
   async function close(id: string | "others") {
     setBusy(id);
@@ -56,7 +58,7 @@ function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onC
       />
       <PanelBody flush>
         <div className="sp-table-wrap">
-          <table className="sp-table">
+          <table className="sp-table sp-table--stack">
             <thead>
               <tr>
                 <th>Cihaz</th>
@@ -68,13 +70,13 @@ function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onC
               </tr>
             </thead>
             <tbody>
-              {sessions.map((session) => (
+              {pages.items.map((session) => (
                 <tr key={session.id}>
-                  <td title={session.user_agent ?? undefined}>{describeUserAgent(session.user_agent)}</td>
-                  <td className="sp-mono" style={{ overflowWrap: "anywhere", minWidth: 110 }}>
+                  <td data-label="Cihaz" title={session.user_agent ?? undefined}>{describeUserAgent(session.user_agent)}</td>
+                  <td data-label="IP adresi" className="sp-mono" style={{ overflowWrap: "anywhere", minWidth: 110 }}>
                     {session.ip ?? "Bilinmiyor"}
                   </td>
-                  <td>{formatDateTime(session.last_seen_at ?? session.created_at)}</td>
+                  <td data-label="Son kullanım">{formatDateTime(session.last_seen_at ?? session.created_at)}</td>
                   <td className="sp-cell-actions">
                     {session.current ? (
                       <Badge tone="ok">Bu cihaz</Badge>
@@ -96,6 +98,7 @@ function SessionsPanel({ sessions, onChange }: { sessions: AccountSession[]; onC
             </tbody>
           </table>
         </div>
+        <Pager {...pages} />
       </PanelBody>
     </Panel>
   );
@@ -202,7 +205,7 @@ export default function AccountPage() {
 
   return (
     <>
-      <PageHeader title="Hesap güvenliği" breadcrumb="Genel" />
+      <PageHeader title="Hesap güvenliği" />
       <div className="sp-stack">
         {error && (
           <div role="alert">
@@ -242,7 +245,7 @@ export default function AccountPage() {
                   <EmptyState icon={ClockIcon} title="Henüz olay yok" text="Girişler ve güvenlik değişiklikleri burada görünür." />
                 ) : (
                   <div className="sp-table-wrap">
-                    <table className="sp-table">
+                    <table className="sp-table sp-table--stack">
                       <thead>
                         <tr>
                           <th>Olay</th>
@@ -253,9 +256,9 @@ export default function AccountPage() {
                       <tbody>
                         {data.events.map((event) => (
                           <tr key={event.id}>
-                            <td>{event.outcome === "ok" ? event.label : <Badge tone="warn">{event.label}</Badge>}</td>
-                            <td className="sp-mono">{event.ip ?? "Sunucu"}</td>
-                            <td>{formatDateTime(event.created_at)}</td>
+                            <td data-label="Olay">{event.outcome === "ok" ? event.label : <Badge tone="warn">{event.label}</Badge>}</td>
+                            <td data-label="IP adresi" className="sp-mono">{event.ip ?? "Sunucu"}</td>
+                            <td data-label="Zaman">{formatDateTime(event.created_at)}</td>
                           </tr>
                         ))}
                       </tbody>

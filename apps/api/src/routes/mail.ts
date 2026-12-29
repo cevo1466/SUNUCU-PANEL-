@@ -94,7 +94,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const domain = await getOwnedDomain(
       fastify.pg,
@@ -104,7 +104,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const [{ rows }, defaults] = await Promise.all([
@@ -160,7 +160,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     const domain = await getOwnedDomain(
       fastify.pg,
@@ -170,7 +170,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const held = await heldMx(domain.id, domain.domain_name);
     if (held && (request.body as { takeover?: unknown } | null)?.takeover !== true) {
@@ -186,7 +186,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = createSchema.safeParse(request.body);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     if (!parsed.success) {
       // Mesaj SEMADAN uretiliyor. Elle yazilmis uzunluk metni, kural
@@ -205,7 +205,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     try {
@@ -273,7 +273,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (error) {
       if ((error as { code?: string }).code === "23505") {
         reply.code(409);
-        return { error: "Bu e-posta adresi bu domainde zaten var." };
+        return { error: "Bu e-posta adresi bu alan adında zaten var." };
       }
       if (error instanceof MailError) {
         reply.code(error.status);
@@ -303,7 +303,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     try {
@@ -368,7 +368,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
       );
       if (!domain) {
         reply.code(404);
-        return { error: "Domain bulunamadı." };
+        return { error: "Alan adı bulunamadı." };
       }
 
       const client = await fastify.pg.connect();
@@ -414,7 +414,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
       );
       if (!rows[0]) {
         reply.code(404);
-        return { error: "Domain bulunamadı." };
+        return { error: "Alan adı bulunamadı." };
       }
       return { defaultQuotaMb: rows[0].mail_quota_default_mb };
     },
@@ -431,7 +431,7 @@ const mailRoutes: FastifyPluginAsync = async (fastify) => {
       !(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))
     ) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const client = await fastify.pg.connect();

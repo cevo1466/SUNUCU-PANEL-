@@ -22,20 +22,16 @@ set -euo pipefail
 [ "$(id -u)" = "0" ] || { echo "HATA: root gerekir." >&2; exit 1; }
 
 # --- Sertifikalar ---
-# Kaynak certbot'un kendisi: hangi sertifikalar GERCEKTEN var, o biliyor.
-# (ssl-renew.sh de ayni kaynagi kullaniyor; veritabani bir alt kume.)
-if command -v certbot >/dev/null 2>&1; then
-  certbot certificates 2>/dev/null | awk '
-    /Certificate Name:/ { name = $3 }
-    # Bu certbot surumu "Identifiers:" yaziyor; eski surumler "Domains:".
-    # Ikisi de kabul ediliyor, yoksa alan sessizce bos kalir (ilk yazimda
-    # tam olarak bu oldu).
-    /^[[:space:]]*(Identifiers|Domains):/ {
-      $1 = ""; sub(/^ +/, ""); gsub(/ +/, ",", $0); domains = $0
-    }
-    /Expiry Date:/      { print "CERT\t" name "\t" domains "\t" $3 "T" $4 }
-  '
-fi
+# Dosyadan okunur: `certbot certificates` kilit tutuyor, aynı anda iki istek
+# ya da süren bir yenileme bütün sayfayı "okunamadı" yapıyordu.
+for conf in /etc/letsencrypt/renewal/*.conf; do
+  [ -f "$conf" ] || continue
+  name="$(basename "$conf" .conf)" pem="/etc/letsencrypt/live/$(basename "$conf" .conf)/cert.pem"
+  [ -f "$pem" ] || continue
+  names="$(openssl x509 -in "$pem" -noout -ext subjectAltName 2>/dev/null | sed -n 's/DNS://g; s/[[:space:]]//g; 2p')"
+  ends="$(openssl x509 -in "$pem" -noout -enddate -dateopt iso_8601 2>/dev/null | sed 's/^notAfter=//; s/ /T/')" || continue
+  printf 'CERT\t%s\t%s\t%s\n' "$name" "$names" "$ends"
+done
 
 # --- Zamanlanmis isler ---
 # Yorumlar ve bos satirlar atlanir; ilk bes alan zamanlama, gerisi komut.

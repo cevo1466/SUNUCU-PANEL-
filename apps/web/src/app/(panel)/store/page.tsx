@@ -32,7 +32,7 @@ function Store() {
 
   return (
     <>
-      <PageHeader title="Uygulama mağazası" breadcrumb="Uygulamalar" />
+      <PageHeader title="Uygulama mağazası" breadcrumb={<Link href="/apps">Uygulamalarım</Link>} />
       <div className="sp-stack">
         <Panel>
           <PanelHead title="Web sitesi" />

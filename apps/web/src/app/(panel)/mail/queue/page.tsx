@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { explainSmtp, filterQueue, mailQueue, type QueueAction, type QueuedMessage, type QueueName } from "@/lib/mail-server";
@@ -34,7 +35,7 @@ export default function MailQueuePage() {
   const chosen = shown.filter((item) => picked.includes(item.id));
 
   return (
-    <SecurityPage title="Mail kuyruğu" section="E-posta" guard={guard} actions={<Button size="sm" onClick={() => void guard.reload()}>Yenile</Button>}>
+    <SecurityPage title="Mail kuyruğu" section={<Link href="/mail">E-posta</Link>} guard={guard} actions={<Button size="sm" onClick={() => void guard.reload()}>Yenile</Button>}>
       {(data) => (
         <>
           <Panel>

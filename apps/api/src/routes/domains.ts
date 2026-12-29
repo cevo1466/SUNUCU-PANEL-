@@ -242,7 +242,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         // unique_violation — dizini oluşturduk ama DB satırı zaten varmış.
         // Dizini geride bırakmak zararsız (bir sonraki denemede reuse edilir).
         reply.code(409);
-        return { error: "Bu domain adı zaten kayıtlı." };
+        return { error: "Bu alan adı zaten kayıtlı." };
       }
       throw err;
     }
@@ -274,7 +274,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     const parent = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!parent) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const parsed = z.object({ label: z.string().trim().toLowerCase().regex(/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)?$/, "Yalnız harf, rakam ve tire kullanın; örneğin blog.") }).safeParse(request.body);
     if (!parsed.success) {
@@ -328,7 +328,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
     if (request.currentUser!.role !== "admin") {
       const { rows } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND parent_id IS NOT NULL", [id]);
@@ -341,16 +341,16 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     const confirmation = (request.body as { confirm?: unknown } | undefined)?.confirm;
     if (typeof confirmation !== "string") {
       reply.code(400);
-      return { error: "Silme işlemi için domain adını confirm alanında gönderin." };
+      return { error: "Silme işlemi için alan adını confirm alanında gönderin." };
     }
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     if (confirmation !== owned.domain_name) {
       reply.code(400);
-      return { error: "Domain adı doğrulanmadı. Silme işlemi yapılmadı." };
+      return { error: "Alan adı doğrulanmadı. Silme işlemi yapılmadı." };
     }
 
     const { code, ...result } = await deleteDomain(fastify.pg, owned, request.log);
@@ -362,13 +362,13 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
 
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const { domain_name, directory_path } = owned;
@@ -425,12 +425,12 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       const id = parseIdParam((request.params as { id: string }).id);
       if (id === null) {
         reply.code(400);
-        return { error: "Geçersiz domain id." };
+        return { error: "Geçersiz alan adı numarası." };
       }
       const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
       if (!owned) {
         reply.code(404);
-        return { error: "Domain bulunamadı." };
+        return { error: "Alan adı bulunamadı." };
       }
       const paused = isPublishPaused(owned.domain_name);
       if (action === "pause" && paused) {
@@ -453,7 +453,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       if (action === "pause" && !isNginxDeployed(owned.domain_name)) {
         reply.code(409);
-        return { error: "Domain şu an Nginx'te yayında değil, durdurulacak bir şey yok." };
+        return { error: "Alan adı şu an Nginx'te yayında değil, durdurulacak bir şey yok." };
       }
       try {
         await execFileAsync("sudo", rootArgs("pause-vhost.sh", owned.domain_name, action), { timeout: 20_000 });
@@ -487,14 +487,14 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       const id = parseIdParam((request.params as { id: string }).id);
       if (id === null) {
         reply.code(400);
-        return { error: "Geçersiz domain id." };
+        return { error: "Geçersiz alan adı numarası." };
       }
       // Admin rolüyle çağrıldığı için domain'in kimin üstünde olduğuna
       // bakılmaksızın bulunur (bkz. getOwnedDomain role="admin" dalı).
       const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, "admin");
       if (!domain) {
         reply.code(404);
-        return { error: "Domain bulunamadı." };
+        return { error: "Alan adı bulunamadı." };
       }
 
       const parsed = customerAccountSchema.safeParse(request.body);
@@ -578,7 +578,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       );
       if (!rows[0]) {
         reply.code(404);
-        return { error: "Bu domainin müşterisinde iki adımlı giriş açık değil." };
+        return { error: "Bu alan adının müşterisinde iki adımlı giriş açık değil." };
       }
       await disableTwoFactor(fastify.pg, rows[0].id);
       await destroyUserSessions(fastify.pg, rows[0].id);
@@ -595,12 +595,12 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       const id = parseIdParam((request.params as { id: string }).id);
       if (id === null) {
         reply.code(400);
-        return { error: "Geçersiz domain id." };
+        return { error: "Geçersiz alan adı numarası." };
       }
       const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, "admin");
       if (!domain) {
         reply.code(404);
-        return { error: "Domain bulunamadı." };
+        return { error: "Alan adı bulunamadı." };
       }
       const { rows: ownerRows } = await fastify.pg.query(
         "SELECT u.id, u.role FROM domains d JOIN users u ON u.id = d.user_id WHERE d.id = $1",
@@ -609,7 +609,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       const currentOwner = ownerRows[0] as { id: number; role: Role } | undefined;
       if (!currentOwner || currentOwner.role !== "customer") {
         reply.code(404);
-        return { error: "Bu domain için tanımlı bir müşteri hesabı yok." };
+        return { error: "Bu alan adı için tanımlı bir müşteri hesabı yok." };
       }
       // Önce domain yöneticiye devredilir. Hesap ancak başka domaini kalmadıysa
       // silinir: domains.user_id CASCADE olduğu için diğer domainler de giderdi.

@@ -485,7 +485,7 @@ export function MailManager({
             <EmptyState
               icon={EnvelopeIcon}
               title="Henüz e-posta hesabı yok"
-              text="Bu domain için ilk posta kutusunu oluşturun."
+              text="Bu alan adı için ilk posta kutusunu oluşturun."
             />
           ) : (
             <ul className="sp-mailbox-list">
@@ -816,7 +816,7 @@ export function MailManager({
       >
         <form id="mail-default-form" className="sp-stack" onSubmit={saveDefaultQuota}>
           <Note>
-            Bu domainde yeni açılan hesaplara uygulanır. Müşteri kendi hesabını açtığında kota
+            Bu alan adında yeni açılan hesaplara uygulanır. Müşteri kendi hesabını açtığında kota
             alanını göremez; buradaki değeri devralır.
           </Note>
           <Field label="Varsayılan kota (MB)" hint="Boş bırakırsanız 256 MB uygulanır.">

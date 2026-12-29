@@ -141,13 +141,13 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." };
+      return { error: "Geçersiz alan adı numarası." };
     }
 
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
 
     const { rows: typeRows } = await fastify.pg.query("SELECT ssl_type FROM domains WHERE id = $1", [domain.id]);
@@ -157,7 +157,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(409);
       return {
         error:
-          "Bu domain ücretli (özel) sertifika kullanıyor. Let's Encrypt'e geçmek için önce özel sertifikayı kaldırın.",
+          "Bu alan adı ücretli (özel) sertifika kullanıyor. Let's Encrypt'e geçmek için önce özel sertifikayı kaldırın.",
       };
     }
 
@@ -295,12 +295,12 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
-      return { error: "Geçersiz domain id." } as const;
+      return { error: "Geçersiz alan adı numarası." } as const;
     }
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." } as const;
+      return { error: "Alan adı bulunamadı." } as const;
     }
     return { domain } as const;
   }
@@ -474,7 +474,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = markIssuedSchema.safeParse(request.body);
     if (id === null || !parsed.success) {
       reply.code(400);
-      return { error: "Geçerli bir domain id ve ISO expiresAt değeri gerekli." };
+      return { error: "Geçerli bir alan adı numarası ve ISO expiresAt değeri gerekli." };
     }
     const expiresAt = new Date(parsed.data.expiresAt);
     if (expiresAt.getTime() <= Date.now()) {
@@ -490,7 +490,7 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     );
     if (!rows[0]) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     return { ssl: rows[0] };
   });

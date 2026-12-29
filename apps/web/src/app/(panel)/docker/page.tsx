@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowPathIcon, CubeIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { api, ApiError, type AccountRuntime, type DockerStatus, type ManagedServer } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
-import { PageHeader } from "@/components/layout/AppShell";
+import { PageHeader, ToolsCrumb } from "@/components/layout/AppShell";
 import { Panel } from "@/components/ui/Panel";
 import { EmptyState, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -88,7 +88,7 @@ export default function DockerPage() {
 
   return (
     <>
-      <PageHeader title="Docker" breadcrumb="Uygulamalar" actions={serverSelector} />
+      <PageHeader title="Docker" breadcrumb={ToolsCrumb} actions={serverSelector} />
       {denied ? (
         <Panel>
           <EmptyState icon={LockClosedIcon} title="Bu sayfa yalnız yöneticiye açık" text="Uygulama işlemleri için yöneticinize başvurun." />

@@ -90,7 +90,7 @@ export function WordPressSites({ domain }: { domain?: Domain }) {
                     </div>
                   )}
                   <div className="sp-table-wrap">
-                    <table className="sp-table">
+                    <table className="sp-table sp-table--stack">
                       <thead>
                         <tr>
                           {!domain && <th style={{ width: 40 }}><input type="checkbox" aria-label="Görünen sitelerin hepsini seç" checked={selectable.length > 0 && selectable.every((site) => picked.has(site.id))} onChange={(event) => setPicked(event.target.checked ? new Set(selectable.map((site) => site.id)) : new Set())} /></th>}
@@ -103,15 +103,15 @@ export function WordPressSites({ domain }: { domain?: Domain }) {
                           return (
                             <tr key={site.id}>
                               {!domain && <td><input type="checkbox" aria-label={`${siteName(site)} seç`} disabled={Boolean(site.unsupported_reason)} checked={picked.has(site.id)} onChange={(event) => setPicked((current) => { const next = new Set(current); if (event.target.checked) next.add(site.id); else next.delete(site.id); return next; })} /></td>}
-                              <td>
+                              <td data-label="Site">
                                 <Link className="sp-link" href={`/wordpress/${site.id}`} translate="no">{siteName(site)}</Link>
                                 {site.inventory.title && <div className="sp-hint" translate="no">{site.inventory.title}</div>}
                                 {site.staging_of !== null && <Badge tone="info">Deneme kopyası</Badge>}
                               </td>
-                              <td>{site.inventory.version ?? "Bilinmiyor"}</td>
-                              <td>{site.running ? <Badge tone="info">{JOB_LABEL[site.running.kind as "update"]} sürüyor</Badge> : <HealthBadge site={site} />}</td>
-                              <td>{site.unsupported_reason || !site.checked_at ? "Bilinmiyor" : updates ? <Badge tone="warn">{updates} güncelleme</Badge> : <Badge tone="ok">Güncel</Badge>}</td>
-                              <td>{site.checked_at ? formatDateTime(site.checked_at) : "Denetlenmedi"}</td>
+                              <td data-label="Sürüm">{site.inventory.version ?? "Bilinmiyor"}</td>
+                              <td data-label="Durum">{site.running ? <Badge tone="info">{JOB_LABEL[site.running.kind as "update"]} sürüyor</Badge> : <HealthBadge site={site} />}</td>
+                              <td data-label="Güncelleme">{site.unsupported_reason || !site.checked_at ? "Bilinmiyor" : updates ? <Badge tone="warn">{updates} güncelleme</Badge> : <Badge tone="ok">Güncel</Badge>}</td>
+                              <td data-label="Son denetim">{site.checked_at ? formatDateTime(site.checked_at) : "Denetlenmedi"}</td>
                               <td className="sp-cell-actions"><Link className="sp-btn sp-btn--secondary sp-btn--sm" href={`/wordpress/${site.id}`}>Yönet</Link></td>
                             </tr>
                           );

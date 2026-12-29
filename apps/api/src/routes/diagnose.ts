@@ -46,7 +46,7 @@ const diagnoseRoutes: FastifyPluginAsync = async (fastify) => {
     const id = parseIdParam((request.params as { id: string }).id);
     const owned = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     const domain = owned && (await diagnosedDomain(fastify.pg, owned.id));
-    if (!domain) throw new AppError(404, "Domain bulunamadı.");
+    if (!domain) throw new AppError(404, "Alan adı bulunamadı.");
     return domain;
   };
   const view = (run: Run, isAdmin: boolean) => ({

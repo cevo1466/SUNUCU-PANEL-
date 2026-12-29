@@ -487,6 +487,14 @@ export interface Domain {
   parent_id: number | null;
 }
 
+export interface NginxConfigResult {
+  /** Dosya üretildi ve Nginx'e uygulandı. false ise site eski yapılandırmayla yayında kalır. */
+  applied: boolean;
+  apply_error?: string;
+  https: boolean;
+  content: string;
+}
+
 export interface IsolationCheck {
   acl: boolean;
   files: number;
@@ -899,6 +907,8 @@ export interface PanelDatabase {
   db_name: string;
   db_user: string;
   created_at: string;
+  /** null: motor yanıt vermediği için ölçülemedi. */
+  size_bytes?: number | null;
 }
 
 export const DB_ENGINE_LABEL: Record<DbEngine, string> = {
@@ -1309,16 +1319,7 @@ export const api = {
       { method: "POST" },
     ),
   generateNginxConfig: (id: number) =>
-    request<{
-      ok: boolean;
-      generated_path: string;
-      nginx_deployed: boolean;
-      applied: boolean;
-      apply_error?: string;
-      /** Sertifikasi olan domainlerde HTTPS blogu korunarak uretildi mi. */
-      https: boolean;
-      content: string;
-    }>(`/api/domains/${id}/nginx-config`, { method: "POST" }),
+    request<NginxConfigResult>(`/api/domains/${id}/nginx-config`, { method: "POST" }),
   listFiles: (id: number, path: string) =>
     request<{ path: string; entries: FileEntry[] }>(
       `/api/domains/${id}/files?path=${encodeURIComponent(path)}`,

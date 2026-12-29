@@ -13,7 +13,7 @@ import {
 import type { Monitoring, MonitoringRange, MonitoringSample } from "@studio-panel/shared";
 import { api, ApiError } from "@/lib/api";
 import { formatBytes, formatClock, formatDateTime, formatDuration, percentOf, thresholdOf } from "@/lib/format";
-import { PageHeader } from "@/components/layout/AppShell";
+import { PageHeader, ToolsCrumb } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { EmptyState, LoadingRow, Meter, Note } from "@/components/ui/Bits";
 import type { ChartPoint } from "@/components/chart/AreaChart";
@@ -329,7 +329,7 @@ export default function MonitoringPage() {
   if (denied) {
     return (
       <>
-        <PageHeader title="Kaynak izleme" breadcrumb="Sunucu" />
+        <PageHeader title="Kaynak izleme" breadcrumb={ToolsCrumb} />
         <Panel>
           <EmptyState
             icon={LockClosedIcon}
@@ -345,7 +345,7 @@ export default function MonitoringPage() {
     <>
       <PageHeader
         title="Kaynak izleme"
-        breadcrumb="Sunucu"
+        breadcrumb={ToolsCrumb}
         actions={<RangePicker options={RANGES} range={range} onChange={setRange} />}
       />
       <div className="sp-stack">

@@ -37,7 +37,7 @@ const wordpressCenterRoutes: FastifyPluginAsync = async (fastify) => {
   };
   const domainOf = async (request: FastifyRequest, id: number | null) => {
     const found = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!found) throw new AppError(404, "Domain bulunamadı.");
+    if (!found) throw new AppError(404, "Alan adı bulunamadı.");
     return found;
   };
   /** Site yalnız kendi alan adının sahibine görünür; başkasının numarası "bulunamadı" döner. */

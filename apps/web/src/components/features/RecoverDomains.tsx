@@ -61,7 +61,7 @@ export function RecoverDomains() {
       {(domains.length > 0 || error || loadError) && (
         <Panel>
           <PanelHead
-            title="Panelde olmayan domainler"
+            title="Panelde olmayan alan adları"
             note="silinmiş veya başka sunucudan taşınmış yedekler"
           />
           <PanelBody flush={domains.length > 0 && !error && !loadError}>
@@ -81,18 +81,18 @@ export function RecoverDomains() {
             )}
             {domains.length > 0 && (
               <div className="sp-table-wrap">
-                <table className="sp-table">
+                <table className="sp-table sp-table--stack">
                   <thead>
                     <tr>
-                      <th>Domain</th>
+                      <th>Alan adı</th>
                       <th>Yedek</th>
                     </tr>
                   </thead>
                   <tbody>
                     {domains.map((domain) => (
                       <tr key={domain.domain_name}>
-                        <td>{domain.domain_name}</td>
-                        <td>
+                        <td data-label="Alan adı">{domain.domain_name}</td>
+                        <td data-label="Yedek">
                           <div className="sp-row">
                             <select
                               className="sp-input"
@@ -127,7 +127,7 @@ export function RecoverDomains() {
 
       <ConfirmDialog
         open={Boolean(target)}
-        title="Domaini yedekten aç"
+        title="Alan adını yedekten aç"
         description={
           target
             ? `${target.domain_name}, ${formatDateTime(chosenBackup?.created_at ?? null)} tarihli yedekten dosyaları, veritabanları, posta ve FTP hesapları, DNS kayıtları ve SSL sertifikasıyla yeniden kurulacak. Müşteri girişi bu yedekte yoktur; ardından “Panel hesapları ve ayarları” yedeğinden geri yükleyin veya yeniden açın. Büyük sitelerde dakikalar sürebilir.`

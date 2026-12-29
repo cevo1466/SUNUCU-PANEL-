@@ -10,7 +10,7 @@ const REASON = {
   fs_unsupported: "Bu dosya sistemi hesap başına kotayı desteklemiyor. Destekleyenler: ext4 ve XFS.",
   device_missing: "Diskin aygıtına panel konteynerinden ulaşılamıyor.",
   tools_missing: "Kota araçları bu panel imajında yok. Paneli güncelleyin.",
-  not_enabled: "Dosya sistemi destekliyor ama proje kotası açık değil. Açmak diskin yeniden bağlanmasını gerektirir; panel bunu kendiliğinden yapmaz. Adımlar: docs/QUOTA_MANAGEMENT.md",
+  not_enabled: "Dosya sistemi destekliyor ama proje kotası açık değil. Açmak diskin yeniden bağlanmasını gerektirir; panel bunu kendiliğinden yapmaz. Adımlar kurulum klasöründeki docs/QUOTA_MANAGEMENT.md belgesinde.",
 } as const;
 
 /** Disk sınırını çekirdek mi uyguluyor, yoksa panel yalnız ölçüyor mu? */

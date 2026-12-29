@@ -75,15 +75,15 @@ function Center({ initial }: { initial: number }) {
                     <EmptyState icon={CheckCircleIcon} title="Açık olay yok" text="Siteler her gün kendiliğinden kontrol edilir; sorun bulunursa burada görünür." />
                   ) : (
                     <div className="sp-table-wrap">
-                      <table className="sp-table">
+                      <table className="sp-table sp-table--stack">
                         <thead><tr><th>Olay</th><th>Alan adı</th><th>Önem</th><th>Son ölçüm</th><th className="sp-cell-actions">İşlem</th></tr></thead>
                         <tbody>
                           {open.map((item) => (
                             <tr key={item.id}>
-                              <td>{item.title}</td>
-                              <td translate="no">{item.domain_name}</td>
-                              <td><Badge tone={item.severity === "critical" ? "err" : item.severity === "warning" ? "warn" : "info"}>{item.severity === "critical" ? "Kritik" : item.severity === "warning" ? "Uyarı" : "Bilgi"}</Badge></td>
-                              <td>{formatDateTime(item.last_at)}</td>
+                              <td data-label="Olay">{item.title}</td>
+                              <td data-label="Alan adı" translate="no">{item.domain_name}</td>
+                              <td data-label="Önem"><Badge tone={item.severity === "critical" ? "err" : item.severity === "warning" ? "warn" : "info"}>{item.severity === "critical" ? "Kritik" : item.severity === "warning" ? "Uyarı" : "Bilgi"}</Badge></td>
+                              <td data-label="Son ölçüm">{formatDateTime(item.last_at)}</td>
                               <td className="sp-cell-actions"><Link className="sp-btn sp-btn--secondary sp-btn--sm" href={`/domains/${item.domain_id}?tab=diagnosis`}>İncele</Link></td>
                             </tr>
                           ))}
@@ -97,16 +97,16 @@ function Center({ initial }: { initial: number }) {
                 <PanelHead title="Alan adları" actions={<input className="sp-input" type="search" aria-label="Alan adı ara" placeholder="Alan adı ara" value={query} onChange={(event) => setQuery(event.target.value)} />} />
                 <PanelBody flush>
                   <div className="sp-table-wrap">
-                    <table className="sp-table">
+                    <table className="sp-table sp-table--stack">
                       <thead><tr><th>Alan adı</th><th>Son kontrol</th><th>Açık olay</th><th className="sp-cell-actions">İşlem</th></tr></thead>
                       <tbody>
                         {pages.items.map((item) => {
                           const count = open.filter((incident) => incident.domain_id === item.id).length;
                           return (
                             <tr key={item.id}>
-                              <td translate="no">{item.domain_name}</td>
-                              <td>{item.checked_at ? formatDateTime(item.checked_at) : <span>Henüz ölçülmedi</span>}</td>
-                              <td>{count ? <Badge tone="warn">{count} olay</Badge> : item.checked_at ? <Badge tone="ok">Yok</Badge> : <Badge>Bilinmiyor</Badge>}</td>
+                              <td data-label="Alan adı" translate="no">{item.domain_name}</td>
+                              <td data-label="Son kontrol">{item.checked_at ? formatDateTime(item.checked_at) : <span>Henüz ölçülmedi</span>}</td>
+                              <td data-label="Açık olay">{count ? <Badge tone="warn">{count} olay</Badge> : item.checked_at ? <Badge tone="ok">Yok</Badge> : <Badge>Bilinmiyor</Badge>}</td>
                               <td className="sp-cell-actions"><Link className="sp-btn sp-btn--secondary sp-btn--sm" href={`/domains/${item.id}?tab=diagnosis`}>Teşhis et</Link></td>
                             </tr>
                           );
@@ -122,9 +122,9 @@ function Center({ initial }: { initial: number }) {
                   <PanelHead title="Son yedi günde kapananlar" />
                   <PanelBody flush>
                     <div className="sp-table-wrap">
-                      <table className="sp-table">
+                      <table className="sp-table sp-table--stack">
                         <thead><tr><th>Olay</th><th>Alan adı</th><th>Alan</th><th>Kapandı</th></tr></thead>
-                        <tbody>{closed.map((item) => <tr key={item.id}><td>{item.title}</td><td translate="no">{item.domain_name}</td><td>{SERVICE_LABEL[item.service]}</td><td>{formatDateTime(item.closed_at)}</td></tr>)}</tbody>
+                        <tbody>{closed.map((item) => <tr key={item.id}><td data-label="Olay">{item.title}</td><td data-label="Alan adı" translate="no">{item.domain_name}</td><td data-label="Alan">{SERVICE_LABEL[item.service]}</td><td data-label="Kapandı">{formatDateTime(item.closed_at)}</td></tr>)}</tbody>
                       </table>
                     </div>
                   </PanelBody>

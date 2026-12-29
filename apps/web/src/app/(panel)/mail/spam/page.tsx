@@ -18,7 +18,7 @@ export default function SpamPage() {
   const [open, setOpen] = useState<"settings" | "remove" | null>(null);
   const close = () => setOpen(null);
   return (
-    <SecurityPage title="Spam yönetimi" section="E-posta" guard={guard} actions={guard.data?.installed && <Button size="sm" onClick={() => setOpen("settings")}>Ayarla</Button>}>
+    <SecurityPage title="Spam yönetimi" section={<Link href="/mail">E-posta</Link>} guard={guard} actions={guard.data?.installed && <Button size="sm" onClick={() => setOpen("settings")}>Ayarla</Button>}>
       {(status) => (
         <>
           {status.job?.state === "failed" && <Note tone="err">Kurulum tamamlanamadı: {status.job.error}</Note>}

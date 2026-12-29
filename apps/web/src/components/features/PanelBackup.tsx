@@ -133,7 +133,7 @@ export function PanelBackup() {
       <ConfirmDialog
         open={confirming}
         title="Hesapları ve ayarları geri yükle"
-        description="Yedekteki hesaplardan bu panelde olmayanlar eski parolaları ve iki adımlı girişleriyle eklenir. Var olan hesaplar değişmez. Müşterilerin eklenmesi için domainlerinin panelde olması gerekir; önce domainleri açın."
+        description="Yedekteki hesaplardan bu panelde olmayanlar eski parolaları ve iki adımlı girişleriyle eklenir. Var olan hesaplar değişmez. Müşterilerin eklenmesi için alan adlarının panelde olması gerekir; önce alan adlarını açın."
         confirmLabel="Geri yükle"
         destructive={false}
         onConfirm={restore}

@@ -37,7 +37,7 @@ const serverLogsRoutes: FastifyPluginAsync = async (fastify) => {
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, userId, role);
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const type = (request.query as { type?: string }).type ?? "access";
     if (type !== "access" && type !== "error") {

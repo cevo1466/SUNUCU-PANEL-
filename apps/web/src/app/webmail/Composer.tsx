@@ -10,7 +10,10 @@ import {
   XMarkIcon,
 } from "@heroicons/react/24/outline";
 import { formatBytes } from "@/lib/format";
+import { Field } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Modal } from "@/components/ui/Modal";
 import { webmailApi, WebmailApiError, fileToBase64, type OutgoingDraft } from "@/lib/webmail-api";
 
 export interface ComposerSeed {
@@ -51,7 +54,8 @@ export function Composer({
 }: {
   seed: ComposerSeed;
   onClose: () => void;
-  onSent: () => void;
+  /** `savedToSent`: kopyası Gönderilenler klasörüne yazıldı mı. */
+  onSent: (savedToSent: boolean) => void;
 }) {
   const [to, setTo] = useState(seed.to ?? "");
   const [cc, setCc] = useState(seed.cc ?? "");
@@ -62,14 +66,20 @@ export function Composer({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [previewHtml, setPreviewHtml] = useState<string | null>(null);
+  const [link, setLink] = useState<string | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const rangeRef = useRef<Range | null>(null);
+  const kept = useRef("");
   const editorRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (editorRef.current && seed.html) editorRef.current.innerHTML = seed.html;
+    kept.current = JSON.stringify([seed.to ?? "", seed.cc ?? "", seed.subject ?? "", [], (editorRef.current?.innerText ?? "").trim()]);
     // Yanıtta imleç en üste: kullanıcı alıntının ÜSTÜNE yazar.
     editorRef.current?.focus();
-  }, [seed.html]);
+  }, [seed]);
 
   const totalAttachmentBytes = attachments.reduce((sum, a) => sum + a.size, 0);
 
@@ -78,16 +88,46 @@ export function Composer({
     document.execCommand(command, false);
   }
 
+  function openLink() {
+    // Pencere açılınca odak editörden çıkar; seçim saklanmazsa bağlantı yanlış yere girer.
+    const selection = window.getSelection();
+    rangeRef.current = selection?.rangeCount && editorRef.current?.contains(selection.anchorNode) ? selection.getRangeAt(0).cloneRange() : null;
+    setLink("https://");
+  }
+
   function insertLink() {
-    const url = window.prompt("Bağlantı adresi (https://...)");
-    if (!url) return;
-    // javascript: gibi şemaları editöre hiç sokmuyoruz.
-    if (!/^https?:\/\//i.test(url)) {
-      setError("Bağlantı http:// veya https:// ile başlamalı.");
-      return;
-    }
-    editorRef.current?.focus();
-    document.execCommand("createLink", false, url);
+    const url = (link ?? "").trim();
+    // javascript: gibi şemalar editöre hiç girmez.
+    if (!/^https?:\/\/[^\s]+$/i.test(url)) return setLinkError("Adres http:// veya https:// ile başlamalı.");
+    const range = rangeRef.current;
+    setLink(null);
+    setLinkError(null);
+    // Pencere kapanırken odağı düğmeye geri verir; editöre ondan sonra dönülür.
+    window.setTimeout(() => {
+      const editor = editorRef.current;
+      if (!editor) return;
+      editor.focus();
+      const selection = window.getSelection();
+      if (range) { selection?.removeAllRanges(); selection?.addRange(range); }
+      if (range && !range.collapsed) document.execCommand("createLink", false, url);
+      else {
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.textContent = url;
+        document.execCommand("insertHTML", false, anchor.outerHTML);
+      }
+      setPreviewHtml(null);
+    }, 0);
+  }
+
+  function snapshot() {
+    return JSON.stringify([to, cc, subject, attachments.map((item) => item.file.name), (editorRef.current?.innerText ?? "").trim()]);
+  }
+
+  /** Son kaydedilen hâlden farklıysa önce sorar. */
+  function close() {
+    if (snapshot() !== kept.current) setLeaving(true);
+    else onClose();
   }
 
   function addFiles(list: FileList | null) {
@@ -149,13 +189,7 @@ export function Composer({
       const result = await webmailApi.send(await buildDraft());
       // Kopya yazılamadıysa bunu SÖYLÜYORUZ. "Gönderildi" deyip kullanıcıyı
       // Gönderilenler'de boş bir klasörle karşılaştırmak güven kaybıdır.
-      onSent();
-      if (!result.savedToSent) {
-        window.setTimeout(
-          () => window.alert("Mesaj gönderildi, ancak Gönderilenler klasörüne kopyalanamadı."),
-          0,
-        );
-      }
+      onSent(result.savedToSent);
     } catch (err) {
       setError(err instanceof WebmailApiError ? err.message : "Mesaj gönderilemedi.");
     } finally {
@@ -185,6 +219,7 @@ export function Composer({
     setError(null);
     try {
       const result = await webmailApi.saveDraft(await buildDraft());
+      if (result.saved) kept.current = snapshot();
       setNotice(result.saved ? "Taslak kaydedildi." : "Taslaklar klasörü bulunamadı.");
     } catch (err) {
       setError(err instanceof WebmailApiError ? err.message : "Taslak kaydedilemedi.");
@@ -194,10 +229,10 @@ export function Composer({
   }
 
   return (
-    <div className="wm-composer" role="dialog" aria-label="Yeni mesaj">
+    <div className="wm-composer" role="dialog" aria-modal="true" aria-label={seed.inReplyTo ? "Yanıtla" : "Yeni mesaj"} onKeyDown={(event) => { if (event.key === "Escape" && !busy && link === null && !leaving) close(); }}>
       <header className="wm-composer-head">
         <h2>{seed.inReplyTo ? "Yanıtla" : "Yeni mesaj"}</h2>
-        <Button size="icon" variant="ghost" onClick={onClose} aria-label="Kapat" title="Kapat">
+        <Button size="icon" variant="ghost" onClick={close} aria-label="Kapat" title="Kapat">
           <XMarkIcon aria-hidden="true" />
         </Button>
       </header>
@@ -258,7 +293,7 @@ export function Composer({
         >
           <ListBulletIcon aria-hidden="true" />
         </button>
-        <button type="button" onClick={insertLink} title="Bağlantı ekle" aria-label="Bağlantı ekle">
+        <button type="button" onClick={openLink} title="Bağlantı ekle" aria-label="Bağlantı ekle">
           <LinkIcon aria-hidden="true" />
         </button>
         <span className="wm-toolbar-sep" aria-hidden="true" />
@@ -343,10 +378,22 @@ export function Composer({
         <Button variant="secondary" onClick={saveDraft} disabled={busy}>
           Taslağa kaydet
         </Button>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>
+        <Button variant="ghost" onClick={close} disabled={busy}>
           Vazgeç
         </Button>
       </footer>
+
+      <Modal
+        open={link !== null}
+        onClose={() => { setLink(null); setLinkError(null); }}
+        title="Bağlantı ekle"
+        footer={<><Button onClick={() => { setLink(null); setLinkError(null); }}>Vazgeç</Button><Button variant="primary" type="submit" form="wm-link-form">Ekle</Button></>}
+      >
+        <form id="wm-link-form" noValidate onSubmit={(event) => { event.preventDefault(); insertLink(); }}>
+          <Field label="Bağlantı adresi" error={linkError ?? undefined}><input className="sp-input" type="url" value={link ?? ""} onChange={(event) => setLink(event.target.value)} /></Field>
+        </form>
+      </Modal>
+      <ConfirmDialog open={leaving} onClose={() => setLeaving(false)} onConfirm={onClose} title="Mesajdan çıkılsın mı?" description="Yazdıklarınız kaydedilmedi. Saklamak için geri dönüp taslağa kaydedin." confirmLabel="Kaydetmeden çık" />
     </div>
   );
 }

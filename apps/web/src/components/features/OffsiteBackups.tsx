@@ -324,7 +324,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
               {...field("secret_key")}
             />
           </Field>
-          <Field label="Saklanacak sürüm sayısı" hint="Her domain ve panel ayarları için ayrı ayrı. Daha eskileri dış depodan silinir.">
+          <Field label="Saklanacak sürüm sayısı" hint="Her alan adı ve panel ayarları için ayrı ayrı. Daha eskileri dış depodan silinir.">
             <input className="sp-input" type="number" required min={1} max={365} {...field("keep")} />
           </Field>
           <Field
@@ -418,7 +418,7 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
             <p>Depodaki bütün sürümler sunucuda da var.</p>
           ) : (
             <div className="sp-table-wrap">
-              <table className="sp-table">
+              <table className="sp-table sp-table--stack">
                 <thead>
                   <tr>
                     <th>Yedek</th>
@@ -431,8 +431,8 @@ export function OffsiteBackups({ onFetched }: { onFetched: () => void }) {
                 <tbody>
                   {archives.map((archive) => (
                     <tr key={archive.domain_name + archive.name}>
-                      <td style={{ overflowWrap: "anywhere" }}>{scopeName(archive.domain_name)}</td>
-                      <td>
+                      <td data-label="Yedek" style={{ overflowWrap: "anywhere" }}>{scopeName(archive.domain_name)}</td>
+                      <td data-label="Tarih ve boyut">
                         {formatDateTime(archive.created_at)} · {formatBytes(archive.size_bytes)}
                       </td>
                       <td className="sp-cell-actions">

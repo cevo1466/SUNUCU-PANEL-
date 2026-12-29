@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { formatDateTime } from "@/lib/format";
 import { mailLimits, type LimitConfig, type MailLimits, type SendLimit } from "@/lib/mail-server";
@@ -24,7 +25,7 @@ export default function MailLimitsPage() {
   const guard = useGuard(mailLimits.read, 20_000);
   const [editing, setEditing] = useState(false);
   return (
-    <SecurityPage title="Gönderim limitleri" section="E-posta" guard={guard} actions={<Button size="sm" onClick={() => setEditing(true)}>Ayarla</Button>}>
+    <SecurityPage title="Gönderim limitleri" section={<Link href="/mail">E-posta</Link>} guard={guard} actions={<Button size="sm" onClick={() => setEditing(true)}>Ayarla</Button>}>
       {(data) => (
         <>
           <Summary data={data} />

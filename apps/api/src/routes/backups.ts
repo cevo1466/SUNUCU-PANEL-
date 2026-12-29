@@ -52,9 +52,9 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
     currentUser: { id: number; role: Role } | null;
   }) {
     const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) return { error: { status: 400, body: { error: "Geçersiz domain id." } } };
+    if (id === null) return { error: { status: 400, body: { error: "Geçersiz alan adı numarası." } } };
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!owned) return { error: { status: 404, body: { error: "Domain bulunamadı." } } };
+    if (!owned) return { error: { status: 404, body: { error: "Alan adı bulunamadı." } } };
     return { domain: owned };
   }
 
@@ -294,11 +294,11 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
         .safeParse(request.body);
       if (!body.success) {
         reply.code(400);
-        return { error: "Yedek adı ve onay için domain adı gerekli." };
+        return { error: "Yedek adı ve onay için alan adı gerekli." };
       }
       if (body.data.confirm_domain !== resolved.domain.domain_name) {
         reply.code(400);
-        return { error: "Onay için domain adını birebir yazın." };
+        return { error: "Onay için alan adını birebir yazın." };
       }
       try {
         return await restoreBackup(fastify.pg, resolved.domain.domain_name, body.data.name, {
@@ -348,7 +348,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
   }));
   fastify.post("/api/domains/:id/backups/restore-items", { preHandler: diskGuard(fastify) }, owned(async (request, reply, domain) => {
     const data = parseItems(request, itemsBody.extend({ confirm_domain: z.string().max(255), safety: z.boolean().default(true) }));
-    if (data.confirm_domain !== domain.domain_name) throw new BackupError("Onay için domain adını birebir yazın.", 400);
+    if (data.confirm_domain !== domain.domain_name) throw new BackupError("Onay için alan adını birebir yazın.", 400);
     const admin = request.currentUser!.role === "admin";
     if (!admin) {
       const { plan, usage } = await accountPlan(fastify.pg, domain.user_id);
@@ -546,7 +546,7 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
       .safeParse(request.body);
     if (!body.success) {
       reply.code(400);
-      return { error: "Domain adı ve yedek adı gerekli." };
+      return { error: "Alan adı ve yedek adı gerekli." };
     }
     try {
       reply.code(201);

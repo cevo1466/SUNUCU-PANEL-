@@ -86,7 +86,7 @@ const mailServerRoutes: FastifyPluginAsync = async (fastify) => {
     const { rows } = id === null ? { rows: [] } : await fastify.pg.query<{ domain_name: string }>("SELECT domain_name FROM domains WHERE id = $1", [id]);
     if (!rows[0]) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     return { checks: await domainMailHealth(rows[0].domain_name) };
   });

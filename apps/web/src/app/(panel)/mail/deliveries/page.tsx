@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { explainSmtp, filterDeliveries, mailDeliveries, type Delivery, type DeliveryFilter } from "@/lib/mail-server";
@@ -31,7 +32,7 @@ export default function DeliveriesPage() {
   const [open, setOpen] = useState<Delivery | null>(null);
   const shown = useMemo(() => filterDeliveries(guard.data?.deliveries ?? [], filter, search), [guard.data, filter, search]);
   return (
-    <SecurityPage title="Teslimat günlükleri" section="E-posta" guard={guard} actions={<Button size="sm" onClick={() => void guard.reload()}>Yenile</Button>}>
+    <SecurityPage title="Teslimat günlükleri" section={<Link href="/mail">E-posta</Link>} guard={guard} actions={<Button size="sm" onClick={() => void guard.reload()}>Yenile</Button>}>
       {({ deliveries }) => (
         <>
           <Panel>

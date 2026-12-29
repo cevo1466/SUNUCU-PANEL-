@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { ServerStackIcon } from "@heroicons/react/24/outline";
 import { dnsServer, type DnsServer } from "@/lib/dns";
@@ -20,7 +21,7 @@ export default function SecondaryDnsPage() {
   const [code, setCode] = useState<string | null>(null);
   const close = () => setDialog(null);
   return (
-    <SecurityPage title="İkincil DNS" section="DNS" guard={guard}>
+    <SecurityPage title="İkincil DNS" section={<Link href="/dns">DNS</Link>} guard={guard}>
       {(server) => (
         <>
           {!server.running && <Note tone="err">BIND çalışmıyor; bölgeler yayınlanmıyor.</Note>}

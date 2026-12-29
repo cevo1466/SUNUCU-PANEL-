@@ -56,7 +56,7 @@ export async function deleteDomain(pg: Pool, domain: { id: number; domain_name: 
   const dbFailures = await dropDatabasesForDomain(pg, id);
   if (dbFailures.length > 0) {
     return { code: 500,
-      error: "Domaine bağlı veritabanları düşürülemedi, silme işlemi yapılmadı.",
+      error: "Alan adına bağlı veritabanları düşürülemedi, silme işlemi yapılmadı.",
       detail: dbFailures,
     };
   }
@@ -105,7 +105,7 @@ export async function deleteDomain(pg: Pool, domain: { id: number; domain_name: 
         await fs.rename(quarantinedRoot, domainRoot);
         quarantined = false;
       }
-      return { code: 404, error: "Domain bulunamadı." };
+      return { code: 404, error: "Alan adı bulunamadı." };
     }
 
     // ON DELETE CASCADE FTP satırlarını da kaldırır; üretilen kaynak dosya

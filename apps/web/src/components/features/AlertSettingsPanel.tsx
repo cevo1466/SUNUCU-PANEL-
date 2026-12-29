@@ -87,7 +87,7 @@ export function AlertSettingsPanel() {
                     : "Telegram bağlı değil; alarmlar yalnız burada listelenir."}
                 </p>
                 <div className="sp-table-wrap">
-                  <table className="sp-table">
+                  <table className="sp-table sp-table--stack">
                     <thead>
                       <tr>
                         <th>Kaynak</th>
@@ -98,12 +98,12 @@ export function AlertSettingsPanel() {
                     <tbody>
                       {ALERT_METRICS.map((metric) => (
                         <tr key={metric}>
-                          <td>
+                          <td data-label="Kaynak">
                             <strong>{LABEL[metric].name}</strong>
                             <div className="sp-hint">{LABEL[metric].hint}</div>
                           </td>
                           {(["percent", "minutes"] as const).map((field) => (
-                            <td key={field}>
+                            <td data-label="Eşik (%)" key={field}>
                               <input
                                 className="sp-input"
                                 type="number"
@@ -142,7 +142,7 @@ export function AlertSettingsPanel() {
                 <p className="sp-hint">Son 90 günde alarm yok.</p>
               ) : (
                 <div className="sp-table-wrap" style={{ maxHeight: 320, overflowY: "auto" }}>
-                  <table className="sp-table">
+                  <table className="sp-table sp-table--stack">
                     <thead>
                       <tr>
                         <th style={{ width: 120 }}>Durum</th>
@@ -153,16 +153,16 @@ export function AlertSettingsPanel() {
                     <tbody>
                       {settings.events.map((event) => (
                         <tr key={event.id}>
-                          <td>
+                          <td data-label="Durum">
                             <Badge tone={event.kind === "down" ? "err" : "ok"}>
                               {event.kind === "down" ? "Alarm" : "Düzeldi"}
                             </Badge>
                           </td>
-                          <td>
+                          <td data-label="Alarm">
                             <strong>{event.name}</strong>
                             <div className="sp-hint">{event.detail}</div>
                           </td>
-                          <td style={{ color: "var(--sp-ink-muted)" }}>{formatDateTime(event.created_at)}</td>
+                          <td data-label="Zaman" style={{ color: "var(--sp-ink-muted)" }}>{formatDateTime(event.created_at)}</td>
                         </tr>
                       ))}
                     </tbody>

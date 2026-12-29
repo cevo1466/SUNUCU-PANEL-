@@ -1,5 +1,6 @@
 "use client";
 
+import { ToolsCrumb } from "@/components/layout/AppShell";
 import "@xterm/xterm/css/xterm.css";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -27,7 +28,7 @@ export default function TerminalPage() {
   }, [reload]);
 
   return (
-    <SecurityPage title="Web terminali" section="Sunucu" guard={guard}>
+    <SecurityPage title="Web terminali" section={ToolsCrumb} guard={guard}>
       {(status) => (
         <>
           {ended && !session && <Note>{ended}</Note>}

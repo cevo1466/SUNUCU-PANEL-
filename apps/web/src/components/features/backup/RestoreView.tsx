@@ -95,7 +95,7 @@ function ItemRestore({ domain, backup, admin, onStarted, onBack }: { domain: Dom
           <Loaded resource={data} bare rows={5}>
             {({ entries }) => (
               <div className="sp-table-wrap" style={{ maxHeight: 380, overflowY: "auto" }}>
-                <table className="sp-table">
+                <table className="sp-table sp-table--stack">
                   <thead><tr><th style={{ width: 44 }}><input type="checkbox" aria-label={folder ? "Bu klasörün tamamını seç" : "Bütün site dosyalarını seç"} checked={covered(folder)} disabled={folder !== "" && !paths.includes(folder) && covered(folder)} onChange={() => setPaths(paths.includes(folder) ? toggle(paths, folder) : [...paths.filter((path) => folder !== "" && !path.startsWith(`${folder}/`)), folder])} /></th><th>Ad</th><th className="sp-num">Dosya</th><th className="sp-num">Boyut</th></tr></thead>
                   <tbody>
                     {entries.map((entry) => {
@@ -103,9 +103,9 @@ function ItemRestore({ domain, backup, admin, onStarted, onBack }: { domain: Dom
                       return (
                         <tr key={entry.name}>
                           <td><input type="checkbox" aria-label={`${entry.name} seç`} checked={covered(path)} disabled={covered(path) && !paths.includes(path)} onChange={() => setPaths(toggle(paths, path))} /></td>
-                          <td style={{ overflowWrap: "anywhere" }}><span className="sp-row" style={{ flexWrap: "nowrap" }}><Icon aria-hidden="true" width={16} style={{ flex: "none" }} />{entry.type === "d" ? <button type="button" className="sp-link" translate="no" onClick={() => setFolder(path)}>{entry.name}</button> : <span translate="no">{entry.name}</span>}</span></td>
-                          <td className="sp-num">{entry.type === "d" ? formatCount(entry.files) : ""}</td>
-                          <td className="sp-num">{formatBytes(entry.size)}</td>
+                          <td data-label="Ad" style={{ overflowWrap: "anywhere" }}><span className="sp-row" style={{ flexWrap: "nowrap" }}><Icon aria-hidden="true" width={16} style={{ flex: "none" }} />{entry.type === "d" ? <button type="button" className="sp-link" translate="no" onClick={() => setFolder(path)}>{entry.name}</button> : <span translate="no">{entry.name}</span>}</span></td>
+                          <td data-label="Dosya" className="sp-num">{entry.type === "d" ? formatCount(entry.files) : ""}</td>
+                          <td data-label="Boyut" className="sp-num">{formatBytes(entry.size)}</td>
                         </tr>
                       );
                     })}

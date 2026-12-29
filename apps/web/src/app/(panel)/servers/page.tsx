@@ -32,7 +32,7 @@ import { formatCount, formatBytes,
   formatDuration,
   percentOf,
   thresholdOf, } from "@/lib/format";
-import { PageHeader, useShell } from "@/components/layout/AppShell";
+import { PageHeader, useShell, ToolsCrumb } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Meter, Note, type BadgeTone } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -248,7 +248,7 @@ function ServersContent() {
     <>
       <PageHeader
         title="Sunucular"
-        breadcrumb="Sunucu"
+        breadcrumb={ToolsCrumb}
         actions={
           <div className="sp-row" style={{ gap: 8 }}>
             <Button size="sm" variant="secondary" onClick={() => void loadServers()} disabled={loading}>

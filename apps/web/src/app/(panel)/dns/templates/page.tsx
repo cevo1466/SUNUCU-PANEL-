@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { dnsTemplates, parseTemplateLines, templateLines, type DnsTemplate } from "@/lib/dns";
 import { FormModal } from "@/components/features/docker/shared";
@@ -13,7 +14,7 @@ export default function DnsTemplatesPage() {
   const [editing, setEditing] = useState<DnsTemplate | "new" | null>(null);
   const [removing, setRemoving] = useState<DnsTemplate | null>(null);
   return (
-    <SecurityPage title="DNS şablonları" section="DNS" guard={guard} actions={<Button size="sm" variant="primary" onClick={() => setEditing("new")}>Şablon ekle</Button>}>
+    <SecurityPage title="DNS şablonları" section={<Link href="/dns">DNS</Link>} guard={guard} actions={<Button size="sm" variant="primary" onClick={() => setEditing("new")}>Şablon ekle</Button>}>
       {({ templates }) => (
         <>
           <Note>Şablonlar DNS bölgeleri sayfasındaki &quot;Şablon uygula&quot; düğmesiyle kullanılır. Hangi kaydın değişeceği uygulanmadan önce gösterilir.</Note>

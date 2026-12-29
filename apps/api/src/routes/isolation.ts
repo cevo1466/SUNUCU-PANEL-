@@ -14,7 +14,7 @@ const isolationRoutes: FastifyPluginAsync = async (fastify) => {
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, "admin");
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     return {
       isolated: isIsolated(domain.domain_name),
@@ -28,7 +28,7 @@ const isolationRoutes: FastifyPluginAsync = async (fastify) => {
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, "admin");
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const body = z.object({ enabled: z.boolean() }).safeParse(request.body);
     if (!body.success) {
@@ -52,7 +52,7 @@ const isolationRoutes: FastifyPluginAsync = async (fastify) => {
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, "admin");
     if (!domain) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     try {
       return { ok: true, check: await repairPermissions(fastify.pg, domain) };

@@ -52,7 +52,7 @@ function CertificatesPanel({ health }: { health: ServerHealth | null }) {
           <EmptyState icon={LockClosedIcon} title="Sunucuda sertifika yok" />
         ) : (
           <div className="sp-table-wrap">
-            <table className="sp-table">
+            <table className="sp-table sp-table--stack">
               <thead>
                 <tr>
                   <th style={{ width: 150 }}>Kalan süre</th>
@@ -64,14 +64,14 @@ function CertificatesPanel({ health }: { health: ServerHealth | null }) {
               <tbody>
                 {health.certificates.map((cert) => (
                   <tr key={cert.name}>
-                    <td>
+                    <td data-label="Kalan süre">
                       <Badge tone={certTone(cert.daysLeft)}>{cert.daysLeft} gün</Badge>
                     </td>
-                    <td className="sp-mono">{cert.name}</td>
-                    <td style={{ color: "var(--sp-ink-muted)" }}>
+                    <td data-label="Sertifika" className="sp-mono">{cert.name}</td>
+                    <td data-label="Kapsadığı adresler" style={{ color: "var(--sp-ink-muted)" }}>
                       {cert.domains.join(", ") || "—"}
                     </td>
-                    <td style={{ color: "var(--sp-ink-muted)" }}>{formatDate(cert.expiresAt)}</td>
+                    <td data-label="Bitiş" style={{ color: "var(--sp-ink-muted)" }}>{formatDate(cert.expiresAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -142,7 +142,7 @@ function UptimePanel() {
           />
         ) : (
           <div className="sp-table-wrap">
-            <table className="sp-table">
+            <table className="sp-table sp-table--stack">
               <thead>
                 <tr>
                   <th>Monitör</th>
@@ -155,11 +155,11 @@ function UptimePanel() {
                   const { tone, label } = uptimeTone(monitor.uptime_status);
                   return (
                     <tr key={monitor.id}>
-                      <td>{monitor.name}</td>
-                      <td className="sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
+                      <td data-label="Monitör">{monitor.name}</td>
+                      <td data-label="Hedef" className="sp-mono" style={{ color: "var(--sp-ink-muted)" }}>
                         {monitor.target}
                       </td>
-                      <td>
+                      <td data-label="Durum">
                         <Badge tone={tone}>{label}</Badge>
                       </td>
                     </tr>

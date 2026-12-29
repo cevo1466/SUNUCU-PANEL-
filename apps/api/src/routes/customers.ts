@@ -271,7 +271,7 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
           );
       if (!rowCount) {
         reply.code(409);
-        return { error: "Domain bulunamadı veya başka bir hesaba ait." };
+        return { error: "Alan adı bulunamadı veya başka bir hesaba ait." };
       }
       await client.query("COMMIT");
       return { ok: true };
@@ -297,7 +297,7 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
             WHERE domains.id = $2 AND domains.user_id = $3 AND u.id = $3 AND u.role = 'customer' AND u.reseller_id = $1 RETURNING domain_name`,
           [actor.id, parseIdParam(params.domainId), parseIdParam(params.id)],
         );
-    if (!rows[0]) return missing(reply, "Bu müşteride böyle bir domain yok.");
+    if (!rows[0]) return missing(reply, "Bu müşteride böyle bir alan adı yok.");
     request.auditTarget = rows[0].domain_name;
     return { ok: true };
   });

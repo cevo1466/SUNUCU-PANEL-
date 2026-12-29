@@ -539,7 +539,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   const domainParam = async (request: FastifyRequest) => {
     const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) throw new AppError(400, "Geçersiz domain id.");
+    if (id === null) throw new AppError(400, "Geçersiz alan adı numarası.");
     if (!(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) throw new AppError(404, "Alan adı bulunamadı.");
     return id;
   };
@@ -736,7 +736,7 @@ export const wordpressRoutes: FastifyPluginAsync = async (fastify) => {
     const owned = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) {
       reply.code(404);
-      return { error: "Domain bulunamadı." };
+      return { error: "Alan adı bulunamadı." };
     }
     const body = z
       .object({

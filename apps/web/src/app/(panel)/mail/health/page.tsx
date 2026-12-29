@@ -26,7 +26,7 @@ export default function MailHealthPage() {
   }, []);
   const guard = useGuard(read, 300_000);
   return (
-    <SecurityPage title="E-posta sağlığı" section="E-posta" guard={guard}>
+    <SecurityPage title="E-posta sağlığı" section={<Link href="/mail">E-posta</Link>} guard={guard}>
       {(data) => (
         <>
           <Panel>

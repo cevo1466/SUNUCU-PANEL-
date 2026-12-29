@@ -100,7 +100,7 @@ const migrationsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/api/domains/:id/onizleme", { preHandler: fastify.requireAuth }, guarded(async (request) => {
     const id = parseIdParam((request.params as { id: string }).id);
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!domain) throw new MigrationError("Domain bulunamadı.", 404);
+    if (!domain) throw new MigrationError("Alan adı bulunamadı.", 404);
     if (!isNginxDeployed(domain.domain_name)) throw new MigrationError("Site henüz yayında değil; önce yayınlayın.");
     return openPreview(domain.domain_name);
   }));

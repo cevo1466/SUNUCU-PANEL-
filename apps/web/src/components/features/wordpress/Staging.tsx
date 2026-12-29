@@ -73,15 +73,15 @@ function Push({ site, locked, onStarted }: { site: WpSite; locked: boolean; onSt
               <h3 className="sp-section-title">Veritabanı tabloları</h3>
               <p className="sp-hint">Müşteri, sipariş ve form kayıtları aktarılmaz; canlıdaki hâli korunur.</p>
               <div className="sp-table-wrap">
-                <table className="sp-table">
+                <table className="sp-table sp-table--stack">
                   <thead><tr><th style={{ width: 40 }}><span className="sp-visually-hidden">Seç</span></th><th>Tablo</th><th className="sp-num">Kayıt</th><th>Durum</th></tr></thead>
                   <tbody>
                     {plan.tables.map((table) => (
                       <tr key={table.name}>
                         <td><input type="checkbox" aria-label={`${table.name} tablosunu seç`} disabled={table.state === "protected"} checked={tables.has(table.name)} onChange={(event) => setTables(flip(tables, table.name, event.target.checked))} /></td>
-                        <td className="sp-mono" translate="no">{table.name}</td>
-                        <td className="sp-num">{formatCount(table.rows)}</td>
-                        <td>{table.state === "ok" ? <Badge tone="ok">Aktarılabilir</Badge> : table.state === "changed" ? <Badge tone="warn">Canlıda değişti</Badge> : <Badge>Korunuyor</Badge>}{table.note && <div className="sp-hint">{table.note}</div>}</td>
+                        <td data-label="Tablo" className="sp-mono" translate="no">{table.name}</td>
+                        <td data-label="Kayıt" className="sp-num">{formatCount(table.rows)}</td>
+                        <td data-label="Durum">{table.state === "ok" ? <Badge tone="ok">Aktarılabilir</Badge> : table.state === "changed" ? <Badge tone="warn">Canlıda değişti</Badge> : <Badge>Korunuyor</Badge>}{table.note && <div className="sp-hint">{table.note}</div>}</td>
                       </tr>
                     ))}
                   </tbody>

@@ -158,15 +158,15 @@ function Components({ kind, site, locked, act }: { kind: "plugin" | "theme"; sit
           <p className="sp-hint" style={{ padding: 16 }}>{site.checked_at ? "Kayıt yok." : "Önce siteyi denetleyin."}</p>
         ) : (
           <div className="sp-table-wrap">
-            <table className="sp-table">
+            <table className="sp-table sp-table--stack">
               <thead><tr><th style={{ width: 40 }}><span className="sp-visually-hidden">Seç</span></th><th>Ad</th><th>Sürüm</th><th>Durum</th><th className="sp-cell-actions">İşlem</th></tr></thead>
               <tbody>
                 {items.map((item) => (
                   <tr key={item.key}>
                     <td>{item.update && item.package && <input type="checkbox" aria-label={`${item.name} güncellemesini seç`} checked={picked.has(item.key)} onChange={(event) => setPicked((current) => { const next = new Set(current); if (event.target.checked) next.add(item.key); else next.delete(item.key); return next; })} />}</td>
-                    <td translate="no">{item.name}</td>
-                    <td>{item.version}{item.update && <> <Badge tone="warn">{item.update} hazır</Badge></>}{item.update && !item.package && <div className="sp-hint">Lisanslı; güncellemesini WordPress içinden yapın.</div>}</td>
-                    <td>{item.active ? <Badge tone="ok">Etkin</Badge> : item.parent ? <Badge tone="info">Üst tema</Badge> : <Badge>Kapalı</Badge>}</td>
+                    <td data-label="Ad" translate="no">{item.name}</td>
+                    <td data-label="Sürüm">{item.version}{item.update && <> <Badge tone="warn">{item.update} hazır</Badge></>}{item.update && !item.package && <div className="sp-hint">Lisanslı; güncellemesini WordPress içinden yapın.</div>}</td>
+                    <td data-label="Durum">{item.active ? <Badge tone="ok">Etkin</Badge> : item.parent ? <Badge tone="info">Üst tema</Badge> : <Badge>Kapalı</Badge>}</td>
                     <td className="sp-cell-actions">
                       <div className="sp-row-actions">
                         {(kind === "plugin" || !item.active) && <Button size="sm" variant="ghost" disabled={locked} onClick={() => void act(item.key, () => change(item.slug, item.active ? "deactivate" : "activate"), `${item.name} ${item.active ? "kapatıldı" : "etkinleştirildi"}`)}>{item.active ? "Kapat" : "Etkinleştir"}</Button>}

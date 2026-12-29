@@ -131,14 +131,14 @@ function ImportDialog({ domain, onClose, onStarted }: { domain: Domain; onClose:
             )}
           </Loaded>
           <div className="sp-table-wrap">
-            <table className="sp-table">
+            <table className="sp-table sp-table--stack">
               <thead><tr><th>Klasör</th><th className="sp-num">İleti</th><th>Buradaki adı</th></tr></thead>
               <tbody>
                 {folders.map((item, index) => (
                   <tr key={item.source}>
-                    <td><label className="sp-check"><input type="checkbox" checked={item.selected} onChange={(event) => setFolders(folders.map((row, at) => (at === index ? { ...row, selected: event.target.checked } : row)))} /><span translate="no">{item.source}</span></label></td>
-                    <td className="sp-num">{formatCount(item.messages)}</td>
-                    <td><input className="sp-input" aria-label={`${item.source} klasörünün buradaki adı`} value={item.target} disabled={!item.selected} onChange={(event) => setFolders(folders.map((row, at) => (at === index ? { ...row, target: event.target.value } : row)))} /></td>
+                    <td data-label="Klasör"><label className="sp-check"><input type="checkbox" checked={item.selected} onChange={(event) => setFolders(folders.map((row, at) => (at === index ? { ...row, selected: event.target.checked } : row)))} /><span translate="no">{item.source}</span></label></td>
+                    <td data-label="İleti" className="sp-num">{formatCount(item.messages)}</td>
+                    <td data-label="Buradaki adı"><input className="sp-input" aria-label={`${item.source} klasörünün buradaki adı`} value={item.target} disabled={!item.selected} onChange={(event) => setFolders(folders.map((row, at) => (at === index ? { ...row, target: event.target.value } : row)))} /></td>
                   </tr>
                 ))}
               </tbody>

@@ -40,7 +40,7 @@ export default function AppsPage() {
 
   return (
     <>
-      <PageHeader title="Uygulamalarım" breadcrumb="Uygulamalar" actions={data?.enabled && data.allowed ? <NewLink /> : undefined} />
+      <PageHeader title="Uygulamalarım" actions={data?.enabled && data.allowed ? <NewLink /> : undefined} />
       {denied || (data && !data.apps.length && (!data.enabled || !data.allowed)) ? (
         <AccessNotice denied={denied || !data?.allowed} reason={data?.reason} />
       ) : (

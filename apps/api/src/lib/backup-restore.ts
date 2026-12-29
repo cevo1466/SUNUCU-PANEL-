@@ -250,7 +250,7 @@ export async function restoreBackup(
     await openBackup(domainName, stored, work);
     const extracted = path.join(work, domainName);
     if (!fsSync.existsSync(extracted)) {
-      throw new BackupError("Arşivde domain dizini yok; yedek bozuk görünüyor.", 422);
+      throw new BackupError("Arşivde sitenin klasörü yok; yedek bozuk görünüyor.", 422);
     }
 
     // 2) Mevcut durumu karantinaya al (tasima, kopyalama degil — anlik).
@@ -387,7 +387,7 @@ export async function recoverDomain(
      ON CONFLICT (domain_name) DO NOTHING RETURNING id`,
     [owner ?? ownerId, domainName, domainDirectoryPath(domainName)],
   );
-  if (!rows[0]) throw new BackupError("Bu domain panelde zaten kayıtlı.", 409);
+  if (!rows[0]) throw new BackupError("Bu alan adı panelde zaten kayıtlı.", 409);
   try {
     const result = await restoreBackup(pg, domainName, archiveName, {
       restoreDatabases: true,

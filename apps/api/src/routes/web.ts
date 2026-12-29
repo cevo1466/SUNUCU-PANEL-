@@ -29,9 +29,9 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
 
   const owned = async (request: FastifyRequest) => {
     const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) throw new WebHostingError("Geçersiz domain id.", 400);
+    if (id === null) throw new WebHostingError("Geçersiz alan adı numarası.", 400);
     const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!domain) throw new WebHostingError("Domain bulunamadı.", 404);
+    if (!domain) throw new WebHostingError("Alan adı bulunamadı.", 404);
     return domain;
   };
   fastify.setErrorHandler((error, _request, reply) => {

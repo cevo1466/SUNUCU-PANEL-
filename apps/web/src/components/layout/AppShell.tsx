@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useParams, usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, ApiError, type CurrentUser, type Domain } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -230,6 +231,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     </SimpleViewContext.Provider>
   );
 }
+
+/** Yalnız araç dizininden açılan sayfaların üst bağlantısı. */
+export const ToolsCrumb = <Link href="/tools">Araçlar ve ayarlar</Link>;
 
 /** Sayfa başlığı. İçeriğin ilk elemanı olarak sayfanın kendisi render eder. */
 export function PageHeader({ title, breadcrumb, sub, actions }: { title: ReactNode; breadcrumb?: ReactNode; sub?: ReactNode; actions?: ReactNode }) {
