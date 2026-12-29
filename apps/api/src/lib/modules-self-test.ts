@@ -18,12 +18,14 @@ import { deriveActions, MODULE_BY_ID, MODULE_CATALOG } from "./modules.js";
  * - Windows Hosting sıfır ayak izi katalog denetimi
  */
 export async function runModulesSelfTest(): Promise<void> {
-  // 1) Katalog bütünlüğü ve sıfır Windows ayak izi
+  // 1) Katalog bütünlüğü ve isteğe bağlı Windows Hosting kuralı (Linux ayak izi yok)
   assert.ok(MODULE_CATALOG.length >= 10, "Katalogda temel modüller bulunmalı");
   const win = MODULE_BY_ID.get("windows-hosting");
   assert.ok(win, "Windows Hosting katalogda olmalı");
-  assert.equal(win.availability, "catalog_only", "v3.1.0'da Windows Hosting yalnız katalog girdisi olmalı");
-  assert.deepEqual(win.supported_actions, [], "v3.1.0'da Windows Hosting otomatik kurulum eylemi açmamalı");
+  assert.equal(win.availability, "available", "v3.3.0'da Windows Hosting isteğe bağlı modül olarak kurulabilir olmalı");
+  assert.equal(win.target, "remote-windows", "Windows Hosting Linux ana makinesine kurulmaz, yalnız uzak Windows Server hedefler");
+  assert.equal(win.required_ram_mb, null, "Windows Hosting Linux ana makinesinde ek RAM tüketmemeli");
+  assert.deepEqual(win.supported_actions, ["install", "remove"], "Windows Hosting isteğe bağlı kur/kaldır akışı sunmalı");
 
   const guard = MODULE_BY_ID.get("security-guard")!;
   assert.equal(deriveActions(guard, "not_installed", false).primary, "install");
