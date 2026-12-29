@@ -2,35 +2,37 @@
   Kurulum sihirbazı. Renkler panelin tasarım belirteçleridir (apps/web/src/app/globals.css);
   panel henüz kurulmadığı için kopyası buradadır.
 
-  Yazı tipi Atkinson Hyperlegible: 0/O ve 1/l/I ayırt edilir. Bu ekranda kullanıcı
-  alan adı, IP, parola ve kurtarma kodu okuyup yazıyor.
+  Metin panelle aynı yazı tipidir (Lato). Alan adı, IP, parola ve kurtarma kodu Atkinson
+  Hyperlegible Mono ile yazılır: 0/O ve 1/l/I ayırt edilir.
 */
-@font-face { font-family: "Atkinson Next"; src: url("/fonts/next-latin-ext.woff2") format("woff2"); font-weight: 200 800; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
-@font-face { font-family: "Atkinson Next"; src: url("/fonts/next-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+2000-206F, U+2122, U+2190-2193, U+2212; }
+@font-face { font-family: "Lato"; src: url("/fonts/lato-latin-ext-400.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0100-0130, U+0132-02BA, U+1E00-1E9F, U+20A0-20C0; }
+@font-face { font-family: "Lato"; src: url("/fonts/lato-latin-400.woff2") format("woff2"); font-weight: 400; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+2000-206F, U+2122, U+2190-2193, U+2212; }
+@font-face { font-family: "Lato"; src: url("/fonts/lato-latin-ext-700.woff2") format("woff2"); font-weight: 500 700; font-display: swap; unicode-range: U+0100-0130, U+0132-02BA, U+1E00-1E9F, U+20A0-20C0; }
+@font-face { font-family: "Lato"; src: url("/fonts/lato-latin-700.woff2") format("woff2"); font-weight: 500 700; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+2000-206F, U+2122, U+2190-2193, U+2212; }
 @font-face { font-family: "Atkinson Mono"; src: url("/fonts/mono-latin-ext.woff2") format("woff2"); font-weight: 200 800; font-display: swap; unicode-range: U+0100-02BA, U+1E00-1E9F; }
 @font-face { font-family: "Atkinson Mono"; src: url("/fonts/mono-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+2000-206F, U+2212; }
 
 :root {
-  --canvas: #e9edf1; --surface: #ffffff; --alt: #f7fafe; --hover: #f0faff;
-  --line: #dde2e7; --line-strong: #bcc5ce; --ink: #1d242b; --muted: #5b6875;
-  --accent: #16759a; --accent-hover: #005678; --accent-soft: #f0faff; --accent-ink: #ffffff; --bright: #28aade;
-  --rail: #384859; --rail-unit: #415366; --rail-edge: #2d3a47; --rail-ink: #e4edf5; --rail-dim: #b4cfe6;
-  --ok: #629a1e; --ok-ink: #417319; --ok-soft: #ecfae3;
-  --warn: #ffa04d; --warn-ink: #a83d08; --warn-soft: #fdf3e3;
-  --err: #d02d4b; --err-ink: #b30122; --err-soft: #fff0f1;
+  --canvas: #f5f6f7; --surface: #ffffff; --alt: #f0f3f5; --hover: #f0f7fb;
+  --line: #d8dfe5; --line-strong: #7f8e9b; --ink: #252b33; --muted: #52616e;
+  --accent: #0079b8; --accent-hover: #00679e; --accent-soft: #e5f3fa; --accent-ink: #ffffff; --bright: #00a5df;
+  --rail: #222e3d; --rail-unit: #2d3c4d; --rail-edge: #1b2532; --rail-ink: #dce3ea; --rail-dim: #aebbc9;
+  --ok: #287a45; --ok-ink: #287a45; --ok-soft: #eaf6ee;
+  --warn: #b87700; --warn-ink: #8a5900; --warn-soft: #fff4d9;
+  --err: #b4232d; --err-ink: #b4232d; --err-soft: #fcecef;
   --led-off: #22303c; --led-ok: #8fd14a; --led-on: #5cc8f2;
   --shadow: 0 18px 50px #1c2a3829, 0 0 1px #28283459;
   --focus: 0 0 0 3px color-mix(in srgb, var(--bright) 42%, transparent);
-  --sans: "Atkinson Next", "Open Sans", "Segoe UI", Helvetica, Arial, sans-serif;
+  --sans: "Lato", "Open Sans", "Segoe UI", Helvetica, Arial, sans-serif;
   --mono: "Atkinson Mono", Consolas, "Liberation Mono", Menlo, monospace;
   color-scheme: light;
 }
 /* Koyu tema iki yerde: kullanıcı seçimi ve (seçim yoksa) sistem ayarı. */
 :root[data-theme="dark"] {
-  --canvas: #0d1217; --surface: #1b232b; --alt: #222c35; --hover: #26333f;
-  --line: #2c3843; --line-strong: #4a5a69; --ink: #e8eef4; --muted: #a3b4c4;
+  --canvas: #12181e; --surface: #1b232b; --alt: #222c35; --hover: #26333f;
+  --line: #2c3843; --line-strong: #6b7c8c; --ink: #e8eef4; --muted: #a3b4c4;
   --accent: #3fb6e8; --accent-hover: #6ccbf0; --accent-soft: #16333f; --accent-ink: #08131a;
-  --rail: #131a21; --rail-unit: #1c2630; --rail-edge: #0a0f13; --rail-dim: #a9bccd;
+  --rail: #0f151a; --rail-unit: #1e2933; --rail-edge: #0a0f13; --rail-dim: #a9bccd;
   --ok: #5cb531; --ok-ink: #7fd44f; --ok-soft: #16301a;
   --warn: #d98324; --warn-ink: #f0a94e; --warn-soft: #34260f;
   --err: #e0475f; --err-ink: #ff8b9c; --err-soft: #3a1620;
@@ -39,10 +41,10 @@
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --canvas: #0d1217; --surface: #1b232b; --alt: #222c35; --hover: #26333f;
-    --line: #2c3843; --line-strong: #4a5a69; --ink: #e8eef4; --muted: #a3b4c4;
+    --canvas: #12181e; --surface: #1b232b; --alt: #222c35; --hover: #26333f;
+    --line: #2c3843; --line-strong: #6b7c8c; --ink: #e8eef4; --muted: #a3b4c4;
     --accent: #3fb6e8; --accent-hover: #6ccbf0; --accent-soft: #16333f; --accent-ink: #08131a;
-    --rail: #131a21; --rail-unit: #1c2630; --rail-edge: #0a0f13; --rail-dim: #a9bccd;
+    --rail: #0f151a; --rail-unit: #1e2933; --rail-edge: #0a0f13; --rail-dim: #a9bccd;
     --ok: #5cb531; --ok-ink: #7fd44f; --ok-soft: #16301a;
     --warn: #d98324; --warn-ink: #f0a94e; --warn-soft: #34260f;
     --err: #e0475f; --err-ink: #ff8b9c; --err-soft: #3a1620;
@@ -67,9 +69,9 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 /* ---------- pencere ---------- */
 .window { display: grid; grid-template-columns: 276px minmax(0, 1fr); width: 100%; max-width: 1180px; min-height: 100vh; margin: 0 auto; background: var(--surface); }
 @media (min-width: 1240px) {
-  .window { min-height: min(860px, calc(100vh - 56px)); margin: 28px auto; border-radius: 10px; box-shadow: var(--shadow); }
-  .rail { border-radius: 10px 0 0 10px; } .window > .rail > div { min-height: min(860px, calc(100vh - 56px)); }
-  .actions { border-radius: 0 0 10px 0; }
+  .window { min-height: min(860px, calc(100vh - 56px)); margin: 28px auto; border-radius: 6px; box-shadow: var(--shadow); }
+  .rail { border-radius: 6px 0 0 6px; } .window > .rail > div { min-height: min(860px, calc(100vh - 56px)); }
+  .actions { border-radius: 0 0 6px 0; }
 }
 
 /* ---------- sol: sunucu dolabı ---------- */
@@ -238,7 +240,7 @@ progress[data-tone="fail"]::-webkit-progress-value { background: var(--err); } p
 .log:focus-visible { outline-offset: 3px; }
 
 /* ---------- ilk ekran ---------- */
-.nameplate { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 20px; align-items: center; max-width: 560px; padding: 20px 22px; border-radius: 8px; background: var(--rail); color: var(--rail-dim); }
+.nameplate { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 20px; align-items: center; max-width: 560px; padding: 20px 22px; border-radius: 6px; background: var(--rail); color: var(--rail-dim); }
 .nameplate img { grid-row: span 3; width: 54px; height: 54px; }
 .nameplate strong { font: 600 22px/1.25 var(--mono); color: #fff; overflow-wrap: anywhere; }
 .nameplate span { font-size: 14px; }

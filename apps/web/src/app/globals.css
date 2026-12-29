@@ -265,6 +265,7 @@ a { color: inherit; text-decoration: none; }
 }
 
 .sp-nav-brand-mark {
+  color: #fff;
   width: 28px;
   height: 28px;
   flex: 0 0 auto;
