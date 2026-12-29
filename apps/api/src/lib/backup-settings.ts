@@ -18,6 +18,8 @@ import { renderVhostConfig } from "./nginxTemplate.js";
 import { discoverPhpVersions, readRuntime, type DomainRuntime, validateRuntimeInput } from "./runtime.js";
 import { enableRedis, hasRedis, REDIS_MAX_MB, REDIS_MIN_MB } from "./redis.js";
 import { importCertificates } from "./ssl-backup.js";
+import { changeSite, foreignParent, nameInUse, readSite } from "./web-hosting.js";
+import { documentRootSchema, parseWebSettings } from "./web-settings.js";
 
 /**
  * Yedekteki panel kayıtlarını (posta, FTP, DNS, DKIM, yayın ayarı, SSL) geri kurar.
@@ -47,7 +49,11 @@ const recordsSchema = z.object({
     mail_routing: z.enum(["local", "external"]).catch("local"),
     mail_filters: z.unknown().optional(),
     web_settings: z.unknown().optional(),
+    directory_path: z.string().max(500).optional().catch(undefined),
+    parent: z.string().max(255).nullish().catch(null),
+    owner: z.object({ email: z.string(), username: z.string() }).nullish().catch(null),
   }),
+  domain_aliases: z.array(z.object({ name: z.string().max(253).regex(/^[a-z0-9.-]+$/), kind: z.enum(["alias", "redirect"]) })).max(200).default([]),
   mail_accounts: z.array(
     z.object({ local_part: z.string(), password_hash: cryptHash, quota_mb: quota, enabled: z.boolean(), rules: z.unknown().optional() }),
   ),
@@ -183,13 +189,8 @@ async function restoreCron(pg: Pool, domain: RestoredDomain, records: BackupReco
   return jobs.length ? `${jobs.length} zamanlanmış görev` : null;
 }
 
-async function restoreDns(
-  pg: Pool,
-  domain: RestoredDomain,
-  metaDir: string,
-  fresh: boolean,
-  notes: string[],
-): Promise<string> {
+/** Yedekteki DNS kayıtları, panelin formundan gelmiş gibi doğrulanmış olarak. */
+export async function readDnsBackup(metaDir: string): Promise<{ records: CreateDnsRecordInput[]; rejected: string[] }> {
   const rows = z.array(z.record(z.string(), z.unknown())).parse(
     JSON.parse(await fs.readFile(path.join(metaDir, "dns-records.json"), "utf8")),
   );
@@ -204,6 +205,32 @@ async function restoreDns(
     if (parsed.success) dnsRecords.push(automatic ? { ...parsed.data, ttl: 1 } : parsed.data);
     else rejected.push(`${String(row.record_type)} ${String(row.name)}`);
   }
+  return { records: dnsRecords, rejected };
+}
+
+/** Ad, sınır ve yetki denetimi panelden ek ad eklerken neyse odur. */
+async function restoreAliases(pg: Pool, domain: RestoredDomain, records: BackupRecords, notes: string[]): Promise<number> {
+  const { rows } = await pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [domain.id]);
+  let added = 0;
+  for (const { name, kind } of records.domain_aliases) {
+    if (nameInUse(name, domain.domain_name) || (await foreignParent(pg, name, rows[0].user_id))) {
+      notes.push(`${name} bu sunucuda başka bir site tarafından kullanılıyor; ek ad olarak eklenmedi.`);
+      continue;
+    }
+    const { rowCount } = await pg.query("INSERT INTO domain_aliases (domain_id, name, kind) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [domain.id, name, kind]);
+    added += rowCount ?? 0;
+  }
+  return added;
+}
+
+async function restoreDns(
+  pg: Pool,
+  domain: RestoredDomain,
+  metaDir: string,
+  fresh: boolean,
+  notes: string[],
+): Promise<string> {
+  const { records: dnsRecords, rejected } = await readDnsBackup(metaDir);
   // Yaşayan domainde eksik bir listeyle mevcut kayıtların yerine geçilmez.
   if (rejected.length && !fresh) throw new Error(`şu kayıtlar geri yüklenemiyor: ${rejected.join(", ")}`);
   if (rejected.length) notes.push(`Şu DNS kayıtları geri yüklenemedi, elle ekleyin: ${rejected.join(", ")}.`);
@@ -263,6 +290,26 @@ async function publish(domain: RestoredDomain, runtime: DomainRuntime, certifica
 }
 
 /**
+ * PHP ayarları, site motoru, yönlendirmeler ve site klasörü. Ekrandaki "Kaydet" ile aynı yol: dener, ölçer,
+ * site kötüleşirse geri alır. v3'ten önceki yedekte bu kayıt yoktur, bugünkü ayara dokunulmaz.
+ */
+async function restoreWeb(pg: Pool, domain: RestoredDomain, records: BackupRecords, app: boolean, notes: string[]): Promise<void> {
+  if (records.domain.web_settings === undefined || records.domain.web_settings === null) return;
+  const { engine, php, ...rest } = parseWebSettings(records.domain.web_settings);
+  const root = records.domain.directory_path ? path.relative(domainRootPath(domain.domain_name), records.domain.directory_path) : "";
+  const folder = documentRootSchema.safeParse(root);
+  try {
+    await changeSite(pg, domain.id, { web: app ? rest : { ...rest, engine, php }, ...(!app && folder.success ? { document_root: folder.data } : {}) }, { admin: true });
+  } catch (err) {
+    // Site yine de açıktır; yalnız ek ayarlar eksik kalır ve nedeni söylenir.
+    notes.push(`Site ayarlarının bir kısmı uygulanamadı: ${(err as Error).message}`);
+  }
+}
+
+export const SETTINGS_PARTS = ["mail", "dns", "site", "redis", "ftp", "cron", "ssl"] as const;
+export type SettingsPart = (typeof SETTINGS_PARTS)[number];
+
+/**
  * @param fresh Domain panelde yeni açıldı (silinmişti veya başka sunucudan
  *   geliyor). Yaşayan bir domainde Cloudflare kayıtlarına dokunulmaz ve
  *   yayında olmayan site kendiliğinden yayına alınmaz.
@@ -273,6 +320,7 @@ export async function restoreSettings(
   metaDir: string,
   records: BackupRecords,
   fresh: boolean,
+  only: ReadonlySet<SettingsPart> = new Set(SETTINGS_PARTS),
 ): Promise<SettingsResult> {
   const result: SettingsResult = { restored: [], notes: [], failed: [] };
   // Parçalar birbirinden bağımsız: biri dönemezse diğerleri yine kurulur ama
@@ -286,10 +334,10 @@ export async function restoreSettings(
     }
   };
 
-  await step("E-posta", () => restoreMail(pg, domain, records));
+  if (only.has("mail")) await step("E-posta", () => restoreMail(pg, domain, records));
 
   const { dns_provider: provider } = records.domain;
-  await step("DNS", async () => {
+  if (only.has("dns")) await step("DNS", async () => {
     if (fresh) await pg.query("UPDATE domains SET dns_provider = $1 WHERE id = $2", [provider, domain.id]);
     const { rows } = await pg.query<{ dns_provider: string }>("SELECT dns_provider FROM domains WHERE id = $1", [domain.id]);
     if (rows[0].dns_provider === "cloudflare" && !fresh) {
@@ -306,10 +354,18 @@ export async function restoreSettings(
     return done;
   });
 
+  if (fresh && records.domain.parent) {
+    const { rowCount } = await pg.query("UPDATE domains SET parent_id = p.id FROM domains p WHERE domains.id = $1 AND p.domain_name = $2 AND p.user_id = domains.user_id", [domain.id, records.domain.parent]);
+    if (!rowCount) result.notes.push(`Üst alan adı ${records.domain.parent} panelde bu hesapta yok; site bağımsız alan adı olarak açıldı.`);
+  }
+
   let runtime: DomainRuntime;
   let keepPrevious = false;
   let unlinked: Array<{ server_id: number | null }> = [];
-  if (records.domain.runtime_type === "app") {
+  if (!only.has("site")) {
+    runtime = await readRuntime(pg, domain.id);
+    keepPrevious = true;
+  } else if (records.domain.runtime_type === "app") {
     // Uygulama domain yedeğinde değildir. Hâlâ bu domaine bağlıysa öyle kalır.
     const { rows } = await pg.query("SELECT 1 FROM apps WHERE domain_id = $1", [domain.id]);
     const previous = records.domain.previous_runtime;
@@ -329,7 +385,7 @@ export async function restoreSettings(
   const wasPublished = (await readIfPresent(path.join(metaDir, "nginx.conf"))) !== null;
   const publishable = !isPublishPaused(domain.domain_name) && (isNginxDeployed(domain.domain_name) || (fresh && wasPublished));
   let published = false;
-  await step("Yayın ayarı", async () => {
+  if (only.has("site")) await step("Yayın ayarı", async () => {
     if (runtime.runtime_type === "php" && !(await discoverPhpVersions()).includes(runtime.php_version!)) {
       throw new Error(`bu sunucuda PHP ${runtime.php_version} yok; site sürümü elle seçilmeli`);
     }
@@ -341,29 +397,34 @@ export async function restoreSettings(
       keepPrevious,
     ]);
     if (runtime.runtime_type === "php") await ensureIsolatedForPhp(pg, domain.id, domain.domain_name);
+    const names = await restoreAliases(pg, domain, records, result.notes);
+    if (publishable) {
+      await publish(domain, await readRuntime(pg, domain.id));
+      published = true;
+    }
+    await restoreWeb(pg, domain, records, keepPrevious, result.notes);
     if (!publishable) return null;
-    await publish(domain, runtime);
-    published = true;
-    return "yayın ayarı";
+    return names ? `yayın ayarı ve ${names} ek ad` : "yayın ayarı";
   });
+  else published = isNginxDeployed(domain.domain_name) && !isPublishPaused(domain.domain_name);
   // Uzak sunucudaki uygulamadan ayrıldıysa DNS bu sunucuya döner.
   if (unlinked.length) {
     const warning = await settleDomain(pg, domain.id, unlinked.map((app) => app.server_id));
     if (warning) result.notes.push(warning);
   }
 
-  await step("Redis", async () => {
+  if (only.has("redis")) await step("Redis", async () => {
     if (!records.redis || (await hasRedis(pg, domain.id))) return null;
     await enableRedis(pg, domain, records.redis.memory_mb, true, records.redis.password_sha256);
     return "Redis (önbelleği boş)";
   });
 
   // İzolasyon dosya sahibini değiştirdiği için FTP hesapları ondan sonra yazılır.
-  await step("FTP", () => restoreFtp(pg, domain, records));
+  if (only.has("ftp")) await step("FTP", () => restoreFtp(pg, domain, records));
 
-  await step("Zamanlanmış görevler", () => restoreCron(pg, domain, records));
+  if (only.has("cron")) await step("Zamanlanmış görevler", () => restoreCron(pg, domain, records));
 
-  await step("SSL", async () => {
+  if (only.has("ssl")) await step("SSL", async () => {
     const pem = await readIfPresent(path.join(metaDir, "certificates.pem"));
     if (!pem) {
       if (records.domain.ssl_status) result.notes.push("Bu yedekte SSL sertifikası yok; SSL sekmesinden yeniden alın.");
@@ -374,7 +435,7 @@ export async function restoreSettings(
     const custom = records.domain.ssl_type === "custom" && certificates.custom !== null;
     const expiry = custom ? certificates.custom : certificates.live;
     if (!expiry) throw new Error(certificates.log.split("\n").at(-1) || "yedekteki sertifika kurulamadı");
-    await publish(domain, runtime, custom ? "custom" : "live");
+    await publish(await readSite(pg, domain.id), await readRuntime(pg, domain.id), custom ? "custom" : "live");
     await pg.query(
       `UPDATE domains SET ssl_status = TRUE, ssl_expiry = $1::timestamptz, ssl_type = $2, ssl_issuer = $3 WHERE id = $4`,
       [expiry, custom ? "custom" : "letsencrypt", custom ? (records.domain.ssl_issuer ?? null) : null, domain.id],

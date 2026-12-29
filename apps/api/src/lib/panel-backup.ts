@@ -8,7 +8,8 @@ import { z } from "zod";
 import { env } from "../env.js";
 import { brandNameSchema, imageType, MAX_LOGO_BYTES, saveBranding } from "./branding.js";
 import { type FinishedBackup, listRecorded, recordBackup } from "./backup-runs.js";
-import { getBackupSchedule, setBackupSchedule } from "./backup-schedule.js";
+import { policySchema, readPolicies, writePolicy } from "./backup-policy.js";
+import { automaticBackups, setBackupSchedule } from "./backup-schedule.js";
 import type { SettingsResult } from "./backup-settings.js";
 import { BackupError, MANIFEST_VERSION, type BackupManifest } from "./backup-snapshot.js";
 import {
@@ -68,6 +69,8 @@ const stateSchema = z.object({
     }),
   ),
   automatic_backups: z.boolean(),
+  /** v3'ten önceki yedekte yoktur. */
+  backup_policies: z.array(policySchema.extend({ scope: z.string().max(255) })).optional(),
   offsite_connected: z.boolean(),
   /** Yalnız adları: anahtarların kendisi sunucunun .env dosyasındadır, buraya yazılmaz. */
   integrations: z.array(z.string().max(64)),
@@ -105,6 +108,7 @@ async function readState(pg: Pool): Promise<PanelState> {
        (SELECT jsonb_build_object('name', name, 'logo', translate(encode(logo, 'base64'), E'\\n', '')) FROM panel_branding) AS branding,
        (SELECT COALESCE(jsonb_agg(e ORDER BY e.id), '[]') FROM (
           SELECT id, created_at, kind, actor, action, target, outcome, ip FROM audit_events) e) AS audit_events,
+       (SELECT COALESCE(jsonb_agg(to_jsonb(b) - 'updated_at' ORDER BY b.scope), '[]') FROM backup_policies b) AS backup_policies,
        EXISTS (SELECT 1 FROM backup_offsite) AS offsite_connected`,
   );
   return stateSchema.parse({
@@ -114,7 +118,7 @@ async function readState(pg: Pool): Promise<PanelState> {
       // Yarım kalmış kurulumun anahtarı taşınmaz.
       totp_secret: totp_secret_enc && user.totp_enabled_at ? box.decrypt(totp_secret_enc) : null,
     })),
-    automatic_backups: (await getBackupSchedule()).enabled,
+    automatic_backups: await automaticBackups(),
     integrations: configuredIntegrations(),
   });
 }
@@ -244,10 +248,15 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
     await saveBranding(pg, { name: state.branding.name, logo: logo && imageType(logo) ? logo : null });
     result.restored.push("panel adı ve logosu");
   }
-  if (state.automatic_backups && !(await getBackupSchedule()).enabled) {
-    await setBackupSchedule(true);
+  if (state.automatic_backups && !(await automaticBackups())) {
+    await setBackupSchedule(pg, true);
     result.restored.push("otomatik yedekleme");
   }
+  // Bu panelde ayarlanmış plan korunur.
+  const planned = await readPolicies(pg);
+  const plansToAdd = (state.backup_policies ?? []).filter((item) => !planned.has(item.scope));
+  for (const { scope, ...policy } of plansToAdd) await writePolicy(pg, scope, policy);
+  if (plansToAdd.length) result.restored.push(`${plansToAdd.length} yedek planı`);
   const missing = state.integrations.filter((name) => !configuredIntegrations().includes(name));
   if (missing.length) {
     result.notes.push(

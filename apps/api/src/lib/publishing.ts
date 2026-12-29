@@ -66,7 +66,7 @@ const ROW = `id, domain_name, directory_path, runtime_type, php_version, proxy_p
   (SELECT COALESCE(json_agg(json_build_object('name', x.name, 'kind', x.kind) ORDER BY x.name), '[]') FROM domain_aliases x WHERE x.domain_id = domains.id) AS aliases`;
 const isSite = (row: DomainRow): row is SiteRow => row.runtime_type !== "app";
 
-const liveConf = (name: string) => {
+export const liveConf = (name: string) => {
   try {
     return fsSync.readFileSync(path.join(LIVE_CONF_DIR, `${name}.conf`), "utf8");
   } catch {
@@ -223,7 +223,7 @@ export async function switchPublishing(pg: Pool, run: (db: PoolClient, change: S
   }
 }
 
-async function restoreConf(pg: Pool, domainId: number, conf?: string): Promise<void> {
+export async function restoreConf(pg: Pool, domainId: number, conf?: string): Promise<void> {
   const { rows } = await pg.query<{ domain_name: string; directory_path: string }>(
     "SELECT domain_name, directory_path FROM domains WHERE id = $1",
     [domainId],

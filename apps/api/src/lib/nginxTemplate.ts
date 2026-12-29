@@ -130,10 +130,11 @@ export function activateHttps(content: string): string | null {
   if (index < 0) return null;
   const afterMarkerLine = content.indexOf("\n", index);
   if (afterMarkerLine < 0) return null;
+  let alias = false; // ek ad blokları ("# sp-alias:") zaten etkindir, yorumları yorum kalır
   const activated = content
     .slice(afterMarkerLine + 1)
     .split("\n")
-    .map((line) => line.replace(/^# ?/, ""))
+    .map((line) => ((alias ||= line.startsWith("# sp-alias:")) ? line : line.replace(/^# ?/, "")))
     .join("\n")
     .replace(/\n+$/, "");
   return activated.length > 0 ? activated + "\n" : null;

@@ -9,8 +9,9 @@ import { assertValidDomainName, domainDirectoryPath, domainRootPath, VHOSTS_ROOT
 import { createDatabase, quoteIdent, quoteLiteral, withMysql, type DbEngine } from "./databases.js";
 import { adminCredentials, runMysqlFile, runPostgresFile, withPostgresAdmin } from "./db-client.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "./site-user.js";
-import { BACKUP_ROOT, extractArchive, localTarget, PANEL_SCOPE, removeTree, type StoredBackup } from "./backup-storage.js";
-import { readBackupRecords, restoreSettings, type SettingsResult } from "./backup-settings.js";
+import { openBackup } from "./backup-chain.js";
+import { BACKUP_ROOT, localTarget, PANEL_SCOPE, removeTree, type StoredBackup } from "./backup-storage.js";
+import { readBackupRecords, restoreSettings, type BackupRecords, type SettingsResult } from "./backup-settings.js";
 import type { BackupManifest } from "./backup-snapshot.js";
 import { BackupError, dumpDatabase } from "./backup-snapshot.js";
 
@@ -197,6 +198,26 @@ async function restoreMysqlDump(dumpPath: string, dbName: string): Promise<void>
   }
 }
 
+/** Dokumu panelde BU alan adina kayitli veritabaninin yerine koyar; kaydi silinmisse yedekteki hesapla yeniden acar. */
+export async function restoreDatabase(pg: Pool, domainId: number | null, db: { engine: string; name: string }, dumpPath: string, accounts: BackupRecords["databases"]): Promise<void> {
+  const readUser = async () =>
+    (await pg.query<{ db_user: string }>("SELECT db_user FROM panel_databases WHERE domain_id = $1 AND engine = $2 AND db_name = $3", [domainId, db.engine, db.name])).rows[0]?.db_user;
+  let user = await readUser();
+  const account = accounts.find((item) => item.engine === db.engine && item.name === db.name);
+  if (!user && account && domainId !== null) {
+    // Ayni kullanici ve ayni parola ozetiyle: site ayar dosyasi degismeden baglanir.
+    await createDatabase(pg, { domainId, engine: db.engine as DbEngine, dbName: account.name, dbUser: account.user, passwordHash: account.password_hash ?? undefined });
+    user = await readUser();
+  }
+  if (!user) throw new Error("Bu veritabanı panelde artık kayıtlı değil; önce aynı adla yeniden oluşturun.");
+  await loadDump(db.engine, dumpPath, db.name, user);
+}
+export async function loadDump(engine: string, dumpPath: string, name: string, user: string): Promise<void> {
+  if (engine === "postgres") await restorePostgresDump(dumpPath, name, user);
+  else if (engine === "mysql") await restoreMysqlDump(dumpPath, name);
+  else throw new Error(`bilinmeyen motor: ${engine}`);
+}
+
 /**
  * Geri yukler.
  *
@@ -226,7 +247,7 @@ export async function restoreBackup(
   try {
     // 1) Arsivi calisma alanina ac. Hedefe DOGRUDAN acmiyoruz: arsiv bozuksa
     //    canli dizini yarim icerikle karistirmis olurduk.
-    await extractArchive(stored.absolutePath, work);
+    await openBackup(domainName, stored, work);
     const extracted = path.join(work, domainName);
     if (!fsSync.existsSync(extracted)) {
       throw new BackupError("Arşivde domain dizini yok; yedek bozuk görünüyor.", 422);
@@ -272,31 +293,7 @@ export async function restoreBackup(
       for (const db of manifest.databases) {
         const dumpPath = path.join(work, db.dump);
         try {
-          // Yalnizca panelde BU alan adina kayitli veritabani degistirilir.
-          const account = records?.databases.find((d) => d.engine === db.engine && d.name === db.name);
-          const readUser = () => pg.query<{ db_user: string }>(
-            `SELECT pd.db_user FROM panel_databases pd JOIN domains d ON d.id = pd.domain_id
-              WHERE d.domain_name = $1 AND pd.engine = $2 AND pd.db_name = $3`,
-            [domainName, db.engine, db.name],
-          );
-          let { rows } = await readUser();
-          if (!rows[0] && account && domains[0]) {
-            // Ayni kullanici ve ayni parola ozetiyle: site ayar dosyasi degismeden baglanir.
-            await createDatabase(pg, {
-              domainId: domains[0].id,
-              engine: db.engine as DbEngine,
-              dbName: account.name,
-              dbUser: account.user,
-              passwordHash: account.password_hash ?? undefined,
-            });
-            ({ rows } = await readUser());
-          }
-          if (!rows[0]) {
-            throw new Error("Bu veritabanı panelde artık kayıtlı değil; önce aynı adla yeniden oluşturun.");
-          }
-          if (db.engine === "postgres") await restorePostgresDump(dumpPath, db.name, rows[0].db_user);
-          else if (db.engine === "mysql") await restoreMysqlDump(dumpPath, db.name);
-          else throw new Error(`bilinmeyen motor: ${db.engine}`);
+          await restoreDatabase(pg, domains[0]?.id ?? null, db, dumpPath, records?.databases ?? []);
           databases_restored.push(`${db.engine}:${db.name}`);
         } catch (err) {
           // Dosyalar zaten geri yuklendi; veritabani hatasi tum islemi geri
@@ -372,8 +369,8 @@ export async function recoverableDomains(pg: Pool): Promise<RecoverableDomain[]>
 /**
  * Panelde olmayan bir domaini yedeginden yeniden acar.
  *
- * Musteri girisi yedekte yoktur (panel hesabi domaine ait degildir); domain
- * yoneticiye acilir, musteri hesabi sonradan yeniden baglanir.
+ * Musteri girisi yedekte yoktur (panel hesabi domaine ait degildir). Hesap bu
+ * panelde varsa domain ona, yoksa yoneticiye acilir.
  */
 export async function recoverDomain(
   pg: Pool,
@@ -382,10 +379,13 @@ export async function recoverDomain(
   archiveName: string,
 ): Promise<RestoreResult & { domain_id: number }> {
   await planRestore(domainName, archiveName); // arsiv yoksa hicbir sey acilmaz
+  // Alan adi yedekteki sahibine doner, ama yalniz o hesap bu panelde zaten varsa.
+  const manifest = await readManifest((await localTarget.resolve(domainName, archiveName))!.manifestPath);
+  const owner = manifest.owner ? (await pg.query<{ id: number }>("SELECT id FROM users WHERE lower(email) = lower($1)", [manifest.owner])).rows[0]?.id : undefined;
   const { rows } = await pg.query<{ id: number }>(
     `INSERT INTO domains (user_id, domain_name, directory_path) VALUES ($1, $2, $3)
      ON CONFLICT (domain_name) DO NOTHING RETURNING id`,
-    [ownerId, domainName, domainDirectoryPath(domainName)],
+    [owner ?? ownerId, domainName, domainDirectoryPath(domainName)],
   );
   if (!rows[0]) throw new BackupError("Bu domain panelde zaten kayıtlı.", 409);
   try {

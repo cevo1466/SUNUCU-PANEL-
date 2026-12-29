@@ -24,6 +24,11 @@ import sslRoutes from "./routes/ssl.js";
 import ftpRoutes from "./routes/ftp.js";
 import mailRoutes from "./routes/mail.js";
 import mailRulesRoutes from "./routes/mail-rules.js";
+import wordpressCenterRoutes from "./routes/wordpress.js";
+import diagnoseRoutes from "./routes/diagnose.js";
+import { closeStaleJobs } from "./lib/backup-jobs.js";
+import { startDiagnosis } from "./lib/diagnose/incidents.js";
+import { startWordPressCenter } from "./lib/wp-center.js";
 import webmailRoutes from "./routes/webmail.js";
 import databasesRoutes from "./routes/databases.js";
 import runtimeRoutes from "./routes/runtime.js";
@@ -205,6 +210,8 @@ export async function buildServer() {
   await fastify.register(appsRoutes);
   await fastify.register(webhookRoutes);
   await fastify.register(wordpressRoutes);
+  await fastify.register(wordpressCenterRoutes);
+  await fastify.register(diagnoseRoutes);
   await fastify.register(panelUpdateRoutes);
   await fastify.register(securityRoutes);
   await fastify.register(mailServerRoutes);
@@ -252,6 +259,9 @@ async function main() {
   startReleaseSync(fastify.pg, (err) => fastify.log.error({ err }, "uygulama yayını izlenemedi"));
   startServerHealthMonitor(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu sağlık kontrolü hatası"));
   startNodeSync(fastify.pg, (err) => fastify.log.warn({ err }, "uzak sunucu yayınları eşitlenemedi"));
+  startWordPressCenter(fastify.pg, (err) => fastify.log.error({ err }, "WordPress merkezi turu tamamlanamadı"));
+  await closeStaleJobs(fastify.pg);
+  startDiagnosis(fastify.pg, (err) => fastify.log.error({ err }, "zamanlanmış teşhis tamamlanamadı"));
   startTelegramBot();
 }
 

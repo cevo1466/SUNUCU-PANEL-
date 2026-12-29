@@ -7,7 +7,7 @@ import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { getOwnedDomain, parseIdParam, type OwnedDomainRow as DomainRow } from "../lib/domain.js";
 import { MailError, applyMailReload, writeDovecotUsers } from "../lib/mail.js";
 import { accountRulesSchema, aliasSchema, domainFiltersSchema, parseAccountRules, parseDomainFilters, refuseLoop } from "../lib/mail-rules.js";
-import { PROVIDER_LABEL, autoconfigXml, autodiscoverXml, clientSettings, detectMx, mailDnsPreview } from "../lib/mail-routing.js";
+import { PROVIDER_LABEL, autoconfigXml, autodiscoverXml, clientSettings, detectMx, mailDnsPreview, setMailRouting } from "../lib/mail-routing.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
 import { RootError, runRoot } from "../lib/root.js";
 import { certificateCovers, servedCertificate } from "../lib/served-cert.js";
@@ -188,8 +188,7 @@ const mailRulesRoutes: FastifyPluginAsync = async (fastify) => {
       throw new MailError(mx.provider === "here" ? "MX kaydı bu sunucuyu gösteriyor. Önce posta sağlayıcınızın MX kaydını yazın; yoksa gelen iletiler geri döner." : "Bu alan adının MX kaydı yok. Dış sunucu seçilirse iletiler hiçbir yere ulaşmaz.", 409);
     }
     request.auditTarget = `${domain.domain_name} → ${routing === "local" ? "bu sunucu" : "dış posta sunucusu"}`;
-    const { reload } = await change((client) => client.query("UPDATE domains SET mail_routing = $1 WHERE id = $2", [routing, domain.id]));
-    return { routing, reload };
+    return { routing, reload: await setMailRouting(fastify.pg, domain.id, routing) };
   }));
 
   // --- teslimat izi ---

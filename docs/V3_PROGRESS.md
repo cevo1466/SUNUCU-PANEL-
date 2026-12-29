@@ -5,3 +5,5 @@ Yeni bir oturum buradan devam eder. Dal: `claude/project-thread-mlntvw`, taban v
 - 2026-12-29: B grubu arka ucu bitti.
 - 2026-12-29: A grubu: şifreli ayar yedeği ve IPv6. `deploy/infra-level` 2 oldu; bu sürüme geçiş siteleri bir kez kısa süre kapatır.
 - 2026-12-29: D grubu arka ucu bitti (posta kuralları, yön, aktarım, IMAP taşıma). IPv6 ile sunucu adresine gelen isteğin ilk siteye düşmesi düzeltildi.
+- 2026-12-29: C (WordPress merkezi), F (yedekler) ve G (Studio Teşhis) arka uçları bitti. Ek adı olan sitede ilk sertifikanın kurulamaması düzeltildi (v2.2.0'da ek ad yoktu).
+- Sırada: E (Taşıma Merkezi), A3, H, I, arayüz, yükseltme denemeleri.

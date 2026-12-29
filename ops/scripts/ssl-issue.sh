@@ -270,7 +270,8 @@ else
   # biri degisirse digeri de degismeli; self-test ikisinin ayni sonucu
   # urettigini dogrular.
   panel_read "$GENERATED_CONF" > "$WORK/generated.old"
-  ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E 's/^# ?//')"
+  # Ek ad bloklari ("# sp-alias:") zaten etkindir; onlarin yorumlari acilirsa nginx -t patlar.
+  ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E '/^# sp-alias:/,$!s/^# ?//')"
   [ -n "$ACTIVATED" ] || fail "Sablonda HTTPS blogu bulunamadi — ops/nginx/templates/vhost.conf.tmpl degismis olabilir."
 
   printf '%s\n' "$ACTIVATED" > "$WORK/new.conf"

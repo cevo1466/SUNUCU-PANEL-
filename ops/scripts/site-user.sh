@@ -22,6 +22,7 @@
 #   php-set <domain>         stdin'deki PHP sürümü ve ayarlarını dener ve uygular
 #   php-finish <domain>      geçiş onaylandı: önceki sürümün havuzunu kapatır
 #   php-undo <domain>        önceki sürüm ve ayarlara döner
+#   pool <domain>            yanıt vermeyen havuzu yeniden kurar
 #   php-probe <domain>       havuzun içinden gerçek sürüm ve ayarları okur (JSON)
 #   php-ensure               sitelerin kullandığı PHP sürümlerini ve Apache'leri ayakta tutar
 #   engine <domain> [klasör] siteye özel Apache'yi açar; klasör yoksa kapatır
@@ -548,6 +549,24 @@ case "$CMD" in
     reload_fpm "$(site_socket "$SITE_UID" "$version")" "$version" || fail "Önceki PHP havuzu açılamadı."
     apache_retarget
     ;;
+  pool)
+    need_domain; need_root_dir; lock; need_isolated
+    version="$(site_php "$DOMAIN")"; socket="$(site_socket "$SITE_UID" "$version")"
+    write_pool "$DOMAIN" "$SITE_UID"
+    # Ana süreç yeniden yüklenirken soketi eskisinden devralır: silinmiş soket dosyası geri gelmez.
+    # Yalnız o durumda sürümün ana süreci kapatılıp açılır; aynı sürümdeki siteler bir an bekler.
+    if ! { reload_fpm "$socket" "$version" && fpm_answers "$socket"; }; then
+      echo "» PHP $version ana süreci baştan başlatılıyor"
+      master="$(fpm_master "$version")"
+      if [ -n "$master" ]; then
+        kill -QUIT "$master" 2>/dev/null || true
+        for _ in $(seq 1 75); do [ -n "$(fpm_master "$version")" ] || break; sleep 0.2; done
+      fi
+      reload_fpm "$socket" "$version" || true
+      fpm_answers "$socket" || fail "PHP havuzu yanıt vermiyor. Ayrıntı: /var/log/php$version/error.log"
+    fi
+    echo "✓ $DOMAIN PHP havuzu yanıt veriyor."
+    ;;
   php-probe)
     need_domain; need_root_dir; need_isolated
     # Dosya web kökünün dışındadır ve yalnız sitenin kendi soketinden çağrılır; hemen silinir.
@@ -699,6 +718,8 @@ case "$CMD" in
     # sınırla aynıdır; kendi sınırını yazan site ve panel etkilenmez.
     echo 'client_max_body_size 64m;' > /etc/nginx/conf.d/upload-limit.conf
     if [ "$isolated" -gt 0 ]; then gate_all; fi
+    # Staging kopyaları ilk istekten önce dışarıya kapalı olsun.
+    "$HERE/wp-ctl.py" offline-sync - >/dev/null || echo "  ! kopyaların ağ engeli kurulamadı; panel birkaç dakika içinde yeniden dener" >&2
     echo "✓ $isolated izole PHP sitesi hazır."
     ;;
   *)

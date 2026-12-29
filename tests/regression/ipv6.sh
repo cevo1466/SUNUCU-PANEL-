@@ -36,7 +36,7 @@ has 'site günlüğünde gerçek adres' "$C6 - " "$(px docker exec proxy-server 
 is 'uydurma başlık adresi değiştirmez' "$C6" "$(outside curl -sS -g -m 20 -H 'Host: alti.test' -H 'X-Real-IP: 198.51.100.1' -H 'X-Forwarded-For: 198.51.100.1' "http://$V6:18080/")"
 
 echo '» Panel girişi, engelleme ve ülke kuralı'
-has "sunucu adresi IPv6 ile de paneli açar" "Studio Panel" "$(outside curl -sSL -g -m 20 "http://$V6:18080/login")"
+has "sunucu adresi IPv6 ile de paneli açar" "Deneme Paneli" "$(outside curl -sSL -g -m 20 "http://$V6:18080/login")"
 is "yanlış parola reddedilir" 401 "$(outside curl -s -g -m 20 -o /dev/null -w "%{http_code}" -H "Content-Type: application/json" -H "X-Real-IP: 198.51.100.1" -d "{\"email\":\"yok@example.com\",\"password\":\"yanlis-parola\"}" "http://$V6:18080/api/auth/login")"
 api GET '/api/audit?limit=20'; has 'giriş denemesi gerçek IPv6 ile kayıtlı' "$C6" "$BODY"
 rule() { must POST /api/security/access/site "{\"domain\":\"alti.test\",\"policy\":$1}"; }

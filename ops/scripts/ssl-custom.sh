@@ -329,7 +329,8 @@ cmd_install() {
   else
     # Henuz HTTPS yok: sablondaki yorumlu HTTPS blogunu ac (ssl-issue.sh ve
     # nginxTemplate.activateHttps ile AYNI kural — ucu birlikte degismeli).
-    ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E 's/^# ?//')"
+    # Ek ad bloklari ("# sp-alias:") zaten etkindir; onlarin yorumlari acilirsa nginx -t patlar.
+    ACTIVATED="$(sed -n '/--- HTTPS (443, HTTP\/2)/,$p' "$WORK/generated.old" | tail -n +2 | sed -E '/^# sp-alias:/,$!s/^# ?//')"
     [ -n "$ACTIVATED" ] || fail "Sablonda HTTPS blogu bulunamadi — ops/nginx/templates/vhost.conf.tmpl degismis olabilir."
     printf '%s\n' "$ACTIVATED" > "$WORK/new.conf"
     cat "$WORK/new.conf" > "$DEST_CONF"

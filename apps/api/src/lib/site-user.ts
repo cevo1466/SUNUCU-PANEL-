@@ -70,6 +70,7 @@ export const apachePort = (uid: number): number => 40_000 + uid - SITE_UID_BASE;
 
 type Command =
   | "php-finish"
+  | "pool"
   | "php-undo"
   | "php-probe"
   | "engine"

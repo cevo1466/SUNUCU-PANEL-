@@ -55,6 +55,25 @@ def memory_cap(megabytes: int, sacrifice: int) -> list:
     return ["--ulimit", f"data={size}:{size}", "--oom-score-adj", str(sacrifice)]
 
 
+SUBMIT = Path("/var/lib/panel-state/submit-closed")
+
+
+def close_submit(reason: str, users: list) -> bool:
+    """sendmail'i kapatılan sistem kullanıcıları. Gönderim limiti, staging ve askıya alma aynı Postfix ayarını paylaşır;
+    her biri yalnız kendi listesini yazar, uygulanan bunların birleşimidir. Değiştiyse True; Postfix yeniden yüklemeden okur."""
+    SUBMIT.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with open(SUBMIT / ".lock", "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # Çok kısa sürer; öteki yazan beklenir.
+        write(SUBMIT / f"{reason}.json", json.dumps(sorted(users)), 0o600)
+        closed = sorted({name for path in SUBMIT.glob("*.json") for name in read_json(path, [])})
+        # Adı olmayan kullanıcı yalnız WordPress deneme kopyalarıdır.
+        wanted = ", ".join([f"!{name}" for name in closed] + ["!unknown", "static:anyone"])
+        if run("postconf", "-h", "authorized_submit_users").stdout.strip() == wanted:
+            return False
+        run("postconf", "-e", f"authorized_submit_users = {wanted}")
+        return True
+
+
 def read_json(path: Path, default):
     try:
         return json.loads(path.read_text())

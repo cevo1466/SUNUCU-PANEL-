@@ -1,6 +1,7 @@
 import * as dns from "node:dns/promises";
 import type { Pool } from "pg";
 import { env } from "../env.js";
+import { applyMailReload, writeDovecotUsers } from "./mail.js";
 
 /**
  * Alan adının gelen postası nerede? Karar panelde açıkça durur (domains.mail_routing);
@@ -8,6 +9,24 @@ import { env } from "../env.js";
  * Hiçbir işlev DNS'e yazmaz.
  */
 export type MailProvider = "google" | "microsoft" | "yandex" | "zoho" | "here" | "other" | "none" | "unknown";
+/** Kaydı ve sunucunun teslim listesini birlikte değiştirir; dosya yazılamazsa kayıt geri alınır. */
+export async function setMailRouting(pg: Pool, domainId: number, routing: "local" | "external"): Promise<{ applied: boolean; error?: string }> {
+  const client = await pg.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("UPDATE domains SET mail_routing = $1 WHERE id = $2", [routing, domainId]);
+    await writeDovecotUsers(client, env.VHOSTS_ROOT);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK");
+    await writeDovecotUsers(client, env.VHOSTS_ROOT).catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  return applyMailReload();
+}
+
 export interface DetectedMx {
   provider: MailProvider;
   hosts: string[];

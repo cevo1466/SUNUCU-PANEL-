@@ -16,7 +16,7 @@ import {
   recoveryKeyId,
 } from "./backup-crypt.js";
 import { BackupError } from "./backup-snapshot.js";
-import { assertScope, BACKUP_ROOT, freeBytes, localTarget, type StoredBackup } from "./backup-storage.js";
+import { assertScope, BACKUP_ROOT, chainNames, freeBytes, isIncremental, localTarget, withChains, type StoredBackup } from "./backup-storage.js";
 import { S3Error, s3Client, type S3Config } from "./s3.js";
 import { secretBox } from "./secret-box.js";
 
@@ -31,7 +31,7 @@ const execFileAsync = promisify(execFile);
 const box = secretBox("panel-secret.key");
 const KEY_FILE = "studio-panel-anahtar-kimligi";
 const PROBE_FILE = "studio-panel-deneme";
-const ARCHIVE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.tar\.gz$/;
+const ARCHIVE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.(?:tar\.gz|inc\.tgz)$/;
 
 type Db = Pick<Pool, "query">;
 
@@ -228,7 +228,9 @@ export async function syncOffsite(pg: Db, scope: string): Promise<string[] | nul
         .map((object) => object.key.slice(folder.length).replace(/\.enc$/, ""))
         .filter((name) => ARCHIVE.test(name)),
     );
-    const kept = [...new Set([...local.keys(), ...remote])].filter((name) => ARCHIVE.test(name)).sort().slice(-keep);
+    const known = [...new Set([...local.keys(), ...remote])].filter((name) => ARCHIVE.test(name)).sort();
+    // Artımlı sürümün dayandığı tam yedek de depoda kalır; önce o gönderilir.
+    const kept = [...withChains(known, known.slice(-keep))].sort();
     const sent: string[] = [];
     for (const name of kept) {
       const backup = local.get(name);
@@ -308,10 +310,20 @@ export async function listOffsite(pg: Db): Promise<OffsiteArchive[]> {
   return found.sort((a, b) => a.domain_name.localeCompare(b.domain_name) || b.name.localeCompare(a.name));
 }
 
-/** Dış kopyayı indirip çözer ve yerel yedeklerin arasına koyar. */
+/** Dış kopyayı indirip çözer ve yerel yedeklerin arasına koyar. Artımlı sürümde zincirin eksik halkaları da iner. */
 export async function fetchOffsite(pg: Db, scope: string, name: string): Promise<StoredBackup> {
   assertScope(scope);
   if (!ARCHIVE.test(name)) throw new BackupError("Yedek adı geçersiz.", 400);
+  if (isIncremental(name)) {
+    const names = [...(await localTarget.list(scope)).map((backup) => backup.name), ...(await listOffsite(pg)).filter((archive) => archive.domain_name === scope).map((archive) => archive.name)];
+    const chain = chainNames(names, name);
+    if (!chain) throw new BackupError("Bu artımlı yedeğin dayandığı tam yedek dış depoda yok.", 422);
+    for (const link of chain.slice(0, -1)) await fetchOne(pg, scope, link);
+  }
+  return fetchOne(pg, scope, name);
+}
+
+async function fetchOne(pg: Db, scope: string, name: string): Promise<StoredBackup> {
   const existing = await localTarget.resolve(scope, name);
   if (existing) return existing;
   const { client, master, prefix } = await requireOffsite(pg);

@@ -9,6 +9,7 @@ import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
 import { certificateIsRemote, retryCertificate, syncDomain } from "../lib/node-publishing.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
+import { coveredNames } from "../lib/served-cert.js";
 import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { DEFAULT_WEB } from "../lib/web-settings.js";
 import { readRuntime } from "../lib/runtime.js";
@@ -249,6 +250,10 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       if (!applied.applied) request.log.warn({ error: applied.error }, "ek adlar yeni sertifikayla yayına alınamadı");
     }
 
+    // Doğrulaması tutmayan ek ad, sitenin sertifikasını düşürmez; hangisinin dışarıda kaldığı bildirilir.
+    const covered = runtime.aliases?.length ? await coveredNames(domain.domain_name) : new Set<string>();
+    const missing = (runtime.aliases ?? []).map((alias) => alias.name).filter((name) => !covered.has(name));
+
     const { rows } = await fastify.pg.query(
       `UPDATE domains SET ssl_status = TRUE, ssl_expiry = $1
          WHERE id = $2
@@ -272,6 +277,8 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
       ssl: rows[0],
       /** Sertifika www adini da kapsiyor mu. */
       www: parseWww(stdout),
+      /** Sertifikaya giremeyen ek adlar: DNS kaydı bu sunucuyu göstermiyor veya doğrulanamadı. */
+      aliases_missing: missing,
       /** SSL oncesi DNS hazirligi — hangi ad acildi, hangisi acilamadi. */
       dns: dnsPrep,
       /** webmail.<domain> sertifikasinin sonucu — bkz. WebmailOutcome. */

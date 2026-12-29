@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from ctl_lib import Failure, Lock, main, need_domain, run, write
+from ctl_lib import Failure, Lock, close_submit, main, need_domain, run, write
 from mail_policy import CONFIG, COUNTERS, DAY, STATE, connect, limits, load, used
 
 HERE = Path(__file__).resolve().parent
@@ -57,18 +57,9 @@ def attach(enabled: bool) -> None:
     run("postconf", "-e", f"smtpd_end_of_data_restrictions = {wanted}")
     if not enabled:
         run("postconf", "-MX", SERVICE, check=False)
-        allow_submit([])
+        close_submit("limit", [])
     run("postfix", "check")
     run("postfix", "reload")
-
-
-def allow_submit(blocked: list) -> bool:
-    """`blocked` sistem kullanıcılarına sendmail'i kapatır; değiştiyse True. Postfix bunu yeniden yüklemeden okur."""
-    wanted = ", ".join([f"!{name}" for name in sorted(blocked)] + ["static:anyone"])
-    if run("postconf", "-h", "authorized_submit_users").stdout.strip() == wanted:
-        return False
-    run("postconf", "-e", f"authorized_submit_users = {wanted}")
-    return True
 
 
 def prepare() -> None:
@@ -168,7 +159,7 @@ def sweep(_) -> dict:
         db.execute("COMMIT")
     finally:
         db.close()
-    allow_submit(list(blocked))
+    close_submit("limit", list(blocked))
     if fresh:
         names = "\n".join(f"{account.replace('php:', 'PHP, ')}: {REASONS[reason]}" for account, reason, _ in fresh[:10])
         subprocess.run(["node", str(HERE / "notify.mjs"), "Gönderim limiti aşıldı", f"{names}\nGönderim durduruldu. Hesabın veya sitenin ele geçirilmediğini kontrol edin."],

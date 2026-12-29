@@ -43,8 +43,8 @@ api PUT $S "$(cfg '{"mark":1,"hold":99,"deny":[]}')"; is 'kaydedilir' 200 "$CODE
 api GET $S; is 'kayıt geçmişi silmez' true "$(json '[.recent[]|select(.sender=="x@kotu.test")]|length>0')"
 mx a@isaret.test isaretli-ileti eksik >/dev/null; api GET $S; SCORE="$(json '[.recent[]|select(.sender=="a@isaret.test")][0].score')"
 if jq -en --argjson s "${SCORE:-null}" '$s>=1' >/dev/null; then
-  marked() { px sh -c "grep -rlF '[SPAM] isaretli-ileti' /var/www/vhosts/a.test/mail/veli/cur /var/www/vhosts/a.test/mail/veli/new | grep -q ."; }
-  until_ok 30 marked && pass 'konu işaretlenir' || fail "konu işaretlenmedi (puan $SCORE)"
+  marked() { px sh -c "grep -rlF '[SPAM] isaretli-ileti' /var/www/vhosts/a.test/mail/veli/.Junk/cur /var/www/vhosts/a.test/mail/veli/.Junk/new | grep -q ."; }
+  until_ok 30 marked && pass 'konu işaretlenir ve ileti istenmeyen klasörüne düşer' || fail "konu işaretlenmedi (puan $SCORE)"
 else fail "deneme iletisi 1 puana ulaşmadı: $SCORE"; fi
 api GET /api/mail/deliveries; is 'teslimat günlüğünde görünür' 'in sent' "$(json '[.deliveries[]|select(.sender=="ali@iyi.test")][0]|"\(.direction) \(.state)"')"
 curl -sS -m 40 "smtp://$IP:25" --mail-from ali@iyi.test --mail-rcpt yok@a.test -T "$WORK/mx.eml" >/dev/null 2>&1 || true

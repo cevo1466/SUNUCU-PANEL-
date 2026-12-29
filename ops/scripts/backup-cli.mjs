@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * ops/scripts/backup-cli.mjs <snapshot|verify|offsite|offsite-verify> <domain>
+ * ops/scripts/backup-cli.mjs due
  *
  * <domain> yerine _panel: panel hesaplari ve ayarlari (panel-backup.ts).
  * _app-<ad>: bir uygulama (app-backup.ts).
@@ -24,7 +25,7 @@ const require_ = createRequire(import.meta.url);
 require_("dotenv").config({ path: path.join(projectRoot, ".env.loopkit") });
 
 const [action, domain] = process.argv.slice(2);
-if (!action || !domain) {
+if (!action || (!domain && action !== "due")) {
   console.error("Kullanim: backup-cli.mjs <snapshot|verify|offsite|offsite-verify> <domain>");
   process.exit(2);
 }
@@ -39,7 +40,11 @@ const client = new Client(env.DATABASE_URL);
 await client.connect();
 
 try {
-  if (action === "snapshot" && domain === "_panel") {
+  if (action === "due") {
+    // Yedek planina gore zamani gelenler, satir basina bir ad (backup-scheduled.sh).
+    const { dueScopes } = await import(path.join(distDir, "lib", "backup-policy.js"));
+    for (const scope of await dueScopes(client)) console.log(scope);
+  } else if (action === "snapshot" && domain === "_panel") {
     const { createPanelBackup } = await import(path.join(distDir, "lib", "panel-backup.js"));
     const { stored, manifest } = await createPanelBackup(client);
     console.log(`  ${stored.name} · ${manifest.parts[0].note}`);
@@ -53,48 +58,17 @@ try {
       console.log(`  ${stored.name} · ${(stored.sizeBytes / 1024 / 1024).toFixed(1)} MB · ${manifest.parts[0].note}`);
     }
   } else if (action === "snapshot") {
-    const { createDomainSnapshot } = await import(path.join(distDir, "lib", "backup-snapshot.js"));
-    const { rotateBackups } = await import(path.join(distDir, "lib", "backup-storage.js"));
-
-    const { rows } = await client.query(
-      `INSERT INTO backup_runs (domain_name, kind, archive_name, status)
-       VALUES ($1,'domain','(devam ediyor)','running') RETURNING id`,
-      [domain],
+    const { takeBackup } = await import(path.join(distDir, "lib", "backup-policy.js"));
+    const { stored, manifest, removed } = await takeBackup(client, domain);
+    console.log(
+      `  ${stored.name} · ${(stored.sizeBytes / 1024 / 1024).toFixed(1)} MB · ` +
+        `${manifest.file_count} dosya · ${manifest.databases.length} veritabani` +
+        (manifest.incremental ? ` · artimli: ${manifest.incremental.changed_files} degisen dosya` : "") +
+        (manifest.complete ? "" : ` · EKSIK: ${manifest.warnings.join("; ")}`) +
+        (removed.length ? ` · rotasyon: ${removed.length} eski surum silindi` : ""),
     );
-    const runId = rows[0].id;
-    try {
-      const { stored, manifest } = await createDomainSnapshot(client, domain);
-      await client.query(
-        `UPDATE backup_runs SET archive_name=$1, size_bytes=$2, manifest=$3, status='ok', finished_at=NOW() WHERE id=$4`,
-        [stored.name, stored.sizeBytes, JSON.stringify(manifest), runId],
-      );
-
-      // Rotasyon — dogrulanmis yedek korunur.
-      const verified = await client.query(
-        `SELECT archive_name FROM backup_runs WHERE domain_name=$1 AND verify_status='ok'`,
-        [domain],
-      );
-      const removed = await rotateBackups(
-        domain,
-        env.BACKUP_KEEP,
-        new Set(verified.rows.map((r) => r.archive_name)),
-      );
-
-      console.log(
-        `  ${stored.name} · ${(stored.sizeBytes / 1024 / 1024).toFixed(1)} MB · ` +
-          `${manifest.file_count} dosya · ${manifest.databases.length} veritabani` +
-          (manifest.complete ? "" : ` · EKSIK: ${manifest.warnings.join("; ")}`) +
-          (removed.length ? ` · rotasyon: ${removed.length} eski surum silindi` : ""),
-      );
-      // Eksik yedek BASARILI SAYILMAZ: cagiran script bildirim gonderir.
-      if (!manifest.complete) process.exitCode = 1;
-    } catch (err) {
-      await client.query(
-        `UPDATE backup_runs SET status='failed', error=$1, finished_at=NOW() WHERE id=$2`,
-        [err.message, runId],
-      );
-      throw err;
-    }
+    // Eksik yedek BASARILI SAYILMAZ: cagiran script bildirim gonderir.
+    if (!manifest.complete) process.exitCode = 1;
   } else if (action === "offsite") {
     const { syncOffsite } = await import(path.join(distDir, "lib", "offsite.js"));
     const sent = await syncOffsite(client, domain);

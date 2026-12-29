@@ -95,6 +95,16 @@ else
   echo "» rndc reload ${DOMAIN}..."
   rndc reload "$DOMAIN"
 fi
+# İki komut da işi kuyruğa bırakıp döner. Yeni kayıt sorgulara yansımadan "uygulandı"
+# denirse hemen ardından istenen sertifika eski bölgeye bakar ve yeni adı atlar.
+LIVE="$(serial_of "$DEST_ZONE")"
+if [ -n "$LIVE" ]; then
+  for _ in $(seq 1 50); do
+    rndc zonestatus "$DOMAIN" 2>/dev/null | grep -qx "serial: $LIVE" && break
+    sleep 0.2
+  done
+  rndc zonestatus "$DOMAIN" 2>/dev/null | grep -qx "serial: $LIVE" || echo "UYARI: BIND yeni bölgeyi 10 saniyede yayına almadı; 'rndc zonestatus $DOMAIN' ile bakın." >&2
+fi
 # İkincil sunucu varsa yeni bölge oraya katalogla gider.
 "$SCRIPT_DIR/zone-ctl.py" sync || echo "UYARI: ikincil DNS listesi yenilenemedi" >&2
 echo "✓ ${DOMAIN} zone'u uygulandı ve BIND'e yeniden yüklendi."
