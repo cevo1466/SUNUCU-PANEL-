@@ -330,7 +330,6 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
                 "/inheritance:r",
                 "/grant:r", "SYSTEM:(OI)(CI)F",
                 "/grant:r", "BUILTIN\\Administrators:(OI)(CI)F",
-                "/grant:r", $"{poolIdentity}:(OI)(CI)RX",
                 "/grant:r", $"{poolIdentity}:(OI)(CI)M"
             ], 30_000, ct);
             if (aclCode != 0) throw new InvalidOperationException($"NTFS izolasyon izinleri uygulanamadı: {aclErr.Trim()}");
@@ -355,8 +354,18 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
             }
 
             await RunProcessAsync(AppCmd, ["set", "app", $"/app.name:{req.SiteName}/", $"/applicationPool:{req.AppPoolName}"], 15_000, ct);
+            // Anonim kimlik doğrulama ortak IUSR yerine sitenin kendi ApplicationPoolIdentity kimliğiyle çalışsın
+            // (hem gerçek site-bazlı NTFS izolasyonu hem 401.3 önleme).
+            await RunProcessAsync(AppCmd, [
+                "set", "config", req.SiteName,
+                "/section:system.webServer/security/authentication/anonymousAuthentication",
+                "/userName:",
+                "/commit:apphost"
+            ], 15_000, ct);
 
             // 4. Statik sitede .aspx / .asp dosyalarının kaynak kodu düz metin olarak sızmasın diye requestFiltering engeli.
+            // IIS applicationHost.config içinde zaten tanımlı olabilen uzantılarda 500.19 (0x800700b7)
+            // yineleme hatası çıkmaması için önce <remove /> uygulanır.
             if (req.SiteKind == "static")
             {
                 var webConfigPath = Path.Combine(siteDir, "web.config");
@@ -369,8 +378,11 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
     <security>
       <requestFiltering>
         <fileExtensions>
+          <remove fileExtension=".aspx" />
           <add fileExtension=".aspx" allowed="false" />
+          <remove fileExtension=".asp" />
           <add fileExtension=".asp" allowed="false" />
+          <remove fileExtension=".config" />
           <add fileExtension=".config" allowed="false" />
         </fileExtensions>
       </requestFiltering>

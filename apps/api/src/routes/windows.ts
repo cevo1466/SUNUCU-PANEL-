@@ -393,14 +393,14 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
       const { rows } =
         user.role === "admin"
           ? await fastify.pg.query(
-              `SELECT db.*, i.instance_name, i.edition, s.name AS server_name
+              `SELECT db.*, db.db_collation AS collation, i.instance_name, i.edition, s.name AS server_name
                  FROM windows_mssql_databases db
                  JOIN windows_mssql_instances i ON i.id = db.instance_id
                  JOIN managed_servers s ON s.id = db.server_id
                 ORDER BY db.db_name`,
             )
           : await fastify.pg.query(
-              `SELECT db.*, i.instance_name, i.edition, s.name AS server_name
+              `SELECT db.*, db.db_collation AS collation, i.instance_name, i.edition, s.name AS server_name
                  FROM windows_mssql_databases db
                  JOIN windows_mssql_instances i ON i.id = db.instance_id
                  JOIN managed_servers s ON s.id = db.server_id
@@ -446,8 +446,8 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
         45_000,
       );
       const { rows } = await fastify.pg.query(
-        `INSERT INTO windows_mssql_databases (instance_id, server_id, user_id, domain_id, db_name, login_name, collation, quota_mb)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        `INSERT INTO windows_mssql_databases (instance_id, server_id, user_id, domain_id, db_name, login_name, db_collation, quota_mb)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *, db_collation AS collation`,
         [inst.id, server.id, request.currentUser!.id, body.domain_id, body.db_name, body.login_name, body.collation, body.quota_mb],
       );
       reply.code(201);

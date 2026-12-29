@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS windows_mssql_databases (
   domain_id INTEGER REFERENCES domains(id) ON DELETE SET NULL,
   db_name TEXT NOT NULL,
   login_name TEXT NOT NULL,
-  collation TEXT NOT NULL DEFAULT 'Turkish_CI_AS',
+  db_collation TEXT NOT NULL DEFAULT 'Turkish_CI_AS',
   quota_mb INTEGER,
   used_mb INTEGER,
   status TEXT NOT NULL DEFAULT 'ready',

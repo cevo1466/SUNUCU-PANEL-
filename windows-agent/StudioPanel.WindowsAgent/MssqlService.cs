@@ -271,8 +271,13 @@ ALTER ROLE [db_owner] ADD MEMBER {loginIdent};
         string defaultDataDir;
         await using (var pathCmd = new SqlCommand("SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(4000));", conn))
         {
-            defaultDataDir = (await pathCmd.ExecuteScalarAsync(ct))?.ToString() ?? Path.GetDirectoryName(backupPath)!;
+            var rawVal = await pathCmd.ExecuteScalarAsync(ct);
+            var rawDir = rawVal is DBNull or null ? null : rawVal.ToString();
+            defaultDataDir = string.IsNullOrWhiteSpace(rawDir)
+                ? Path.Combine(config.BackupRoot, "restored-data")
+                : rawDir.Trim();
         }
+        Directory.CreateDirectory(defaultDataDir);
 
         var moves = new List<string>();
         var idx = 0;
