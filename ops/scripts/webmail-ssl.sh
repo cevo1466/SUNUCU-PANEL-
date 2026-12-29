@@ -55,7 +55,7 @@ resolves_host() {
   _rh_host="$1"
   if command -v dig >/dev/null 2>&1; then
     _rh_ns="$(dig +noall +authority +answer "$_rh_host" SOA 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
-    if [ -n "$_rh_ns" ] && [ -n "$(dig +short "@$_rh_ns" "$_rh_host" A 2>/dev/null | head -1)" ]; then
+    if [ -n "$_rh_ns" ] && [ -n "$(dig +short "@$_rh_ns" "$_rh_host" A +time=2 +tries=1 2>/dev/null | grep -m1 -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)" ]; then
       return 0
     fi
   fi
@@ -68,7 +68,7 @@ if [ -z "$RESOLVED" ] && resolves_host "$HOST"; then
   # Otoriter sunucu adi biliyor ama yerel cozumleyici negatif onbellekte.
   # Certbot'un kendi cozumleyicisi bizim onbellegimizi paylasmaz, bu yuzden
   # islem DURDURULMAZ (bkz. resolves_host aciklamasi).
-  RESOLVED="$(dig +short "$HOST" A @"$(dig +noall +authority +answer "$HOST" SOA 2>/dev/null | awk '$4=="SOA"{print $5; exit}')" 2>/dev/null | head -1)"
+  RESOLVED="$(dig +short "$HOST" A @"$(dig +noall +authority +answer "$HOST" SOA +time=2 +tries=1 2>/dev/null | awk '$4=="SOA"{print $5; exit}')" +time=2 +tries=1 2>/dev/null | grep -m1 -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)"
 fi
 [ -n "$RESOLVED" ] || fail "$HOST cozumlenmiyor. Once A kaydini olusturun."
 echo "» $HOST -> $RESOLVED"

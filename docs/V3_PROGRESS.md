@@ -25,6 +25,8 @@ Yeni bir oturum buradan devam eder. Dal: `claude/project-thread-mlntvw`, taban v
 - 2026-12-29: A3d yükseltme ve servis bazlı kesinti ölçümü (`tests/fixtures/service-probe.py`, `tests/upgrade-test.sh`, `tests/update-recovery-test.sh`, `build.yml`) genişletildi; eksik `docs/UPGRADE_TO_V3_TR.md` ve `docs/TROUBLESHOOTING.md` yazıldı.
 - 2026-12-29: `61ec9bf` CI koşusu (`52477952583`) 80/81 geçti: `regression (ui)` (733/0, WCAG 2.2 AA tam yeşil), 10/10 `upgrade` geçişi (0 yazma kaybı; `v2.2.0 → HEAD` 21,8–30,0 sn tek kesinti; `HEAD → HEAD` 0,0 sn), `quota-kernel` (`ext4` + `xfs`), `site-limits` (22/0), `secure-backup` (43/0), `web-hosting` (90/0), `waf` (68/0), `hosting` (64/0), `live-update` (3/3) ve tüm `apps-*` paketleri yeşil. Tek kalan `ssl.sh` içindeki 3 yeni sahiplik satırındaki boolean tip (`active` → `true`) düzeltildi ve gerçek ölçümlerle `TEST_REPORT.md`, `V3_ACCEPTANCE.md` (0 kırmızı satır), `IMPLEMENTATION_STATUS.md`, `UPGRADE_TO_V3_TR.md` ve `V3_HANDOFF.md` güncellendi.
 
+- 2026-12-29: `3f53d7b` CI koşusu (`52481691345`) 80/81 geçti (`ssl.sh` sahiplik denetimleri 5/5 yeşil). Aralıklı `www2.guvenli.test` ek ad sertifika hatasının kök nedeni yakalandı: `ops/scripts/ssl-issue.sh`, `webmail-ssl.sh` ve `panel-ssl.sh` içindeki `resolves_host`, `dig +short` zaman aşımı çıktısını (`;; communications error...`) dolu yanıt sanıp var olmayan `www.<ek-ad>` için sertifika istiyordu; IPv4 süzgeciyle düzeltildi.
+
 ## Kalan adımlar
 
 Ayrıntısı ve sırası [V3_HANDOFF.md](V3_HANDOFF.md) içindedir.
