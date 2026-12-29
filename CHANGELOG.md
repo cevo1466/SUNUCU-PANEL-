@@ -1,5 +1,17 @@
 # Değişiklikler
 
+## v3.1.0
+
+### Yenilikler
+- **Modül Merkezi (`/tools/modules`):** Güvenlik servisi, Fail2ban, WAF, ClamAV, Rspamd, Ülke IP verisi, Uygulamalar modülü, hesap bazlı uygulama ortamları, WordPress görsel tarayıcı ve Adminer tek çatı altında; Tümü, Kurulu, Kurulabilir, Güncelleme var ve Müdahale gerekiyor süzgeçleri, arama, sunucu seçimi ve işlem geçmişi.
+- **Terminal açmadan tek tıkla kurulum:** SSH güvenliği, Güvenlik duvarı, Fail2ban, Uygulamalar, Docker, Mağaza, Çalışma ortamları ve Adminer ekranlarından manuel `sudo bash` komutu kopyalamadan tek tıkla kurulum; gerçek 6 aşamalı ilerleme (`Ön kontrol → İndiriliyor → Doğrulanıyor → Kuruluyor → Sağlık kontrolü → Hazır`).
+- **Gerçek envanter ve durum ayrımı:** Kurulu değil, kurulu ama durmuş, bağlantı kesildi, yetki yok, sürüm uyumsuz, kısmi kurulum, kaynak yetersiz ve bilinmiyor durumları gerçek servis envanterinden okunur; bağlantı hatasında otomatik yeniden kurulum yapılmaz.
+- **Ayrılmış görev yürütücüsü (`module-runner.sh`):** `panel-updater.sh`'tan ayrı güven sınırında çalışır; temiz kurulumda ve `v3.0.0`'dan yükseltmede kendiliğinden kurulur. Kilit, tekil iş, çift tık tekilleştirmesi, zaman aşımı, yeniden başlatma sonrası toparlama, önceden kurulu paket sahipliğini koruma, geri dönüş ve Ed25519 imzalı manifest doğrulaması (`verify-module-manifest.py`) içerir.
+- **Sıfır ayak izi Windows Hosting kataloğu:** Windows Hosting yalnız Modül Merkezi kataloğunda "Kurulu değil" olarak listelenir; Linux sunucusuna hiçbir Windows bileşeni kurulmaz ve sol menüye kullanılmayan sayfalar eklenmez.
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** olarak korundu: `v3.0.0 → v3.1.0` geçişi çalışan konteyneri ve siteleri kapatmadan (yönetim güncellemesi olarak) uygulanır.
+
 ## v3.0.0
 
 Yükseltme rehberi: [docs/UPGRADE_TO_V3_TR.md](docs/UPGRADE_TO_V3_TR.md)

@@ -65,6 +65,10 @@ export const env = {
   GUARD_SOCKET: optional("GUARD_SOCKET") ?? "/var/lib/panel-state/guard/guard.sock",
   // Host'taki panel-updater.sh ile paylaşılan dizin (data/state/update).
   UPDATE_BRIDGE_DIR: optional("UPDATE_BRIDGE_DIR") ?? "/var/lib/panel-state/update",
+  // Host'taki module-runner.sh ile paylaşılan dizin (data/state/modules).
+  MODULE_BRIDGE_DIR: optional("MODULE_BRIDGE_DIR") ?? "/var/lib/panel-state/modules",
+  // Panel çekirdek sürümü (manifest uyumluluk kontrolü için).
+  PANEL_CORE_VERSION: optional("PANEL_CORE_VERSION") ?? "v3.1.0",
   // Yeni kullanıcı kabulü kapalıdır. Self-test bunu package script üzerinden
   // açıkça etkinleştirir; çalışan panel hiçbir zaman public kayıt açmaz.
   ALLOW_PUBLIC_REGISTRATION: boolean("ALLOW_PUBLIC_REGISTRATION", false),

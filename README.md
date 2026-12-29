@@ -168,6 +168,7 @@ Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` d
 - [Güvenlik](docs/SECURITY.md): [güvenlik duvarı](docs/FIREWALL.md), [Fail2ban](docs/FAIL2BAN.md), [WAF ve zararlı yazılım taraması](docs/WAF.md), [e-posta koruması](docs/MAIL_SECURITY.md), [DNSSEC ve ikincil DNS](docs/DNSSEC.md)
 - [Test raporu](docs/TEST_REPORT.md)
 - [v3.0.0 yükseltme rehberi](docs/UPGRADE_TO_V3_TR.md) ve [sorun giderme](docs/TROUBLESHOOTING.md)
+- [v3.1.0–v3.3.0 Modül Merkezi, ASP.NET Core ve Windows Hosting kabul kaydı](docs/V3_1_TO_V3_3_ACCEPTANCE.md)
 - [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.1.0'dan](docs/MIGRATION_V2_1_TO_V2_2.md) ve [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md), [değişiklikler](CHANGELOG.md)
 - [Yedeğin kapsamı](docs/BACKUP_SCOPE.md), [Taşıma Merkezi](docs/MIGRATION_CENTER.md), [Hesaplar ve abonelikler](docs/ACCOUNTS.md), [Lisanslama](docs/LICENSING.md)
 - [Disk kotası](docs/QUOTA_MANAGEMENT.md), [müşteri yalıtımı](docs/TENANT_ISOLATION.md), [uzak sunucuda yayın](docs/MULTI_SERVER_DEPLOYMENT.md)

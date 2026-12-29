@@ -103,10 +103,10 @@ function Packages({ onInstall, admin }: { onInstall: (item: StoreItem) => void; 
         <PanelBody>
           <Note>
             {admin ? (
-              <>
-                Bunları kurmak için Uygulamalar modülü açık olmalı. Sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın:{" "}
-                <span className="sp-mono">sudo bash apps-module.sh enable</span>
-              </>
+              <div className="sp-row" style={{ justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <span>Bu uygulamaları kurmak için Uygulamalar modülünü Modül Merkezinden tek tıkla kurabilirsiniz.</span>
+                <Link href="/tools/modules" className="sp-btn sp-btn--primary sp-btn--sm">Modül Merkezini aç</Link>
+              </div>
             ) : (
               "Uygulama servisi şu an kapalı. Yöneticinize başvurun."
             )}

@@ -48,9 +48,11 @@ jobs:
           path: ${{ runner.temp }}/sihirbaz
           if-no-files-found: ignore
           retention-days: 7
-      - name: Panel updater tests
+      - name: Panel updater and module runner tests
         timeout-minutes: 10
-        run: tests/panel-updater-test.sh
+        run: |
+          tests/panel-updater-test.sh
+          tests/module-runner-test.sh
       # Konteyneri değiştiren bir düzenleme, bütün kurulumlarda kesinti demektir; sessizce geçmesin.
       - name: Infrastructure level
         run: tests/infra-level-test.sh
@@ -206,7 +208,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [ui, web-hosting, accounts, members, product, site-limits, root-gate, ipv6, mail-rules, mail-import, secure-backup, wordpress-center, diagnose, backup-center, migration-center, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
+        suite: [ui, modules, web-hosting, accounts, members, product, site-limits, root-gate, ipv6, mail-rules, mail-import, secure-backup, wordpress-center, diagnose, backup-center, migration-center, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7

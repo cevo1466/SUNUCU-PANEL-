@@ -13,7 +13,7 @@ const WORDPRESS: Record<string, string> = {
 const RESTORES: Record<string, string> = { restore: "Geri yükleme", "account-backup": "Hesap yedeği", "account-restore": "Hesap geri yüklemesi" };
 
 interface Row {
-  source: "backup" | "restore" | "wordpress" | "app" | "migration";
+  source: "backup" | "restore" | "wordpress" | "app" | "migration" | "module";
   id: string;
   kind: string | null;
   target: string;
@@ -26,10 +26,10 @@ interface Row {
   finished_at: Date | null;
 }
 const STATE: Record<string, "running" | "ok" | "partial" | "failed" | "cancelled" | "review"> = {
-  running: "running", queued: "running", analyzing: "running", ok: "ok", done: "ok", live: "ok", partial: "partial", review: "review", failed: "failed", rolled_back: "failed", cancelled: "cancelled",
+  running: "running", queued: "running", analyzing: "running", ok: "ok", done: "ok", live: "ok", succeeded: "ok", partial: "partial", review: "review", failed: "failed", rolled_back: "failed", cancelled: "cancelled",
   ready: "review", paused: "review", reverted: "cancelled", closed: "ok",
 };
-const AREA: Record<Row["source"], Area | null> = { backup: "backups", restore: "backups", wordpress: "wordpress", app: "apps", migration: null };
+const AREA: Record<Row["source"], Area | null> = { backup: "backups", restore: "backups", wordpress: "wordpress", app: "apps", migration: null, module: null };
 
 const TASKS = `
 WITH mine AS (
@@ -58,7 +58,10 @@ UNION ALL
   ORDER BY r.id DESC LIMIT 15)
 UNION ALL
 (SELECT 'migration', g.id::text, g.kind, COALESCE(g.files->0->>'name', ''), NULL, g.id::int, g.status, g.progress->>'text', g.error, g.created_at, g.finished_at
-   FROM migrations_in g WHERE $1 = 'admin' ORDER BY g.id DESC LIMIT 10)`;
+   FROM migrations_in g WHERE $1 = 'admin' ORDER BY g.id DESC LIMIT 10)
+UNION ALL
+(SELECT 'module', mj.id::text, mj.action, mj.module_id, NULL, NULL, mj.status, mj.stage, mj.error, mj.created_at, mj.finished_at
+   FROM module_jobs mj WHERE $1 = 'admin' ORDER BY mj.created_at DESC LIMIT 15)`;
 
 function describe(row: Row): { title: string; href: string } {
   const domain = row.domain_id === null ? null : `/domains/${row.domain_id}`;
@@ -66,6 +69,7 @@ function describe(row: Row): { title: string; href: string } {
   if (row.source === "restore") return { title: RESTORES[row.kind ?? ""] ?? "Geri yükleme", href: domain ? `${domain}?tab=backups` : "/backups" };
   if (row.source === "wordpress") return { title: WORDPRESS[row.kind ?? ""] ?? "WordPress işi", href: `/wordpress/${row.ref}` };
   if (row.source === "app") return { title: row.kind === "rollback" ? "Uygulama geri dönüşü" : "Uygulama yayını", href: `/apps/${row.ref}` };
+  if (row.source === "module") return { title: "Modül işlemi", href: "/tools/modules" };
   return { title: "Site taşıma", href: `/migration/${row.ref}` };
 }
 

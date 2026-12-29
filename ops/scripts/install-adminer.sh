@@ -14,7 +14,7 @@ fail() { echo "HATA: $*" >&2; exit 1; }
 command -v php >/dev/null 2>&1 || fail "PHP CLI bulunamadı (apk add php83 veya dağıtımınıza uygun paket)."
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PROJECT_ROOT="${PANEL_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
 TARGET_DIR="$PROJECT_ROOT/ops/adminer"
 TARGET_FILE="$TARGET_DIR/adminer.php"
 

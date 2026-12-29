@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ChevronRightIcon, ShieldCheckIcon, LockClosedIcon } from "@heroicons/react/24/outline";
+import { ChevronRightIcon, LockClosedIcon } from "@heroicons/react/24/outline";
 import { ApiError } from "@/lib/api";
 import {
   ruleDiff,
@@ -12,15 +12,14 @@ import {
   type PendingChange,
 } from "@/lib/security";
 import { errorText } from "@/components/features/docker/shared";
+import { ModuleInlineInstall } from "@/components/features/modules/ModuleInlineInstall";
 import { PageHeader, ToolsCrumb, useShell } from "@/components/layout/AppShell";
 import { EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
-import { CopyButton } from "@/components/ui/CopyButton";
 import { Modal } from "@/components/ui/Modal";
 import { Panel } from "@/components/ui/Panel";
 import { useToast } from "@/components/ui/Toast";
 
-export const ENABLE_COMMAND = "sudo bash /opt/studio-panel-installer/security-module.sh enable --fail2ban";
 export const seconds = (value: number) => value * 1000;
 
 /** Açık kaldıkça yenilenen veri; servis kurulu değilse `absent` olur. */
@@ -57,24 +56,34 @@ export function SecurityPage<T>({
   section,
   guard,
   actions,
+  installPrompt,
   children,
 }: {
   title: string;
   /** Başka bölüme ait sayfanın üst bağlantısı; verilmezse Güvenlik Merkezi. */
   section?: ReactNode;
-  guard: { data: T | null; error: string | null; absent: boolean };
+  guard: { data: T | null; error: string | null; absent: boolean; reload?: () => Promise<void> };
   actions?: ReactNode;
+  installPrompt?: { title?: string; description?: string; installLabel?: string };
   children: (data: T) => ReactNode;
 }) {
   return (
     <>
       <PageHeader title={title} breadcrumb={section ?? <>{ToolsCrumb}<ChevronRightIcon aria-hidden="true" /><Link href="/security">Güvenlik Merkezi</Link></>} actions={guard.data && !guard.absent ? actions : undefined} />
-      <Guarded guard={guard}>{children}</Guarded>
+      <Guarded guard={guard} installPrompt={installPrompt}>{children}</Guarded>
     </>
   );
 }
 
-function Guarded<T>({ guard, children }: { guard: { data: T | null; error: string | null; absent: boolean }; children: (data: T) => ReactNode }) {
+function Guarded<T>({
+  guard,
+  installPrompt,
+  children,
+}: {
+  guard: { data: T | null; error: string | null; absent: boolean; reload?: () => Promise<void> };
+  installPrompt?: { title?: string; description?: string; installLabel?: string };
+  children: (data: T) => ReactNode;
+}) {
   const { user } = useShell();
   if (user && user.role !== "admin") {
     return (
@@ -83,7 +92,7 @@ function Guarded<T>({ guard, children }: { guard: { data: T | null; error: strin
       </Panel>
     );
   }
-  if (guard.absent) return <NotInstalled />;
+  if (guard.absent) return <NotInstalled onReady={guard.reload} {...installPrompt} />;
   if (!guard.data) {
     return <Panel>{guard.error ? <div style={{ padding: 14 }} role="alert"><Note tone="err">Kontrol edilemedi: {guard.error}</Note></div> : <LoadingRow label="Sunucudan okunuyor" />}</Panel>;
   }
@@ -99,21 +108,28 @@ function Guarded<T>({ guard, children }: { guard: { data: T | null; error: strin
   );
 }
 
-export function NotInstalled() {
+export function NotInstalled({
+  onReady,
+  title,
+  description,
+  installLabel,
+}: {
+  onReady?: () => void | Promise<void>;
+  title?: string;
+  description?: string;
+  installLabel?: string;
+} = {}) {
   return (
-    <Panel>
-      <EmptyState
-        icon={ShieldCheckIcon}
-        title="Güvenlik servisi bu sunucuda açık değil"
-        text="Sunucuda bir kez şu komutu çalıştırın. Hiçbir portu kapatmaz; güvenlik duvarını sonra buradan açarsınız."
-        action={
-          <div className="sp-stack">
-            <code className="sp-mono" style={{ overflowWrap: "anywhere", userSelect: "all" }} translate="no">{ENABLE_COMMAND}</code>
-            <div><CopyButton size="sm" text={ENABLE_COMMAND} label="Komutu kopyala" /></div>
-          </div>
-        }
-      />
-    </Panel>
+    <ModuleInlineInstall
+      moduleId="security-guard"
+      onReady={onReady}
+      title={title ?? "Güvenlik servisi bu sunucuda kurulu değil"}
+      description={
+        description ??
+        "Güvenlik duvarı, SSH güvenliği ve saldırı korumalarını tek tıkla kurun. Hiçbir açık portu kapatmaz; web terminali kendiliğinden açılmaz."
+      }
+      installLabel={installLabel ?? "Güvenlik servisini kur"}
+    />
   );
 }
 

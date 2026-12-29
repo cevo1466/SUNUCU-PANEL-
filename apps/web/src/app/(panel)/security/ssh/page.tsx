@@ -22,7 +22,15 @@ export default function SshPage() {
   const [closing, setClosing] = useState<SshStatus["sessions"][number] | null>(null);
 
   return (
-    <SecurityPage title="SSH güvenliği" guard={guard}>
+    <SecurityPage
+      title="SSH güvenliği"
+      guard={guard}
+      installPrompt={{
+        title: "SSH güvenliğini yönetmek için güvenlik servisini kurun.",
+        description: "SSH anahtarlarını, açık oturumları ve başarısız giriş denemelerini panelden yönetmek için güvenlik servisini tek tıkla kurabilirsiniz. SSH portunuz ve mevcut bağlantınız korunur.",
+        installLabel: "Güvenlik servisini kur",
+      }}
+    >
       {(status) => (
         <>
           <Panel>

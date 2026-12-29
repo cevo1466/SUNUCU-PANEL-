@@ -9,6 +9,7 @@
 | `/domains` | Sitelerin tek satırlık listesi | Domain ekle | arama, açılan satır | v3 |
 | `/domains/:id?tab=` | Seçili sitenin çalışma alanı | sekmenin eylemi | altı araç grubu | v3 |
 | `/tools` | Sunucu işlevlerinin aranabilir dizini (yönetici) | arama | güvenlik, posta, DNS, sunucu, panel | v3 |
+| `/tools/modules` | İsteğe bağlı servis ve modüllerin tek tıkla kurulumu (yönetici) | modül ana eylemi | süzgeçler, gerçek durum, 6 adımlı ilerleme, geçmiş | v3.1 |
 
 ## Gezinme (Navigation)
 - Üst çubuk: arama (Ctrl K), alan adı seçici, uyarılar ve görevler, yardım, hesap menüsü
