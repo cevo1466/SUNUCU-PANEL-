@@ -30,7 +30,7 @@ listeners() {
 case "$ACTION" in
   deploy-vhost.sh|remove-vhost.sh|pause-vhost.sh|deploy-zone.sh|\
   ssl-issue.sh|ssl-custom.sh|ssl-renew.sh|ssl-bootstrap.sh|ssl-backup.sh|\
-  site-user.sh|redis-ctl.sh|mail-ctl.sh|ftp-ctl.sh|dns-ctl.sh|server-status.sh|\
+  site-user.sh|php-ctl.py|redis-ctl.sh|mail-ctl.sh|ftp-ctl.sh|dns-ctl.sh|server-status.sh|\
   service-ctl.sh|server-log.sh|rotate-logs.sh|quota-ctl.py|waf-ctl.py|scan-ctl.py|mail-queue.py|mail-limits.py|spam-ctl.py|zone-ctl.py|access-ctl.py|node-transit.sh)
     exec "$HERE/$ACTION" "$@"
     ;;
@@ -39,7 +39,7 @@ case "$ACTION" in
       --bind-address=127.0.0.1 --skip-networking=0 --port=3306
     ;;
   php-fpm-start) exec /usr/sbin/php-fpm84 --fpm-config /etc/php84/php-fpm.conf ;;
-  php-fpm-stop) pkill -QUIT -f '^php-fpm: master' || true ;;
+  php-fpm-stop) pkill -QUIT -f '^php-fpm: master process \(/etc/php84/' || true ;;
   crond-start) exec /usr/sbin/crond -s ;;
   crontab-show) cat "$CRONTAB" 2>/dev/null || true ;;
   crontab-install)

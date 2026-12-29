@@ -16,6 +16,21 @@ RUN echo "Panel sürümü: $PANEL_RELEASE" && apk add --no-cache \
     tzdata unzip util-linux
 RUN if ! command -v php >/dev/null 2>&1; then ln -s /usr/bin/php84 /usr/bin/php; fi
 
+# Ayrı katman: ilk listeye eklenen paket, servis kullanıcılarının numarasını kaydırır ve
+# var olan kurulumun kalıcı dosyaları (veritabanı, posta kuyruğu) başka servise geçerdi.
+# PHP 8.3 ve 8.5, 8.4 ile aynı eklentilerle gelir; siteler kendiliğinden sürüm değiştirmez.
+# Resmî destek bitişi: 8.3 → 2027-12-31, 8.4 → 2028-12-31, 8.5 → 2029-12-31 (php.net/supported-versions.php).
+RUN set -e; \
+    ext="bcmath ctype curl dom exif fileinfo fpm gd iconv intl mbstring mysqli openssl pdo pdo_mysql pdo_pgsql pecl-redis pgsql phar session simplexml sodium tokenizer xml xmlreader xmlwriter zip"; \
+    list="php84-opcache php84-ftp php84-soap php84-gettext php84-calendar php83 php83-opcache php85"; \
+    for v in 83 85; do for e in $ext ftp soap gettext calendar; do list="$list php$v-$e"; done; done; \
+    apk add --no-cache $list apache2 apache2-proxy dovecot-pigeonhole-plugin age mariadb-backup patch
+# WP-CLI: resmî GitHub sürümü, özetiyle sabit.
+ARG WP_CLI_VERSION=3.0.0
+ARG WP_CLI_SHA256=c34f478b7094c3495aa52b03dc8a1957cd8edbfe22c619b45d0796a1f3d35f99
+RUN curl -fsSL --retry 3 -o /usr/local/share/wp-cli.phar "https://github.com/wp-cli/wp-cli/releases/download/v${WP_CLI_VERSION}/wp-cli-${WP_CLI_VERSION}.phar" \
+    && echo "$WP_CLI_SHA256  /usr/local/share/wp-cli.phar" | sha256sum -c - >/dev/null && chmod 0644 /usr/local/share/wp-cli.phar
+
 ARG PANEL_SHELL_USER=devuser
 ENV PANEL_SHELL_USER="${PANEL_SHELL_USER}"
 RUN addgroup -g 1001 "$PANEL_SHELL_USER" \
