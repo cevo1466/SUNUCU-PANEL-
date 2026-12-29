@@ -55,6 +55,7 @@ OPERATIONS = {
     "firewall.rollback": lambda args, actor: firewall.rollback(),
     "firewall.export": lambda args, actor: firewall.export(),
     "fail2ban.status": lambda args, actor: {**fail2ban.status(), "job": dict(jobs.current)},
+    "fail2ban.settings": lambda args, actor: fail2ban.settings(),
     "fail2ban.install": f2b_install,
     "fail2ban.save": lambda args, actor: fail2ban.save(str(args.get("name")), args),
     "fail2ban.unban": lambda args, actor: fail2ban.unban(str(args.get("name")), args.get("address")),

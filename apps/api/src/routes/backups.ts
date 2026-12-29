@@ -7,11 +7,14 @@ import { env } from "../env.js";
 import { BackupError, createDomainSnapshot } from "../lib/backup-snapshot.js";
 import { APP_SCOPE, localTarget, PANEL_SCOPE, rotateBackups } from "../lib/backup-storage.js";
 import { queueOffsiteSync } from "../lib/offsite.js";
+import { confirmPassword } from "../lib/reauth.js";
 import { planRestore, recoverableDomains, recoverDomain, restoreBackup } from "../lib/backup-restore.js";
 import { appFields } from "../lib/apps.js";
 import { verifyBackup } from "../lib/backup-verify.js";
 import { createAppBackup, listAppBackups, recoverableApps, recoverApp } from "../lib/app-backup.js";
 import { AppsAgentError } from "../lib/apps-agent.js";
+import { inspectSecureState, markRecoveryKeySaved, recoveryKey, recoveryKeyStatus, restoreSecureState } from "../lib/secure-state.js";
+import { guardActor } from "../lib/guard.js";
 import { createPanelBackup, listPanelBackups, restorePanelBackup } from "../lib/panel-backup.js";
 import { getBackupSchedule, setBackupSchedule } from "../lib/backup-schedule.js";
 
@@ -309,6 +312,63 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
     }
     try {
       return await restorePanelBackup(fastify.pg, body.data.name);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  // Şifreli bölüm: DNSSEC anahtarları ve güvenlik kuralları. Hesaplardan ayrı yüklenir, çünkü
+  // çalışan bir sunucunun DNS zincirini ve erişimini değiştirebilir.
+  const secureBody = z.object({ name: z.string().min(1).max(128), key: z.string().max(200).nullish(), password: z.string().max(200).optional() });
+
+  fastify.get("/api/backups/recovery-key", { preHandler: fastify.requireAdmin }, async (_request, reply) => {
+    try {
+      return await recoveryKeyStatus();
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  fastify.post("/api/backups/recovery-key", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const body = z.object({ password: z.string().max(200) }).safeParse(request.body);
+    if (!(await confirmPassword(fastify, request, reply, body.data?.password ?? ""))) return reply;
+    try {
+      return await recoveryKey();
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  fastify.post("/api/backups/recovery-key/saved", { preHandler: fastify.requireAdmin }, async (_request, reply) => {
+    try {
+      return await markRecoveryKeySaved();
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  fastify.post("/api/backups/panel/inspect", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const body = secureBody.safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: "Yedek adı (name) gerekli." };
+    }
+    try {
+      return await inspectSecureState(body.data.name, body.data.key ?? null);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  fastify.post("/api/backups/panel/restore-security", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const body = secureBody.safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return { error: "Yedek adı (name) gerekli." };
+    }
+    if (!(await confirmPassword(fastify, request, reply, body.data.password ?? ""))) return reply;
+    try {
+      return await restoreSecureState(body.data.name, body.data.key ?? null, guardActor(request));
     } catch (err) {
       return fail(reply, err);
     }

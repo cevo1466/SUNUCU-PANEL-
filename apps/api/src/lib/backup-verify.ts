@@ -12,6 +12,7 @@ import { BACKUP_ROOT, extractArchive, localTarget, removeTree, type StoredBackup
 import type { BackupManifest } from "./backup-snapshot.js";
 import { readAppState } from "./app-backup.js";
 import { readPanelState } from "./panel-backup.js";
+import { checkSecureState } from "./secure-state.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -172,6 +173,7 @@ export async function verifyBackup(stored: StoredBackup): Promise<VerifyResult> 
     const problems: string[] = [];
     if (manifest.kind === "panel-state") {
       await readPanelState(work).catch((err: Error) => problems.push(err.message));
+      await checkSecureState(work).catch((err: Error) => problems.push(err.message));
     }
     if (manifest.kind === "app") {
       await readAppState(work).catch((err: Error) => problems.push(err.message));

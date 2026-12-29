@@ -216,6 +216,12 @@ grep -q '^quota_full_tempfail' /etc/dovecot/dovecot.conf || printf 'quota_full_t
 sed -i '/# ipv6-yok$/d' /etc/dovecot/dovecot.conf
 [[ -e /proc/net/if_inet6 ]] || printf 'listen = * # ipv6-yok\n' >> /etc/dovecot/dovecot.conf
 
+# Dış ağda IPv6 varsa ziyaretçi buraya kendi adresiyle gelir; posta da orada dinlemelidir.
+# Giden posta IPv4'te kalır: IPv6 adresinin ters kaydı (PTR) çoğu sunucuda yoktur ve ileti reddedilir.
+ipv6_ready() { awk '$4 == "00" && $6 != "lo" { found = 1 } END { exit !found }' /proc/net/if_inet6 2>/dev/null; }
+if ipv6_ready; then postconf -e 'inet_protocols = all'; else postconf -e 'inet_protocols = ipv4'; fi
+postconf -P 'smtp/unix/inet_protocols=ipv4' 'relay/unix/inet_protocols=ipv4'
+
 if [[ ! -f "$STATE/opendkim/.panel-configured" ]]; then
   cat > /etc/opendkim/opendkim.conf <<'EOF'
 BaseDirectory /run/opendkim
@@ -320,10 +326,30 @@ trap 'kill "$docker_pid" 2>/dev/null || true; wait "$docker_pid" 2>/dev/null || 
 trap shut_down TERM INT
 for i in {1..120}; do docker info >/dev/null 2>&1 && break; kill -0 "$docker_pid" || die "İç Docker açılmadı"; sleep 1; done
 docker info >/dev/null 2>&1 || die "İç Docker zaman aşımı"
-docker network inspect routing-net >/dev/null 2>&1 || docker network create --subnet 172.19.0.0/16 routing-net >/dev/null
+# Sitelerin ağı. IPv6 sonradan geldiyse ağ yenilenir; bağlı konteynerler aynı adresle geri bağlanır.
+PROXY6=fd53:7475:6469:6f::2
+create_network() { docker network create --subnet 172.19.0.0/16 "$@" routing-net >/dev/null; }
+with_ipv6=(--ipv6 --subnet "${PROXY6%2}/64")
+if ! docker network inspect routing-net >/dev/null 2>&1; then
+  if ipv6_ready; then create_network "${with_ipv6[@]}" || create_network; else create_network; fi
+elif ipv6_ready && [[ "$(docker network inspect -f '{{.EnableIPv6}}' routing-net)" != true ]]; then
+  log "Sitelerin ağına IPv6 ekleniyor"
+  attached=$(docker ps -a --filter network=routing-net --format '{{.Names}}' \
+    | while read -r name; do printf '%s %s\n' "$name" "$(docker inspect -f '{{(index .NetworkSettings.Networks "routing-net").IPAMConfig.IPv4Address}}' "$name" 2>/dev/null || true)"; done)
+  while read -r name _; do [[ -z "$name" ]] || { docker stop "$name" >/dev/null 2>&1 || true; docker network disconnect -f routing-net "$name" >/dev/null 2>&1 || true; }; done <<<"$attached"
+  docker network rm routing-net >/dev/null && { create_network "${with_ipv6[@]}" || create_network; }
+  while read -r name address; do
+    [[ -n "$name" ]] || continue
+    extra=(); [[ ! "$address" =~ ^172\.19\. ]] || extra=(--ip "$address")
+    if [[ "$name" == proxy-server && "$(docker network inspect -f '{{.EnableIPv6}}' routing-net)" == true ]]; then extra+=(--ip6 "$PROXY6"); fi
+    docker network connect "${extra[@]}" routing-net "$name" || log "UYARI: $name sitelerin ağına bağlanamadı"
+    docker start "$name" >/dev/null || true
+  done <<<"$attached"
+fi
+proxy6=(); [[ "$(docker network inspect -f '{{.EnableIPv6}}' routing-net)" != true ]] || proxy6=(--ip6 "$PROXY6")
 proxy_image=$(sed -n 's/^FROM //p' /usr/local/share/panel/proxy.Dockerfile)
 create_proxy() {
-  docker create --name proxy-server --log-opt max-size=10m --log-opt max-file=3 --restart unless-stopped --network routing-net --ip 172.19.0.2 \
+  docker create --name proxy-server --log-opt max-size=10m --log-opt max-file=3 --restart unless-stopped --network routing-net --ip 172.19.0.2 "${proxy6[@]}" \
     -p 80:80 -p 443:443 \
     -v /etc/nginx/conf.d:/etc/nginx/conf.d \
     -v /var/www/vhosts:/var/www/vhosts \

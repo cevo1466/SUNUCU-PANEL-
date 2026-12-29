@@ -93,6 +93,7 @@ export interface SiteChangeResult {
   pending: boolean;
   before: number | null;
   after: number | null;
+  warning: string | null;
 }
 
 /**
@@ -190,18 +191,22 @@ async function apply(pg: Pool, id: number, change: SiteChange, { admin }: { admi
       if (live) await publish();
     });
     let after: number | null = null;
+    let warning: string | null = null;
     if (live) {
       const shared = usesSharedPhp(name);
       await publish();
       after = await probeUntilSettled(name, before);
-      if (isWorse(before, after)) throw new WebHostingError(`Site bu ayarla ${after ?? "yanıtsız"} verdi (önce ${before ?? "yanıtsız"}).`);
+      // Tür değişince dosyalar ya da uygulama henüz hazır olmayabilir: 403/404/502 geri alma nedeni değil, uyarıdır.
+      const newType = change.runtime !== undefined && change.runtime.runtime_type !== site.runtime_type;
+      if (isWorse(before, after) && newType) warning = `Site yeni ayarla ${after ?? "yanıtsız"} veriyor. Dosyalarını veya uygulamasını hazırlayın ya da eski türe dönün.`;
+      else if (isWorse(before, after)) throw new WebHostingError(`Site bu ayarla ${after ?? "yanıtsız"} verdi (önce ${before ?? "yanıtsız"}).`);
       if (shared && !usesSharedPhp(name)) await releaseSharedPool();
     }
     if (change.runtime) await pg.query("UPDATE apps SET domain_id = NULL WHERE domain_id = $1", [id]);
     // Artık hiçbir ziyaretçi eski sürüme veya Apache'ye gitmiyor.
     if (switchedPhp) await siteUserCtl("php-finish", name);
     if (isIsolated(name) && !(php && web.engine === "apache")) await siteUserCtl("engine", name);
-    return { applied: live, pending: !live, before, after };
+    return { applied: live, pending: !live, before, after, warning };
   } catch (error) {
     const failed: string[] = [];
     const reverted = undo.length > 0;

@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { recordAuth } from "../lib/audit.js";
+import { addressSource } from "../lib/client-ip.js";
 import { askGuard, guardActor, GuardError } from "../lib/guard.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
@@ -259,6 +260,7 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
       request.auditTarget = await restoreFile(input.id);
     }),
   );
+  fastify.get("/api/security/addresses", async () => addressSource());
   fastify.get("/api/security/access", async (_request, reply) => relay(reply, () => accessStatus(fastify)));
   fastify.get("/api/security/access/stats", async (_request, reply) => relay(reply, accessStats));
   fastify.post("/api/security/access/test", async (request, reply) =>

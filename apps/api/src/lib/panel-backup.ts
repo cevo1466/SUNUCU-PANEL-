@@ -20,6 +20,7 @@ import {
 } from "./backup-storage.js";
 import { secretBox } from "./secret-box.js";
 import { PLAN_COLUMNS, planSchema } from "./plans.js";
+import { exportSecureState, SECURE_FILE } from "./secure-state.js";
 
 /**
  * Panelin kendi yedeği: domain arşivlerinde olmayan her şey. Panel hesapları
@@ -126,6 +127,8 @@ async function snapshot(pg: Pool): Promise<FinishedBackup> {
     const content = JSON.stringify(state);
     await fs.mkdir(path.join(stage, "_studio-panel"));
     await fs.writeFile(path.join(stage, STATE_FILE), content, { mode: 0o600 });
+    const secure = await exportSecureState();
+    if (secure.file) await fs.writeFile(path.join(stage, SECURE_FILE), secure.file, { mode: 0o600 });
     const manifest: BackupManifest = {
       version: MANIFEST_VERSION,
       kind: "panel-state",
@@ -138,12 +141,22 @@ async function snapshot(pg: Pool): Promise<FinishedBackup> {
           sha256: crypto.createHash("sha256").update(content).digest("hex"),
           note: `${state.users.length} panel hesabı, ${state.audit_events.length} işlem kaydı`,
         },
+        ...(secure.file
+          ? [
+              {
+                path: SECURE_FILE,
+                bytes: Buffer.byteLength(secure.file),
+                sha256: crypto.createHash("sha256").update(secure.file).digest("hex"),
+                note: `Şifreli bölüm (anahtar …${secure.key_id}): ${secure.parts.join(", ")}`,
+              },
+            ]
+          : []),
       ],
       file_count: 0,
       databases: [],
       produced_by: "studio-panel/panel-backup",
-      warnings: [],
-      complete: true,
+      warnings: secure.warnings,
+      complete: secure.file !== null,
     };
     await fs.writeFile(path.join(stage, "_studio-panel", "manifest.json"), JSON.stringify(manifest, null, 2));
     const archive = path.join(stage, "archive.tar.gz.tmp");
@@ -170,6 +183,23 @@ export async function readPanelState(extracted: string): Promise<PanelState> {
   return parsed.data;
 }
 
+/** Panel arşivini geçici bir klasöre açar; klasör iş bitince silinir. */
+export async function withPanelArchive<T>(archiveName: string, work: (extracted: string) => Promise<T>): Promise<T> {
+  const stored = await localTarget.resolve(PANEL_SCOPE, archiveName);
+  if (!stored) throw new BackupError("Yedek bulunamadı.", 404);
+  await fs.mkdir(path.join(BACKUP_ROOT, ".restore"), { recursive: true, mode: 0o750 });
+  const folder = await fs.mkdtemp(path.join(BACKUP_ROOT, ".restore", "panel-"));
+  try {
+    await extractArchive(stored.absolutePath, folder);
+    return await work(folder);
+  } catch (err) {
+    if (err instanceof BackupError) throw err;
+    throw new BackupError(`Panel yedeği açılamadı: ${(err as Error).message}`, 422);
+  } finally {
+    await removeTree(folder);
+  }
+}
+
 /**
  * Yedekteki hesapları, işlem geçmişini ve ayarları bu panele ekler.
  *
@@ -177,20 +207,10 @@ export async function readPanelState(extracted: string): Promise<PanelState> {
  * açılmamış müşteri atlanır; domain açıldıktan sonra yeniden çalıştırılabilir.
  */
 export async function restorePanelBackup(pg: Pool, archiveName: string): Promise<SettingsResult> {
-  const stored = await localTarget.resolve(PANEL_SCOPE, archiveName);
-  if (!stored) throw new BackupError("Yedek bulunamadı.", 404);
-  await fs.mkdir(path.join(BACKUP_ROOT, ".restore"), { recursive: true, mode: 0o750 });
-  const work = await fs.mkdtemp(path.join(BACKUP_ROOT, ".restore", "panel-"));
-  let state: PanelState;
-  try {
-    await extractArchive(stored.absolutePath, work);
-    state = await readPanelState(work);
-  } catch (err) {
-    if (err instanceof BackupError) throw err;
-    throw new BackupError(`Panel yedeği açılamadı: ${(err as Error).message}`, 422);
-  } finally {
-    await removeTree(work);
-  }
+  const { state, secure } = await withPanelArchive(archiveName, async (work) => ({
+    state: await readPanelState(work),
+    secure: await fs.stat(path.join(work, SECURE_FILE)).then(() => true, () => false),
+  }));
 
   const result: SettingsResult = { restored: [], notes: [], failed: [] };
   const client = await pg.connect();
@@ -233,6 +253,9 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
     result.notes.push(
       `Eski sunucuda ${missing.join(", ")} bağlıydı. Anahtarlar yedeğe yazılmaz; kurulum klasöründeki .env dosyasına yeniden girin.`,
     );
+  }
+  if (secure) {
+    result.notes.push("Bu yedekte şifreli güvenlik bölümü de var (DNSSEC anahtarları, güvenlik kuralları). Ayrıca önizleyip yükleyebilirsiniz.");
   }
   if (state.offsite_connected && !(await pg.query("SELECT 1 FROM backup_offsite")).rowCount) {
     result.notes.push("Eski sunucuda dış yedek deposu bağlıydı; bu sayfadan yeniden bağlayın.");

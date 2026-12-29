@@ -8,6 +8,7 @@ eski hâline döner.
   status                          sürümler, eklentiler ve kullanan site sayısı (JSON)
   version  <83|84|85> <on|off>    sürümü yeni seçimlere açar/kapatır; kullanılırken kapatılamaz
   extension <83|84|85> <ad> <on|off>   eklentiyi açar (gerekirse kurar) veya kapatır
+  apply                           stdin: php.json; yedekteki seçimleri tek tek dener
   restore                         açılışta kayıtlı seçimleri yeniden uygular
 """
 import json
@@ -229,7 +230,25 @@ def restore(_args):
     return {"failed": failed}
 
 
+def apply(_args):
+    wanted, failed = json.loads(sys.stdin.read(100_000)), []
+    for version, choices in (wanted.get("extensions") or {}).items():
+        for name, on in choices.items():
+            try:
+                extension([version, name, "on" if on else "off"])
+            except (Failure, KeyError) as error:
+                failed.append(f"PHP {version} {name}: {error}")
+    for version in wanted.get("off_versions") or []:
+        try:
+            set_version([version, "off"])
+        except Failure as error:
+            failed.append(str(error))
+    if failed:
+        raise Failure("; ".join(failed)[:600])
+    return {"ok": True}
+
+
 if __name__ == "__main__":
     os.umask(0o022)
     lock = Lock(Path("/run/studio-php/ctl.lock"), "Başka bir PHP işlemi sürüyor; biraz sonra tekrar deneyin.")
-    sys.exit(main(__doc__, {"status": status}, {"version": set_version, "extension": extension, "restore": restore}, lock))
+    sys.exit(main(__doc__, {"status": status}, {"version": set_version, "extension": extension, "restore": restore, "apply": apply}, lock))

@@ -31,7 +31,7 @@ case "$ACTION" in
   deploy-vhost.sh|remove-vhost.sh|pause-vhost.sh|deploy-zone.sh|\
   ssl-issue.sh|ssl-custom.sh|ssl-renew.sh|ssl-bootstrap.sh|ssl-backup.sh|\
   site-user.sh|php-ctl.py|redis-ctl.sh|mail-ctl.sh|ftp-ctl.sh|dns-ctl.sh|server-status.sh|\
-  service-ctl.sh|server-log.sh|rotate-logs.sh|quota-ctl.py|waf-ctl.py|scan-ctl.py|mail-queue.py|mail-limits.py|spam-ctl.py|zone-ctl.py|access-ctl.py|node-transit.sh)
+  service-ctl.sh|server-log.sh|rotate-logs.sh|quota-ctl.py|waf-ctl.py|scan-ctl.py|mail-queue.py|mail-limits.py|spam-ctl.py|zone-ctl.py|access-ctl.py|state-ctl.py|node-transit.sh)
     exec "$HERE/$ACTION" "$@"
     ;;
   mariadb-start)

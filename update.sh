@@ -36,6 +36,7 @@ image="$container_name:local"
 PANEL_RELEASE=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null \
   || git rev-parse --short HEAD 2>/dev/null || date -u +%Y%m%d)
 export PANEL_RELEASE
+bash "$ROOT/host-network.sh" .env >/dev/null
 docker compose --env-file .env config -q
 # Paketler sürümle yenilenir; --infra aynı sürümde de günceli kurar.
 BUILD_RELEASE="$PANEL_RELEASE"

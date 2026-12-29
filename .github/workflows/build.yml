@@ -206,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [web-hosting, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
+        suite: [web-hosting, ipv6, secure-backup, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
