@@ -77,7 +77,9 @@ async function openContext(browser, { width, height, theme = "light", lang = "tr
   });
   await context.addInitScript((t) => {
     try { localStorage.setItem("studio-panel:theme", t); } catch {}
-    document.documentElement.dataset.theme = t;
+    const apply = () => { if (document.documentElement) document.documentElement.dataset.theme = t; };
+    apply();
+    document.addEventListener("DOMContentLoaded", apply, { once: true });
   }, theme);
   await context.addCookies([{ name: "sp_lang", value: lang, url: BASE }]);
   if (email) {

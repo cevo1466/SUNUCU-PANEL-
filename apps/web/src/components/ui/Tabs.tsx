@@ -66,7 +66,7 @@ export function Tabs<T extends string>({
           type="button"
           id={`tab-${tab.id}`}
           aria-selected={tab.id === active}
-          aria-controls={`panel-${tab.id}`}
+          aria-controls={tab.id === active ? `panel-${tab.id}` : undefined}
           tabIndex={tab.id === active ? 0 : -1}
           className={sub ? "sp-subtab" : "sp-tab"}
           onClick={() => onChange(tab.id)}

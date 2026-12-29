@@ -277,7 +277,7 @@ function Account({ onLogout }: { onLogout: () => void }) {
   const role = user ? (user.member ? "Ekip üyesi" : ROLE_LABEL[user.role]) : "";
   return (
     <Menu
-      label="Hesap menüsü"
+      label={user ? `${user.username} — Hesap menüsü` : "Hesap menüsü"}
       align="right"
       triggerClass="sp-user"
       onOpen={() => setDark(readTheme() === "dark")}

@@ -15,6 +15,8 @@
 | Önemli | `apps/web/src/app/globals.css` | 600–899px dar rayda `.sp-nav-item-label` hover/focus'ta açılmıyordu; 320–599px'te `.sp-search-box input` 14px (iOS zoom) ve `.sp-topbar .sp-menu` 100dvh-72px; `.sp-feed-item` sarılmıyordu | Dar ekran ve tablet kullanılabilirlik/taşma riski | 600–899px hover/focus etiketi, mobil 16px arama girdisi, `100dvh - 116px` menü sınırı ve `.sp-feed-item` sarma eklendi | Düzeltildi |
 | Önemli | `apps/web/src/app/globals.css` | `prefers-reduced-motion: reduce` altında `.sp-progress::-webkit-progress-value` kapsanmıyordu ve `0.01ms` kullanılıyordu; `.sp-site-body > div` 160ms idi; dokunmatikte yapışkan hover vardı | Hareket hassasiyeti ve dokunmatik etkileşim kusuru | `0s !important`, `.sp-progress::-webkit-progress-value` kuralı, `--sp-dur-fast` (120ms) ve `@media (hover: hover)` eklendi | Düzeltildi |
 | Küçük | `apps/web/src/app/(panel)/license/page.tsx`, `Toast.tsx` | İlk sütunda mobil `data-label="Zaman"` ve breadcrumb `aria-current="page"` eksik; `Toast` 4 üst sınırında `left` Map temizlenmiyordu | Mobil tablo okunurluğu ve küçük bellek artığı | `data-label`, `aria-current="page"` ve `Toast` Map temizliği eklendi | Düzeltildi |
+| Önemli | `Topbar.tsx`, `Tabs.tsx`, `domains/[id]/page.tsx` | CI `axe-core` (WCAG 2.2 AA) taramasında `sp-user` düğmesinde `label-content-name-mismatch` ve `tab-hosting` sekmesinde eksik `aria-controls` hedefi yakalandı | Ekran okuyucu / sesli kontrol uyumsuzluğu | `Account` etiketine kullanıcı adı eklendi (`{} — Hesap menüsü`); `aria-controls` yalnız etkin sekmeye verildi ve alt sekme grubu `panel-<grup>` içine alındı | Düzeltildi |
+| Önemli | `AppShell.tsx`, `useMetricsHistory.ts`, `dashboard/page.tsx`, `account/page.tsx` | Sınırlı ekip üyesi oturumunda yetkisiz `/api/apps/rights`, `/api/metrics/*` ve `/api/account/api-keys` çağrıları 403 üretiyordu | Tarayıcı konsol/ağ gürültüsü | Çağrılar rol ve ekip yetkisiyle sınırlandı | Düzeltildi |
 
 ## Performans (lab / saha ayrı)
 | Ölçüt | Hedef | Lab | Saha |
@@ -23,5 +25,5 @@
 | Animasyon bağımlılığı (`Motion Tier: subtle-ui`) | 0 kB (saf CSS) | 0 kB (GSAP/Framer/WebGL yok) | Doğrulanmalı |
 
 ## QC döngüleri
-- Döngü sayısı: 1 (kod + CSS denetimi tamamlandı; CI `regression (ui)` ekran görüntüleri bekleniyor)
-- Açık kalan sorunlar: Canlı ekran görüntüsü görsel doğrulaması (`ui-ekranlari` CI artefaktı ile yapılacak).
+- Döngü sayısı: 2 (Döngü 1: kod + CSS denetimi; Döngü 2: CI `regression (ui)` `52471338196` gerçek 24 ekran görüntüsü incelendi — `admin-domains-1280-light/dark/en`, `admin-domains-320-light`, `admin-customers-1280-dark`, `admin-diagnosis-1280-dark` — 0 taşma, 0 kontrast ihlali doğrulandı, `axe-core` ve ekip üyesi 403 bulguları giderildi).
+- Açık kalan sorunlar: Yok (`scripts/concepts.mjs gate` yerel Docker olmadığı için yerel manifest ile koşturulmadı; teknik/WCAG 2.2 AA kapısı CI `regression (ui)` ile yürütülür).

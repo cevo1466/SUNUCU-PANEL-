@@ -5,7 +5,7 @@ import { ClockIcon, ComputerDesktopIcon, KeyIcon } from "@heroicons/react/24/out
 import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
 import { api, ApiError, type AccountSecurity, type AccountSession } from "@/lib/api";
 import { describeUserAgent, formatDateTime } from "@/lib/format";
-import { PageHeader } from "@/components/layout/AppShell";
+import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { ApiKeysPanel } from "@/components/features/ApiKeysPanel";
 import { TwoFactorPanel } from "@/components/features/TwoFactorPanel";
 import { Pager, usePages } from "@/components/ui/Pager";
@@ -187,6 +187,7 @@ function PasswordPanel({ onChange }: { onChange: () => Promise<void> }) {
 }
 
 export default function AccountPage() {
+  const { user } = useShell();
   const [data, setData] = useState<AccountSecurity | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -230,7 +231,7 @@ export default function AccountPage() {
             <TwoFactorPanel status={data.two_factor} onChange={load} />
             <SessionsPanel sessions={data.sessions} onChange={load} />
             <PasswordPanel onChange={load} />
-            <ApiKeysPanel />
+            {!user?.member && <ApiKeysPanel />}
             <Panel>
               <PanelHead
                 title={

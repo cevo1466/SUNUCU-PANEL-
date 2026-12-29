@@ -38,7 +38,7 @@ export default function DashboardPage() {
   const { domains, domainsError, user, serverIp } = useShell();
   const isAdmin = user?.role === "admin";
   const { on: simple } = useSimpleMenu();
-  const { history, latest, error } = useMetricsHistory("30m");
+  const { history, latest, error } = useMetricsHistory("30m", isAdmin);
 
   const disk = latest?.disk, full = disk ? percentOf(disk.usedBytes, disk.totalBytes) : null;
   const alerts: Alert[] = domains ? siteAlerts(domains) : [];

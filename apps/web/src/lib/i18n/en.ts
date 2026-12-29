@@ -6358,6 +6358,7 @@ export const EN: Record<string, string> = {
   ": {}": ": {}",
   "Son uygulama hatası: {}": "Last apply error: {}",
   "Bellek {}": "Memory {}",
+  "{} — Hesap menüsü": "{} — Account menu",
   "{} süreç": "{} processes",
   "{} bellek kesintisi": "{} memory kills",
   "{} reddedilen süreç": "{} refused processes",

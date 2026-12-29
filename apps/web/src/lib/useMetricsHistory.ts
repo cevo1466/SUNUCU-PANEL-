@@ -13,7 +13,7 @@ const POLL_MS = 5000;
  * yoklama durur: görünmeyen bir grafik için istek atmak boşuna trafik ve
  * panelin kendi CPU ölçümünü de kirletir.
  */
-export function useMetricsHistory(range: MetricsRange) {
+export function useMetricsHistory(range: MetricsRange, enabled = true) {
   const [history, setHistory] = useState<MetricsHistory | null>(null);
   const [latest, setLatest] = useState<ResourceMetrics | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,6 +31,7 @@ export function useMetricsHistory(range: MetricsRange) {
 
   // Aralık değiştiğinde tamponu baştan çek.
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     setHistory(null);
     api
@@ -47,9 +48,10 @@ export function useMetricsHistory(range: MetricsRange) {
     return () => {
       cancelled = true;
     };
-  }, [range, handleError]);
+  }, [range, enabled, handleError]);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -112,7 +114,7 @@ export function useMetricsHistory(range: MetricsRange) {
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [handleError]);
+  }, [enabled, handleError]);
 
   return { history, latest, error, unauthorized };
 }

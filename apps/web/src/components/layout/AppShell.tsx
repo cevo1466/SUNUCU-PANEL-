@@ -91,10 +91,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         setSession("ready");
         void reloadDomains();
         // Okunamazsa menü modülsüz kalır; panelin geri kalanı etkilenmez.
-        api.appAccess().then(
-          (access) => !cancelled && setAppsModule(access.admin ? access.module_enabled || access.servers.length > 0 : access.rights?.enabled === true),
-          () => undefined,
-        );
+        if (!me.user.member || me.user.member.areas.apps) {
+          api.appAccess().then(
+            (access) => !cancelled && setAppsModule(access.admin ? access.module_enabled || access.servers.length > 0 : access.rights?.enabled === true),
+            () => undefined,
+          );
+        }
       },
       (err: unknown) => {
         if (cancelled) return;

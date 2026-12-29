@@ -151,7 +151,11 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
       <div className="sp-stack">
         <Panel>
           <Tabs tabs={groups} active={group} onChange={(id) => open(tools.find((tool) => tool.group === id)!.id)} label="Alan adı yönetimi" />
-          {inGroup.length > 1 && <Tabs sub tabs={inGroup.map(({ id, label, icon }) => ({ id, label, icon }))} active={active} onChange={open} label={DOMAIN_GROUPS.find((item) => item.id === group)!.label} />}
+          {inGroup.length > 1 && (
+            <div role="tabpanel" id={`panel-${group}`} aria-labelledby={`tab-${group}`}>
+              <Tabs sub tabs={inGroup.map(({ id, label, icon }) => ({ id, label, icon }))} active={active} onChange={open} label={DOMAIN_GROUPS.find((item) => item.id === group)!.label} />
+            </div>
+          )}
           {active === "panel" && (
             <TabPanel id="general" active>
               <div className="sp-site-facts sp-row">
