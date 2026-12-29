@@ -14,11 +14,18 @@ Yeni bir oturum buradan devam eder. Dal: `claude/project-thread-mlntvw`, taban v
 - 2026-12-29: J (arayüz) ekranları yazıldı ve tarayıcıda 1280 ve 390 pikselde denendi: renk ve ölçü sistemi, sol menü, üst çubuk, görev listesi, panel özeti, alan adları, barındırma ve PHP, e-posta, Teşhis Merkezi, WordPress Merkezi, müşteri, paket, abonelik, ekip, rapor, araçlar, lisans.
 - 2026-12-29: Yedek ekranları: parça seçerek geri yükleme ve önizleme, artımlı yedek, plan ve saat dilimi, hesap yedeği, şifreli güvenlik bölümü ve kurtarma anahtarı.
 - 2026-12-29: Taşıma Merkezi ekranları: kaldığı yerden süren yükleme, eşleme ve çakışma denetimi, adımlar, önizleme, trafiği çevirme, son fark, geri alma. Uydurma Plesk yedeğiyle baştan sona denendi.
+- 2026-12-29: DNS tablosu, ortak site seçici, webmail, giriş ve kurulum sihirbazının yeni görünümü bitti; sihirbazın 41 tarayıcı denetimi geçti.
+- 2026-12-29: İngilizce: 3.925 ekran metni ve sunucu iletileri çevrildi. `npm test` eksik çeviride durur.
+- 2026-12-29: Üretim derlemesi (`next build`) yerelde geçti. `a68cf30` turunda kalan iki işin nedeni giderildi (API self-test yolu, `launcher.sh` zamanlaması); düzeltmenin GitHub sonucu henüz yok.
+- 2026-12-29: İş Antigravity'ye devredildi. Devir notu: [V3_HANDOFF.md](V3_HANDOFF.md).
 
 ## Kalan adımlar
 
-1. Arayüz: DNS tablosu, dosya ve veritabanı sayfalarında ortak site seçici, giriş ve webmail görünümü, İngilizce metinler.
-2. Tarayıcı testleri: roller, ekran genişlikleri, klavye, erişilebilirlik, uzun metin. Tasarım denetimi.
+Ayrıntısı ve sırası [V3_HANDOFF.md](V3_HANDOFF.md) içindedir.
+
+1. Son commit için GitHub testlerini yeşile getirmek.
+2. Tarayıcı test paketi (`tests/regression/ui.sh`) ve tasarım denetimi.
 3. Yükseltme denemeleri: v2.0.1, v2.1.0, v2.2.0 ve temiz kurulum; hizmet başına kesinti ölçümü.
-4. Belgeler: `UPGRADE_TO_V3_TR.md`, `TROUBLESHOOTING.md`, test raporu, kabul tablosu, sürüm notu.
-5. Son tam test turu, PR 21'in birleştirilmesi, v3.0.0 yayını ve yayın sonrası doğrulama.
+4. Eksik doğrulamalar ve küçük düzeltmeler.
+5. Belgeler: `UPGRADE_TO_V3_TR.md`, `TROUBLESHOOTING.md`, test raporu, kabul tablosu, sürüm notu.
+6. Son tam test turu, PR 21'in birleştirilmesi, v3.0.0 yayını ve yayın sonrası doğrulama.
