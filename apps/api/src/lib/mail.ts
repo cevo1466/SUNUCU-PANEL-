@@ -42,6 +42,8 @@ export const POSTFIX_VMAILBOX_DOMAINS_PATH = path.join(GENERATED_DIR, "postfix-v
 const MAIL_RULES_PATH = path.join(GENERATED_DIR, "mail-rules.json");
 /** Giden postası DKIM ile imzalanan alan adları; postası dışarıda olanlar da buradadır. */
 const SIGNED_DOMAINS_PATH = path.join(GENERATED_DIR, "mail-signed-domains");
+/** Askıdaki hesapların gönderimi kapatılan adresleri ve siteleri; mail-ctl.sh Postfix'e uygular. */
+const MAIL_SUSPENDED_PATH = path.join(GENERATED_DIR, "mail-suspended.json");
 
 /** Kota gönderilmemişse ve domain varsayılanı da yoksa uygulanan değer. */
 export const DEFAULT_QUOTA_MB = 256;
@@ -119,6 +121,16 @@ export interface MailAccountRow {
   domain_name?: string;
 }
 
+async function suspendedSenders(pg: Pool | PoolClient, boxes: Array<{ local_part: string; domain_name: string; suspended: string | null }>) {
+  const { rows } = await pg.query<{ domain_name: string }>(
+    "SELECT domain_name FROM domains WHERE account_suspended(user_id, 'mail') IN ('no_send', 'closed') ORDER BY domain_name",
+  );
+  return {
+    addresses: boxes.filter((row) => row.suspended === "no_send" || row.suspended === "closed").map((row) => mailAddress(row.local_part, row.domain_name)),
+    domains: rows.map((row) => row.domain_name),
+  };
+}
+
 /**
  * Dovecot `passwd-file` biçimindeki kullanıcı dosyasını üretir.
  *
@@ -145,8 +157,9 @@ export async function writeDovecotUsers(
     password_hash: string;
     quota_mb: number | null;
     domain_name: string;
+    suspended: "open" | "no_send" | "closed" | null;
   }>(
-    `SELECT m.local_part, m.password_hash, m.quota_mb, d.domain_name
+    `SELECT m.local_part, m.password_hash, m.quota_mb, d.domain_name, account_suspended(d.user_id, 'mail') AS suspended
        FROM mail_accounts m
        JOIN domains d ON d.id = m.domain_id
       WHERE m.enabled = TRUE
@@ -165,8 +178,11 @@ export async function writeDovecotUsers(
     const home = maildirPath(row.domain_name, row.local_part);
     // Dovecot 2.4, 2.3'ün `userdb_quota_rule=*:storage=NM` sözdiziminden
     // `userdb_quota_storage_size=NM`'e geçti (bkz. doc.dovecot.org/main/core/plugins/quota.html).
-    const extra =
-      row.quota_mb && row.quota_mb > 0 ? `userdb_quota_storage_size=${row.quota_mb}M` : "";
+    // Askıdaki kutu listeden çıkarılmaz: çıkarılsa gelen posta "böyle bir adres yok" diye iade edilirdi.
+    const extra = [
+      row.suspended === "closed" ? "nologin=y" : "",
+      row.quota_mb && row.quota_mb > 0 ? `userdb_quota_storage_size=${row.quota_mb}M` : "",
+    ].filter(Boolean).join(" ");
     return `${address}:{SHA512-CRYPT}${row.password_hash}:${uid}:${gid}::${home}::${extra}`;
   });
 
@@ -182,6 +198,7 @@ export async function writeDovecotUsers(
   for (const [file, text] of [
     [MAIL_RULES_PATH, JSON.stringify(rules)],
     [SIGNED_DOMAINS_PATH, rules.signed_domains.map((name) => `${name}\n`).join("")],
+    [MAIL_SUSPENDED_PATH, JSON.stringify(await suspendedSenders(pg, rows))],
   ]) {
     await fs.writeFile(`${file}.${process.pid}.tmp`, text, { mode: 0o600 });
     await fs.rename(`${file}.${process.pid}.tmp`, file);

@@ -28,6 +28,7 @@ VMAILBOX_DOMAINS_SRC="$PROJECT_ROOT/ops/generated/postfix-vmailbox-domains"
 DKIM_DIR="$PROJECT_ROOT/ops/generated/dkim"
 MAIL_RULES_SRC="$PROJECT_ROOT/ops/generated/mail-rules.json"
 SIGNED_DOMAINS_SRC="$PROJECT_ROOT/ops/generated/mail-signed-domains"
+SUSPENDED_SRC="$PROJECT_ROOT/ops/generated/mail-suspended.json"
 
 DOVECOT_PIDFILE="/var/run/dovecot/master.pid"
 OPENDKIM_PIDFILE="/run/opendkim/opendkim.pid"
@@ -96,6 +97,12 @@ RULES_FAILED=""
 sync_rules() {
   panel_has "$MAIL_RULES_SRC" || return 0
   RULES_FAILED="$(panel_read "$MAIL_RULES_SRC" | "$(dirname "${BASH_SOURCE[0]}")/mail-rules.py" sync 2>&1 >/dev/null)" && RULES_FAILED="" || true
+}
+
+# Askıya alınan hesapların gönderimi. Uygulanamazsa posta servisi yine açılır, hata bildirilir.
+sync_suspended() {
+  panel_has "$SUSPENDED_SRC" || return 0
+  panel_read "$SUSPENDED_SRC" | "$(dirname "${BASH_SOURCE[0]}")/mail-suspend.py" || RULES_FAILED="${RULES_FAILED:-Askıdaki hesapların gönderimi kapatılamadı.}"
 }
 
 # Postfix var olmayan adresi SMTP sırasında reddetsin. Liste yokken iletiyi kabul edip
@@ -208,6 +215,7 @@ case "${1:-}" in
     sync_dovecot_passwd
     sync_vmailbox_domains
     sync_rules
+    sync_suspended
     sync_recipients
     sync_opendkim_keys
     start_opendkim; start_dovecot; start_postfix
@@ -224,6 +232,7 @@ case "${1:-}" in
     sync_dovecot_passwd
     sync_vmailbox_domains
     sync_rules
+    sync_suspended
     sync_recipients
     sync_opendkim_keys
     start_opendkim

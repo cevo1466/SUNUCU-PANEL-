@@ -20,6 +20,10 @@ export const AUTH_LABELS = {
   "session.closed": "Oturum kapatıldı",
   "apikey.created": "API anahtarı oluşturuldu",
   "apikey.deleted": "API anahtarı silindi",
+  "member.added": "Ekip üyesi eklendi",
+  "member.changed": "Ekip üyesinin yetkisi değiştirildi",
+  "member.reset": "Ekip üyesinin parolası sıfırlandı",
+  "member.removed": "Ekip üyesi kaldırıldı",
 } as const;
 export type AuthAction = keyof typeof AUTH_LABELS;
 
@@ -72,6 +76,17 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/domains/:id/customer-account/reset-two-factor": "Müşterinin iki adımlı girişi sıfırlandı",
   "POST /api/customers": "Müşteri hesabı açıldı",
   "PUT /api/customers/:id/plan": "Müşterinin paketi değiştirildi",
+  "PUT /api/customers/:id/subscription": "Abonelik ayarları değiştirildi",
+  "POST /api/customers/:id/subscription/renew": "Abonelik yenilendi",
+  "POST /api/customers/:id/suspension": "Abonelik askıya alındı",
+  "POST /api/customers/:id/suspension/preview": null,
+  "DELETE /api/customers/:id/suspension": "Abonelik askıdan çıkarıldı",
+  "PUT /api/entitlements": "Lisans sağlayıcısı ayarı değiştirildi",
+  "POST /api/entitlements/check": null,
+  "PUT /api/entitlements/test": "Test sağlayıcısı ayarı değiştirildi",
+  "POST /api/entitlements/test/events": "Test sağlayıcısı olayı işlendi",
+  "POST /api/entitlements/events/:id/retry": "Sağlayıcı olayı yeniden denendi",
+  "PUT /api/onboarding/:step": null,
   "POST /api/customers/:id/domains": "Domain müşteriye verildi",
   "DELETE /api/customers/:id/domains/:domainId": "Domain müşteriden geri alındı",
   "DELETE /api/customers/:id": "Müşteri hesabı silindi",
@@ -316,7 +331,7 @@ export function recordAuth(
     kind: "auth",
     action,
     actor: overrides.actor ?? request.currentUser?.email ?? "bilinmiyor",
-    userId: overrides.userId ?? request.currentUser?.id,
+    userId: overrides.userId ?? request.currentUser?.loginId,
     target: overrides.target,
     outcome: overrides.outcome ?? "ok",
   });

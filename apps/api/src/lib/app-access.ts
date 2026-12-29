@@ -75,8 +75,12 @@ export function intersectRights(own: AppRights, parent: AppRights): AppRights {
 }
 
 export async function appRights(pg: Pool | PoolClient, userId: number): Promise<AppRights> {
-  const { rows } = await pg.query<{ role: string; reseller_id: number | null }>("SELECT role, reseller_id FROM users WHERE id = $1", [userId]);
+  const { rows } = await pg.query<{ role: string; reseller_id: number | null; suspended: string | null }>(
+    "SELECT role, reseller_id, account_suspended(id, 'apps') AS suspended FROM users WHERE id = $1",
+    [userId],
+  );
   if (!rows[0]) return CLOSED;
+  if (rows[0].suspended === "closed") return { ...CLOSED, reason: "Abonelik askıda; uygulama yayınlanamaz ve başlatılamaz." };
   const own = rightsOf((await accountPlan(pg, userId)).plan, "Hesabınız");
   if (!rows[0].reseller_id) return own;
   return intersectRights(own, rightsOf((await accountPlan(pg, rows[0].reseller_id)).plan, "Hosting sağlayıcınız"));
@@ -301,7 +305,7 @@ export async function requireDiskRoom(pg: Pool, ownerId: number | null): Promise
   if (ownerId === null) return;
   const { rows } = await pg.query<{ id: number; disk_mb: number; name: string; ids: number[] }>(
     `SELECT owner.id, p.disk_mb, p.name, ARRAY(SELECT x.id FROM users x WHERE x.id = owner.id OR x.reseller_id = owner.id) AS ids
-       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) JOIN hosting_plans p ON p.id = owner.plan_id
+       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) CROSS JOIN LATERAL account_plan(owner.id) p
       WHERE me.id = $1 AND p.disk_mb IS NOT NULL`,
     [ownerId],
   );

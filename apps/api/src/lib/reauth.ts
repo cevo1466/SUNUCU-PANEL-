@@ -13,7 +13,7 @@ export async function confirmPassword(
   reply: FastifyReply,
   password: string,
 ): Promise<boolean> {
-  const userId = request.currentUser!.id;
+  const userId = request.currentUser!.loginId;
   if (hitRateLimit(`reauth:${userId}`, 8, 60_000)) {
     reply.code(429).send({ error: "Çok fazla deneme. Bir dakika sonra tekrar deneyin." });
     return false;

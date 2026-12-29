@@ -53,6 +53,15 @@ export const planSchema = z.object({
   php_version: z.string().regex(/^\d\.\d$/).nullish().transform((value) => value ?? null),
   php_memory_mb: optionalInt(32, 4096),
   php_workers: optionalInt(1, 100),
+  /** Hesabın PHP, Apache, Redis ve görev süreçlerinin toplamı; 100 = bir çekirdek (lib/site-limits.ts). */
+  web_cpu_percent: optionalInt(10, 6400),
+  web_memory_mb: optionalInt(128, 10_000_000),
+  web_processes: optionalInt(20),
+  web_io_mbps: optionalInt(1),
+  /** Site başına eşzamanlı istek ve eşzamanlı dinamik istek. */
+  max_connections: optionalInt(1),
+  entry_processes: optionalInt(1, 10_000),
+  db_connections: optionalInt(1, 10_000),
 }).superRefine((plan, context) => {
   if (!plan.apps_enabled) return;
   // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
@@ -94,7 +103,7 @@ export type Plan = PlanInput & { id: number };
 
 export async function accountPlan(pg: Pool | PoolClient, userId: number): Promise<{ plan: Plan | null; usage: Usage }> {
   const { rows } = await pg.query<{ plan: Plan | null; usage: Usage }>(
-    `SELECT (SELECT to_jsonb(p) - 'created_at' FROM hosting_plans p WHERE p.id = users.plan_id) AS plan,
+    `SELECT (SELECT to_jsonb(p) - 'created_at' FROM account_plan(users.id) p) AS plan,
             ${USAGE_SQL} AS usage
        FROM users WHERE id = $1`,
     [userId],
@@ -168,7 +177,7 @@ async function diskScopes(pg: Pool, userId: number): Promise<Array<{ name: strin
   const { rows } = await pg.query<{ name: string; disk_mb: number; ids: number[]; reseller: boolean }>(
     `SELECT p.name, p.disk_mb, owner.id <> $1 AS reseller,
             ARRAY(SELECT x.id FROM users x WHERE x.id = owner.id OR x.reseller_id = owner.id) AS ids
-       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) JOIN hosting_plans p ON p.id = owner.plan_id
+       FROM users me JOIN users owner ON owner.id IN (me.id, me.reseller_id) CROSS JOIN LATERAL account_plan(owner.id) p
       WHERE me.id = $1 AND p.disk_mb IS NOT NULL ORDER BY reseller`,
     [userId],
   );

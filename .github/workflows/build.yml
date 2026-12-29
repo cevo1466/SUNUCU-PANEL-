@@ -206,7 +206,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [web-hosting, root-gate, ipv6, mail-rules, mail-import, secure-backup, wordpress-center, diagnose, backup-center, migration-center, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
+        suite: [web-hosting, accounts, members, product, site-limits, root-gate, ipv6, mail-rules, mail-import, secure-backup, wordpress-center, diagnose, backup-center, migration-center, hosting, app-domain, tenants, isolation, redis, mail, ssl, access, plans, quota, identity, backup, offsite, persistence, monitoring, services, cron, load, security, waf, scan, mail-queue, mail-limits, spam, dns-advanced, access-rules, security-events]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -233,6 +233,10 @@ jobs:
   # Disk sınırını çekirdek uygular mı? Ayrı çekirdekli sanal makinede, tam panelle.
   quota-kernel:
     needs: regression-image
+    strategy:
+      fail-fast: false
+      matrix: { fs: [ext4, xfs] }
+    name: quota-kernel (${{ matrix.fs }})
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -240,7 +244,7 @@ jobs:
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
-      - run: tests/quota-kernel-test.sh
+      - run: FS=${{ matrix.fs }} tests/quota-kernel-test.sh
   # Güncelleme sürerken müşteri servisleri sürekli yoklanır ve veri yazılır.
   live-update:
     needs: regression-image

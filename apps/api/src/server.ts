@@ -49,6 +49,8 @@ import serversRoutes from "./routes/servers.js";
 import githubAppsRoutes from "./routes/github-apps.js";
 import brandingRoutes from "./routes/branding.js";
 import customersRoutes from "./routes/customers.js";
+import productRoutes from "./routes/product.js";
+import subscriptionsRoutes from "./routes/subscriptions.js";
 import { startSecurityEvents } from "./lib/security-events.js";
 import { startAlertMonitor } from "./lib/alerts.js";
 import { startReleaseSync } from "./lib/apps.js";
@@ -97,6 +99,9 @@ export async function buildServer() {
   // ancak elle deneme yanılmayla bulunabiliyordu. Artık hata sınıfı, kodu ve
   // yığını loga düşer.
   fastify.addHook("onError", async (request, reply, error) => {
+    // Rotanın bilerek döndüğü "bulunamadı", "çakışıyor" gibi yanıtlar arıza değildir.
+    const status = (error as { status?: unknown }).status;
+    if (typeof status === "number" && status < 500) return;
     request.log.error(
       {
         method: request.method,
@@ -186,6 +191,8 @@ export async function buildServer() {
   await fastify.register(cronRoutes);
   await fastify.register(domainsRoutes);
   await fastify.register(customersRoutes);
+  await fastify.register(subscriptionsRoutes);
+  await fastify.register(productRoutes);
   await fastify.register(brandingRoutes);
   await fastify.register(filesRoutes);
   await fastify.register(backupsRoutes);

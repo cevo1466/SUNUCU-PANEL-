@@ -69,7 +69,7 @@ export interface PhpLimits {
 export async function phpLimits(pg: Pool, userId: number): Promise<PhpLimits> {
   const { rows } = await pg.query<PhpLimits>(
     `SELECT p.php_version AS version, p.php_memory_mb AS memory_mb, p.php_workers AS workers
-       FROM users u JOIN hosting_plans p ON p.id = u.plan_id WHERE u.id = $1`,
+       FROM account_plan($1) p`,
     [userId],
   );
   return rows[0] ?? { version: null, memory_mb: null, workers: null };

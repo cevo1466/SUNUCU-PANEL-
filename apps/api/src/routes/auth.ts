@@ -131,8 +131,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     // (role=reseller) ve müşteri hesapları (role=customer). Bayi ve müşteri
     // hesaplarını yönetici (bayi yalnız kendi müşterilerini) açabilir.
     const { rows } = await fastify.pg.query(
-      `SELECT id, username, email, password_hash, role, totp_enabled_at
-         FROM users WHERE email = $1 AND (role IN ('customer', 'reseller') OR email = $2)`,
+      `SELECT id, username, email, password_hash, role, totp_enabled_at, account_suspended(COALESCE(owner_id, id), 'panel') AS suspended
+         FROM users WHERE email = $1 AND (role IN ('customer', 'reseller', 'member') OR email = $2)`,
       [email, env.OWNER_EMAIL],
     );
     const user = rows[0];
@@ -144,6 +144,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: "E-posta veya parola hatalı." };
     }
     if (!(await allowedHere(request, reply, user))) return reply;
+    if (user.suspended === "closed") {
+      await recordAuth(fastify, request, "login.refused", { actor: user.email, userId: user.id, outcome: "denied" });
+      return reply.code(403).send({ error: "Aboneliğiniz askıda ve panel girişi kapalı. Hosting sağlayıcınızla görüşün." });
+    }
     if (user.totp_enabled_at) {
       return { two_factor_required: true, challenge: createChallenge(user.id) };
     }

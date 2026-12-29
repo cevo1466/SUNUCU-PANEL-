@@ -34,6 +34,7 @@ import { deleteDomain } from "../lib/domain-delete.js";
 import { domainsDiskUsage } from "../lib/disk-usage.js";
 import { initializeClaudeMemory } from "../lib/claude-mem.js";
 import { z } from "zod";
+import { requireRoom } from "../lib/entitlements.js";
 import { invalidInput } from "../lib/validation.js";
 import { syncDomain } from "../lib/node-publishing.js";
 
@@ -107,7 +108,8 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
                  FROM domains WHERE user_id = $1 ORDER BY created_at DESC`,
               [request.currentUser!.id],
             );
-    return { domains: rows.map(serializeDomain) };
+    const allowed = request.currentUser!.member?.domains ?? null;
+    return { domains: rows.filter((row) => allowed === null || allowed.includes(row.id)).map(serializeDomain) };
   });
 
   /**
@@ -142,14 +144,16 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             );
 
     const refresh = (request.query as { refresh?: string } | undefined)?.refresh === "1";
+    const allowed = request.currentUser!.member?.domains ?? null;
+    const visible = rows.filter((row) => allowed === null || allowed.includes(row.id));
     const usage = await domainsDiskUsage(
-      rows.map((row) => row.domain_name),
+      visible.map((row) => row.domain_name),
       { refresh },
     );
 
     // id'yi geri ekle: istemci domain adına göre değil id'ye göre eşleştirsin.
     const byName = new Map(usage.map((entry) => [entry.domain_name, entry]));
-    const items = rows.map((row) => {
+    const items = visible.map((row) => {
       const entry = byName.get(row.domain_name);
       return {
         id: row.id,
@@ -256,6 +260,11 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     if (used) {
       reply.code(409);
       return { error: `${parsed.data.domain_name} bu sunucuda zaten kullanılıyor (${used}).` };
+    }
+    const full = await requireRoom(fastify.pg, "domains");
+    if (full) {
+      reply.code(409);
+      return { error: full };
     }
     return openSite(reply, { userId: request.currentUser!.id, ...parsed.data, parentId: null });
   });
@@ -431,6 +440,11 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       if (action === "resume" && !paused) {
         reply.code(409);
         return { error: "Yayın zaten açık." };
+      }
+      const { rows: held } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND (suspend_paused OR account_suspended(user_id, 'web') = 'closed')", [id]);
+      if (action === "resume" && held[0]) {
+        reply.code(409);
+        return { error: "Abonelik askıda olduğu için yayın durduruldu. Yayını açmak için önce hesabın askısını kaldırın." };
       }
       const { rows: limited } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND traffic_paused", [id]);
       if (action === "resume" && limited[0]) {

@@ -23,6 +23,8 @@ trap stop_all EXIT
 # update.sh iki sürüm öncesinin imajını siler; ikinci adı olan taban silinmez.
 docker tag "$IMAGE" "$NAME:taban"
 cp "$SRC"/{compose.yaml,update.sh,update-check.sh,host-network.sh,panel-updater.sh,host-packages.sh,apps-module.sh} "$ROOT/"
+# Güncelleme öncesi denetim, yeni sürümün veritabanı değişikliklerini kaynak klasöründen okur.
+mkdir -p "$ROOT/packages/db"; cp -r "$SRC/packages/db/migrations" "$ROOT/packages/db/"
 # Makinenin portları yerine test ağındaki adres kullanılır; paketler yan yana koşabilir.
 cat > "$ROOT/compose.override.yaml" <<Y
 services:
@@ -108,7 +110,7 @@ data_kept() {
 }
 probe_start bosta; probe_stop 5; no_outage 'kontrol, güncelleme yokken'
 marker() { px su - "$PANEL_USER" -c "PGPASSWORD=ci-only-pg-password psql -h 127.0.0.1 -p 5433 -U studio -d studio_panel -tAc \"SELECT to_regclass('$1') IS NOT NULL\""; }
-migration() { printf 'RUN printf -- "-- Up Migration\\nCREATE TABLE %s (id INT);\\n-- Down Migration\\nDROP TABLE %s;\\n" > /opt/panel-template/packages/db/migrations/%s_%s.sql' "$2" "$2" "$1" "${2//_/-}"; }
+migration() { touch "$ROOT/packages/db/migrations/$1_${2//_/-}.sql"; printf 'RUN printf -- "-- Up Migration\\nCREATE TABLE %s (id INT);\\n-- Down Migration\\nDROP TABLE %s;\\n" > /opt/panel-template/packages/db/migrations/%s_%s.sql' "$2" "$2" "$1" "${2//_/-}"; }
 
 if [[ "$MODE" == panel ]]; then
   STARTED="$(container_started)"

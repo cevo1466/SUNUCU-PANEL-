@@ -131,7 +131,7 @@ Kesinti: panelin durup yeniden açılması ve varsa sunucunun yeniden başlatıl
 | Test | Ne kanıtlar? |
 | --- | --- |
 | `tests/regression/quota.sh` | Ölçüm, seviyeler, bayi toplamı, trafik ve politika, yetki sınırları (çekirdek kotası kapalı makinede) |
-| `tests/quota-kernel-test.sh` | Proje kotası açık gerçek bir ext4 diskte tam panel: FTP, PHP ve postanın sınırda durması, dosyaların korunması. Ayrı çekirdekli sanal makinede çalışır |
+| `tests/quota-kernel-test.sh` | Proje kotası açık gerçek bir ext4 ve XFS diskte tam panel: FTP, PHP ve postanın sınırda durması, dosyaların korunması. Ayrı çekirdekli sanal makinede çalışır |
 | `tests/apps-accounts-test.sh` | Ayrı uygulama ortamının kotası: sınırın üstüne yazmanın durması, paket küçülünce sınırın küçülmesi, kotasız diskte "Yalnız ölçülüyor" |
 
-XFS için çekirdek davranışı aynı araçla elle doğrulandı; tam panel testi ext4 üzerindedir.
+Aynı test GitHub Actions üzerinde ext4 ve XFS için ayrı ayrı koşar (`FS=ext4`, `FS=xfs`). Tek fark: XFS dolu hesapta boş dosya oluşturmayı da reddeder, ext4 izin verir.

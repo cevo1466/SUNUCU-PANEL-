@@ -18,6 +18,7 @@ import { activateHttps, serverNamesFor } from "./lib/nginxTemplate.js";
 import { parseInfo, parseResult } from "./lib/ssl-custom.js";
 import { buildLocationBlock } from "./lib/runtime.js";
 import type { Response as InjectResponse } from "light-my-request";
+import { runAccountsSelfTest } from "./lib/accounts-self-test.js";
 import { runQuotaSelfTest } from "./lib/quota-self-test.js";
 import { runPublishingSelfTest } from "./lib/publishing-self-test.js";
 import { runRedisSelfTest } from "./lib/redis-self-test.js";
@@ -239,6 +240,7 @@ async function main() {
 
     runMonitoringSelfTest();
     runQuotaSelfTest();
+    runAccountsSelfTest(path.join(PROJECT_ROOT, "apps", "api", "src", "routes"));
     runPublishingSelfTest();
     runRedisSelfTest();
     runWafSelfTest();

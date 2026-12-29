@@ -48,10 +48,15 @@ else
     PGPASSWORD="$STUDIO_PG_PASSWORD" psql -h 127.0.0.1 -p 5433 -U "$STUDIO_PG_USER" "$STUDIO_PG_DATABASE" -qtAc "SELECT name FROM pgmigrations"')
   if [[ -z "$schema" ]]; then warn Şema 'Panelin veritabanı kaydı okunamadı; güncelleme sırasında yeniden denetlenir.'
   else
-    unknown=$(comm -23 <(sort <<<"$schema") <(cd packages/db/migrations && printf '%s\n' *.sql | sed 's/\.sql$//' | sort))
+    # Yalnız ÇALIŞAN sürümün kendi değişikliği sayılır. Denenip geri alınmış bir sürümün veritabanında bıraktığı ek
+    # tablo, düzeltilmiş sürümün kurulmasını engellemez.
+    current=$(inside sh -c 'ls /var/www/vhosts/studio-panel/packages/db/migrations' | sed -n 's/\.sql$//p' | sort)
+    leftover=$(comm -23 <(sort <<<"$schema") <(cd packages/db/migrations 2>/dev/null && printf '%s\n' *.sql | sed 's/\.sql$//' | sort))
+    unknown=$(comm -12 <(printf '%s' "$leftover") <(printf '%s' "$current"))
     # v1.0.0 yayınının son göçü; daha eski bir deneme kurulumunun yolu sınanmadı.
     if ! grep -qx '1788300000000_ssl-custom' <<<"$schema"; then stop Sürüm "Kurulu panel v1.0.0'dan eski; bu geçiş denenmedi. Önce v1.0.0'a, sonra bu sürüme geçin: docs/UPGRADE_TO_V3_TR.md"
     elif [[ -n "$unknown" && "${PANEL_ESKI_SURUME_DON:-}" != 1 ]]; then stop Sürüm "Sunucudaki veritabanı bu sürümden yeni ($(wc -l <<<"$unknown") tanınmayan değişiklik). Daha yeni sürümü kurun; bilerek geri dönüyorsanız komutun başına PANEL_ESKI_SURUME_DON=1 yazın."
+    elif [[ -n "$leftover" && -z "$unknown" ]]; then ok Şema "$(wc -l <<<"$schema") veritabanı değişikliği kurulu; $(wc -l <<<"$leftover") tanesi geri alınmış bir sürümden kalma, zararsız"
     else ok Şema "$(wc -l <<<"$schema") veritabanı değişikliği kurulu"; fi
   fi
   engine=$(inside sh -c 'mariadbd --version | sed -nE "s/.*Ver ([0-9]+\.[0-9]+).*/\1/p"')

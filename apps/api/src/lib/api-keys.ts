@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { Pool } from "pg";
 import type { CurrentUser } from "../plugins/auth.js";
+import { USER_SQL, userOf } from "./session.js";
 
 export const MAX_KEYS_PER_USER = 20;
 /** Bir anahtarın dakikada yapabileceği istek. */
@@ -43,14 +44,16 @@ export async function resolveApiKey(
   token: string,
 ): Promise<{ user: CurrentUser; key: { id: number; name: string; readOnly: boolean } } | null> {
   const { rows } = await pg.query(
-    `SELECT k.id AS key_id, k.name AS key_name, k.read_only, u.id, u.username, u.email, u.role,
+    `SELECT k.id AS key_id, k.name AS key_name, k.read_only, ${USER_SQL},
             (k.last_used_at IS NULL OR k.last_used_at < NOW() - INTERVAL '5 minutes') AS stale
        FROM api_keys k JOIN users u ON u.id = k.user_id
       WHERE k.token_hash = $1 AND (k.expires_at IS NULL OR k.expires_at > NOW())`,
     [hash(token)],
   );
   if (!rows[0]) return null;
-  const { key_id, key_name, read_only, stale, ...user } = rows[0];
+  const { key_id, key_name, read_only, stale, ...row } = rows[0];
+  const user = userOf(row);
+  if (!user) return null;
   if (stale) await pg.query("UPDATE api_keys SET last_used_at = NOW() WHERE id = $1", [key_id]);
   return { user, key: { id: key_id, name: key_name, readOnly: read_only } };
 }

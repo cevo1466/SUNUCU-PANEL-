@@ -266,12 +266,17 @@ scenario_on_denetim() {
   (cd "$ROOT" && PANEL_IF_INET6="$WORK/yok" bash update.sh) > "$WORK/out" 2>&1 && fail 'IPv6 modülü yokken güncelleme sürdü' || true
   grep -q 'ipv6.disable=1' "$WORK/out" || fail 'IPv6 nedeni yazılmadı'
   # Sahte veritabanı kaydı: önce v1.0.0'dan eski, sonra bu sürümden yeni.
+  : > "$APP/packages/db/migrations/9900000000000_gelecek.sql"
   for case in 'eski|1700000000000_ilk|v1.0.0.dan eski' "yeni|1788300000000_ssl-custom\n9900000000000_gelecek|bu sürümden yeni"; do
     IFS='|' read -r label rows text <<<"$case"
     printf '#!/bin/sh\nprintf "%s\\n"\n' "$rows" > "$WORK/psql"; docker cp "$WORK/psql" "$NAME:/usr/local/bin/psql" >/dev/null; docker exec "$NAME" chmod +x /usr/local/bin/psql
     (cd "$ROOT" && bash update.sh) > "$WORK/out" 2>&1 && fail "$label şemayla güncelleme sürdü" || true
     grep -q "$text" "$WORK/out" || fail "$label şema nedeni yazılmadı: $(cat "$WORK/out")"
   done
+  # Aynı kayıt, denenip geri alınmış bir sürümden kalmaysa (dosyası çalışan panelde yok) engel değildir.
+  rm "$APP/packages/db/migrations/9900000000000_gelecek.sql"
+  (cd "$ROOT" && bash update-check.sh) > "$WORK/out" 2>&1 || true
+  grep -q 'geri alınmış bir sürümden kalma' "$WORK/out" || fail "geri alınmış sürümün izi güncellemeyi engelledi: $(cat "$WORK/out")"
   [[ "$(docker image inspect "$NAME:local" --format '{{.Id}}')" == "$before" ]] || fail 'denetim geçmeden imaj değişti'
   [[ ! -e "$ROOT/data/upgrade-backups/progress" ]] || fail 'denetim geçmeden güncelleme kaydı açıldı'
   expect_version v1.0.0 'ön denetim'

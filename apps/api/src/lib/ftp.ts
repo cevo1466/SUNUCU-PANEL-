@@ -105,7 +105,7 @@ export async function writePureFtpdPasswd(
     `SELECT f.username, f.password_hash, f.home_dir, f.quota_mb, f.enabled, d.domain_name
        FROM ftp_accounts f
        JOIN domains d ON d.id = f.domain_id
-      WHERE f.enabled = TRUE
+      WHERE f.enabled = TRUE AND account_suspended(d.user_id, 'ftp') IS DISTINCT FROM 'closed'
       ORDER BY f.username`,
   );
 

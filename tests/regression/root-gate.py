@@ -51,7 +51,7 @@ JSON = {
     "mail-queue.py": ["act"], "zone-ctl.py": ["zone", "dnssec-enable", "dnssec-disable", "dnssec-rollover", "primary", "join"],
     "access-ctl.py": ["site", "panel", "lists"], "state-ctl.py": ["inspect", "check", "restore"], "mail-rules.py": ["sync", "relay", "relay-test"],
     "imap-import.py": ["check", "start", "stop"], "wp-ctl.py": ["find", "run", "copy", "dump", "load", "keep", "restore", "offline", "test-open"],
-    "diagnose.py": ["site", "dnssec"], "quota-ctl.py": ["apply"],
+    "diagnose.py": ["site", "dnssec"], "quota-ctl.py": ["apply"], "limits-ctl.py": ["apply"],
 }
 for script, commands in JSON.items():
     for command in commands:
@@ -69,6 +69,10 @@ for value in HOSTILE:
     call(["zone-ctl.py", "restore"], json.dumps({"zones": {value: {}}}))
 
     call(["quota-ctl.py", "measure"], json.dumps({"domains": [value]}))
+    call(["limits-ctl.py", "apply"], json.dumps({"accounts": [{"id": 1, "cpu": 50, "sites": [value]}], "sites": {}}))
+    call(["limits-ctl.py", "apply"], json.dumps({"accounts": [{"id": value, "cpu": 50, "sites": []}], "sites": {}}))
+    call(["limits-ctl.py", "apply"], json.dumps({"accounts": [{"id": 1, "cpu": value, "sites": []}], "sites": {}}))
+    call(["limits-ctl.py", "apply"], json.dumps({"accounts": [], "sites": {value: {"entry": 1}}}))
 
 # 3) Kapının kendisi: listede olmayan işlem, yol ve port.
 for value in HOSTILE + ["ctl_lib.py", "root.sh", "sh", "bash", "./deploy-vhost.sh", "../scripts/deploy-vhost.sh", "deploy-vhost.sh "]:
