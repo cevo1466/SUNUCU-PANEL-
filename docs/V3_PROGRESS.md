@@ -27,6 +27,8 @@ Yeni bir oturum buradan devam eder. Dal: `claude/project-thread-mlntvw`, taban v
 
 - 2026-12-29: `3f53d7b` CI koşusu (`52481691345`) 80/81 geçti (`ssl.sh` sahiplik denetimleri 5/5 yeşil). Aralıklı `www2.guvenli.test` ek ad sertifika hatasının kök nedeni yakalandı: `ops/scripts/ssl-issue.sh`, `webmail-ssl.sh` ve `panel-ssl.sh` içindeki `resolves_host`, `dig +short` zaman aşımı çıktısını (`;; communications error...`) dolu yanıt sanıp var olmayan `www.<ek-ad>` için sertifika istiyordu; IPv4 süzgeciyle düzeltildi.
 
+- 2026-12-29: `317eca0` CI koşusu (`52485115362`) 80/81 geçti: **`regression (ssl)` 47/0** ve **`regression (ui)` 734/0** dahil 80 iş yeşil. Tek kalan `regression (wordpress-center)` içinde API açılışında `recoverJobs` çalışırken `test-close` ile `UPDATE wordpress_jobs` arasındaki 200 ms zamanlama yarışı (`gone()`) giderildi.
+
 ## Kalan adımlar
 
 Ayrıntısı ve sırası [V3_HANDOFF.md](V3_HANDOFF.md) içindedir.

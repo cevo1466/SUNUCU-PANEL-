@@ -116,5 +116,8 @@ echo '» Yarıda kesilen iş'
 offer 1.2; plugin 1.2 'add_action("wp_footer", function () { echo "<i>ornek-1.2</i>"; });'; upload "$A" public/wp-content/paket "$WORK/p/1.2.zip"; must POST "/api/wordpress/sites/$S/refresh"
 api POST "/api/wordpress/sites/$S/update" "$UPDATE"; J="$(json .job)"; sleep 3
 docker exec -u 1001:1001 "$NAME" "$PANEL/ops/scripts/service.sh" restart api >/dev/null 2>&1; until_ok 60 panel_ready
-gone() { [[ "$(px sh -c 'ls /var/lib/panel-state/wordpress-test | wc -l')" == 0 ]]; }; until_ok 30 gone
+gone() {
+  [[ "$(px sh -c 'ls /var/lib/panel-state/wordpress-test | wc -l')" == 0 ]] || return 1
+  api GET "/api/wordpress/jobs/$J" && [[ "$(json .job.state)" != running ]]
+}; until_ok 30 gone
 api GET "/api/wordpress/jobs/$J"; is 'yarıda kalan iş açıkça bildirilir, site sağlam' 'failed 200 0' "$(json .job.state) $(site_code asil.test) $(px sh -c 'ls /var/lib/panel-state/wordpress-test | wc -l')"
