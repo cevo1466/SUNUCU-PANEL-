@@ -289,6 +289,19 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "DELETE /api/github-apps/:id": "GitHub App bağlantısı silindi",
   "POST /api/github-apps/:id/test": null,
   "POST /api/modules/:id/actions": "Modül işlemi başlatıldı",
+  "POST /api/windows/pair/complete": null,
+  "POST /api/windows/servers/pair": "Windows sunucu eşleştirmesi başlatıldı",
+  "POST /api/windows/servers/:id/compatibility": null,
+  "POST /api/windows/servers/:id/features": "Windows/IIS bileşen kurulumu uygulandı",
+  "POST /api/windows/servers/:id/detach": "Windows sunucu yönetimden ayrıldı",
+  "POST /api/windows/sites": "IIS sitesi oluşturuldu",
+  "POST /api/windows/sites/import": "Mevcut IIS sitesi içe aktarıldı",
+  "POST /api/windows/sites/:id/:action": "IIS site veya havuz işlemi yapıldı",
+  "DELETE /api/windows/sites/:id": "IIS sitesi yönetimden ayrıldı",
+  "POST /api/windows/mssql/instances/attach": "SQL Server örneği bağlandı",
+  "POST /api/windows/mssql/databases": "SQL Server veritabanı oluşturuldu",
+  "POST /api/windows/mssql/databases/:id/backup": "SQL Server yedeği alındı",
+  "POST /api/windows/mssql/backups/:backupId/restore-verify": "SQL Server yedeği ayrı veritabanında doğrulandı",
 };
 
 export function auditLabel(kind: "auth" | "change", action: string): string {

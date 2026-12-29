@@ -31,14 +31,51 @@ jobs:
   test:
     needs: check
     uses: ./.github/workflows/build.yml
-  publish:
+  package-windows:
     needs: test
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and sign optional Windows Hosting distributable package
+        shell: pwsh
+        env:
+          VERSION: ${{ inputs.version }}
+          MODULE_SIGNING_PRIVATE_KEY: ${{ secrets.MODULE_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:MODULE_SIGNING_PRIVATE_KEY)) {
+            Write-Error "MODULE_SIGNING_PRIVATE_KEY gizli anahtarı tanımlı değil. Gerçek üretim Ed25519 imzalama altyapısı hazır olmadan imzasız veya geliştirici imzalı Windows Hosting paketi kararlı sürüm olarak yayımlanamaz."
+            exit 1
+          }
+          pip install --quiet cryptography
+          dotnet publish windows-agent/StudioPanel.WindowsAgent/StudioPanel.WindowsAgent.csproj -c Release -r win-x64 --self-contained false -o "$env:RUNNER_TEMP\win-agent-pub"
+          python windows-agent/scripts/package-windows-module.py `
+            --version "$env:VERSION" `
+            --agent-dir "$env:RUNNER_TEMP\win-agent-pub" `
+            --installer-dir windows-agent/installer `
+            --out-dir "$env:RUNNER_TEMP\win-release-assets" `
+            --base-url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-hosting-release-assets
+          path: ${{ runner.temp }}/win-release-assets
+          retention-days: 7
+  publish:
+    needs: [test, package-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-hosting-release-assets
+          path: win-release-assets
       - name: Yayınla
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest
+        run: |
+          gh release create "$VERSION" win-release-assets/* \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes --latest

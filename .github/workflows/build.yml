@@ -442,3 +442,17 @@ jobs:
             [[ "$before_engine" == "$after_engine" ]]
             command -v dockerd-rootless-setuptool.sh dockerd-rootless.sh slirp4netns newuidmap
           EOF
+  # Gerçek Windows Server 2022 + IIS + .NET Framework 4.x (.aspx) + App Pool NTFS izolasyonu + SQL Server kabul testi.
+  # Linux simülasyonundan ayrı olarak gerçek Windows çekirdeği, gerçek IIS ve gerçek SQL Server üzerinde çalışır.
+  windows-hosting:
+    name: windows-hosting (windows-2022 real IIS & MSSQL)
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Real Windows IIS, Web Forms (.aspx), NTFS App Pool isolation & MSSQL restore test
+        shell: pwsh
+        run: ./tests/windows/real-windows-iis-mssql-test.ps1

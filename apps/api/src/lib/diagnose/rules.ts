@@ -1,3 +1,4 @@
+import { interpretIisFailure } from "../windows.js";
 import type { DnsKey, Facts, HttpHop, Measured, SiteFacts } from "./facts.js";
 
 /** Kural kümesinin sürümü; sonuçla birlikte saklanır. Kural değişince artırılır. */
@@ -614,6 +615,32 @@ const RULES: Rule[] = [
         warn("ASPNETCORE_FORWARDEDHEADERS_ENABLED tanımlı görünmüyor; HTTPS yönlendirmeleri için UseForwardedHeaders yapılandırmasını kontrol edin.");
       }
       return out.length ? out : `${value.app_name} çalışıyor (#${value.active_release ?? "?"}), Data Protection kalıcı`;
+    },
+  },
+  {
+    id: "web.windows_iis", service: "web", label: "Windows IIS ve uygulama havuzu",
+    needs: (f) => (f.windows_iis ? [f.windows_iis] : []),
+    run: (facts) => {
+      const value = facts.windows_iis?.value;
+      if (!value) return undefined;
+      const issue = interpretIisFailure(value);
+      if (!issue) return `${value.site_name} IIS sitesi ve uygulama havuzu sağlıklı`;
+      return [{
+        cause: issue.code,
+        rule: "web.windows_iis",
+        service: "web",
+        severity: issue.certain ? "critical" : "warning",
+        certainty: issue.certain ? "certain" : "probable",
+        title: issue.title,
+        confidence: issue.certain
+          ? "Kanıt doğrudan Windows IIS ajanı yapılandırma ve havuz ölçümünden okundu."
+          : "Yanıt kodu tek başına kesin neden değildir; ek günlük incelemesi gerektirir.",
+        expected: "Sağlıklı IIS sitesi, geçerli web.config ve çalışan Application Pool",
+        actual: issue.detail,
+        evidence: [evidence(facts.windows_iis!, `${value.site_name}: ${issue.detail}`)],
+        action: issue.action,
+        ...(issue.certain ? {} : { next_check: "Windows sunucuda uygulama stdout günlüğünü ve Event Viewer kayıtlarını kontrol edin." }),
+      }];
     },
   },
   {

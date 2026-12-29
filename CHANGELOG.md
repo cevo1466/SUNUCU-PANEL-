@@ -1,5 +1,18 @@
 # Değişiklikler
 
+## v3.3.0
+
+### Yenilikler
+- **İsteğe bağlı Windows Hosting modülü (sıfır Linux ayak izi):** Temiz kurulumda ve yükseltmede Windows Hosting yalnızca Modül Merkezi kataloğunda "Kurulu değil" olarak görünür; sol menüye kullanılmayan Windows sayfaları eklenmez ve Linux sunucusuna hiçbir Windows bileşeni, servisi, imajı veya paketi kurulmaz.
+- **5 adımlı kurulum sihirbazı ve tek kullanımlık eşleştirme:** Merkez Linux'ta kalır. Mevcut yetkili Windows Server 2022/2025 makinesine kısa süreli, tek kullanımlık eşleştirme kodu ve görsel Windows kurucusu (`windows-agent/installer/`) ile mTLS güven ilişkisi kurulur; kalıcı Windows yönetici parolası saklanmaz.
+- **Dar yetkili Windows Service ajanı (`windows-agent/StudioPanel.WindowsAgent`):** Yalnız izin listeli IIS ve MSSQL işlemlerini kabul eder; serbest kabuk/PowerShell/SQL API'si açmaz, RDP/SMB/WinRM/1433 portlarını internete açmaz. Salt okunur uyumluluk taraması, seçici bileşen kurulumu ("Yalnız seçtiğimi kur"), per-site izole Application Pool + NTFS ACL ayrımı, `.aspx`/`.asp` işleyici güvenliği, tekil havuz geri dönüşümü (`iisreset` kullanılmaz), `web.config` doğrulama, yapılandırma geri dönüşü ve açık seçimli site içe aktarma/ayırma içerir.
+- **İsteğe bağlı Microsoft SQL Server yönetimi:** Mevcut yetkili örneği bağlama veya Express sürüm sınırlarını (2022: 10 GB / 2025: 50 GB, 1.410 MB tampon, 4 çekirdek) açıkça göstererek kurulum; `sa`/`sysadmin` olmadan DB bazlı `db_owner` kullanıcı, `.bak` yedeği + `RESTORE HEADERONLY` incelemesi ve **farklı veritabanına gerçek geri yükleme (`WITH MOVE`) + örnek satır okuma doğrulaması**.
+- **Ortak yönetim ve Studio Teşhis:** Alan adı ekleme penceresinde `Linux Hosting / Windows Hosting (IIS)` seçimi (merkez Linux DNS ve posta MX/TXT/DKIM/DMARC kayıtlarını koruyarak), Studio Teşhis `web.windows_iis` kuralı (IIS 500.19 / 500.30 / 500.31 / 503 kanıt ayrımı) ve gerçek Windows Server 2022 GitHub Actions CI doğrulaması (`windows-hosting`).
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** olarak korundu; Linux hosting siteleri kesilmez.
+- Üretim imzalı Windows Hosting dağıtım paketleri (`studio-panel-windows-agent-<sürüm>-win-x64.zip`, kurucu ve Ed25519 imzalı `windows-hosting-manifest.json`) için GitHub Secrets altında `MODULE_SIGNING_PRIVATE_KEY` tanımlı olmalıdır; imzalama anahtarı olmadan yayın akışı geliştirici çıktısını üretim paketi olarak yayımlamaz.
+
 ## v3.2.0
 
 ### Yenilikler

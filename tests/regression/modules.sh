@@ -49,9 +49,11 @@ echo '» Hiç kurmadım: Windows Hosting sıfır ayak izi'
 api GET "$M"
 is 'Modül Merkezi 200 döner' 200 "$CODE"
 is 'Windows Hosting kurulu değil görünür' 'not_installed' "$(json '.modules[]|select(.id=="windows-hosting").state')"
-is 'Windows Hosting yalnız katalog girdisidir' 'catalog_only' "$(json '.modules[]|select(.id=="windows-hosting").availability')"
+is 'Windows Hosting sıfır Linux ayak izi taşır' 'true' "$(json '.modules[]|select(.id=="windows-hosting").diagnostics.zero_linux_footprint')"
+api GET /api/windows/status
+is 'Windows Hosting durumu kapalı ve sunucusuz' 'false 0' "$(json '.enabled') $(json '.servers|length')"
 api POST "$M/windows-hosting/actions" '{"action":"install"}'
-is 'Windows Hosting v3.1.0 da kurulamaz' 409 "$CODE"
+is 'Windows Server eşleştirilmeden kurulum 409 döner' 409 "$CODE"
 is 'konteynerde Windows servisi/ajanı yok' 0 "$(px sh -c 'ls /var/lib/panel-state/windows 2>/dev/null | wc -l')"
 
 echo '» Gerçek envanter durum ayrımı (503 yanılsaması yok)'

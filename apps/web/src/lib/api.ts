@@ -1213,6 +1213,8 @@ export interface ManagedServer {
     error: string | null;
     checked_at: string;
   } | null;
+  platform?: "linux" | "windows";
+  capabilities?: Record<string, unknown>;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
@@ -1339,7 +1341,12 @@ export const api = {
    */
   domainsDiskUsage: (refresh = false) =>
     request<DiskUsageResponse>(`/api/domains/disk-usage${refresh ? "?refresh=1" : ""}`),
-  createDomain: (input: { domain_name: string; dns_provider: DnsProvider }) =>
+  createDomain: (input: {
+    domain_name: string;
+    dns_provider: DnsProvider;
+    hosting_platform?: "linux" | "windows";
+    windows_server_id?: number | null;
+  }) =>
     request<{
       domain: Domain;
       dns_warnings: string[];

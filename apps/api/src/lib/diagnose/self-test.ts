@@ -136,6 +136,30 @@ const SAMPLES: Sample[] = [
     },
     missing: (f) => { f.app_dotnet = none(); },
   },
+  {
+    check: "web.windows_iis",
+    name: "Windows IIS 500.19 bozuk web.config",
+    cause: "iis:500.19",
+    faulty: (f) => {
+      f.windows_iis = {
+        at: AT,
+        source: "Windows IIS ajanı",
+        vantage: "panel",
+        value: {
+          site_name: "win.ornek.test",
+          site_kind: "aspnet_core",
+          http_status: 500,
+          substatus: 19,
+          web_config_valid: false,
+          web_config_error: "XML etiketi bozuk",
+          app_pool_running: true,
+          ancm_v2_installed: true,
+          aspnet_fx4_installed: true,
+        },
+      };
+    },
+    missing: (f) => { f.windows_iis = none(); },
+  },
 ];
 /** Bulgu üretmeyen, yalnız uyaran kurallar. */
 const WARN_ONLY: Array<Pick<Sample, "check" | "faulty" | "missing">> = [

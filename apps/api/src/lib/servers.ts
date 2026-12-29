@@ -50,6 +50,9 @@ export interface ManagedServerRow {
   last_metrics: HostMetrics | null;
   public_ip: string | null;
   web_status: ServerWebStatus | null;
+  platform?: "linux" | "windows";
+  capabilities?: Record<string, unknown> | null;
+  last_compatibility?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
@@ -82,6 +85,9 @@ export interface PublicManagedServer {
   last_metrics: HostMetrics | null;
   public_ip: string | null;
   web_status: ServerWebStatus | null;
+  platform: "linux" | "windows";
+  capabilities: Record<string, unknown>;
+  last_compatibility: Record<string, unknown> | null;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
@@ -154,6 +160,9 @@ export function toPublicServer(row: ManagedServerRow, accessLevel: ServerAccessL
     last_metrics: row.last_metrics,
     public_ip: row.public_ip,
     web_status: row.web_status,
+    platform: row.platform === "windows" ? "windows" : "linux",
+    capabilities: (row.capabilities && typeof row.capabilities === "object" ? row.capabilities : {}) as Record<string, unknown>,
+    last_compatibility: (row.last_compatibility && typeof row.last_compatibility === "object" ? row.last_compatibility : null) as Record<string, unknown> | null,
     access_level: accessLevel,
     created_at: row.created_at,
     updated_at: row.updated_at,
@@ -430,6 +439,47 @@ export interface ServerHealthCheckResult {
 
 export async function checkServerHealth(pg: Pool, server: ManagedServerRow): Promise<ServerHealthCheckResult> {
   const started = Date.now();
+  // Windows düğümlerine asla Linux Docker/systemd uçları gönderilmez; yalnız /v1/windows/health yoklanır.
+  if (server.platform === "windows") {
+    try {
+      const health = await callRemoteAgent<{ ok?: boolean; agent_version?: string; machine?: string }>(server, "GET", "/windows/health", undefined, 10_000);
+      const latency = Math.max(1, Date.now() - started);
+      const agentVersion = health.agent_version ?? server.agent_version;
+      await pg.query(
+        `UPDATE managed_servers SET status = 'online', last_seen_at = NOW(), last_error = NULL, latency_ms = $2,
+            agent_version = COALESCE($3, agent_version), updated_at = NOW() WHERE id = $1`,
+        [server.id, latency, agentVersion],
+      );
+      return {
+        ok: true,
+        status: "online",
+        latency_ms: latency,
+        agent_version: agentVersion,
+        docker_version: null,
+        os_info: server.os_info,
+        cpu_cores: server.cpu_cores,
+        memory_total_bytes: server.memory_total_bytes !== null ? Number(server.memory_total_bytes) : null,
+        metrics: null,
+        error: null,
+      };
+    } catch (err) {
+      const message = (err as Error).message.slice(0, 400);
+      const nextStatus: ServerStatus = err instanceof AppsAgentError && err.status === 401 ? "error" : "offline";
+      await pg.query("UPDATE managed_servers SET status = $2, last_error = $3, latency_ms = NULL, updated_at = NOW() WHERE id = $1", [server.id, nextStatus, message]);
+      return {
+        ok: false,
+        status: nextStatus,
+        latency_ms: null,
+        agent_version: server.agent_version,
+        docker_version: null,
+        os_info: server.os_info,
+        cpu_cores: server.cpu_cores,
+        memory_total_bytes: server.memory_total_bytes !== null ? Number(server.memory_total_bytes) : null,
+        metrics: null,
+        error: message,
+      };
+    }
+  }
   try {
     const [info, hostInfo, metrics] = await Promise.all([
       callRemoteAgent<{ version?: string; cpus?: number; memory_bytes?: number }>(server, "GET", "/info", undefined, 10_000),
