@@ -110,7 +110,12 @@ server {
 EOF
   docker exec proxy-server nginx -t && docker exec proxy-server nginx -s reload
 '
-https_out="$(px curl -sk --resolve dotnet.test:443:127.0.0.1 https://dotnet.test/)"
+https_out=''
+for _ in $(seq 1 25); do
+  https_out="$(px curl -sk --resolve dotnet.test:443:127.0.0.1 https://dotnet.test/ 2>&1 || true)"
+  [[ "$https_out" == *'dotnet10-v1|uid=1654|scheme=https|host=dotnet.test'* ]] && break
+  sleep 0.25
+done
 has 'gerçek HTTPS isteği Nginx → Kestrel geçti' 'dotnet10-v1|uid=1654|scheme=https|host=dotnet.test' "$https_out"
 
 # Oturum (Data Protection) token üret + kalıcı dosya yaz
