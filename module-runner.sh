@@ -30,6 +30,10 @@ JOB_TIMEOUT_SEC="${MODULE_JOB_TIMEOUT_SEC:-900}"
 err() { printf 'HATA: %s\n' "$*" >&2; exit 1; }
 say() { printf '» %s\n' "$*"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+tail_text() {
+  local s="$1" n="${2:-400}"
+  if (( ${#s} > n )); then printf '%s' "${s: -n}"; else printf '%s' "$s"; fi
+}
 
 atomic_write() { # atomic_write <hedef> <içerik> [mode]
   local target="$1" content="$2" mode="${3:-0644}" tmp
@@ -315,15 +319,17 @@ exec_security_guard() {
       update_job "$job_id" running installing "Güvenlik servisi kuruluyor (SSH portu, mevcut kurallar ve siteler korunuyor)"
 
       if ! out=$(run_host_script security-module.sh enable 2>&1); then
+        local err_tail
+        err_tail=$(tail_text "${out:-Güvenlik servisi kurulamadı}" 400)
         # Yalnız yeni kurulumda ve kendi eklediği birim varsa geri al.
         if [[ "$pre_unit" == false && "$action" == install ]]; then
           update_job "$job_id" running rolling_back "Kurulum başarısız; yalnız bu işlemin değişiklikleri geri alınıyor"
           run_host_script security-module.sh disable >/dev/null 2>&1 || true
           write_inventory
-          update_job "$job_id" rolled_back failed "Değişiklikler geri alındı" "${out: -400}"
+          update_job "$job_id" rolled_back failed "Değişiklikler geri alındı" "$err_tail"
         else
           write_inventory
-          update_job "$job_id" failed failed "Güvenlik servisi kurulamadı" "${out: -400}"
+          update_job "$job_id" failed failed "Güvenlik servisi kurulamadı" "$err_tail"
         fi
         return 1
       fi
@@ -336,7 +342,7 @@ exec_security_guard() {
         record_ownership "fail2ban" "fail2ban" "$pre_f2b"
         update_job "$job_id" running installing "Fail2ban kuruluyor"
         if ! out=$(run_host_script security-module.sh enable --fail2ban 2>&1); then
-          f2b_failed="${out: -350}"
+          f2b_failed=$(tail_text "${out:-Fail2ban başlatılamadı}" 350)
         fi
       fi
 
@@ -374,7 +380,7 @@ exec_security_guard() {
       update_job "$job_id" running installing "Güvenlik servisi kaldırılıyor (ayar dosyaları ve önceden kurulu paketler korunur)"
       if ! out=$(run_host_script security-module.sh disable 2>&1); then
         write_inventory
-        update_job "$job_id" failed failed "Güvenlik servisi kaldırılamadı" "${out: -400}"
+        update_job "$job_id" failed failed "Güvenlik servisi kaldırılamadı" "$(tail_text "${out:-Güvenlik servisi kaldırılamadı}" 400)"
         return 1
       fi
       update_job "$job_id" running health_check "Kaldırma sonrası servis durumu doğrulanıyor"
@@ -403,11 +409,13 @@ exec_fail2ban() {
       update_job "$job_id" running installing "Güvenlik servisi ve Fail2ban etkinleştiriliyor"
       if ! out=$(run_host_script security-module.sh enable --fail2ban 2>&1); then
         write_inventory
+        local err_tail
+        err_tail=$(tail_text "${out:-Fail2ban kurulamadı}" 400)
         # Güvenlik servisi çalışıyorsa kısmi durum bildir.
         if [[ "$(jq -r '.modules["security-guard"].unit_active // ""' "$INVENTORY")" == active ]]; then
-          update_job "$job_id" partial health_check "Güvenlik servisi çalışıyor ancak Fail2ban tamamlanamadı" "${out: -400}" '{"security_guard":"running","fail2ban":"failed"}'
+          update_job "$job_id" partial health_check "Güvenlik servisi çalışıyor ancak Fail2ban tamamlanamadı" "$err_tail" '{"security_guard":"running","fail2ban":"failed"}'
         else
-          update_job "$job_id" failed failed "Fail2ban kurulamadı" "${out: -400}"
+          update_job "$job_id" failed failed "Fail2ban kurulamadı" "$err_tail"
         fi
         return 1
       fi
@@ -433,7 +441,7 @@ exec_apps_runtime() {
       update_job "$job_id" running installing "Uygulamalar modülü ve ayrı Docker ortamı kuruluyor"
       if ! out=$(run_host_script apps-module.sh enable 2>&1); then
         write_inventory
-        update_job "$job_id" failed failed "Uygulamalar modülü kurulamadı" "${out: -400}"
+        update_job "$job_id" failed failed "Uygulamalar modülü kurulamadı" "$(tail_text "${out:-Uygulamalar modülü kurulamadı}" 400)"
         return 1
       fi
       update_job "$job_id" running health_check "Uygulama servisi ve soketi doğrulanıyor"
@@ -445,7 +453,7 @@ exec_apps_runtime() {
       update_job "$job_id" running installing "Uygulamalar modülü kapatılıyor (uygulama verileri korunur)"
       if ! out=$(run_host_script apps-module.sh disable 2>&1); then
         write_inventory
-        update_job "$job_id" failed failed "Uygulamalar modülü kapatılamadı" "${out: -400}"
+        update_job "$job_id" failed failed "Uygulamalar modülü kapatılamadı" "$(tail_text "${out:-Uygulamalar modülü kapatılamadı}" 400)"
         return 1
       fi
       update_job "$job_id" running health_check "Kapatma sonrası durum doğrulanıyor"
@@ -472,7 +480,7 @@ exec_apps_account() {
       update_job "$job_id" running installing "Hesap #$account_id için yalıtılmış Linux kullanıcısı ve Docker kuruluyor"
       if ! out=$(run_host_script apps-accounts.sh enable "$account_id" 2>&1); then
         write_inventory
-        update_job "$job_id" failed failed "Ayrı hesap ortamı açılamadı" "${out: -400}"
+        update_job "$job_id" failed failed "Ayrı hesap ortamı açılamadı" "$(tail_text "${out:-Ayrı hesap ortamı açılamadı}" 400)"
         return 1
       fi
       update_job "$job_id" running health_check "Hesap #$account_id uygulama servisi doğrulanıyor"
@@ -484,7 +492,7 @@ exec_apps_account() {
       update_job "$job_id" running installing "Hesap #$account_id ayrı ortamı kapatılıyor (dosyalar korunur)"
       if ! out=$(run_host_script apps-accounts.sh disable "$account_id" 2>&1); then
         write_inventory
-        update_job "$job_id" failed failed "Ayrı hesap ortamı kapatılamadı" "${out: -400}"
+        update_job "$job_id" failed failed "Ayrı hesap ortamı kapatılamadı" "$(tail_text "${out:-Ayrı hesap ortamı kapatılamadı}" 400)"
         return 1
       fi
       update_job "$job_id" running health_check "Durum doğrulanıyor"
