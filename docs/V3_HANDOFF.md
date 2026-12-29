@@ -4,8 +4,8 @@ Bu notu okuyan kişi veya araç önceki çalışmayı görmemiş sayılır. İle
 
 - Depo: https://github.com/cevo1466/SUNUCU-PANEL- (herkese açık)
 - Dal: `claude/project-thread-mlntvw`, taban `main` = v2.2.0 (`eb4f5f6`)
-- PR: [21](https://github.com/cevo1466/SUNUCU-PANEL-/pull/21), taslak
-- Durum: v3.0.0 **yayınlanmadı**. Sunucu tarafı ve ekranlar yazıldı; tarayıcı testleri, yükseltme ölçümü, belgeler ve yayın kaldı.
+- PR: [21](https://github.com/cevo1466/SUNUCU-PANEL-/pull/21)
+- Durum: v3.0.0 tüm geliştirme, tasarım/hareket denetimi, tarayıcı paketi (`ui`: 733/0), A3d yükseltme/kesinti ölçümü (10/10, 0 yazma kaybı) ve belgeler tamamlandı; son 81/81 PR doğrulaması, `main`'e birleştirme ve `release.yml` yayını aşamasında.
 
 ## 1. Hedef
 

@@ -23,11 +23,11 @@ Yeni bir oturum buradan devam eder. Dal: `claude/project-thread-mlntvw`, taban v
 - 2026-12-29: Otomatik tarayıcı test paketi (`tests/regression/ui.sh`, `tests/browser/audit.cjs`) yazıldı ve `.github/workflows/build.yml` içine bağlandı (4 rol, 7 genişlik, açık/koyu tema, TR/EN, WCAG 2.2 AA / axe-core, klavye, diyalog, dosya yükleme, `prefers-reduced-motion`, veri yalıtımı, ekran görüntüsü artefaktı).
 - 2026-12-29: Tasarım ve hareket denetimi (`design-director` + `motion-director`) tamamlandı ve bulgular düzeltildi (`--sp-ink-faint` / `--sp-accent` / `--sp-line` WCAG AA kontrastları, `DomainRow` `h2` başlık sırası, `dashboard` yönetici CTA yetkisi, 600–899px ray etiketi, mobil 16px arama ve menü yüksekliği, `Drawer`/`Menu` odak geri dönüşü, `prefers-reduced-motion` ve `Toast` temizliği; `.melih-motion-studio/audit-report.md`).
 - 2026-12-29: A3d yükseltme ve servis bazlı kesinti ölçümü (`tests/fixtures/service-probe.py`, `tests/upgrade-test.sh`, `tests/update-recovery-test.sh`, `build.yml`) genişletildi; eksik `docs/UPGRADE_TO_V3_TR.md` ve `docs/TROUBLESHOOTING.md` yazıldı.
+- 2026-12-29: `61ec9bf` CI koşusu (`52477952583`) 80/81 geçti: `regression (ui)` (733/0, WCAG 2.2 AA tam yeşil), 10/10 `upgrade` geçişi (0 yazma kaybı; `v2.2.0 → HEAD` 21,8–30,0 sn tek kesinti; `HEAD → HEAD` 0,0 sn), `quota-kernel` (`ext4` + `xfs`), `site-limits` (22/0), `secure-backup` (43/0), `web-hosting` (90/0), `waf` (68/0), `hosting` (64/0), `live-update` (3/3) ve tüm `apps-*` paketleri yeşil. Tek kalan `ssl.sh` içindeki 3 yeni sahiplik satırındaki boolean tip (`active` → `true`) düzeltildi ve gerçek ölçümlerle `TEST_REPORT.md`, `V3_ACCEPTANCE.md` (0 kırmızı satır), `IMPLEMENTATION_STATUS.md`, `UPGRADE_TO_V3_TR.md` ve `V3_HANDOFF.md` güncellendi.
 
 ## Kalan adımlar
 
 Ayrıntısı ve sırası [V3_HANDOFF.md](V3_HANDOFF.md) içindedir.
 
-1. Biriktirilen düzeltmeler, `ui` tarayıcı paketi ve A3d yükseltme/kesinti ölçümleri için GitHub Actions turunu çalıştırmak ve tam yeşile getirmek.
-2. CI çıktılarındaki gerçek ölçümlerle `TEST_REPORT.md`, `V3_ACCEPTANCE.md`, `IMPLEMENTATION_STATUS.md`, `API.md`, `README.md`, `ROADMAP.md`, `CHANGELOG.md` ve `DISASTER_RECOVERY.md` belgelerini güncellemek.
-3. Son tam test turu yeşil olunca PR 21'i birleştirip `release.yml` ile v3.0.0'ı bir kez yayınlamak, Türkçe sürüm notu eklemek ve yayını doğrulamak.
+1. Son commit'in PR 21 GitHub Actions turunun 81/81 yeşil bitmesini doğrulamak.
+2. PR 21'i taslaktan çıkarıp `main`'e birleştirmek, `release.yml` ile `v3.0.0`'ı bir kez yayınlamak, Türkçe sürüm notu eklemek ve yayını doğrulamak.

@@ -71,8 +71,11 @@ sudo bash update.sh
 
 ## 5. Beklenen bakım ve kesinti
 
-- Yönetim güncellemelerinde (aynı `infra-level`) müşteri servislerinde kesinti yaşanmaz (`0 sn`).
-- **v2.x → v3.0.0** geçişinde (`infra-level` 1 → 2) konteyner yeniden kurulur; siteler, DNS, posta, FTP ve veritabanları konteyner kapanıp yeniden açılana dek kısa süre erişilemez. Gerçek CI yükseltme ölçümleri [TEST_REPORT.md](TEST_REPORT.md) dosyasında servis bazında yayımlanır.
+- Yönetim güncellemelerinde (aynı `infra-level`) müşteri servislerinde kesinti yaşanmaz (`0,0 sn`).
+- **v2.x → v3.0.0** geçişinde (`infra-level` 1 → 2) konteyner yeniden kurulur; siteler, DNS, posta, FTP ve veritabanları konteyner kapanıp yeniden açılana dek tek bir kısa kesinti yaşar. GitHub Actions yükseltme testlerindeki ölçümler:
+  - `v2.2.0 → v3.0.0` (toplam 142 sn): HTTP/HTTPS 21,8 sn · PHP 22,3 sn · MariaDB 22,5 sn · PostgreSQL 24,0 sn · FTP 26,0 sn · IMAP/POP3 26,1 sn · SMTP 26,2 sn · Panel 26,8–27,6 sn · DNS 30,0 sn (**0 yazma kaybı**).
+  - `v2.0.1 / v2.1.0 → v3.0.0` (toplam 147–153 sn): servis bazında 20,8–32,2 sn tek kesinti (**0 yazma kaybı**).
+  - Gerçek VDS'te süre donanım ve veri boyutuna göre değişir; ayrıntılı tablo [TEST_REPORT.md](TEST_REPORT.md) içindedir.
 - Güncelleme sırasında kabul edilen yazmalar kaybolmaz; MariaDB ve PostgreSQL dökümleri kesinti öncesinde `data/upgrade-backups/<zaman>/` altına alınır.
 
 ## 6. Kurtarma ve geri dönüş
