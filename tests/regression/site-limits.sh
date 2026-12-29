@@ -24,7 +24,8 @@ is 'sınır yokken hiçbir hesap için grup kurulmuyor' 0 "$(status; json '.limi
 must PUT "/api/customers/$U_ali/plan" "{\"plan_id\":$PLAN}"
 known() { must GET /api/limits; [[ "$(json ".limits[\"$U_ali\"].cpu")" == 30 && "$(json '.failed|length')" == 0 ]]; }
 ok 'paketteki sınır sunucuya iletildi' until_ok 60 known
-is 'site çalışmaya devam ediyor' tamam "$(site ali.test)"
+# PHP yeni gruba taşınırken bir saniyeden kısa bir ara olur; sonrasında site açık olmalı.
+back() { [[ "$(site ali.test)" == tamam ]]; }; ok 'site yeni grupta çalışıyor' until_ok 15 back
 
 status
 if [[ "$(json .enforced)" != true ]]; then
@@ -38,7 +39,7 @@ fi
 GROUP="/sys/fs/cgroup/hesap/$U_ali"
 root() { docker exec -u 0 "$NAME" "$@"; }
 is 'sınırlar çekirdeğe yazıldı' '30000 100000 209715200 25' "$(root sh -c "cat $GROUP/cpu.max $GROUP/memory.max $GROUP/pids.max" | tr '\n' ' ' | sed 's/ $//')"
-is 'sınırlı sitenin PHP süreci kendi grubunda' true "$(root sh -c "[ -s $GROUP/cgroup.procs ] && echo true")"
+is 'sınırlı sitenin PHP süreci kendi grubunda' true "$(root sh -c "grep -q . $GROUP/cgroup.procs && echo true")"
 is 'sınırsız hesabın grubu yok' false "$(root sh -c "[ -d /sys/fs/cgroup/hesap/$U_veli ] && echo true || echo false")"
 
 echo '» İşlemci: sınırlı hesabın yükü diğerini yavaşlatmıyor'
@@ -55,10 +56,10 @@ is 'komşu en çok %60 yavaşladı' true "$( (( BUSY * 10 <= ALONE * 16 + 100 ))
 is 'kısılma ölçülüyor' true "$(status; json ".accounts[\"$U_ali\"].throttled > 0")"
 
 echo '» Bellek'
-job "$D_ali" 'head -c 400M /dev/zero | tail -c 400M > /dev/null'; run_job "$D_ali"
+job "$D_ali" 'awk "BEGIN{s=\"x\"; while (length(s) < 4e8) s = s s}"'; run_job "$D_ali"
 killed() { status; [[ "$(json ".accounts[\"$U_ali\"].oom_kills")" -gt 0 ]]; }; ok 'sınırı aşan süreç sonlandırıldı' until_ok 40 killed
 is 'zirve sınırı aşmadı' true "$(json ".accounts[\"$U_ali\"].memory_peak <= 210763776")"
-back() { [[ "$(site ali.test)" == tamam ]]; }; ok 'aynı hesabın sitesi kendiliğinden çalışıyor' until_ok 70 back
+ok 'aynı hesabın sitesi kendiliğinden çalışıyor' until_ok 70 back
 is 'komşu etkilenmedi' tamam "$(site veli.test)"
 
 echo '» Süreç sayısı'
@@ -80,7 +81,7 @@ else note "disk G/Ç bu sunucuda zorlanmıyor: $(json .io_reason)"; is 'nedeni y
 
 echo '» Yeniden başlatma ve sınırın kalkması'
 recreate_panel; login "$JAR" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"
-is 'yeniden başlayınca sınır siteyle birlikte geri geldi' '30000 100000 true tamam' "$(root cat "$GROUP/cpu.max") $(root sh -c "[ -s $GROUP/cgroup.procs ] && echo true") $(site ali.test)"
+is 'yeniden başlayınca sınır siteyle birlikte geri geldi' '30000 100000 true tamam' "$(root cat "$GROUP/cpu.max") $(root sh -c "grep -q . $GROUP/cgroup.procs && echo true") $(site ali.test)"
 must PUT "/api/customers/$U_ali/plan" '{"plan_id":null}'
 gone() { ! root test -d "$GROUP"; }; ok 'sınır kalkınca grup siliniyor' until_ok 60 gone
 is 'site ortak PHP sürecinde çalışıyor' tamam "$(site ali.test)"

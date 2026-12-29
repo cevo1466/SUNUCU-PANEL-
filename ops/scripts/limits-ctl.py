@@ -194,6 +194,22 @@ def register(wanted: dict) -> dict:
     return changed
 
 
+def dissolve(group: Path) -> bool:
+    """Kalan süreçleri panel grubuna geçirir ve boşalan grubu siler."""
+    for _ in range(25):
+        for pid in (group / "cgroup.procs").read_text().split():
+            try:
+                (ROOT / "panel/cgroup.procs").write_text(pid)
+            except OSError:
+                pass
+        try:
+            group.rmdir()
+            return True
+        except OSError:
+            time.sleep(0.2)  # Kapanan süreç gruptan birkaç an sonra düşer.
+    return False
+
+
 def apply_groups(wanted: dict, rehome: bool) -> tuple:
     problem, device, io_reason, failed = cgroup_problem(), None, None, []
     if problem:
@@ -216,16 +232,8 @@ def apply_groups(wanted: dict, rehome: bool) -> tuple:
         keep = {str(account["id"]) for account in wanted["accounts"]}
         for group in GROUPS.iterdir():
             if group.is_dir() and group.name not in keep:
-                # Sınırı kalkan hesabın kalan süreçleri panel grubuna geçer, boş grup silinir.
-                for pid in (group / "cgroup.procs").read_text().split():
-                    try:
-                        (ROOT / "panel/cgroup.procs").write_text(pid)
-                    except OSError:
-                        pass
-                try:
-                    group.rmdir()
-                except OSError:
-                    pass
+                if not dissolve(group):
+                    failed.append(f"Sınırı kalkan hesabın grubu silinemedi: {group.name}")
     return problem, io_reason, failed
 
 

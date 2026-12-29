@@ -185,6 +185,8 @@ esac
 ALIAS_ARGS=()
 while read -r _alias; do
   [[ "$_alias" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]] || continue
+  # Panelden az önce eklenen kayıt BIND'e birkaç saniyede yüklenir.
+  for _ in 1 2 3 4 5; do resolves_host "$_alias" && break; sleep 1; done
   if resolves_host "$_alias"; then ALIAS_ARGS+=(-d "$_alias"); echo "» $_alias sertifikaya ekleniyor."
   else echo "» $_alias cozumlenmiyor; sertifikaya eklenmiyor."; fi
 done < <(sed -n 's/^# sp-alias: //p' "$DEST_CONF" | tr ' ' '\n' | sort -u)
