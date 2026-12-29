@@ -1,8 +1,9 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { CubeIcon, LockClosedIcon } from "@heroicons/react/24/outline";
+import { LockClosedIcon } from "@heroicons/react/24/outline";
 import type { AppRelease, AppReleaseStatus } from "@/lib/api";
+import { ModuleInlineInstall } from "@/components/features/modules/ModuleInlineInstall";
 import { Badge, EmptyState } from "@/components/ui/Bits";
 import { Panel } from "@/components/ui/Panel";
 
@@ -49,18 +50,21 @@ export const TRIGGER_LABELS: Record<AppRelease["trigger"], string> = {
   rollback: "Geri dönüş",
 };
 
-export function AccessNotice({ denied, reason }: { denied: boolean; reason?: string | null }): ReactNode {
-  return (
-    <Panel>
-      {denied ? (
+export function AccessNotice({ denied, reason, onReady }: { denied: boolean; reason?: string | null; onReady?: () => void | Promise<void> }): ReactNode {
+  if (denied) {
+    return (
+      <Panel>
         <EmptyState icon={LockClosedIcon} title="Uygulama yayınlama kapalı" text={reason ?? "Uygulama işlemleri için yöneticinize başvurun."} />
-      ) : (
-        <EmptyState
-          icon={CubeIcon}
-          title="Uygulamalar modülü kapalı"
-          text="Açmak için sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın: sudo bash apps-module.sh enable"
-        />
-      )}
-    </Panel>
+      </Panel>
+    );
+  }
+  return (
+    <ModuleInlineInstall
+      moduleId="apps-runtime"
+      onReady={onReady}
+      title="Uygulamalar modülü kurulu değil"
+      description="Node.js, Python, Docker Compose ve mağaza uygulamalarını yayınlamak için yetkisiz rootless Docker tabanlı Uygulamalar modülünü tek tıkla kurun. Mevcut siteleriniz kesilmez."
+      installLabel="Uygulamalar modülünü kur"
+    />
   );
 }

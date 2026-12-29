@@ -13,7 +13,7 @@ const COLUMNS = "id, name, prefix, read_only, expires_at, last_used_at, created_
  * Anahtarla yapılamayanlar: anahtar ele geçerse hesabın kendisi, panelin
  * sürümü ve yedeklerin dış kopyası ele geçmesin.
  */
-const BLOCKED = /^\/api\/(auth|account|adminer|security|server\/update|backups\/(offsite|panel))(\/|$)/;
+const BLOCKED = /^\/api\/(auth|account|adminer|security|modules|server\/update|backups\/(offsite|panel))(\/|$)/;
 
 const hash = (token: string) => crypto.createHash("sha256").update(token).digest("hex");
 

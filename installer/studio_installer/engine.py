@@ -311,6 +311,10 @@ class Engine:
             self.command("bash", "panel-updater.sh", "install")
         except StepError:
             return "updater_failed"
+        try:
+            self.command("bash", "module-runner.sh", "install")
+        except StepError:
+            self.log("UYARI: module-runner.sh kurulamadı; Modül Merkezi sunucu tarafı sınırlı çalışabilir.")
         return None
 
     def step_health(self):

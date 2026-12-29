@@ -24,6 +24,7 @@ import { activeNavHref, isNavItemVisible, NAV_GROUPS, NAV_ITEMS, type Viewer } f
 import { explainSmtp, filterDeliveries, filterQueue, type Delivery, type QueuedMessage } from "./mail-server.js";
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { loadEnglish, translate } from "./i18n/index.js";
+import { filterModules, needsAttention, type ModuleItem } from "./modules.js";
 import { passwordProblem } from "@studio-panel/shared";
 
 let failures = 0;
@@ -291,6 +292,26 @@ async function await_i18n(): Promise<void> {
     assert.equal(translate("29 Dec 2026, 09:00 · artımlı"), "29 Dec 2026, 09:00 · incremental");
     assert.equal(translate("29 Dec 2026, 09:00 · artımlı yedeğini indir"), "Download the 29 Dec 2026, 09:00 · incremental backup");
     assert.equal(translate("SQL yükle"), "Load SQL");
+    assert.equal(translate("Modül Merkezi"), "Module Center");
+    assert.equal(translate("Güvenlik servisini kur"), "Install security service");
+  });
+
+  test("Modül Merkezi süzgeçleri ve sol menüde kullanılmayan Windows sayfası olmaması", () => {
+    const sample = (id: string, state: ModuleItem["state"], update = false): ModuleItem => ({
+      id, name: id, description: id, category: "security", target: "linux-host", target_label: "Linux",
+      dependencies: [], required_ram_mb: null, required_disk_mb: null, service_impact: "", manage_href: null,
+      installed_version: null, catalog_version: "3.1.0", update_available: update, state, state_detail: null,
+      primary_action: null, allowed_actions: [], reauth_actions: [], availability: "available", active_job: null, diagnostics: {},
+    });
+    const list = [sample("a", "installed_running", true), sample("b", "not_installed"), sample("c", "disconnected")];
+    assert.deepEqual(filterModules(list, "installed", "").map((m) => m.id), ["a"]);
+    assert.deepEqual(filterModules(list, "installable", "").map((m) => m.id), ["b"]);
+    assert.deepEqual(filterModules(list, "updates", "").map((m) => m.id), ["a"]);
+    assert.deepEqual(filterModules(list, "attention", "").map((m) => m.id), ["c"]);
+    assert.equal(needsAttention(sample("x", "installed_stopped")), true);
+    assert.equal(needsAttention(sample("y", "not_installed")), false);
+    const leftItems = NAV_GROUPS.flatMap((g) => g.items);
+    assert.equal(leftItems.some((item) => /windows|iis|mssql/i.test(item.href + item.label)), false, "Sol menüde kullanılmayan Windows sayfası olmamalı");
   });
 
   if (failures > 0) {

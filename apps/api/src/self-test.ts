@@ -39,6 +39,7 @@ import { runAgentSelfTest } from "./agent/self-test.js";
 import { runAppsSelfTest } from "./lib/apps-self-test.js";
 import { runArchiveSelfTest } from "./lib/archive-self-test.js";
 import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
+import { runModulesSelfTest } from "./lib/modules-self-test.js";
 import { runIdentitySelfTest } from "./lib/identity-self-test.js";
 import { runDbSafetySelfTest } from "./lib/db-safety-self-test.js";
 import { runServersSelfTest } from "./lib/servers-self-test.js";
@@ -3883,8 +3884,9 @@ async function main() {
     await runArchiveSelfTest();
     await runDbSafetySelfTest(server.pg);
 
-    // --- Panel guncelleme istekleri ---
+    // --- Panel guncelleme istekleri ve Modul Merkezi ---
     await runPanelUpdateSelfTest(server);
+    await runModulesSelfTest();
 
     console.log("✓ apps/api self-test geçti (gerçek DB + gerçek HTTP + gerçek cgroup/HetrixTools)");
   } finally {

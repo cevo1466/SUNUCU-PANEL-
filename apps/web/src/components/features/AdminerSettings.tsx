@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { CircleStackIcon } from "@heroicons/react/24/outline";
 import { api, ApiError } from "@/lib/api";
+import { isJobActive, modulesApi, type ModuleJob } from "@/lib/modules";
+import { ModuleJobProgress } from "@/components/features/modules/ModuleJobProgress";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { Button } from "@/components/ui/button";
 import { Badge, Field, LoadingRow, Note } from "@/components/ui/Bits";
@@ -39,6 +41,7 @@ export function AdminerSettings() {
   const [drivers, setDrivers] = useState<{ postgres: boolean; mysql: boolean } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [installJob, setInstallJob] = useState<ModuleJob | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -56,6 +59,39 @@ export function AdminerSettings() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!installJob || !isJobActive(installJob)) return;
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await modulesApi.job(installJob.id);
+        setInstallJob(res.job);
+        if (!isJobActive(res.job)) {
+          if (res.job.status === "succeeded") toast.ok("Adminer kuruldu");
+          await load();
+        }
+      } catch {
+        /* polling sürer */
+      }
+    }, 2_000);
+    return () => window.clearInterval(timer);
+  }, [installJob, load, toast]);
+
+  async function installAdminer() {
+    setBusy(true);
+    try {
+      const res = await modulesApi.act("adminer", {
+        action: "install",
+        idempotency_key: `adminer:install:${Math.floor(Date.now() / 10_000)}`,
+      });
+      setInstallJob(res.job);
+      toast.info("Adminer kurulumu başladı");
+    } catch (err) {
+      toast.error("Adminer kurulamadı", err instanceof ApiError ? err.message : "İşlem tamamlanmadı.");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function save() {
     setBusy(true);
@@ -93,11 +129,17 @@ export function AdminerSettings() {
       <PanelBody>
         <div className="sp-stack">
           {!installed && (
-            <Note tone="warn">
-              Adminer henüz kurulu değil. Sunucuda{" "}
-              <span className="sp-mono">sudo ops/scripts/install-adminer.sh</span> çalıştırıldıktan sonra
-              buradan başlatabilirsiniz.
-            </Note>
+            <div className="sp-stack" style={{ gap: 10 }}>
+              <Note tone="warn">
+                Adminer henüz kurulu değil. Tek tıkla kurup PostgreSQL ve MariaDB veritabanlarınızı tarayıcıdan yönetebilirsiniz.
+              </Note>
+              {installJob && <ModuleJobProgress job={installJob} />}
+              <div>
+                <Button size="sm" variant="primary" loading={busy} disabled={isJobActive(installJob)} onClick={() => void installAdminer()}>
+                  {isJobActive(installJob) ? "Kuruluyor..." : "Adminer'ı kur"}
+                </Button>
+              </div>
+            </div>
           )}
 
           {/*

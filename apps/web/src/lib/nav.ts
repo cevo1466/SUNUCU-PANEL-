@@ -481,6 +481,14 @@ export const TOOL_GROUPS: NavGroup[] = [
     title: "Sunucu",
     items: [
       {
+        href: "/tools/modules",
+        label: "Modül Merkezi",
+        description: "İsteğe bağlı servis ve modülleri tek tıkla kurma ve yönetme",
+        icon: Squares2X2Icon,
+        adminOnly: true,
+        keywords: ["modül", "modul", "module", "eklenti", "servis", "kur", "fail2ban", "waf", "clamav", "rspamd", "windows", "docker"],
+      },
+      {
         href: "/servers",
         label: "Sunucular",
         description: "Bağlı sunucular",

@@ -34,6 +34,10 @@ case "$ACTION" in
   service-ctl.sh|server-log.sh|rotate-logs.sh|quota-ctl.py|limits-ctl.py|waf-ctl.py|scan-ctl.py|mail-queue.py|mail-limits.py|spam-ctl.py|zone-ctl.py|access-ctl.py|state-ctl.py|mail-rules.py|imap-import.py|wp-ctl.py|diagnose.py|site-files.py|node-transit.sh)
     exec "$HERE/$ACTION" "$@"
     ;;
+  install-adminer.sh)
+    [ "$#" -eq 0 ] || fail "install-adminer.sh argüman almaz."
+    exec "$HERE/install-adminer.sh"
+    ;;
   mariadb-start)
     exec /usr/bin/mysqld_safe --user=mysql --datadir=/var/lib/mysql \
       --bind-address=127.0.0.1 --skip-networking=0 --port=3306

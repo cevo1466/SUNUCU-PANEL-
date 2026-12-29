@@ -284,6 +284,7 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/github-apps": "GitHub App bağlantısı eklendi",
   "DELETE /api/github-apps/:id": "GitHub App bağlantısı silindi",
   "POST /api/github-apps/:id/test": null,
+  "POST /api/modules/:id/actions": "Modül işlemi başlatıldı",
 };
 
 export function auditLabel(kind: "auth" | "change", action: string): string {

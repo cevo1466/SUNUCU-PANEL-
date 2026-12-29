@@ -3,6 +3,7 @@ import { z } from "zod";
 import { recordAuth } from "../lib/audit.js";
 import { addressSource } from "../lib/client-ip.js";
 import { askGuard, guardActor, GuardError } from "../lib/guard.js";
+import { inspectGuardState } from "../lib/modules.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { RootError } from "../lib/root.js";
 import {
@@ -135,9 +136,17 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/security/overview", async (request, reply) =>
     relay(reply, async () => {
       try {
-        return { installed: true, ...(await ask(request, "overview") as object) };
+        return { installed: true, state: "installed_running", ...(await ask(request, "overview") as object) };
       } catch (err) {
-        if (err instanceof GuardError && err.status === 503) return { installed: false };
+        if (err instanceof GuardError && err.status === 503) {
+          const real = await inspectGuardState();
+          return {
+            installed: false,
+            state: real.state,
+            detail: real.detail,
+            runner_available: real.runner_available,
+          };
+        }
         throw err;
       }
     }),

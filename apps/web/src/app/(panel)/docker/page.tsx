@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ArrowPathIcon, CubeIcon, LockClosedIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, LockClosedIcon } from "@heroicons/react/24/outline";
+import { ModuleInlineInstall } from "@/components/features/modules/ModuleInlineInstall";
 import { api, ApiError, type AccountRuntime, type DockerStatus, type ManagedServer } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { PageHeader, ToolsCrumb } from "@/components/layout/AppShell";
@@ -109,13 +110,13 @@ export default function DockerPage() {
         </Panel>
       ) : !status.enabled ? (
         <div className="sp-stack">
-          <Panel>
-            <EmptyState
-              icon={CubeIcon}
-              title="Uygulamalar modülü kapalı"
-              text="Açmak için sunucuda panelin kurulu olduğu klasörde şu komutu çalıştırın: sudo bash apps-module.sh enable"
-            />
-          </Panel>
+          <ModuleInlineInstall
+            moduleId="apps-runtime"
+            onReady={load}
+            title="Uygulamalar modülü kurulu değil"
+            description="Docker konteynerlerini ve uygulamaları yönetmek için Uygulamalar modülünü tek tıkla kurabilirsiniz. Mevcut siteleriniz etkilenmez."
+            installLabel="Uygulamalar modülünü kur"
+          />
           {serverId === null && <SystemContainers />}
         </div>
       ) : (
