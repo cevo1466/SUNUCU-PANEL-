@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AppError } from "../lib/apps.js";
 import { diagnosedDomain, INCIDENTS, runDiagnosis, visibleChecks, visibleFinding, type Incident, type Run } from "../lib/diagnose/incidents.js";
 import { repairIncident, repairPreview } from "../lib/diagnose/repairs.js";
-import { customerReply, technicalReport } from "../lib/diagnose/report.js";
+import { technicalReport } from "../lib/diagnose/report.js";
 import { SYMPTOMS, type Check, type Finding, type Symptom } from "../lib/diagnose/rules.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { RootError } from "../lib/root.js";
@@ -104,12 +104,10 @@ const diagnoseRoutes: FastifyPluginAsync = async (fastify) => {
     return view(await runOf(request, domain.id), admin(request));
   }));
 
-  /** Teknik rapor ve müşteri taslağı: ikisi de yalnız metindir, panel hiçbir yere göndermez. */
+  /** Teknik rapor: yalnız metindir, panel hiçbir yere göndermez. */
   fastify.get("/api/domains/:id/diagnosis/:run/texts", guarded(async (request) => {
     const domain = await domainOf(request), run = await runOf(request, domain.id);
-    const { rows: closed } = await fastify.pg.query<{ finding: Finding }>("SELECT finding FROM diagnosis_incidents WHERE domain_id = $1 AND closed_at BETWEEN $2::timestamptz - INTERVAL '1 day' AND $2::timestamptz + INTERVAL '1 minute'", [domain.id, run.created_at]);
-    const fixed = closed.map((row) => row.finding).filter((finding) => finding.shareable && !finding.admin_only && !run.findings.some((item) => item.cause === finding.cause));
-    return { technical: technicalReport(domain.domain_name, run, admin(request)), reply: customerReply(domain.domain_name, run, fixed) };
+    return { technical: technicalReport(domain.domain_name, run, admin(request)) };
   }));
 
   fastify.get("/api/domains/:id/diagnosis/incidents/:incident/repair", guarded(async (request) => {

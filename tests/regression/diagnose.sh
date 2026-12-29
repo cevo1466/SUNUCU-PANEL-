@@ -117,8 +117,8 @@ else fail 'WordPress imajı indirilemedi'; fi
 
 echo '» Metinler ve yetki'
 tani "$D" full
-api GET "/api/domains/$D/diagnosis/$RUN/texts"; REPLY="$(json .reply)"
-is 'müşteri yanıtı biçimi' 'Merhaba,|İyi Çalışmalar' "$(head -1 <<<"$REPLY")|$(tail -1 <<<"$REPLY")"
+api GET "/api/domains/$D/diagnosis/$RUN/texts"
+is 'müşteri yanıtı alanı kaldırıldı' 'false' "$(json 'has("reply")')"
 has 'teknik rapor kural sürümünü yazar' 'kural sürümü' "$(json .technical)"
 must POST "/api/domains/$D/customer-account" "{\"username\":\"musteri1\",\"email\":\"musteri@ornek.test\",\"password\":\"$TEST_PASSWORD\"}"
 login "$WORK/m.jar" musteri@ornek.test "$TEST_PASSWORD"

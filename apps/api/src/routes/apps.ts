@@ -1,4 +1,9 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
@@ -7,16 +12,19 @@ import {
   appIsLive,
   type AppFields,
   type AppRow,
+  archiveIdField,
   dataVolume,
   getApp,
   mergeEnv,
   open,
+  projectPathField,
   readEnv,
   repoField,
   seal,
   sourceFields,
   startRelease,
   UNFINISHED,
+  validateAppSource,
   validSignature,
   webhookRelease,
 } from "../lib/apps.js";
@@ -32,7 +40,7 @@ import { queueOffsiteSync } from "../lib/offsite.js";
 import { APP_SCOPE, localTarget } from "../lib/backup-storage.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { GitHubAppError, mintTokenForGitHubAppId } from "../lib/github-app.js";
-import { callTargetAgent, requireEnabledServer } from "../lib/servers.js";
+import { callTargetAgent, postArchiveToTargetAgent, requireEnabledServer } from "../lib/servers.js";
 import { STORE_APPS, storeApp } from "../lib/store.js";
 import { nodeDnsPreview, releaseDns, retryCertificate, settleDomain, switchDnsToNode } from "../lib/node-publishing.js";
 import { publishDomain, PublishError, publishPreview, type RuntimeSelection, switchPublishing } from "../lib/publishing.js";
@@ -56,7 +64,13 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       const own = error.issues.find((issue) => !/^(Invalid|Too|Unrecognized|Expected)/.test(issue.message));
       return reply.code(400).send(own ? { error: own.message } : invalidInput(error.issues));
     }
-    if (error instanceof AppPolicyError || error instanceof AppError || error instanceof AppsAgentError || error instanceof GitHubAppError || error instanceof RuntimeError) {
+    if (error instanceof AppsAgentError) {
+      return reply.code(error.status).send({
+        error: error.message,
+        ...(error.details && typeof error.details === "object" ? (error.details as Record<string, unknown>) : {}),
+      });
+    }
+    if (error instanceof AppPolicyError || error instanceof AppError || error instanceof GitHubAppError || error instanceof RuntimeError) {
       return reply.code(error.status).send({ error: error.message });
     }
     if (error instanceof PublishError) return reply.code(error.status).send({ error: error.message, ...(error.code && { code: error.code }) });
@@ -122,7 +136,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get("/api/apps", async (request) => {
     const { rows } = await fastify.pg.query(
-      `SELECT a.id, a.name, a.repo, a.branch, a.store_id, a.server_id, a.runtime, a.user_id, (SELECT username FROM users WHERE id = a.user_id) AS owner_name, s.name AS server_name, d.domain_name, d.ssl_status,
+      `SELECT a.id, a.name, a.source_type, a.repo, a.branch, a.project_path, a.store_id, a.server_id, a.runtime, a.user_id, (SELECT username FROM users WHERE id = a.user_id) AS owner_name, s.name AS server_name, d.domain_name, d.ssl_status,
               (a.webhook_encrypted IS NOT NULL) AS auto_deploy,
               (SELECT row_to_json(r) FROM (
                  SELECT id, status, error, commit_sha, message, kind, trigger, created_at, finished_at
@@ -287,6 +301,28 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
     return callTargetAgent(fastify.pg, targetFor(owner, body.server_id), "POST", "/branches", { repo: body.repo, token });
   });
   fastify.post("/api/apps/detect", async (request) => {
+    const raw = (request.body ?? {}) as Record<string, unknown>;
+    if (typeof raw.archive_id === "string" && raw.archive_id.trim()) {
+      const body = z
+        .object({
+          archive_id: archiveIdField,
+          root_dir: z.string().trim().max(200).default("").transform((v) => v.replace(/^\/+|\/+$/g, "")),
+          project_path: projectPathField.optional().default(null),
+          server_id: z.number().int().positive().nullable().default(null),
+          user_id: z.number().int().positive().nullable().default(null),
+        })
+        .parse(raw);
+      if (!body.archive_id) throw new AppError(400, "Geçersiz arşiv kimliği.");
+      const owner = await requireSourceAccess(request, body);
+      return callTargetAgent(
+        fastify.pg,
+        targetFor(owner, body.server_id),
+        "POST",
+        `/archives/${body.archive_id}/detect`,
+        { root: body.root_dir, project_path: body.project_path },
+        120_000,
+      );
+    }
     const body = sourceFields
       .extend({
         github_app_id: z.number().int().positive().nullable().optional(),
@@ -294,19 +330,181 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
         user_id: z.number().int().positive().nullable().default(null),
       })
       .parse(request.body);
-    const { repo, branch, root_dir, token, github_app_id, server_id } = body;
+    const { repo, branch, root_dir, token, github_app_id, server_id, project_path } = body;
     const owner = await requireSourceAccess(request, body);
     const read = async () => {
       const resolved = github_app_id ? await mintTokenForGitHubAppId(fastify.pg, github_app_id) : token;
-      return callTargetAgent(fastify.pg, targetFor(owner, server_id), "POST", "/detect", { repo, branch, root: root_dir, token: resolved, ...(owner !== null && { limited: true }) }, 330_000);
+      return callTargetAgent(
+        fastify.pg,
+        targetFor(owner, server_id),
+        "POST",
+        "/detect",
+        { repo, branch, root: root_dir, token: resolved, project_path, ...(owner !== null && { limited: true }) },
+        330_000,
+      );
     };
     // Aynı hesap art arda depo indirterek sunucuyu dolduramasın.
     return owner === null ? read() : withAccountLock(`detect:${owner}`, read);
   });
 
+  /** ZIP veya hazır `dotnet publish` paketini hedef uygulama ortamına güvenli biçimde yükler ve türünü algılar. */
+  fastify.post("/api/apps/upload-archive", async (request, reply) => {
+    const query = z
+      .object({
+        server_id: z.coerce.number().int().positive().nullable().optional().default(null),
+        user_id: z.coerce.number().int().positive().nullable().optional().default(null),
+        root_dir: z.string().trim().max(200).optional().default("").transform((v) => v.replace(/^\/+|\/+$/g, "")),
+        project_path: projectPathField.optional().default(null),
+      })
+      .parse(request.query ?? {});
+    const owner = await requireSourceAccess(request, { user_id: query.user_id, server_id: query.server_id });
+    if (query.server_id) await requireEnabledServer(fastify.pg, query.server_id);
+    else if (!appsModuleEnabled()) throw new AppError(409, "Uygulamalar modülü kapalı.");
+    const part = await request.file({ limits: { fileSize: 200 * 1024 * 1024, files: 1 } });
+    if (!part) throw new AppError(400, "Yüklenecek bir ZIP dosyası seçin.");
+    if (!part.filename.toLowerCase().endsWith(".zip")) {
+      part.file.resume();
+      throw new AppError(400, "Yalnız .zip uzantılı arşiv dosyaları yüklenebilir.");
+    }
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "sp-zip-up-"));
+    const tmpFile = path.join(tmpDir, "package.zip");
+    try {
+      await pipeline(part.file, fs.createWriteStream(tmpFile, { mode: 0o600 }));
+      if (part.file.truncated) throw new AppError(413, "ZIP dosyası izin verilen boyut sınırını aşıyor.");
+      const qs = new URLSearchParams();
+      if (query.root_dir) qs.set("root", query.root_dir);
+      if (query.project_path) qs.set("project_path", query.project_path);
+      if (owner !== null) qs.set("limited", "1");
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      const result = await postArchiveToTargetAgent<{
+        archive_id: string;
+        size_bytes: number;
+        sha256: string;
+        plan: unknown;
+        detect_error?: string;
+      }>(fastify.pg, targetFor(owner, query.server_id), `/archives${suffix}`, tmpFile);
+      reply.code(201);
+      return result;
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  fastify.post("/api/apps/:id/upload-archive", async (request, reply) => {
+    const app = await appOf(request);
+    if (app.store_id) throw new AppError(409, "Mağaza uygulamasına ZIP paketi yüklenemez.");
+    requireSettled(app);
+    const query = z
+      .object({
+        deploy: z.enum(["0", "1"]).optional().default("0"),
+        source_type: z.enum(["zip", "publish"]).optional(),
+      })
+      .parse(request.query ?? {});
+    const part = await request.file({ limits: { fileSize: 200 * 1024 * 1024, files: 1 } });
+    if (!part) throw new AppError(400, "Yüklenecek bir ZIP dosyası seçin.");
+    if (!part.filename.toLowerCase().endsWith(".zip")) {
+      part.file.resume();
+      throw new AppError(400, "Yalnız .zip uzantılı arşiv dosyaları yüklenebilir.");
+    }
+    const tmpDir = await fsp.mkdtemp(path.join(os.tmpdir(), "sp-zip-app-"));
+    const tmpFile = path.join(tmpDir, "package.zip");
+    try {
+      await pipeline(part.file, fs.createWriteStream(tmpFile, { mode: 0o600 }));
+      if (part.file.truncated) throw new AppError(413, "ZIP dosyası izin verilen boyut sınırını aşıyor.");
+      const qs = new URLSearchParams();
+      if (app.root_dir) qs.set("root", app.root_dir);
+      if (app.project_path) qs.set("project_path", app.project_path);
+      if (app.user_id !== null) qs.set("limited", "1");
+      const suffix = qs.toString() ? `?${qs.toString()}` : "";
+      const result = await postArchiveToTargetAgent<{
+        archive_id: string;
+        size_bytes: number;
+        sha256: string;
+        plan: { kind?: string } | null;
+        detect_error?: string;
+      }>(fastify.pg, app.agent_target, `/archives${suffix}`, tmpFile);
+      const nextSourceType = query.source_type ?? (result.plan?.kind === "dotnet-publish" ? "publish" : "zip");
+      await fastify.pg.query(
+        "UPDATE apps SET source_type = $2, source_archive_id = $3 WHERE id = $1",
+        [app.id, nextSourceType, result.archive_id],
+      );
+      let release_id: number | null = null;
+      if (query.deploy === "1" && !result.detect_error) {
+        release_id = await startRelease(fastify.pg, { ...app, source_type: nextSourceType, source_archive_id: result.archive_id }, "manual");
+      }
+      reply.code(201);
+      return { ...result, source_type: nextSourceType, release_id };
+    } finally {
+      await fsp.rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  /**
+   * EF Core migration önizleme ve onaylı uygulama akışı.
+   * Müşterinin veritabanı şeması yayın sırasında asla izinsiz değiştirilmez;
+   * her şema geçişi ayrı önizleme, yedek doğrulaması ve açık yetkili onayı gerektirir.
+   */
+  fastify.get("/api/apps/:id/ef-migrations", async (request) => {
+    const app = await appOf(request);
+    const { rows } = await fastify.pg.query(
+      `SELECT m.id, m.database_engine, m.migration_name, m.preview_sql, m.backup_ref, m.status,
+              m.created_at, m.approved_at, m.applied_at, m.output,
+              (SELECT username FROM users WHERE id = m.created_by) AS created_by_name,
+              (SELECT username FROM users WHERE id = m.approved_by) AS approved_by_name
+         FROM app_ef_migrations m
+        WHERE m.app_id = $1
+        ORDER BY m.id DESC LIMIT 30`,
+      [app.id],
+    );
+    return { migrations: rows };
+  });
+
+  fastify.post("/api/apps/:id/ef-migrations/preview", async (request, reply) => {
+    const app = await appOf(request);
+    const body = z
+      .object({
+        database_engine: z.enum(["postgresql", "mariadb", "mssql"]),
+        migration_name: z.string().trim().min(1, "Geçiş adı gerekli.").max(120),
+        preview_sql: z.string().trim().min(1, "Önizleme SQL betiği gerekli.").max(200_000),
+        backup_ref: z.string().trim().max(255).nullish().transform((v) => v || null),
+      })
+      .parse(request.body);
+    const { rows } = await fastify.pg.query(
+      `INSERT INTO app_ef_migrations (app_id, database_engine, migration_name, preview_sql, backup_ref, status, created_by)
+       VALUES ($1, $2, $3, $4, $5, 'previewed', $6)
+       RETURNING id, database_engine, migration_name, preview_sql, backup_ref, status, created_at`,
+      [app.id, body.database_engine, body.migration_name, body.preview_sql, body.backup_ref, request.currentUser!.id],
+    );
+    reply.code(201);
+    return { migration: rows[0] };
+  });
+
+  fastify.post("/api/apps/:id/ef-migrations/:migrationId/approve", async (request) => {
+    const app = await appOf(request);
+    const migrationId = parseIdParam((request.params as { migrationId: string }).migrationId);
+    if (migrationId === null) throw new AppError(400, "Geçersiz geçiş kaydı.");
+    const body = z
+      .object({
+        confirm: z.literal(true, { message: "Onay kutusunu işaretlemeden şema geçişi onaylanamaz." }),
+        backup_ref: z.string().trim().min(1, "Onaydan önce alınmış bir veritabanı yedeği referansı girin.").max(255),
+        note: z.string().trim().max(500).optional(),
+      })
+      .parse(request.body);
+    const { rows } = await fastify.pg.query(
+      `UPDATE app_ef_migrations
+          SET status = 'approved', backup_ref = $3, approved_by = $4, approved_at = NOW(),
+              output = COALESCE($5, 'Yedek doğrulandı ve yetkili tarafından onaylandı.')
+        WHERE id = $1 AND app_id = $2 AND status = 'previewed'
+      RETURNING id, database_engine, migration_name, backup_ref, status, approved_at, output`,
+      [migrationId, app.id, body.backup_ref, request.currentUser!.id, body.note ?? null],
+    );
+    if (!rows[0]) throw new AppError(404, "Onaylanacak bekleyen EF Core şema geçişi bulunamadı.");
+    return { migration: rows[0] };
+  });
+
   const columns = (fields: AppFields) => [
-    fields.repo, fields.branch, fields.root_dir, fields.build_command, fields.start_command, fields.port,
-    fields.health_path, fields.data_path, fields.memory_mb, fields.cpus, fields.compose_service,
+    fields.source_type, fields.repo, fields.branch, fields.root_dir, fields.project_path, fields.run_tests, fields.source_archive_id,
+    fields.build_command, fields.start_command, fields.port, fields.health_path, fields.data_path, fields.memory_mb, fields.cpus, fields.compose_service,
   ];
 
   fastify.post("/api/apps", async (request, reply) => {
@@ -318,6 +516,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
         user_id: z.number().int().positive().nullable().default(null),
       })
       .parse(request.body);
+    validateAppSource(fields);
     const owner = await resolveOwner(fastify.pg, request.currentUser!, fields.user_id);
     const name = nameFor(owner, fields.name);
     request.auditTarget = name;
@@ -331,9 +530,9 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       const quotaError = await checkAppQuota(fastify.pg, { ownerId: owner, domainId: fields.domain_id }, { memory_mb: fields.memory_mb, cpus: fields.cpus });
       if (quotaError) throw new AppError(409, quotaError);
       return fastify.pg.query<AppRow>(
-        `INSERT INTO apps (repo, branch, root_dir, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
-                           compose_service, name, domain_id, server_id, github_app_id, env_encrypted, token_encrypted, user_id, runtime)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING *`,
+        `INSERT INTO apps (source_type, repo, branch, root_dir, project_path, run_tests, source_archive_id, build_command, start_command, port, health_path, data_path, memory_mb, cpus,
+                           compose_service, name, domain_id, server_id, github_app_id, env_encrypted, token_encrypted, nuget_config_encrypted, user_id, runtime)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24) RETURNING *`,
         [
           ...columns(fields),
           name,
@@ -342,6 +541,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
           fields.github_app_id,
           seal(JSON.stringify(mergeEnv(fields.env, {}))),
           fields.token && seal(fields.token),
+          fields.nuget_config && seal(fields.nuget_config),
           owner,
           runtimeFor(owner, fields.server_id),
         ],
@@ -357,7 +557,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.get("/api/apps/:id", async (request) => {
-    const { env_encrypted, token_encrypted, webhook_encrypted, redeploy: _redeploy, ...app } = await appOf(request);
+    const { env_encrypted, token_encrypted, webhook_encrypted, nuget_config_encrypted, redeploy: _redeploy, ...app } = await appOf(request);
     const [{ rows: ownerRows }, { rows: domains }, { rows: releases }, { rows: serverRows }, running] = await Promise.all([
       fastify.pg.query<{ username: string }>("SELECT username FROM users WHERE id = $1", [app.user_id]),
       fastify.pg.query("SELECT domain_name, ssl_status, runtime_type FROM domains WHERE id = $1", [app.domain_id]),
@@ -389,6 +589,7 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       cpus: Number(app.cpus),
       env_names: Object.keys(readEnv({ env_encrypted })).sort(),
       has_token: token_encrypted !== null,
+      has_nuget_config: Boolean(nuget_config_encrypted),
       auto_deploy: webhook_encrypted !== null,
       domain: domains[0] ?? null,
       releases,
@@ -416,15 +617,23 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       });
       return { ok: true };
     }
-    const { remove_token, github_app_id, ...body } = z
+    const { remove_token, remove_nuget_config, github_app_id, ...body } = z
       .object({
         remove_token: z.boolean().default(false),
+        remove_nuget_config: z.boolean().default(false),
         github_app_id: z.number().int().positive().nullable().optional(),
       })
       .loose()
       .parse(request.body);
-    const fields = appFields.parse({ ...body, name: app.name });
+    const fields = appFields.parse({
+      source_type: app.source_type ?? "git",
+      source_archive_id: app.source_archive_id ?? null,
+      ...body,
+      name: app.name,
+    });
+    validateAppSource(fields);
     const token = fields.token ? seal(fields.token) : remove_token ? null : app.token_encrypted;
+    const nugetConfig = fields.nuget_config ? seal(fields.nuget_config) : remove_nuget_config ? null : (app.nuget_config_encrypted ?? null);
     const nextGithubAppId = github_app_id === undefined ? (app.github_app_id ?? null) : github_app_id;
     const rights = await ownerRights(app.user_id);
     if (rights && fields.compose_service && !rights.compose) throw new AppPolicyError(403, "Paketinizde Docker Compose projeleri kapalı.");
@@ -436,9 +645,10 @@ const appsRoutes: FastifyPluginAsync = async (fastify) => {
       const quotaError = await checkAppQuota(fastify.pg, { ownerId: app.user_id, domainId: app.domain_id }, { memory_mb: fields.memory_mb, cpus: fields.cpus, excludeAppId: app.id });
       if (quotaError) throw new AppError(409, quotaError);
       await fastify.pg.query(
-        `UPDATE apps SET repo = $1, branch = $2, root_dir = $3, build_command = $4, start_command = $5, port = $6, health_path = $7,
-                data_path = $8, memory_mb = $9, cpus = $10, compose_service = $11, env_encrypted = $12, token_encrypted = $13, github_app_id = $14 WHERE id = $15`,
-        [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, nextGithubAppId, app.id],
+        `UPDATE apps SET source_type = $1, repo = $2, branch = $3, root_dir = $4, project_path = $5, run_tests = $6, source_archive_id = $7,
+                build_command = $8, start_command = $9, port = $10, health_path = $11, data_path = $12, memory_mb = $13, cpus = $14, compose_service = $15,
+                env_encrypted = $16, token_encrypted = $17, nuget_config_encrypted = $18, github_app_id = $19 WHERE id = $20`,
+        [...columns(fields), seal(JSON.stringify(mergeEnv(fields.env, readEnv(app)))), token, nugetConfig, nextGithubAppId, app.id],
       );
     });
     return { ok: true };

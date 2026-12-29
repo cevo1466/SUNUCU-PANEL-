@@ -5,8 +5,9 @@ import type { Readable } from "node:stream";
 import Fastify from "fastify";
 import { z, ZodError } from "zod";
 import { demuxLogs, DockerError, summarizeStats, type DockerClient, type RawStats } from "./docker.js";
+import { DetectError } from "./detect.js";
 import { NODE_LOG_SOURCES, readNodeInfo, readNodeLogs, readNodeMetrics, readNodeServices, restartNodeService } from "./node.js";
-import { type AppBackup, appName, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
+import { type AppBackup, appName, archiveId, backupId, branchesInput, importInput, packageInput, releaseInput, rollbackInput, sourceInput, type Releases } from "./releases.js";
 import { containerConfig, containerInput, containerUpdateInput, imageRef, limitsInput, MANAGED, NAME_PREFIX, objectId, resourceName } from "./spec.js";
 import { type NodeWeb, siteInput, siteName } from "./web.js";
 
@@ -96,6 +97,8 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
   app.setErrorHandler((err, _request, reply) => {
     if (err instanceof ZodError) {
       reply.code(400).send({ error: err.issues[0]?.message ?? "Geçersiz istek." });
+    } else if (err instanceof DetectError) {
+      reply.code(422).send({ error: err.message, ...(err.plan ? { plan: err.plan } : {}) });
     } else if (err instanceof DockerError) {
       reply.code(err.status).send({ error: err.message });
     } else {
@@ -557,6 +560,39 @@ export function buildAgent(docker: DockerClient, releases: Releases, options: Ag
   });
   // Gövde belleğe alınmaz, olduğu gibi diske akar.
   app.addContentTypeParser("application/gzip", (_request, payload, done) => done(null, payload));
+  app.addContentTypeParser("application/zip", (_request, payload, done) => done(null, payload));
+  app.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+  app.post("/v1/archives", { bodyLimit: 210 * 1024 * 1024 }, async (request, reply) => {
+    const query = z
+      .object({
+        root: sourceInput.shape.root.optional(),
+        project_path: sourceInput.shape.project_path.optional(),
+        limited: z.enum(["0", "1"]).optional(),
+      })
+      .parse(request.query ?? {});
+    const saved = await releases.saveArchive(request.body as Readable, {
+      root: query.root ?? "",
+      project_path: query.project_path ?? null,
+      limited: query.limited === "1",
+    });
+    reply.code(201);
+    return saved;
+  });
+  app.post("/v1/archives/:id/detect", async (request) => {
+    const id = archiveId.parse((request.params as { id: string }).id);
+    const body = z
+      .object({
+        root: sourceInput.shape.root.default(""),
+        project_path: sourceInput.shape.project_path,
+      })
+      .strict()
+      .parse(request.body ?? {});
+    return releases.inspectArchive(id, body.root, body.project_path);
+  });
+  app.delete("/v1/archives/:id", async (request) => {
+    await releases.deleteArchive(archiveId.parse((request.params as { id: string }).id));
+    return { ok: true };
+  });
   app.put("/v1/apps/:name/backups/:id/data", { bodyLimit: Number.MAX_SAFE_INTEGER }, async (request, reply) => {
     const { name, id } = backupParams.parse(request.params);
     const meta = importInput.parse({ ...(request.query as object), id });

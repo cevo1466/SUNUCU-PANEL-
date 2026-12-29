@@ -1,16 +1,15 @@
 "use client";
 
 import { useCallback, useState } from "react";
-import { ChatBubbleLeftRightIcon, CheckCircleIcon, ExclamationTriangleIcon, InformationCircleIcon, LifebuoyIcon, QuestionMarkCircleIcon } from "@heroicons/react/24/outline";
+import { CheckCircleIcon, ExclamationTriangleIcon, InformationCircleIcon, LifebuoyIcon, QuestionMarkCircleIcon } from "@heroicons/react/24/outline";
 import type { Domain } from "@/lib/api";
 import { diagnosisRun, diagnosisTexts, REASON_LABEL, runDiagnosis, SERVICE_LABEL, siteDiagnosis, SYMPTOMS, type Check, type DiagnosisRun, type Incident, type Service } from "@/lib/diagnosis";
 import { formatDateTime } from "@/lib/format";
 import { useAction, useResource } from "@/lib/useResource";
-import { Badge, EmptyState, Field } from "@/components/ui/Bits";
+import { Badge, EmptyState } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { Loaded } from "@/components/ui/Loaded";
-import { Modal } from "@/components/ui/Modal";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { FindingCard, RepairDialog } from "./Finding";
 
@@ -29,7 +28,6 @@ export function SiteDiagnosis({ domain }: { domain: Domain }) {
   const { busy, run } = useAction();
   const [shown, setShown] = useState<DiagnosisRun | null>(null);
   const [repairing, setRepairing] = useState<Incident | null>(null);
-  const [reply, setReply] = useState<string | null>(null);
 
   async function measure(symptom: string) {
     const result = await run(() => runDiagnosis(domain.id, symptom), undefined, symptom);
@@ -65,13 +63,7 @@ export function SiteDiagnosis({ domain }: { domain: Domain }) {
                   title={current.findings.length ? `${current.findings.length} bulgu` : "Sorun bulunmadı"}
                   note={`${current.symptom_label}, ${formatDateTime(current.created_at)} (${REASON_LABEL[current.reason]})`}
                   actions={
-                    <>
-                      <CopyButton size="sm" label="Teknik raporu kopyala" text={async () => (await diagnosisTexts(domain.id, current.id)).technical} />
-                      <Button size="sm" loading={busy === "reply"} onClick={async () => { const texts = await run(() => diagnosisTexts(domain.id, current.id), undefined, "reply"); if (texts) setReply(texts.reply); }}>
-                        <ChatBubbleLeftRightIcon aria-hidden="true" />
-                        Müşteri yanıtı hazırla
-                      </Button>
-                    </>
+                    <CopyButton size="sm" label="Teknik raporu kopyala" text={async () => (await diagnosisTexts(domain.id, current.id)).technical} />
                   }
                 />
                 {current.findings.length > 0 ? (
@@ -143,17 +135,6 @@ export function SiteDiagnosis({ domain }: { domain: Domain }) {
         }}
       </Loaded>
       <RepairDialog incident={repairing} onClose={() => setRepairing(null)} onDone={(value) => { setShown(value); void data.reload(); }} />
-      <Modal
-        open={reply !== null}
-        onClose={() => setReply(null)}
-        wide
-        title="Müşteri yanıtı"
-        footer={<><Button onClick={() => setReply(null)}>Kapat</Button><CopyButton variant="primary" text={reply ?? ""} /></>}
-      >
-        <Field label="Taslak" hint="Yalnız ölçülmüş ve paylaşılabilir bulgular yazılır. Panel bu metni kimseye göndermez; düzenleyip kendiniz gönderin.">
-          <textarea className="sp-textarea" rows={12} value={reply ?? ""} onChange={(event) => setReply(event.target.value)} />
-        </Field>
-      </Modal>
     </div>
   );
 }

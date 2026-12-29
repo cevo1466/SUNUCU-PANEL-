@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { api, ApiError, type AppAccess, type AppBackup, type AppDetail, type AppRelease, type Customer, type Domain, type RuntimeSelection } from "@/lib/api";
+import { api, ApiError, type AppAccess, type AppBackup, type AppDetail, type AppEfMigration, type AppRelease, type Customer, type Domain, type RuntimeSelection } from "@/lib/api";
 import { formatBytes, formatDateTime } from "@/lib/format";
 import { PageHeader } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
@@ -14,7 +14,7 @@ import { Modal } from "@/components/ui/Modal";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
-import { EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/components/features/apps/AppFields";
+import { DotnetDatabaseHelper, EnvFields, formOf, RuntimeFields, SourceFields, toInput } from "@/components/features/apps/AppFields";
 import { Environment } from "@/components/features/apps/Environment";
 import { NodeDns } from "@/components/features/apps/NodeDns";
 import { AttachWarning, DetachPreview } from "@/components/features/apps/DomainSwitch";
@@ -636,12 +636,17 @@ function Settings({ app, reload, admin, compose }: { app: AppDetail; reload: () 
   const [error, setError] = useState<string | null>(null);
   const change = (part: Partial<typeof form>) => setForm((current) => ({ ...current, ...part }));
   const kind = useMemo(() => app.releases.find((release) => release.kind)?.kind, [app.releases]);
+  const isDotnet = kind === "dotnet" || kind === "dotnet-publish" || kind === "blazor-wasm" || Boolean(app.project_path) || app.source_type === "publish";
 
   async function save() {
     setSaving(true);
     setError(null);
     try {
-      await api.updateApp(app.id, { ...toInput(form), remove_token: form.remove_token });
+      await api.updateApp(app.id, {
+        ...toInput(form),
+        remove_token: form.remove_token,
+        remove_nuget_config: form.remove_nuget_config,
+      });
       setForm(formOf(await api.getApp(app.id)));
       toast.ok("Ayarlar kaydedildi", "Bir sonraki yayında geçerli olur.");
       await reload();
@@ -657,9 +662,25 @@ function Settings({ app, reload, admin, compose }: { app: AppDetail; reload: () 
       <Panel>
         <PanelHead title="Kaynak" note={kind ? (KIND_LABELS[kind] ?? kind) : undefined} />
         <PanelBody>
-          <SourceFields form={form} onChange={change} hasToken={app.has_token} serverId={app.server_id} ownerId={app.user_id} />
+          <SourceFields
+            form={form}
+            onChange={change}
+            hasToken={app.has_token}
+            hasNugetConfig={app.has_nuget_config}
+            serverId={app.server_id}
+            ownerId={app.user_id}
+            dotnetMode={isDotnet}
+          />
         </PanelBody>
       </Panel>
+      {isDotnet && (
+        <Panel>
+          <PanelHead title="Veritabanı bağlantısı (isteğe bağlı)" note="PostgreSQL, MariaDB veya uzak SQL Server" />
+          <PanelBody>
+            <DotnetDatabaseHelper form={form} onChange={change} />
+          </PanelBody>
+        </Panel>
+      )}
       <Panel>
         <PanelHead title="Ortam değişkenleri" />
         <PanelBody>
@@ -683,10 +704,213 @@ function Settings({ app, reload, admin, compose }: { app: AppDetail; reload: () 
         </Button>
         <span className="sp-hint">Değişiklikler bir sonraki yayında geçerli olur.</span>
       </div>
+      {isDotnet && <EfMigrationsPanel app={app} />}
       {admin && <Owner app={app} reload={reload} />}
       {admin && <Environment app={app} reload={reload} />}
       <RemoveApp app={app} admin={admin} />
     </div>
+  );
+}
+
+/** EF Core şema geçişleri: ayrı önizleme, yedek referansı ve açık yetkili onayı. */
+function EfMigrationsPanel({ app }: { app: AppDetail }) {
+  const toast = useToast();
+  const [items, setItems] = useState<AppEfMigration[]>([]);
+  const [engine, setEngine] = useState<"postgresql" | "mariadb" | "mssql">("postgresql");
+  const [migrationName, setMigrationName] = useState("");
+  const [previewSql, setPreviewSql] = useState("");
+  const [backupRef, setBackupRef] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [approving, setApproving] = useState<AppEfMigration | null>(null);
+  const [approveBackup, setApproveBackup] = useState("");
+  const [approveConfirm, setApproveConfirm] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await api.listEfMigrations(app.id);
+      setItems(res.migrations);
+    } catch {
+      /* */
+    }
+  }, [app.id]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  async function createPreview() {
+    setBusy(true);
+    try {
+      await api.previewEfMigration(app.id, {
+        database_engine: engine,
+        migration_name: migrationName.trim(),
+        preview_sql: previewSql.trim(),
+        backup_ref: backupRef.trim() || null,
+      });
+      setMigrationName("");
+      setPreviewSql("");
+      setBackupRef("");
+      toast.ok("EF Core önizlemesi kaydedildi", "Veritabanında henüz değişiklik yapılmadı.");
+      await refresh();
+    } catch (err) {
+      toast.error("Önizleme kaydedilemedi", errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approve() {
+    if (!approving || !approveConfirm || !approveBackup.trim()) return;
+    setBusy(true);
+    try {
+      await api.approveEfMigration(app.id, approving.id, {
+        confirm: true,
+        backup_ref: approveBackup.trim(),
+      });
+      toast.ok("EF Core şema geçişi onaylandı", approving.migration_name);
+      setApproving(null);
+      setApproveBackup("");
+      setApproveConfirm(false);
+      await refresh();
+    } catch (err) {
+      toast.error("Onaylanamadı", errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Panel>
+        <PanelHead title="EF Core şema geçişleri" note="İzinsiz otomatik şema değişikliği yapılmaz" />
+        <PanelBody>
+          <div className="sp-stack">
+            <Note tone="info">
+              Studio Panel müşteri veritabanı şemasını yayın sırasında kendiliğinden değiştirmez. Önce SQL betiğini önizleme olarak kaydedin,
+              veritabanı yedeğini doğrulayın ve yetkili onayı verin.
+            </Note>
+            <div className="sp-grid-2">
+              <Field label="Veritabanı motoru">
+                <select className="sp-input" value={engine} onChange={(e) => setEngine(e.target.value as "postgresql" | "mariadb" | "mssql")}>
+                  <option value="postgresql">PostgreSQL</option>
+                  <option value="mariadb">MariaDB / MySQL</option>
+                  <option value="mssql">Microsoft SQL Server</option>
+                </select>
+              </Field>
+              <Field label="Geçiş adı">
+                <input
+                  className="sp-input sp-mono"
+                  value={migrationName}
+                  placeholder="20261229_AddOrders"
+                  onChange={(e) => setMigrationName(e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field label="Önizleme SQL betiği (dotnet ef migrations script --idempotent)">
+              <textarea
+                className="sp-input sp-mono"
+                rows={4}
+                value={previewSql}
+                placeholder="CREATE TABLE ..."
+                onChange={(e) => setPreviewSql(e.target.value)}
+              />
+            </Field>
+            <Field label="Yedek referansı (isteğe bağlı, onayda zorunlu)">
+              <input
+                className="sp-input sp-mono"
+                value={backupRef}
+                placeholder="backup-2026-12-29.sql.gz"
+                onChange={(e) => setBackupRef(e.target.value)}
+              />
+            </Field>
+            <div>
+              <Button
+                size="sm"
+                type="button"
+                loading={busy}
+                disabled={!migrationName.trim() || !previewSql.trim()}
+                onClick={() => void createPreview()}
+              >
+                Önizleme kaydı oluştur
+              </Button>
+            </div>
+            {items.length > 0 && (
+              <div className="sp-table-wrap">
+                <table className="sp-table sp-table--stack">
+                  <thead>
+                    <tr>
+                      <th>Geçiş</th>
+                      <th>Motor</th>
+                      <th>Durum</th>
+                      <th>Yedek</th>
+                      <th className="sp-cell-actions">İşlem</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {items.map((item) => (
+                      <tr key={item.id}>
+                        <td className="sp-mono">{item.migration_name}</td>
+                        <td data-label="Motor">{item.database_engine}</td>
+                        <td data-label="Durum">
+                          <Badge tone={item.status === "approved" || item.status === "applied" ? "ok" : "info"}>
+                            {item.status === "approved" ? "Onaylandı" : item.status === "applied" ? "Uygulandı" : "Önizlendi"}
+                          </Badge>
+                        </td>
+                        <td data-label="Yedek" className="sp-mono">{item.backup_ref ?? "—"}</td>
+                        <td className="sp-cell-actions">
+                          {item.status === "previewed" && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              onClick={() => {
+                                setApproving(item);
+                                setApproveBackup(item.backup_ref ?? "");
+                                setApproveConfirm(false);
+                              }}
+                            >
+                              Yedekle onayla
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </PanelBody>
+      </Panel>
+      <Modal open={approving !== null} onClose={() => setApproving(null)} title={`EF Core geçişini onayla: ${approving?.migration_name ?? ""}`}>
+        {approving && (
+          <div className="sp-stack">
+            <pre className="sp-pre" style={{ maxHeight: 220, overflow: "auto" }}>
+              {approving.preview_sql}
+            </pre>
+            <Field label="Doğrulanmış veritabanı yedeği">
+              <input
+                className="sp-input sp-mono"
+                value={approveBackup}
+                placeholder="backup-2026-12-29.sql.gz"
+                onChange={(e) => setApproveBackup(e.target.value)}
+              />
+            </Field>
+            <label className="sp-row">
+              <input type="checkbox" checked={approveConfirm} onChange={(e) => setApproveConfirm(e.target.checked)} />
+              SQL önizlemesini inceledim ve veritabanı yedeğinin alındığını onaylıyorum
+            </label>
+            <div className="sp-row">
+              <Button variant="primary" loading={busy} disabled={!approveConfirm || !approveBackup.trim()} onClick={() => void approve()}>
+                Onayla
+              </Button>
+              <Button variant="secondary" onClick={() => setApproving(null)}>
+                Vazgeç
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </>
   );
 }
 

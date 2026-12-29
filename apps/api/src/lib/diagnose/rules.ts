@@ -578,6 +578,45 @@ const RULES: Rule[] = [
     },
   },
   {
+    id: "web.dotnet", service: "web", label: "ASP.NET Core çalışma ortamı",
+    needs: (f) => (f.app_dotnet ? [f.app_dotnet] : []),
+    run: (facts, { warn }) => {
+      const value = facts.app_dotnet?.value;
+      if (!value) return undefined;
+      const out: Finding[] = [];
+      const base = { rule: "web.dotnet", service: "web" as const, certainty: "certain" as const, confidence: "Ölçüm uygulama servisi ve yayın kaydından okundu." };
+      if (value.active_release === 0 || value.last_status === "failed") {
+        out.push({
+          ...base,
+          cause: "dotnet:release",
+          severity: value.active_release === 0 ? "critical" : "warning",
+          title: value.active_release === 0 ? "ASP.NET Core uygulaması yayında değil" : "Son ASP.NET Core yayını başarısız oldu",
+          expected: "Sağlıklı çalışan aktif ASP.NET Core sürümü",
+          actual: value.last_error ?? (value.active_release === 0 ? "Aktif konteyner yok" : `Son durum: ${value.last_status}`),
+          evidence: [evidence(facts.app_dotnet!, `${value.app_name}: aktif #${value.active_release ?? "?"}, son durum ${value.last_status ?? "yok"}`)],
+          action: "Uygulamalarım sayfasından son yayın günlüğünü inceleyin. Önceki sağlıklı sürüm varsa yayında kalır; hatayı düzeltip yeniden yayınlayın.",
+          shareable: "Uygulamanın son sürümü başlatılamadı; yayın günlükleri kontrol ediliyor.",
+        });
+      }
+      if (value.active_release && !value.has_dp_keys_volume) {
+        out.push({
+          ...base,
+          cause: "dotnet:dataprotection",
+          severity: "warning",
+          title: "Data Protection anahtarları kalıcı alanda değil",
+          expected: "İzole kalıcı Data Protection anahtar hacmi",
+          actual: "Kalıcı anahtar hacmi bağlı görünmüyor",
+          evidence: [evidence(facts.app_dotnet!, `${value.app_name}: kalıcı anahtar hacmi eksik`)],
+          action: "Yeniden başlatma ve geri dönüşlerde oturum çerezlerinin geçerli kalması için uygulamayı yeniden yayınlayın.",
+        });
+      }
+      if (facts.panel.ssl && value.active_release && !value.forwarded_headers_enabled) {
+        warn("ASPNETCORE_FORWARDEDHEADERS_ENABLED tanımlı görünmüyor; HTTPS yönlendirmeleri için UseForwardedHeaders yapılandırmasını kontrol edin.");
+      }
+      return out.length ? out : `${value.app_name} çalışıyor (#${value.active_release ?? "?"}), Data Protection kalıcı`;
+    },
+  },
+  {
     id: "resource.backup", service: "resource", label: "Son yedek",
     needs: (f) => (f.backup ? [f.backup] : []),
     run: (facts, { warn }) => {

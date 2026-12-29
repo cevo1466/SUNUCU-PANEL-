@@ -106,4 +106,13 @@ export interface Facts {
   server?: Measured<ServerFacts>;
   backup?: Measured<{ last_at: string | null }>;
   changes?: Measured<Array<{ at: string; label: string }>>;
+  app_dotnet?: Measured<{
+    app_name: string;
+    kind: string;
+    active_release: number | null;
+    last_status: string | null;
+    last_error: string | null;
+    has_dp_keys_volume: boolean;
+    forwarded_headers_enabled: boolean;
+  }>;
 }

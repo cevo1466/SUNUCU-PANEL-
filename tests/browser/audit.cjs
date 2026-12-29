@@ -215,7 +215,7 @@ async function main() {
       `/domains/${D_ATOLYE}?tab=ftp`, `/domains/${D_ATOLYE}?tab=cron`,
       "/mail", "/wordpress", "/diagnosis", "/backups", "/migration",
       "/customers", `/customers/${ATOLYE_ID}`, "/plans", "/subscriptions", "/reports",
-      "/tools", "/tools/modules", "/license", "/security", "/security/ssh", "/server", "/settings", "/account",
+      "/tools", "/tools/modules", "/apps/new", "/license", "/security", "/security/ssh", "/server", "/settings", "/account",
     ];
     for (const width of [1280, 390]) {
       const s = await openContext(browser, { width, theme: "light", lang: "tr", email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
@@ -225,7 +225,12 @@ async function main() {
         ok(`yönetici ${route} (${width}px): HTTP 200`, status === 200, `HTTP ${status}`);
         await checkLayoutAndContrast(s.page, `yönetici ${route} (${width}px)`);
         ok(`yönetici ${route} (${width}px): konsol/ağ hatası yok`, s.errors.page.length === 0 && s.errors.console.length === 0 && s.errors.http.length === 0, JSON.stringify(s.errors));
-        if (route === "/tools/modules" || route === "/security/ssh") {
+        if (route === "/tools/modules" || route === "/security/ssh" || route === "/apps/new") {
+          if (route === "/apps/new") {
+            const dotnetBtn = s.page.getByRole("button", { name: "ASP.NET Core (Linux)" });
+            if (await dotnetBtn.isVisible().catch(() => false)) await dotnetBtn.click();
+            await s.page.waitForTimeout(200);
+          }
           await capture(s.page, `admin-${route.slice(1).replaceAll("/", "-")}-${width}-light`, { role: "admin", route, width, theme: "light" });
         }
         s.clearErrors();
@@ -234,13 +239,13 @@ async function main() {
     }
 
     // 3) Açık & koyu tema WCAG 2.2 AA (axe-core) ve koyu tema görüntüleri
-    const axeRoutes = ["/dashboard", "/domains", `/domains/${D_ATOLYE}?tab=dns`, `/domains/${D_ATOLYE}?tab=mail`, "/customers", "/backups", "/diagnosis", "/license", "/tools", "/tools/modules", "/security/ssh"];
+    const axeRoutes = ["/dashboard", "/domains", `/domains/${D_ATOLYE}?tab=dns`, `/domains/${D_ATOLYE}?tab=mail`, "/customers", "/backups", "/diagnosis", "/license", "/tools", "/tools/modules", "/apps/new", "/security/ssh"];
     for (const theme of ["light", "dark"]) {
       const s = await openContext(browser, { width: 1280, theme, lang: "tr", email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
       for (const route of axeRoutes) {
         await visit(s.page, route);
         await runAxe(s.page, `yönetici ${route} (1280px, ${theme})`);
-        if (theme === "dark" && (route === "/dashboard" || route === "/domains" || route === "/customers" || route === "/diagnosis" || route === "/tools/modules")) {
+        if (theme === "dark" && (route === "/dashboard" || route === "/domains" || route === "/customers" || route === "/diagnosis" || route === "/tools/modules" || route === "/apps/new")) {
           await capture(s.page, `admin-${route.slice(1).replaceAll("/", "-")}-1280-dark`, { role: "admin", route, width: 1280, theme });
         }
         s.clearErrors();

@@ -222,6 +222,10 @@ export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/domains/:id/wordpress": "WordPress kuruldu",
   "POST /api/apps/branches": null,
   "POST /api/apps/detect": null,
+  "POST /api/apps/upload-archive": "Uygulama ZIP paketi yüklendi",
+  "POST /api/apps/:id/upload-archive": "Uygulamaya yeni ZIP paketi yüklendi",
+  "POST /api/apps/:id/ef-migrations/preview": "EF Core şema geçişi önizlendi",
+  "POST /api/apps/:id/ef-migrations/:migrationId/approve": "EF Core şema geçişi onaylandı",
   // GitHub gönderir; her yayınlama uygulamanın geçmişinde zaten görünür.
   "POST /api/webhooks/github/:id": null,
   "POST /api/servers": "Uzak sunucu eklendi",

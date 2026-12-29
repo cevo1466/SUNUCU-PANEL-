@@ -30,11 +30,11 @@ Bu belge, `v3.0.0` (`7e1ab8f7454a4627529d9a18d92c27ff679a0251`) tabanı üzerind
 
 | Kimlik | Özellik | Ön Koşullar | UI / API / Servis Bağlantısı | Hata ve Güvenlik Durumları | Testler | Durum |
 | --- | --- | --- | --- | --- | --- | --- |
-| M1 | Modül Merkezi kataloğu, süzgeçler, arama, sunucu seçimi, geçmiş | Yönetici oturumu | `/tools/modules` → `GET /api/modules`, `GET /api/modules/jobs` | Müşteri/bayi/ekip üyesi/API anahtarı 403; 9 gerçek durum ayrımı | `modules-self-test.ts`, `regression/modules.sh`, `regression/ui.sh` | Geliştiriliyor |
-| M2 | Güvenli host görev yürütücüsü (`module-runner.sh`) | Temiz kurulum veya v3.0.0 yükseltmesi (`update.sh`) | `data/state/modules/requests` → `studio-panel-modules.path` → `module-runner.sh` | Yalnız izinli katalog kimlikleri; kilit, tekil iş, çift tık koruması, zaman aşımı, yeniden başlatma toparlama, sahiplik koruma | `tests/module-runner-test.sh` | Geliştiriliyor |
-| M3 | İmzalı manifest ve paket bütünlük doğrulaması | Ed25519 üretim genel anahtarları; depoda gizli anahtar yok | `lib/module-manifest.ts`, `ops/scripts/verify-module-manifest.py` | Bozuk SHA-256, geçersiz imza, dev anahtarı üretimde ret, eski çekirdek sürüm uyumsuzluğu | `modules-self-test.ts`, `tests/module-runner-test.sh` | Geliştiriliyor |
-| M4 | SSH / Güvenlik / Uygulamalar ekranlarından tek tıkla kurulum | Yönetici oturumu | `security/shared.tsx`, `apps/shared.tsx`, `apps/environments`, `AdminerSettings` | 503 yerine gerçek envanter durumu; bağlantı hatasında oto-yeniden kurulum yok; Fail2ban kısmi hatasında çalışan servisler korunur; duvar/terminal otomatik açılmaz | `regression/modules.sh`, `regression/security.sh`, `regression/ui.sh` | Geliştiriliyor |
-| M5 | "Hiç kurmadım" sıfır ayak izi kanıtı (Windows) | Temiz kurulum ve v3.0.0 yükseltmesi | Modül Merkezi kataloğu | Windows paket/servis/dinleyici/imaj/dış indirme yok; sol menüde Windows sayfası yok | `regression/modules.sh`, CI kanıtı | Geliştiriliyor |
+| M1 | Modül Merkezi kataloğu, süzgeçler, arama, sunucu seçimi, geçmiş | Yönetici oturumu | `/tools/modules` → `GET /api/modules`, `GET /api/modules/jobs` | Müşteri/bayi/ekip üyesi/API anahtarı 403; 9 gerçek durum ayrımı | `modules-self-test.ts`, `regression/modules.sh`, `regression/ui.sh` | **Geçti (PR #22, CI 84/84)** |
+| M2 | Güvenli host görev yürütücüsü (`module-runner.sh`) | Temiz kurulum veya v3.0.0 yükseltmesi (`update.sh`) | `data/state/modules/requests` → `studio-panel-modules.path` → `module-runner.sh` | Yalnız izinli katalog kimlikleri; kilit, tekil iş, çift tık koruması, zaman aşımı, yeniden başlatma toparlama, sahiplik koruma | `tests/module-runner-test.sh` | **Geçti (ubuntu-22.04 & 24.04)** |
+| M3 | İmzalı manifest ve paket bütünlük doğrulaması | Ed25519 üretim genel anahtarları; depoda gizli anahtar yok | `lib/module-manifest.ts`, `ops/scripts/verify-module-manifest.py` | Bozuk SHA-256, geçersiz imza, dev anahtarı üretimde ret, eski çekirdek sürüm uyumsuzluğu | `modules-self-test.ts`, `tests/module-runner-test.sh` | **Geçti** |
+| M4 | SSH / Güvenlik / Uygulamalar ekranlarından tek tıkla kurulum | Yönetici oturumu | `security/shared.tsx`, `apps/shared.tsx`, `apps/environments`, `AdminerSettings` | 503 yerine gerçek envanter durumu; bağlantı hatasında oto-yeniden kurulum yok; Fail2ban kısmi hatasında çalışan servisler korunur; duvar/terminal otomatik açılmaz | `regression/modules.sh` (29/29), `regression/security.sh`, `regression/ui.sh` | **Geçti (PR #22)** |
+| M5 | "Hiç kurmadım" sıfır ayak izi kanıtı (Windows) | Temiz kurulum ve v3.0.0 yükseltmesi | Modül Merkezi kataloğu | Windows paket/servis/dinleyici/imaj/dış indirme yok; sol menüde Windows sayfası yok | `regression/modules.sh`, `upgrade (v3.0.0 → HEAD)` | **Geçti (PR #22)** |
 
 ---
 
@@ -42,9 +42,9 @@ Bu belge, `v3.0.0` (`7e1ab8f7454a4627529d9a18d92c27ff679a0251`) tabanı üzerind
 
 | Kimlik | Özellik | Ön Koşullar | UI / API / Servis Bağlantısı | Testler | Durum |
 | --- | --- | --- | --- | --- | --- |
-| D1 | `.csproj`/`.sln`/`.slnx`/`global.json` algılama, çok projeli seçim, Blazor WASM ayrımı, Windows-özel uyarı | Uygulamalar modülü | `agent/detect.ts`, `spec.ts`, `dotnet.ts`, `/apps/new` | `agent/self-test.ts`, `tests/apps-stacks-test.sh` | Bekliyor |
-| D2 | İzole .NET 10 LTS derleme & çalışma, Kestrel/Nginx proxy headers, HTTPS, SignalR/WebSocket, Data Protection kalıcı anahtarları | Rootless Docker | `agent/releases.ts`, `routes/apps.ts` | `tests/apps-dotnet-test.sh` | Bekliyor |
-| D3 | PostgreSQL / MariaDB / uzak SQL Server bağlantısı, onaylı EF Core migration önizleme, geri dönüş veri koruma | Hedef DB erişimi | `routes/apps.ts`, `apps/web` | `tests/apps-dotnet-test.sh`, `regression/ui.sh` | Bekliyor |
+| D1 | `.csproj`/`.sln`/`.slnx`/`global.json` algılama, çok projeli seçim, Blazor WASM ayrımı, Windows-özel uyarı, güvenli ZIP açıcı | Uygulamalar modülü | `agent/dotnet.ts`, `agent/zip.ts`, `agent/detect.ts`, `/apps/new` | `agent/self-test.ts`, `tests/apps-dotnet-test.sh` | Geliştirildi (CI bekleniyor) |
+| D2 | İzole .NET 10 LTS derleme & çalışma, Kestrel/Nginx proxy headers, HTTPS, SignalR/WebSocket, Data Protection kalıcı anahtarları | Rootless Docker | `agent/releases.ts`, `lib/runtime.ts`, `routes/apps.ts`, `diagnose/rules.ts` | `tests/apps-dotnet-test.sh`, `diagnose/self-test.ts` | Geliştirildi (CI bekleniyor) |
+| D3 | PostgreSQL / MariaDB / uzak SQL Server bağlantısı, onaylı EF Core migration önizleme, satır içi kurulumda form koruma, geri dönüş veri koruma | Hedef DB erişimi | `routes/apps.ts`, `AppFields.tsx`, `apps/new`, `apps/[id]` | `tests/apps-dotnet-test.sh`, `regression/ui.sh` | Geliştirildi (CI bekleniyor) |
 
 ---
 
@@ -63,5 +63,6 @@ Bu belge, `v3.0.0` (`7e1ab8f7454a4627529d9a18d92c27ff679a0251`) tabanı üzerind
 ## 5. Sürüm ve Oturum İzleme
 
 - **Taban sürüm:** `v3.0.0` (`7e1ab8f7454a4627529d9a18d92c27ff679a0251`)
-- **Aktif aşama:** Aşama 1 (`v3.1.0` — Modül Merkezi, dal: `gelistirme/v3.1.0-modul-merkezi`)
-- **Sonraki adım:** `module-runner.sh`, `verify-module-manifest.py`, DB migration, API, Web UI, testler, PR, CI doğrulama ve `v3.1.0` yayını.
+- **Aşama 1 (`v3.1.0` — Modül Merkezi):** PR #22 birleştirildi (`2a27af5`), CI run `52528291229` 84/84 yeşil, Release akışı `52533849100`.
+- **Aktif aşama:** Aşama 2 (`v3.2.0` — Linux üzerinde ASP.NET Core, dal: `gelistirme/v3.2.0-aspnet-core`).
+- **Sonraki adım:** v3.2.0 yerel & CI doğrulama, PR, merge, `v3.2.0` yayını ve ardından Aşama 3 (`v3.3.0` — İsteğe bağlı Windows Hosting).

@@ -12,6 +12,8 @@ import { runRoot } from "../root.js";
 import { NGINX_ADDRESS, certificateCovers } from "../served-cert.js";
 import { maskSecrets } from "../server-logs.js";
 import { auditLabel } from "../audit.js";
+import { DATA_PROTECTION_DIR } from "../../agent/dotnet.js";
+import { callTargetAgent } from "../servers.js";
 import { liveFetcher, pageFatal } from "../wp-pages.js";
 import type { CertificateFacts, DnsAnswer, DnsKey, DnsSet, Facts, HttpHop, Measured, MailFacts, ServerFacts, SiteFacts, Vantage } from "./facts.js";
 import { SYMPTOMS, type Service, type Symptom } from "./rules.js";
@@ -180,6 +182,62 @@ export async function collect(pg: Pool, domain: DiagnosedDomain, symptom: Sympto
       ]);
       return { mode: waf, blocked: rows[0]?.count ?? 0, last: rows[0]?.detail ?? null };
     }, 45_000));
+    if (domain.runtime_type === "app") {
+      const { rows: appRows } = await pg.query<{
+        id: number;
+        name: string;
+        agent_target: number | null;
+        last_kind: string | null;
+        last_status: string | null;
+        last_error: string | null;
+      }>(
+        `SELECT a.id, a.name, a.agent_target,
+                (SELECT kind FROM app_releases WHERE app_id = a.id ORDER BY id DESC LIMIT 1) AS last_kind,
+                (SELECT status FROM app_releases WHERE app_id = a.id ORDER BY id DESC LIMIT 1) AS last_status,
+                (SELECT error FROM app_releases WHERE app_id = a.id ORDER BY id DESC LIMIT 1) AS last_error
+           FROM apps a WHERE a.domain_id = $1 LIMIT 1`,
+        [domain.id],
+      );
+      const app = appRows[0];
+      if (app && (app.last_kind === "dotnet" || app.last_kind === "dotnet-publish")) {
+        add("app_dotnet", measure("ASP.NET Core uygulama durumu", "panel", async () => {
+          const running = await callTargetAgent<Array<{ name: string; active: number; container: string | null }>>(
+            pg,
+            app.agent_target,
+            "GET",
+            "/apps",
+            undefined,
+            8_000,
+          ).catch(() => null);
+          const state = running?.find((item) => item.name === app.name);
+          let hasDpKeys = false;
+          let forwardedHeaders = true;
+          if (state?.container) {
+            const detail = await callTargetAgent<{ env_names: string[]; volumes: Array<{ path: string }> }>(
+              pg,
+              app.agent_target,
+              "GET",
+              `/containers/${state.container}`,
+              undefined,
+              8_000,
+            ).catch(() => null);
+            if (detail) {
+              hasDpKeys = detail.volumes.some((v) => v.path === DATA_PROTECTION_DIR);
+              forwardedHeaders = detail.env_names.includes("ASPNETCORE_FORWARDEDHEADERS_ENABLED");
+            }
+          }
+          return {
+            app_name: app.name,
+            kind: app.last_kind!,
+            active_release: running ? (state?.active ?? 0) : null,
+            last_status: app.last_status,
+            last_error: app.last_error,
+            has_dp_keys_volume: hasDpKeys,
+            forwarded_headers_enabled: forwardedHeaders,
+          };
+        }, 20_000));
+      }
+    }
   }
   if (services.has("ssl")) {
     const wanted = [name, ...(await dns.resolve4(`www.${name}`).then((all) => all.length > 0, () => false) ? [`www.${name}`] : []), ...aliases.map((row) => row.name)].slice(0, 12);

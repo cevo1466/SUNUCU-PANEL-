@@ -12,7 +12,7 @@ import type { Pool } from "pg";
 import type { HostMetrics, Role } from "@studio-panel/shared";
 import { z } from "zod";
 import { env, PROJECT_ROOT } from "../env.js";
-import { AppsAgentError, callAgent, downloadFromAgent, uploadToAgent } from "./apps-agent.js";
+import { AppsAgentError, callAgent, downloadFromAgent, postArchiveToAgent, uploadToAgent } from "./apps-agent.js";
 import { secretBox } from "./secret-box.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 
@@ -250,7 +250,12 @@ async function readHttpsJson<T>(response: NodeJS.ReadableStream & { statusCode?:
     /* aşağıda hata üretilir */
   }
   if (status < 400 && data !== null) return data as T;
-  throw new AppsAgentError(status < 400 ? 502 : status, (data as { error?: string } | null)?.error ?? "Uzak sunucu agent'ı hata verdi.");
+  const obj = data as { error?: string; plan?: unknown } | null;
+  throw new AppsAgentError(
+    status < 400 ? 502 : status,
+    obj?.error ?? "Uzak sunucu agent'ı hata verdi.",
+    obj?.plan !== undefined ? { plan: obj.plan } : undefined,
+  );
 }
 
 const remoteUnreachable = (serverName: string, err: Error) =>
@@ -294,16 +299,17 @@ export function callRemoteAgent<T>(
 
 function transferRemote(
   server: Pick<ManagedServerRow, "name" | "host" | "port" | "ca_cert_pem" | "client_cert_pem" | "client_key_encrypted" | "token_encrypted">,
-  method: "GET" | "PUT",
+  method: "GET" | "PUT" | "POST",
   reqPath: string,
   file?: string,
+  contentType = "application/gzip",
 ): Promise<NodeJS.ReadableStream & { statusCode?: number }> {
   const token = openSecret(server.token_encrypted);
   const clientKey = openSecret(server.client_key_encrypted);
   return new Promise((resolve, reject) => {
     const headers: Record<string, string | number> = {
       authorization: `Bearer ${token}`,
-      ...(file && { "content-type": "application/gzip", "content-length": fs.statSync(file).size }),
+      ...(file && { "content-type": contentType, "content-length": fs.statSync(file).size }),
     };
     const request = https.request(
       {
@@ -376,6 +382,12 @@ export async function uploadToTargetAgent(pg: Pool, target: AgentTarget, reqPath
   if (!isRemote(target)) return uploadToAgent(localAccount(target), reqPath, file);
   const server = await requireEnabledServer(pg, target);
   await readHttpsJson(await transferRemote(server, "PUT", reqPath, file));
+}
+
+export async function postArchiveToTargetAgent<T>(pg: Pool, target: AgentTarget, reqPath: string, file: string): Promise<T> {
+  if (!isRemote(target)) return postArchiveToAgent<T>(localAccount(target), reqPath, file);
+  const server = await requireEnabledServer(pg, target);
+  return readHttpsJson<T>(await transferRemote(server, "POST", reqPath, file, "application/zip"));
 }
 
 export async function userServerAccess(

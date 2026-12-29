@@ -1,25 +1,67 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export type AppKind = "dockerfile" | "next" | "nuxt" | "node" | "spa" | "static" | "django" | "fastapi" | "python" | "laravel" | "php" | "compose";
+export type AppKind =
+  | "dockerfile"
+  | "next"
+  | "nuxt"
+  | "node"
+  | "spa"
+  | "static"
+  | "django"
+  | "fastapi"
+  | "python"
+  | "laravel"
+  | "php"
+  | "dotnet"
+  | "dotnet-publish"
+  | "blazor-wasm"
+  | "compose";
+
+export interface DotnetProjectCandidate {
+  path: string;
+  name: string;
+  kind: "dotnet" | "blazor-wasm";
+  framework: string | null;
+}
 
 export interface Plan {
   kind: AppKind;
   install_command: string | null;
   build_command: string | null;
   start_command: string | null;
-  /** Yayınlanacak klasör: spa'da derleme çıktısı, PHP'de site kökü. */
+  /** Yayınlanacak klasör: spa'da derleme çıktısı, PHP'de site kökü, Blazor WASM'da wwwroot. */
   output_dir: string | null;
   node_version: string;
-  /** Python veya PHP sürümü. */
+  /** Python, PHP veya .NET sürümü. */
   runtime_version: string | null;
   /** Derlemeden önce kurulacak sistem paketleri. */
   system_packages: string[];
-  /** PHP projesinin ön yüzü ayrı bir Node aşamasında derlenir. */
+  /** Ön yüz derlemesi ayrı bir Node adımı gerektirir. */
   assets: boolean;
   /** Compose projesinde alan adına bağlanan servis. */
   compose_service: string | null;
   port: number;
+  /** ASP.NET Core / Blazor: seçili .csproj yolu. */
+  project_file?: string | null;
+  /** Çözümde birden fazla web projesi varsa aday listesi. */
+  projects?: DotnetProjectCandidate[];
+  /** Projenin hedef framework'ü (örn. net10.0). */
+  target_framework?: string | null;
+  /** Destek dışı .NET sürümü seçildiyse dürüst uyarı. */
+  eol_warning?: string | null;
+  /** Yalnız Windows'ta çalışan .NET Framework / WPF / WinForms projeleri. */
+  windows_only?: boolean;
+  windows_reason?: string | null;
+  windows_action?: "install_windows" | "select_windows_server" | null;
+  /** Hazır yayın paketi veya ASP.NET Core giriş DLL adı. */
+  entry_dll?: string | null;
+  /** ASP.NET Core Data Protection kalıcı anahtar klasörü. */
+  data_protection_dir?: string | null;
+  /** Çözümde test projesi algılandıysa true. */
+  has_tests?: boolean;
+  /** Bilgilendirici uyarılar. */
+  warnings?: string[];
 }
 
 export class DetectError extends Error {
