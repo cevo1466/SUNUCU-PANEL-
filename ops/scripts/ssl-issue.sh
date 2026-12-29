@@ -84,8 +84,8 @@ own_of() { stat -c '%u:%g' "$1" 2>/dev/null || true; }
 resolves_host() {
   _rh_host="$1"
   if command -v dig >/dev/null 2>&1; then
-    _rh_ns="$(dig +time=2 +tries=1 +noall +authority +answer "$_rh_host" SOA 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
-    if [ -n "$_rh_ns" ] && [ -n "$(dig +time=2 +tries=1 +short "@$_rh_ns" "$_rh_host" A 2>/dev/null | head -1)" ]; then
+    _rh_ns="$(dig +noall +authority +answer "$_rh_host" SOA +time=2 +tries=1 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
+    if [ -n "$_rh_ns" ] && [ -n "$(dig +short "@$_rh_ns" "$_rh_host" A +time=2 +tries=1 2>/dev/null | head -1)" ]; then
       return 0
     fi
   fi

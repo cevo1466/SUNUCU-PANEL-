@@ -196,8 +196,8 @@ if api_try POST "/api/domains/$MAIL_ID/mail" "{\"localPart\":\"ali\",\"password\
   HAS_MAIL=true
 fi
 HAS_FTP=false
-if api_try POST "/api/domains/$OLD_SITE/ftp" "{\"username\":\"probeftp\",\"password\":\"$TEST_PW\"}" >/dev/null; then
-  api POST "/api/domains/$OLD_SITE/files" '{"path":"public/yuklenen/index.html","content":"ok"}' >/dev/null
+if api_try POST "/api/domains/$DUZ_ID/ftp" "{\"username\":\"probeftp\",\"password\":\"$TEST_PW\"}" >/dev/null; then
+  api POST "/api/domains/$DUZ_ID/files" '{"path":"public/yuklenen/index.html","content":"ok"}' >/dev/null
   HAS_FTP=true
 fi
 WS_ID="$(api POST /api/domains '{"domain_name":"ws.test","dns_provider":"local"}' | jq -r .domain.id)"
@@ -354,7 +354,7 @@ if [[ "$HAS_PROBE_DB" == true ]]; then
   pass "MariaDB ve PostgreSQL canlı yazmalarında kayıp yok"
 fi
 if [[ "$HAS_FTP" == true ]]; then
-  missing="$(comm -23 <(jq -r '.written.ftp // [] | .[]' "$WORK/probe-out.json" | sort) <(panel ls /var/www/vhosts/eski.test/public/yuklenen | sort) | wc -l)"
+  missing="$(comm -23 <(jq -r '.written.ftp // [] | .[]' "$WORK/probe-out.json" | sort) <(panel ls /var/www/vhosts/duz.test/public/yuklenen | sort) | wc -l)"
   [[ "$missing" == 0 ]] || { LOST_WRITES=$((LOST_WRITES + missing)); fail "FTP yazma kaybı: $missing dosya eksik"; }
   pass "FTP canlı yüklemelerinde kayıp yok"
 fi

@@ -156,7 +156,7 @@ echo '» Görev listesi (/api/tasks)'
 must POST "/api/domains/$STATIC/backups"
 api GET /api/tasks
 is 'yönetici görev listesini görür' '200 true' "$CODE $(json '.tasks | any(.id != "" and .target == "statik.test")')"
-must POST /api/customers "$(jq -nc --arg p "$TEST_PASSWORD" '{username:"gorevmusteri",email:"gorev@example.com",password:$p}')"
+must POST /api/customers "$(jq -nc --arg p "$TEST_PASSWORD" '{username:"gorevmusteri",email:"gorev@example.com",password:$p,plan_id:null}')"
 GMJ="$WORK/gm.jar"; login "$GMJ" gorev@example.com "$TEST_PASSWORD"
 api_as "$GMJ" GET /api/tasks
 is 'müşteri başkasının görevini görmez' '200 false' "$CODE $(json '.tasks | any(.target == "statik.test")')"
