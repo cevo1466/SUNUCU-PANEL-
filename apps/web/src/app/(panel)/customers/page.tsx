@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MagnifyingGlassIcon, PlusIcon, UserGroupIcon } from "@heroicons/react/24/outline";
 import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
-import { accounts, termBadge, type Credentials, type ReportAccount } from "@/lib/accounts";
+import { accounts, termBadge, type Credentials, type LimitStatus, type LimitUsage, type ReportAccount } from "@/lib/accounts";
 import { api, type HostingPlan } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { matches } from "@/lib/search";
@@ -30,11 +30,18 @@ export default function CustomersPage() {
   const { user } = useShell();
   const router = useRouter();
   const data = useResource(accounts.report, 60_000);
+  const [limits, setLimits] = useState<LimitStatus | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [adding, setAdding] = useState(false);
   const [access, setAccess] = useState<Credentials | null>(null);
   const [opened, setOpened] = useState<number | null>(null);
+  useEffect(() => {
+    if (user?.role !== "admin") return;
+    let alive = true;
+    accounts.limits().then((value) => { if (alive) setLimits(value); }, () => undefined);
+    return () => { alive = false; };
+  }, [user?.role]);
   const shown = (data.data?.accounts ?? []).filter((item) => passes(item, filter) && matches(query, item.username, item.email, item.plan ?? "", item.reseller ?? ""));
   const pages = usePages(shown, 25, `${query}|${filter}`);
   if (user && user.role === "customer") return <><PageHeader title="Müşteriler" /><Panel><EmptyState icon={UserGroupIcon} title="Bu sayfa yönetici ve bayilere açık" text="Kendi paketinizi Panel özeti sayfasında görebilirsiniz." /></Panel></>;
@@ -42,10 +49,13 @@ export default function CustomersPage() {
     <>
       <PageHeader title="Müşteriler" sub={data.data ? `${data.data.summary.total} hesap, ${data.data.summary.domains} alan adı` : undefined} actions={<Button variant="primary" onClick={() => setAdding(true)}><PlusIcon aria-hidden="true" />Müşteri ekle</Button>} />
       <Loaded resource={data} rows={6}>
-        {(report) => report.accounts.length === 0 ? (
-          <Panel><EmptyState icon={UserGroupIcon} title="Henüz müşteri yok" text="Müşteri yalnız kendisine verilen alan adlarını görür ve yönetir." action={<Button variant="primary" onClick={() => setAdding(true)}>İlk müşteriyi ekle</Button>} /></Panel>
-        ) : (
+        {(report) => (
           <div className="sp-stack">
+            {limits && <LimitsSummary limits={limits} />}
+            {report.accounts.length === 0 ? (
+              <Panel><EmptyState icon={UserGroupIcon} title="Henüz müşteri yok" text="Müşteri yalnız kendisine verilen alan adlarını görür ve yönetir." action={<Button variant="primary" onClick={() => setAdding(true)}>İlk müşteriyi ekle</Button>} /></Panel>
+            ) : (
+              <>
             <div className="sp-toolbar">
               <div className="sp-toolbar-search"><MagnifyingGlassIcon aria-hidden="true" /><input className="sp-input" type="search" aria-label="Müşteri ara" placeholder="Ad, e-posta veya paket ara" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
               <select className="sp-select" aria-label="Göster" value={filter} onChange={(event) => setFilter(event.target.value as Filter)}>{Object.entries(FILTERS).filter(([key]) => key !== "reseller" || user?.role === "admin").map(([key, text]) => <option key={key} value={key}>{text}</option>)}</select>
@@ -60,11 +70,13 @@ export default function CustomersPage() {
                       <tbody>
                         {pages.items.map((item) => {
                           const state = termBadge(item.term, item.suspended_at !== null);
+                          const live = limits?.accounts[String(item.id)];
                           return (
                             <tr key={item.id}>
                               <td style={{ overflowWrap: "anywhere" }}>
                                 <Link className="sp-link" href={`/customers/${item.id}`} translate="no"><strong>{item.username}</strong></Link> {item.role === "reseller" && <Badge tone="info">Bayi</Badge>}
                                 <div className="sp-hint"><span translate="no">{item.email}</span>{item.reseller && <> · Bayisi: <span translate="no">{item.reseller}</span></>}</div>
+                                {live && <LiveLimit usage={live} />}
                               </td>
                               <td data-label="Paket">{item.plan ? <span translate="no">{item.plan}</span> : "Paket yok"}</td>
                               <td data-label="Durum"><Badge tone={state.tone}>{state.text}</Badge></td>
@@ -82,6 +94,8 @@ export default function CustomersPage() {
               </PanelBody>
             </Panel>
             <Pager {...pages} />
+              </>
+            )}
           </div>
         )}
       </Loaded>
@@ -89,6 +103,36 @@ export default function CustomersPage() {
       <CredentialsDialog title="Müşteri hesabı açıldı" text="Müşteri panele bu bilgilerle girer. Sırada alan adı vermek var." access={access} onClose={() => { setAccess(null); if (opened) router.push(`/customers/${opened}`); }} />
     </>
   );
+}
+
+/** Sunucunun kaynak sınırlarını gerçekten zorlayıp zorlamadığı (GET /api/limits). */
+function LimitsSummary({ limits }: { limits: LimitStatus }) {
+  const configured = Object.keys(limits.limits).length;
+  const sites = limits.limited_sites.length;
+  const tone = limits.failed?.length ? "err" : limits.enforced ? "info" : "warn";
+  return (
+    <Note tone={tone}>
+      {limits.enforced ? (
+        <>
+          Kaynak sınırları sunucuda zorlanıyor: {configured} hesapta işlem/bellek, {sites} sitede bağlantı sınırı etkin
+          {limits.io_enforced ? "; disk G/Ç sınırı da açık." : limits.io_reason ? `; disk G/Ç sınırı kapalı (${limits.io_reason}).` : "; disk G/Ç sınırı kapalı."}
+        </>
+      ) : (
+        <>Kaynak sınırları bu sunucuda zorlanamıyor{limits.reason ? `: ${limits.reason}` : "."}</>
+      )}
+      {limits.failed && limits.failed.length > 0 && <> Son uygulama hatası: {limits.failed.join("; ")}</>}
+    </Note>
+  );
+}
+
+function LiveLimit({ usage }: { usage: LimitUsage }) {
+  const parts: string[] = [];
+  if (usage.memory !== null) parts.push(`Bellek ${formatBytes(usage.memory)}`);
+  if (usage.processes !== null) parts.push(`${usage.processes} süreç`);
+  if (usage.oom_kills > 0) parts.push(`${usage.oom_kills} bellek kesintisi`);
+  if (usage.refused_processes > 0) parts.push(`${usage.refused_processes} reddedilen süreç`);
+  if (parts.length === 0) return null;
+  return <div className="sp-hint">{parts.join(" · ")}</div>;
 }
 
 /** Ölçülmemiş, sınırsız ve sıfır birbirinden ayrı yazılır. */

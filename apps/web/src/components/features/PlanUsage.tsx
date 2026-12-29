@@ -36,7 +36,7 @@ export function PlanUsage() {
   ] as const;
   return (
     <Panel>
-      <PanelHead title="Paketim" note={plan.name} />
+      <PanelHead title="Paketim" note={<span translate="no">{plan.name}</span>} />
       <PanelBody>
         <div className="sp-stack">
           <UsageDetails />

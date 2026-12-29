@@ -32,12 +32,25 @@ export interface MemberScope { areas: Partial<Record<MemberArea, "read" | "write
 export interface Member { id: number; username: string; email: string; scope: MemberScope; created_at: string; two_factor: boolean; last_seen_at: string | null }
 export interface MemberList { members: Member[]; areas: Record<MemberArea, string>; domains: Array<{ id: number; domain_name: string }> }
 export interface Credentials { email: string; password: string }
+export interface LimitUsage {
+  cpu_usec: number; throttled: number; memory: number | null; memory_peak: number | null; oom_kills: number;
+  processes: number | null; refused_processes: number; read_bytes: number; written_bytes: number;
+}
+export interface LimitStatus {
+  at: number; enforced: boolean; reason: string | null; io_enforced: boolean; io_reason: string | null;
+  accounts: Record<string, LimitUsage>;
+  limits: Record<string, { id: number; cpu: number | null; memory_mb: number | null; processes: number | null; io_mbps: number | null; sites: string[] }>;
+  sites: Record<string, { connections?: number; entry?: number }>;
+  limited_sites: string[];
+  failed?: string[];
+}
 
 const send = <T,>(path: string, method: string, body?: unknown) => request<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
 const at = (id: number) => `/api/customers/${id}`;
 export type SubscriptionInput = Pick<Subscription, "renews_at" | "period_months" | "grace_days" | "notice_days" | "on_expiry" | "note"> & { overrides?: Subscription["overrides"] };
 export const accounts = {
   report: () => request<AccountsReport>("/api/reports/accounts"),
+  limits: () => request<LimitStatus>("/api/limits"),
   read: (id: number) => request<AccountDetail>(`${at(id)}/subscription`),
   save: (id: number, input: SubscriptionInput) => send<unknown>(`${at(id)}/subscription`, "PUT", input),
   renew: (id: number, months: number) => send<{ renews_at: string; resumed: boolean; problems: string[] }>(`${at(id)}/subscription/renew`, "POST", { months }),

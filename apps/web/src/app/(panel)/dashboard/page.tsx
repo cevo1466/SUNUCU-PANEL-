@@ -52,7 +52,7 @@ export default function DashboardPage() {
       <PageHeader
         title="Panel özeti"
         sub={isAdmin && serverIp ? <>Sunucu adresi <span className="sp-mono" translate="no">{serverIp}</span></> : undefined}
-        actions={!user?.member && <Link className="sp-btn sp-btn--primary" href="/domains?new=1"><PlusIcon aria-hidden="true" />Alan adı ekle</Link>}
+        actions={isAdmin && <Link className="sp-btn sp-btn--primary" href="/domains?new=1"><PlusIcon aria-hidden="true" />Alan adı ekle</Link>}
       />
       <div className="sp-stack">
         <PanelUpdateNotice />

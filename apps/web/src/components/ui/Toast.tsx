@@ -53,7 +53,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const duration = DURATION[tone];
     if (duration !== null) left.current.set(id, duration);
     // Aynı hata üst üste binmesin; en çok dört bildirim görünür.
-    setToasts((current) => [...current.filter((t) => t.title !== title || t.text !== text).slice(-3), { id, tone, title, text }]);
+    setToasts((current) => {
+      const kept = current.filter((t) => t.title !== title || t.text !== text);
+      const next = [...kept.slice(-3), { id, tone, title, text }];
+      const alive = new Set(next.map((t) => t.id));
+      for (const existing of left.current.keys()) if (!alive.has(existing)) left.current.delete(existing);
+      return next;
+    });
   }, []);
 
   // Süre, üzerinde durulurken, odak içindeyken veya sekme arkadayken işlemez.

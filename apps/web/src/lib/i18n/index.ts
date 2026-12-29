@@ -87,8 +87,8 @@ function pieces(text: string): string | null {
 function joined(text: string, separator: string, exactOnly = false): string | null {
   const parts = text.split(separator);
   if (parts.length < 2) return null;
-  const next = parts.map((part) => exact.get(part) ?? (exactOnly ? null : translate(part, false)));
-  if (exactOnly) return next.every((part) => part !== null) ? next.join(separator) : null;
+  const next = parts.map((part) => exact.get(part) ?? (exactOnly ? (!/\p{L}/u.test(part) ? part : null) : translate(part, false)));
+  if (exactOnly) return next.every((part) => part !== null) && next.some((part, i) => part !== parts[i]) ? next.join(separator) : null;
   return next.some((part, i) => part !== parts[i]) && !next.some((part, i) => part === parts[i] && TURKISH.test(part ?? "")) ? next.join(separator) : null;
 }
 

@@ -14,14 +14,14 @@ import { Loaded } from "@/components/ui/Loaded";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { SaveBar } from "@/components/ui/SaveBar";
 
-const STATUS: Record<string, { text: string; tone: BadgeTone }> = { pending: { text: "Bekliyor", tone: "info" }, done: { text: "İşlendi", tone: "ok" }, failed: { text: "Başarısız", tone: "err" } };
+const STATUS: Record<string, { text: string; tone: BadgeTone }> = { queued: { text: "Bekliyor", tone: "info" }, done: { text: "İşlendi", tone: "ok" }, failed: { text: "Başarısız", tone: "err" } };
 
 /** Hesap ve alan adı açma hakkı. Çalışan hiçbir hizmeti etkilemez; gerçek bir ödeme sistemine bağlanmaz. */
 export default function LicensePage() {
   const data = useResource(license.read);
   return (
     <>
-      <PageHeader title="Lisans ve faturalama" breadcrumb={<><Link href="/tools">Araçlar ve ayarlar</Link><ChevronRightIcon aria-hidden="true" /><span>Lisans ve faturalama</span></>} />
+      <PageHeader title="Lisans ve faturalama" breadcrumb={<><Link href="/tools">Araçlar ve ayarlar</Link><ChevronRightIcon aria-hidden="true" /><span aria-current="page">Lisans ve faturalama</span></>} />
       <Loaded resource={data} rows={6}>
         {(state) => (
           <div className="sp-stack">
@@ -112,7 +112,7 @@ function Events({ state, onChange }: { state: License; onChange: () => Promise<v
               <tbody>
                 {state.events.map((event) => (
                   <tr key={event.id}>
-                    <td>{formatDateTime(event.created_at)}</td>
+                    <td data-label="Zaman">{formatDateTime(event.created_at)}</td>
                     <td data-label="Yön">{event.direction === "in" ? "Gelen" : "Giden"}</td>
                     <td data-label="Olay" className="sp-mono" translate="no">{event.kind}</td>
                     <td data-label="Hesap" translate="no">{event.username ?? "—"}</td>

@@ -39,9 +39,11 @@ export function DomainRow({
           <ChevronRightIcon aria-hidden="true" />
         </button>
         <div className="sp-site-title">
-          <Link className="sp-domain-name" href={`/domains/${domain.id}`} translate="no">
-            {domain.domain_name}
-          </Link>
+          <h2 className="sp-site-name">
+            <Link className="sp-domain-name" href={`/domains/${domain.id}`} translate="no">
+              {domain.domain_name}
+            </Link>
+          </h2>
           <p>{meta.join(" · ")}</p>
         </div>
         <div className="sp-site-status">

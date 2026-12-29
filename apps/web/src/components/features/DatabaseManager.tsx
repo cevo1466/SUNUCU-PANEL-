@@ -481,7 +481,7 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
         onClose={() => {
           if (!importBusy) setImporting(null);
         }}
-        title={`${importing?.db_name ?? ""} içine SQL yükle`}
+        title={importing ? `${importing.db_name} içine SQL yükle` : "SQL yükle"}
         footer={
           <>
             <Button variant="secondary" onClick={() => setImporting(null)} disabled={importBusy}>
@@ -512,14 +512,14 @@ export function DatabaseManager({ domainId }: { domainId: number }) {
           </Field>
           {importFile && (
             <p className="sp-hint">
-              Seçilen: <span className="sp-mono">{importFile.name}</span> ·{" "}
+              Seçilen: <span className="sp-mono" translate="no">{importFile.name}</span> ·{" "}
               {formatBytes(importFile.size)}
             </p>
           )}
           <Note tone="warn">
-            Dökümdeki tablolar <strong>{importing?.db_name}</strong> içine yazılır ve aynı adlı
+            Dökümdeki tablolar <strong translate="no">{importing?.db_name}</strong> içine yazılır ve aynı adlı
             mevcut tabloların üzerine gelebilir. Yükleme yalnızca bu veritabanının içine yapılır;
-            dosyadaki <span className="sp-mono">CREATE DATABASE</span> satırları reddedilir.
+            dosyadaki <span className="sp-mono" translate="no">CREATE DATABASE</span> satırları reddedilir.
             Büyük dosyalarda işlem birkaç dakika sürebilir.
           </Note>
         </div>

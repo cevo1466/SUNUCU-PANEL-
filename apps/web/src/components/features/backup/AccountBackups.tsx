@@ -30,7 +30,7 @@ export function AccountBackups({ onStarted }: { onStarted: () => Promise<void> }
           {({ customers }) => customers.length === 0 ? <p>Henüz müşteri hesabı yok.</p> : (
             <div className="sp-stack">
               <div className="sp-form-grid">
-                <Field label="Hesap"><select className="sp-input" value={user ?? ""} onChange={(event) => { setUser(event.target.value ? Number(event.target.value) : null); setPlan(null); }}><option value="">Hesap seçin</option>{customers.map((item) => <option key={item.id} value={item.id}>{item.username} ({item.email})</option>)}</select></Field>
+                <Field label="Hesap"><select className="sp-input" value={user ?? ""} onChange={(event) => { setUser(event.target.value ? Number(event.target.value) : null); setPlan(null); }}><option value="">Hesap seçin</option>{customers.map((item) => <option key={item.id} value={item.id} translate="no">{item.username} ({item.email})</option>)}</select></Field>
                 <Field label="Şu andan önceki yedek" hint="Boş bırakılırsa her sitenin en yeni yedeği kullanılır."><input className="sp-input" type="datetime-local" value={before} onChange={(event) => { setBefore(event.target.value); setPlan(null); }} /></Field>
               </div>
               {error && <div role="alert"><Note tone="err">{error}</Note></div>}

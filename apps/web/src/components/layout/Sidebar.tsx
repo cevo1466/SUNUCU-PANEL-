@@ -73,6 +73,7 @@ export function Sidebar(props: SidebarProps) {
 export function Drawer({ onClose, ...props }: SidebarProps & { onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
+  const navigated = useRef(false);
   close.current = onClose;
 
   useEffect(() => {
@@ -81,7 +82,10 @@ export function Drawer({ onClose, ...props }: SidebarProps & { onClose: () => vo
     document.body.style.overflow = "hidden";
     (box.current?.querySelector<HTMLElement>('[aria-current="page"]') ?? box.current?.querySelector<HTMLElement>("a"))?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") return close.current();
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        return close.current();
+      }
       if (event.key !== "Tab") return;
       const links = [...(box.current?.querySelectorAll<HTMLElement>("a[href]") ?? [])];
       const edge = event.shiftKey ? links[0] : links.at(-1);
@@ -93,8 +97,8 @@ export function Drawer({ onClose, ...props }: SidebarProps & { onClose: () => vo
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = overflow;
-      // Arka plan bu anda hâlâ etkisiz olabilir; odak bir sonraki çizimde verilir.
-      requestAnimationFrame(() => opener?.isConnected && opener.focus());
+      // Sayfa geçişinde odağı AppShell ana içeriğe verir; yalnız vazgeçince açan düğmeye dönülür.
+      if (!navigated.current) requestAnimationFrame(() => opener?.isConnected && opener.focus());
     };
   }, []);
 
@@ -102,7 +106,7 @@ export function Drawer({ onClose, ...props }: SidebarProps & { onClose: () => vo
     <>
       <div className="sp-drawer-backdrop" onClick={onClose} />
       <div className="sp-drawer" role="dialog" aria-modal="true" aria-label="Menü" ref={box}>
-        <SidebarContent {...props} onNavigate={onClose} />
+        <SidebarContent {...props} onNavigate={() => { navigated.current = true; onClose(); }} />
       </div>
     </>
   );

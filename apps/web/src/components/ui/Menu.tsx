@@ -31,7 +31,10 @@ export function Menu({
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
 
-  const close = () => setOpen(false);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus({ preventScroll: true });
+  };
   const items = () => [...(wrap.current?.querySelectorAll<HTMLElement>(".sp-menu a[href], .sp-menu button:not(:disabled), .sp-menu input") ?? [])];
 
   useEffect(() => {

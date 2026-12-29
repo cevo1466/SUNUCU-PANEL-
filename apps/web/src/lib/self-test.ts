@@ -23,6 +23,7 @@ import type { PanelUpdateInfo } from "./api.js";
 import { activeNavHref, isNavItemVisible, NAV_GROUPS, NAV_ITEMS, type Viewer } from "./nav.js";
 import { explainSmtp, filterDeliveries, filterQueue, type Delivery, type QueuedMessage } from "./mail-server.js";
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
+import { loadEnglish, translate } from "./i18n/index.js";
 import { passwordProblem } from "@studio-panel/shared";
 
 let failures = 0;
@@ -281,8 +282,20 @@ test("kuyruk araması adres ve hata metnine bakar", () => {
   assert.deepEqual(filterQueue(all, "hold", "ali@").map((item) => item.id), []);
 });
 
-if (failures > 0) {
-  console.error(`\n✗ apps/web self-test: ${failures} test kaldı.`);
-  process.exit(1);
+await_i18n();
+async function await_i18n(): Promise<void> {
+  await loadEnglish();
+  test("İngilizce çeviri: 404, ekip alan listesi ve artımlı yedek", () => {
+    assert.equal(translate("404: Sayfa bulunamadı"), "404: Page not found");
+    assert.equal(translate("Dosyalar (görür), E-posta (görür)"), "Files (view), Email (view)");
+    assert.equal(translate("29 Dec 2026, 09:00 · artımlı"), "29 Dec 2026, 09:00 · incremental");
+    assert.equal(translate("29 Dec 2026, 09:00 · artımlı yedeğini indir"), "Download the 29 Dec 2026, 09:00 · incremental backup");
+    assert.equal(translate("SQL yükle"), "Load SQL");
+  });
+
+  if (failures > 0) {
+    console.error(`\n✗ apps/web self-test: ${failures} test kaldı.`);
+    process.exit(1);
+  }
+  console.log("\n✓ apps/web self-test geçti (saf mantık: ilerleme hesabı + biçimlendirme)");
 }
-console.log("\n✓ apps/web self-test geçti (saf mantık: ilerleme hesabı + biçimlendirme)");
