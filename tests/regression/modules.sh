@@ -15,7 +15,7 @@ BRIDGE=/var/lib/panel-state/modules
 px sh -c "mkdir -p $BRIDGE/requests $BRIDGE/jobs && chown -R 1001:1001 $BRIDGE/requests"
 
 write_inv() {
-  px sh -c "cat > $BRIDGE/inventory.json" <<< "$1"
+  px sh -c 'printf "%s\n" "$1" > "$2"' _ "$1" "$BRIDGE/inventory.json"
 }
 
 echo '» Çalışan site ve posta kontrolü (taban)'
@@ -87,9 +87,8 @@ api GET "/api/modules/jobs/$JOB_ID"
 is 'iş detayı okunur' "$JOB_ID" "$(json .job.id)"
 
 # Host yürütücüsünün tamamlandığını bildirmesini simüle et
-px sh -c "rm -f $BRIDGE/requests/*.json && cat > $BRIDGE/jobs/$JOB_ID.json" <<EOF
-{"id":"$JOB_ID","status":"succeeded","stage":"ready","stages":[{"stage":"preflight","status":"running","detail":"Ön kontrol","at":"2026-12-29T00:00:01Z"},{"stage":"ready","status":"succeeded","detail":"Güvenlik servisi hazır","at":"2026-12-29T00:00:05Z"}],"started_at":"2026-12-29T00:00:01Z","finished_at":"2026-12-29T00:00:05Z","error":null,"result":{"security_guard":"running","firewall_enabled":false,"terminal_enabled":false}}
-EOF
+JOB_DONE_JSON="{\"id\":\"$JOB_ID\",\"status\":\"succeeded\",\"stage\":\"ready\",\"stages\":[{\"stage\":\"preflight\",\"status\":\"running\",\"detail\":\"Ön kontrol\",\"at\":\"2026-12-29T00:00:01Z\"},{\"stage\":\"ready\",\"status\":\"succeeded\",\"detail\":\"Güvenlik servisi hazır\",\"at\":\"2026-12-29T00:00:05Z\"}],\"started_at\":\"2026-12-29T00:00:01Z\",\"finished_at\":\"2026-12-29T00:00:05Z\",\"error\":null,\"result\":{\"security_guard\":\"running\",\"firewall_enabled\":false,\"terminal_enabled\":false}}"
+px sh -c 'rm -f "$1"/requests/*.json && printf "%s\n" "$2" > "$1/jobs/$3.json"' _ "$BRIDGE" "$JOB_DONE_JSON" "$JOB_ID"
 api GET "/api/modules/jobs/$JOB_ID"
 is 'host iş durumu API ye yansır' 'succeeded' "$(json .job.status)"
 
