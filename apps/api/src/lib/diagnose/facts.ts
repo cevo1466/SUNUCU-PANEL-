@@ -115,4 +115,15 @@ export interface Facts {
     has_dp_keys_volume: boolean;
     forwarded_headers_enabled: boolean;
   }>;
+  windows_iis?: Measured<{
+    site_name: string;
+    site_kind: string;
+    http_status: number | null;
+    substatus?: number | null;
+    web_config_valid: boolean;
+    web_config_error?: string | null;
+    app_pool_running: boolean;
+    ancm_v2_installed: boolean;
+    aspnet_fx4_installed: boolean;
+  }>;
 }

@@ -1,7 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { api, request, type DnsProvider, type Domain } from "@/lib/api";
+import { windowsApi, type WindowsServerSummary } from "@/lib/windows";
 import { useAction } from "@/lib/useResource";
 import { useShell } from "@/components/layout/AppShell";
 import { Field, Note } from "@/components/ui/Bits";
@@ -22,9 +24,26 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
   const { busy, error, run, clear } = useAction();
   const [name, setName] = useState("");
   const [provider, setProvider] = useState<DnsProvider>("local");
+  const [platform, setPlatform] = useState<"linux" | "windows">("linux");
+  const [windowsServers, setWindowsServers] = useState<WindowsServerSummary[]>([]);
+  const [windowsServerId, setWindowsServerId] = useState("");
   const [touched, setTouched] = useState(false);
   useEffect(() => {
-    if (open) { setName(""); setTouched(false); clear(); }
+    if (open) {
+      setName("");
+      setPlatform("linux");
+      setWindowsServerId("");
+      setTouched(false);
+      clear();
+      windowsApi
+        .status()
+        .then((res) => {
+          const active = res.servers.filter((s) => s.enabled);
+          setWindowsServers(active);
+          if (active.length === 1) setWindowsServerId(String(active[0].id));
+        })
+        .catch(() => setWindowsServers([]));
+    }
   }, [open, clear]);
   const value = name.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
   const invalid = touched && !NAME.test(value);
@@ -33,7 +52,14 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
     event?.preventDefault();
     setTouched(true);
     if (!NAME.test(value)) return;
-    const result = await run(() => api.createDomain({ domain_name: value, dns_provider: provider }));
+    if (platform === "windows" && !windowsServerId) return;
+    const result = await run(() =>
+      api.createDomain({
+        domain_name: value,
+        dns_provider: provider,
+        ...(platform === "windows" ? { hosting_platform: "windows", windows_server_id: Number(windowsServerId) } : {}),
+      }),
+    );
     if (!result) return;
     await reloadDomains();
     const dns = result.dns_deployment;
@@ -63,6 +89,39 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
         <Field label="Alan adı" hint="Başında www olmadan yazın." error={invalid ? "Alan adı ornek.com biçiminde olmalı." : undefined}>
           <input className="sp-input" placeholder="ornek.com" value={name} aria-invalid={invalid} onChange={(event) => setName(event.target.value)} onBlur={() => name && setTouched(true)} autoComplete="off" spellCheck={false} inputMode="url" />
         </Field>
+        <Field label="Barındırma ortamı">
+          <div className="sp-row" role="group" aria-label="Barındırma ortamı">
+            <Button type="button" size="sm" variant={platform === "linux" ? "primary" : "secondary"} aria-pressed={platform === "linux"} onClick={() => setPlatform("linux")}>
+              Linux Hosting
+            </Button>
+            <Button type="button" size="sm" variant={platform === "windows" ? "primary" : "secondary"} aria-pressed={platform === "windows"} onClick={() => setPlatform("windows")}>
+              Windows Hosting (IIS)
+            </Button>
+          </div>
+        </Field>
+        {platform === "windows" && (
+          windowsServers.length > 0 ? (
+            <Field label="Hedef Windows sunucusu" hint="Merkezdeki Linux DNS ve posta kayıtları (MX, TXT, DKIM, DMARC) korunur.">
+              <select className="sp-input" value={windowsServerId} onChange={(e) => setWindowsServerId(e.target.value)}>
+                <option value="">— Windows sunucusu seçin —</option>
+                {windowsServers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} ({s.host})
+                  </option>
+                ))}
+              </select>
+            </Field>
+          ) : (
+            <Note tone="warn">
+              <div>Henüz eşleştirilmiş bir Windows Server yok. Linux Hosting kurulumuna devam edebilir veya Windows desteğini kurabilirsiniz.</div>
+              <div style={{ marginTop: 8 }}>
+                <Link className="sp-btn sp-btn--sm sp-btn--primary" href="/tools/modules?q=windows" onClick={onClose}>
+                  Windows desteğini kur
+                </Link>
+              </div>
+            </Note>
+          )
+        )}
         <fieldset className="sp-radio-group">
           <legend className="sp-label">DNS kayıtları nerede tutulacak?</legend>
           {PROVIDERS.map((option) => (

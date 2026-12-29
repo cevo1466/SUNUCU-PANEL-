@@ -296,13 +296,13 @@ export const MODULE_CATALOG: readonly ModuleCatalogDef[] = [
     required_ram_mb: null,
     required_disk_mb: null,
     service_impact: "Linux sunucusuna Windows bileşeni veya ek servis kurmaz; yalnız yetkili Windows Server düğümünde çalışır.",
-    manage_href: null,
-    reauth_actions: ["disable", "remove"],
-    supported_actions: [],
+    manage_href: "/servers",
+    reauth_actions: ["remove"],
+    supported_actions: ["install", "remove"],
     catalog_version: "3.3.0",
     min_core_version: "3.3.0",
-    availability: "catalog_only",
-    availability_note: "İsteğe bağlı modül paketi v3.3.0 sürümüyle birlikte sunulacaktır. Linux sunucunuzda hiçbir Windows bileşeni kurulmaz ve kaynak tüketmez.",
+    availability: "available",
+    availability_note: "İsteğe bağlı modüldür. Windows sunucusu eşleştirilmedikçe Linux sunucusunda hiçbir Windows bileşeni kurulmaz ve kaynak tüketmez.",
   },
 ];
 
@@ -975,10 +975,29 @@ export async function listModules(
         detail = container.adminerErr ?? "Adminer durumu okunamadı.";
       }
     } else if (def.id === "windows-hosting") {
-      // EN ÖNEMLİ ÜRÜN KARARI: Linux sunucusunda sıfır Windows bileşeni; yalnız katalog girişi.
-      state = "not_installed";
-      detail = def.availability_note ?? null;
-      diagnostics = { zero_linux_footprint: true, installed_packages: 0 };
+      // EN ÖNEMLİ ÜRÜN KARARI: Windows sunucusu eşleştirilmedikçe Linux sunucusunda sıfır Windows ayak izi!
+      const { rows: winServers } = await fastify.pg.query<{ id: number; name: string; status: string; enabled: boolean }>(
+        "SELECT id, name, status, enabled FROM managed_servers WHERE platform = 'windows' AND enabled = TRUE",
+      );
+      const { rows: modStates } = await fastify.pg.query<{ state: string; installed_version: string | null }>(
+        "SELECT state, installed_version FROM module_states WHERE module_id = 'windows-hosting' ORDER BY updated_at DESC LIMIT 1",
+      );
+      if (winServers.length === 0 && modStates.length === 0) {
+        state = "not_installed";
+        detail = def.availability_note ?? null;
+        diagnostics = { zero_linux_footprint: true, installed_packages: 0, paired_windows_servers: 0 };
+      } else {
+        const onlineCount = winServers.filter((s) => s.status === "online").length;
+        state = onlineCount > 0 ? "installed_running" : winServers.length > 0 ? "disconnected" : "not_installed";
+        installedVersion = modStates[0]?.installed_version ?? (winServers.length > 0 ? "3.3.0" : null);
+        detail =
+          onlineCount > 0
+            ? `${onlineCount} yetkili Windows Server bağlı (Linux sunucusunda yerel Windows bileşeni kurulmaz).`
+            : winServers.length > 0
+              ? `${winServers.length} Windows Server kayıtlı ancak şu an çevrimdışı (son ölçüm gösteriliyor).`
+              : def.availability_note ?? null;
+        diagnostics = { zero_linux_footprint: true, paired_windows_servers: winServers.length, online_windows_servers: onlineCount };
+      }
     }
 
     const { primary, allowed } = deriveActions(def, state, updateAvailable);
@@ -1200,6 +1219,16 @@ function runContainerModuleJob(
         return;
       }
 
+      if (moduleId === "windows-hosting" && action === "remove") {
+        await advanceJob(pg, jobId, "running", "installing", "Windows Hosting yönetim bağlantıları ayrılıyor (IIS siteleri ve SQL verileri silinmez)");
+        await pg.query("UPDATE managed_servers SET enabled = FALSE, cert_revoked_at = NOW(), updated_at = NOW() WHERE platform = 'windows'");
+        await pg.query("DELETE FROM module_states WHERE module_id = 'windows-hosting'");
+        await advanceJob(pg, jobId, "succeeded", "ready", "Windows Hosting yönetimden ayrıldı; Linux hosting kesintisiz sürüyor.", {
+          result: { removed: true, linux_unaffected: true, windows_data_preserved: true },
+        });
+        return;
+      }
+
       throw new Error(`Desteklenmeyen işlem: ${moduleId} / ${action}`);
     } catch (err) {
       const msg = (err as Error).message || "Modül işlemi tamamlanamadı.";
@@ -1236,6 +1265,17 @@ export async function startModuleAction(
   }
   if (!def.supported_actions.includes(input.action)) {
     throw new ModuleError(`"${def.name}" için "${input.action}" işlemi desteklenmiyor.`, 400);
+  }
+  if (def.id === "windows-hosting" && input.action === "install") {
+    const { rows: winServers } = await fastify.pg.query<{ id: number }>(
+      "SELECT id FROM managed_servers WHERE platform = 'windows' AND enabled = TRUE AND status = 'online'",
+    );
+    if (winServers.length === 0) {
+      throw new ModuleError(
+        "Windows Hosting kurulumu için önce yetkili bir Windows Server eşleştirin. Windows sunucusu olmadan kurulum başlatılmaz.",
+        409,
+      );
+    }
   }
   if (input.serverId) {
     throw new ModuleError("Uzak Linux sunucularda modül kurulumu bu sürümden tetiklenmez; Sunucular ekranını kullanın.", 409);

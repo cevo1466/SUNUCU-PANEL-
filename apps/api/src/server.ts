@@ -43,6 +43,7 @@ import securityRoutes from "./routes/security.js";
 import mailServerRoutes from "./routes/mail-server.js";
 import panelUpdateRoutes from "./routes/panel-update.js";
 import modulesRoutes from "./routes/modules.js";
+import windowsRoutes from "./routes/windows.js";
 import adminerRoutes from "./routes/adminer.js";
 import appsRoutes, { webhookRoutes, wordpressRoutes } from "./routes/apps.js";
 import dockerRoutes from "./routes/docker.js";
@@ -227,6 +228,7 @@ export async function buildServer() {
   await fastify.register(migrationsRoutes);
   await fastify.register(panelUpdateRoutes);
   await fastify.register(modulesRoutes);
+  await fastify.register(windowsRoutes);
   await fastify.register(securityRoutes);
   await fastify.register(mailServerRoutes);
 

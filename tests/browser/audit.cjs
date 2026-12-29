@@ -232,6 +232,17 @@ async function main() {
             await s.page.waitForTimeout(200);
           }
           await capture(s.page, `admin-${route.slice(1).replaceAll("/", "-")}-${width}-light`, { role: "admin", route, width, theme: "light" });
+          if (route === "/tools/modules" && width === 1280) {
+            const winRow = s.page.locator("tr, .sp-module-card").filter({ hasText: "Windows Hosting" }).first();
+            const winBtn = winRow.getByRole("button", { name: "Kur" }).first();
+            if (await winBtn.isVisible().catch(() => false)) {
+              await winBtn.click();
+              await s.page.waitForTimeout(250);
+              await capture(s.page, "admin-windows-wizard-1280-light", { role: "admin", route: "/tools/modules#windows-wizard", width, theme: "light" });
+              await s.page.keyboard.press("Escape");
+              await s.page.waitForTimeout(150);
+            }
+          }
         }
         s.clearErrors();
       }

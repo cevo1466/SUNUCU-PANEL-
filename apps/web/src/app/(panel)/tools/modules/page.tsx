@@ -25,6 +25,7 @@ import {
 } from "@/lib/modules";
 import { errorText } from "@/components/features/docker/shared";
 import { ModuleJobProgress } from "@/components/features/modules/ModuleJobProgress";
+import { WindowsSetupWizard } from "@/components/features/windows/WindowsSetupWizard";
 import { PageHeader, ToolsCrumb, useShell } from "@/components/layout/AppShell";
 import { Badge, EmptyState, Field, LoadingRow, Note } from "@/components/ui/Bits";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ export default function ModuleCenterPage() {
   const [error, setError] = useState<string | null>(null);
   const [detail, setDetail] = useState<ModuleItem | null>(null);
   const [confirming, setConfirming] = useState<{ item: ModuleItem; action: ModuleAction } | null>(null);
+  const [windowsWizardOpen, setWindowsWizardOpen] = useState(false);
   const [password, setPassword] = useState("");
   const [withFail2ban, setWithFail2ban] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -79,6 +81,11 @@ export default function ModuleCenterPage() {
       setLoading(false);
     }
   }, [serverId]);
+
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("q");
+    if (q) setQuery(q);
+  }, []);
 
   useEffect(() => {
     if (user && user.role !== "admin") return;
@@ -145,6 +152,10 @@ export default function ModuleCenterPage() {
   }
 
   function openAction(item: ModuleItem, action: ModuleAction) {
+    if (item.id === "windows-hosting" && action === "install") {
+      setWindowsWizardOpen(true);
+      return;
+    }
     setModalError(null);
     setPassword("");
     setWithFail2ban(false);
@@ -496,6 +507,11 @@ export default function ModuleCenterPage() {
           </div>
         </Modal>
       )}
+      <WindowsSetupWizard
+        open={windowsWizardOpen}
+        onClose={() => setWindowsWizardOpen(false)}
+        onFinished={load}
+      />
     </>
   );
 }

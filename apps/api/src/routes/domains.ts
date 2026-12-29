@@ -54,9 +54,13 @@ function serializeDomain(row: {
   runtime_type?: RuntimeType;
   php_version?: string | null;
   proxy_port?: number | null;
+  hosting_platform?: "linux" | "windows";
+  windows_server_id?: number | null;
 }) {
   return {
     ...row,
+    hosting_platform: row.hosting_platform === "windows" ? "windows" : "linux",
+    windows_server_id: row.windows_server_id ?? null,
     directory_exists: directoryExists(row.directory_path),
     config_generated: isConfigGenerated(row.domain_name),
     nginx_deployed: isNginxDeployed(row.domain_name),
@@ -86,6 +90,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         ? await fastify.pg.query(
             `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
                     d.runtime_type, d.php_version, d.proxy_port, d.dns_provider, d.parent_id,
+                    d.hosting_platform, d.windows_server_id,
                     u.email AS owner_email, u.role AS owner_role,
                     u.totp_enabled_at IS NOT NULL AS owner_two_factor
                FROM domains d JOIN users u ON u.id = d.user_id
@@ -95,6 +100,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
           ? await fastify.pg.query(
               `SELECT d.id, d.domain_name, d.directory_path, d.ssl_status, d.ssl_expiry, d.created_at,
                       d.runtime_type, d.php_version, d.proxy_port, d.dns_provider, d.parent_id,
+                      d.hosting_platform, d.windows_server_id,
                       u.email AS owner_email, u.role AS owner_role,
                       u.totp_enabled_at IS NOT NULL AS owner_two_factor
                  FROM domains d JOIN users u ON u.id = d.user_id
@@ -104,7 +110,8 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
             )
           : await fastify.pg.query(
               `SELECT id, domain_name, directory_path, ssl_status, ssl_expiry, created_at,
-                      runtime_type, php_version, proxy_port, dns_provider, parent_id
+                      runtime_type, php_version, proxy_port, dns_provider, parent_id,
+                      hosting_platform, windows_server_id
                  FROM domains WHERE user_id = $1 ORDER BY created_at DESC`,
               [request.currentUser!.id],
             );
@@ -266,7 +273,34 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(409);
       return { error: full };
     }
-    return openSite(reply, { userId: request.currentUser!.id, ...parsed.data, parentId: null });
+    const extra = z
+      .object({
+        hosting_platform: z.enum(["linux", "windows"]).optional().default("linux"),
+        windows_server_id: z.number().int().positive().nullable().optional().default(null),
+      })
+      .parse(request.body ?? {});
+    if (extra.hosting_platform === "windows") {
+      if (!extra.windows_server_id) {
+        reply.code(400);
+        return { error: "Windows Hosting için eşleştirilmiş bir Windows sunucusu seçin." };
+      }
+      const { rows: ws } = await fastify.pg.query<{ id: number }>(
+        "SELECT id FROM managed_servers WHERE id = $1 AND platform = 'windows' AND enabled = TRUE",
+        [extra.windows_server_id],
+      );
+      if (!ws[0]) {
+        reply.code(409);
+        return { error: "Seçilen Windows sunucusu hazır değil. Önce Modül Merkezinden Windows Hosting'i kurun." };
+      }
+    }
+    const created = await openSite(reply, { userId: request.currentUser!.id, ...parsed.data, parentId: null });
+    if (extra.hosting_platform === "windows" && created && typeof created === "object" && "domain" in created && created.domain && typeof created.domain === "object" && "id" in created.domain) {
+      const domId = (created.domain as { id: number }).id;
+      await fastify.pg.query("UPDATE domains SET hosting_platform = 'windows', windows_server_id = $2 WHERE id = $1", [domId, extra.windows_server_id]);
+      (created.domain as Record<string, unknown>).hosting_platform = "windows";
+      (created.domain as Record<string, unknown>).windows_server_id = extra.windows_server_id;
+    }
+    return created;
   });
 
   fastify.post("/api/domains/:id/subdomains", async (request, reply) => {

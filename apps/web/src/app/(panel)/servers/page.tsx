@@ -41,6 +41,8 @@ import { Modal } from "@/components/ui/Modal";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { TabPanel, Tabs, type TabDef } from "@/components/ui/Tabs";
 import { useToast } from "@/components/ui/Toast";
+import { WindowsServerWorkspace } from "@/components/features/windows/WindowsServerWorkspace";
+import type { WindowsServerSummary } from "@/lib/windows";
 
 type SelectedServerId = "local" | number;
 type DetailTab = "metrics" | "services" | "logs" | "permissions";
@@ -410,6 +412,10 @@ function ServersContent() {
                     </div>
                   )}
 
+                  {selectedRemote?.platform === "windows" ? (
+                    <WindowsServerWorkspace server={selectedRemote as unknown as WindowsServerSummary} />
+                  ) : (
+                    <>
                   <Tabs tabs={detailTabs} active={tab} onChange={setTab} label="Sunucu ayrıntı sekmeleri" />
 
                   <TabPanel id="metrics" active={tab === "metrics"}>
@@ -440,6 +446,8 @@ function ServersContent() {
                     <TabPanel id="permissions" active={tab === "permissions"}>
                       <ServerPermissionsView key={`perms-${selectedRemote.id}`} server={selectedRemote} />
                     </TabPanel>
+                  )}
+                    </>
                   )}
                 </div>
               </PanelBody>
