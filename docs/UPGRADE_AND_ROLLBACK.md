@@ -81,6 +81,12 @@ Altyapı güncellemesinden (`--infra`) hemen önce çalışan konteynerin bir ko
 saklanır. Önceki imaj açılmazsa bu kopyaya dönülür; güncelleme başarıyla bitince silinir.
 Kopya ve dosya yedeği siteler açıkken alınır; kesinti yalnız dosyalar kopyalanıp konteyner yeniden açılırken sürer.
 
+## v3.0.0'a geçiş
+
+Adım adım hazırlık, sürüme göre yükseltme yolları (`v1.0.0`, `v2.0.0`, `v2.0.1`, `v2.1.0`, `v2.2.0` ve etiketsiz
+kurulum), beklenen kısa bakım penceresi (`deploy/infra-level = 2`), kurtarma ve yükseltme sonrası kontroller için
+[UPGRADE_TO_V3_TR.md](UPGRADE_TO_V3_TR.md) rehberine bakın.
+
 ## v2.2.0'dan v2.1.0'a elle dönmek
 
 Önce DNSSEC, ikincil DNS, ayrı uygulama ortamları ve güvenlik servisi kapatılır:

@@ -23,6 +23,20 @@
 | Müşteri uygulamaları | Bitti, varsayılan kapalı | Güvenilmeyen kod için ayrı sunucu önerilir |
 | Kesintisiz panel güncellemesi | Bitti | v2.0.0'dan ilk geçiş ve altyapı güncellemesi kısa kesintilidir |
 
+## v3.0.0 — tam hosting paneli ve Studio Teşhis
+
+| İş | Durum | Not |
+| --- | --- | --- |
+| Şifreli ayar ve DNSSEC yedeği (`age`), IPv6 istemci adresi, güncelleme ön denetimi, süreç/root yalıtımı | Bitti | `state-ctl.py`, `update-check.sh`, `root-gate.sh` |
+| Çoklu PHP (8.3/8.4/8.5), site bazında ayar/eklenti, Apache/httpd (`.htaccess`), ek ad, alt alan adı, yönlendirme, hata sayfaları | Bitti | `php-ctl.py`, `web-hosting.sh` |
+| WordPress Merkezi: bulma, sağlık, güvenli kopyada güncelleme, geri dönüş, tek tıkla giriş, eklenti/tema | Bitti | `wp-ctl.py`, `wordpress-center.sh` |
+| Posta kuralları (Sieve), harici posta yönü (M365/Google önizlemesi), teslimat izi, Autoconfig/Autodiscover, SMTP aktarımı, IMAP taşıma | Bitti | `mail-rules.py`, `imap-import.py` |
+| Taşıma Merkezi (cPanel, Plesk, DirectAdmin, Studio Panel, dosya+SQL; önizleme, son fark, kesim, geri alma) | Bitti | `migrate-read.py`, `migration-center.sh` |
+| Artımlı yedek zinciri, site başına plan, parça parça geri yükleme ve fark önizleme, tam hesap yedeği | Bitti | `backup-chain.ts`, `backup-center.sh` |
+| Studio Teşhis: 26 kanıtlı kural, onaylı onarım, sonuç ölçümü, geri alma ve müşteri yanıt taslağı | Bitti | `diagnose.py`, `diagnose.sh` |
+| Ekip üyeleri (alan/site bazlı yetki), abonelik ve askı önizlemesi, cgroup v2 ve bağlantı sınırları, ilk kurulum adımları, hesap raporu, isteğe bağlı lisans arayüzü | Bitti | `members.ts`, `subscriptions.ts`, `limits-ctl.py`, `entitlements.ts` |
+| Yeni tasarım ("Dinamik liste"), açık/koyu tema, Türkçe ve İngilizce arayüz, tarayıcı test paketi (`ui.sh`) | Bitti | `apps/web`, `tests/regression/ui.sh` |
+
 ## v2.2.0 — kurulum ve güvenlik
 
 | İş | Durum | Kalan |
@@ -38,14 +52,12 @@ Ayrıntı ve sınanmayanlar: [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md
 
 ## Sonraki adaylar
 
-- Bölge anahtarlarının ve güvenlik ayarlarının şifreli yedeğe girmesi.
 - Altyapı güncellemesinde veritabanı ve postanın kapalı kaldığı sürenin kısaltılması.
-
-Ödeme ve lisanslama bu planda yok; ayrı bir karar gerektirir.
+- Gerçek ödeme/faturalama sağlayıcısı entegrasyonu (v3.0.0'da yalnızca varsayılan kapalı isteğe bağlı lisans arayüzü ve test sağlayıcısı bulunur).
 
 ## Kritik bağımlılıklar
 
 - Aşama 4, Aşama 3'ün yalıtım testleri geçmeden başlamaz.
 - Özel depo ve gerçek webhook testi için proje sahibinin bir GitHub App oluşturması gerekir.
 - n8n lisansı ticari barındırmayı kısıtlar; mağazada uyarı gösterilir.
-- MinIO'nun açık kaynak deposu arşivlendi; mağazaya eklenmeden önce alternatif seçilecek.
+- MinIO arşivlendiği için mağazada Apache-2.0 lisanslı RustFS sunulur.
