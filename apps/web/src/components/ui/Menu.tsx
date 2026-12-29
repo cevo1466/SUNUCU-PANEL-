@@ -14,6 +14,7 @@ export function Menu({
   align = "left",
   wide = false,
   plain = false,
+  visibleLabel = false,
   onOpen,
   children,
 }: {
@@ -23,6 +24,7 @@ export function Menu({
   align?: "left" | "right";
   wide?: boolean;
   plain?: boolean;
+  visibleLabel?: boolean;
   onOpen?: () => void;
   children: (close: () => void) => ReactNode;
 }) {
@@ -75,7 +77,7 @@ export function Menu({
         ref={button}
         type="button"
         className={triggerClass}
-        aria-label={label}
+        aria-label={visibleLabel ? undefined : label}
         title={label}
         aria-haspopup={plain ? "dialog" : "menu"}
         aria-expanded={open}

@@ -292,6 +292,8 @@ SKIP_PROBES='["websocket","webmail"]'
 [[ "$HAS_FTP" == true ]] || SKIP_PROBES="$(jq -c '. + ["ftp"]' <<<"$SKIP_PROBES")"
 dig +short +time=2 +tries=1 @127.0.0.1 statik.test A | grep -q . || SKIP_PROBES="$(jq -c '. + ["dns"]' <<<"$SKIP_PROBES")"
 curl -sS -m 5 -H 'Host: ws.test' http://127.0.0.1/ | grep -qx vekil-site || SKIP_PROBES="$(jq -c '. + ["vekil"]' <<<"$SKIP_PROBES")"
+curl -sS -m 5 -H 'Host: duz.test' http://127.0.0.1/ | grep -q statik-site || SKIP_PROBES="$(jq -c '. + ["statik"]' <<<"$SKIP_PROBES")"
+curl -fsS -m 5 -H 'Host: panel.invalid' http://127.0.0.1/api/branding -o /dev/null 2>/dev/null || SKIP_PROBES="$(jq -c '. + ["panel-api"]' <<<"$SKIP_PROBES")"
 jq -nc --arg p "$TEST_PW" --argjson skip "$SKIP_PROBES" \
   '{password:$p, wordpress:false, php_host:"eski.test", php_expect:"eski-site", ftp_user:"probeftp", skip:$skip}' > "$WORK/probe-cfg.json"
 
@@ -325,11 +327,11 @@ if [[ "$OLD" != "$NEW" && -f "$OLD/panel-updater.sh" ]]; then
   GIT_AUTHOR_DATE='@1800000900 +0000' GIT_COMMITTER_DATE='@1800000900 +0000' git -C "$UPSTREAM" commit -qm 'v9.0.0' --allow-empty
   git -C "$UPSTREAM" tag v9.0.0
   jq -n '{tag_name:"v9.0.0",name:"v9.0.0",body:"Test yükseltmesi",published_at:"2026-12-29T00:00:00Z",html_url:"https://example.invalid"}' > "$WORK/release.json"
-  mkdir -p "$ROOT/data/state/update/requests"
   PANEL_UPDATER_TEST=1 bash "$ROOT/panel-updater.sh" prepare
   PANEL_UPDATER_TEST=1 bash "$ROOT/panel-updater.sh" check
   printf 'v9.0.0' > "$ROOT/data/state/update/requests/update"
   PANEL_UPDATER_TEST=1 bash "$ROOT/panel-updater.sh" handle || fail 'eski güncelleyici yükseltmeyi tamamlayamadı'
+  bash "$ROOT/panel-updater.sh" install
   rm -f "$WORK/release.json"
 else
   place "$NEW"
