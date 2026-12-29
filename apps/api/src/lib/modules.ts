@@ -980,7 +980,7 @@ export async function listModules(
         "SELECT id, name, status, enabled FROM managed_servers WHERE platform = 'windows' AND enabled = TRUE",
       );
       const { rows: modStates } = await fastify.pg.query<{ state: string; installed_version: string | null }>(
-        "SELECT state, installed_version FROM module_states WHERE module_id = 'windows-hosting' ORDER BY updated_at DESC LIMIT 1",
+        "SELECT last_verified_state AS state, installed_version FROM module_states WHERE module_id = 'windows-hosting' ORDER BY updated_at DESC LIMIT 1",
       );
       if (winServers.length === 0 && modStates.length === 0) {
         state = "not_installed";

@@ -157,9 +157,18 @@ try {
   }
   if (-not $sqlInstance) { throw "Bu Windows makinesinde SQL Server LocalDB veya Express bulunamadı" }
 
-  $sqlCheck = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/mssql/check" -Method Post -Headers (Get-AgentHeaders) -ContentType "application/json" `
-    -Body (@{ serverInstance = $sqlInstance; trustServerCertificate = $true } | ConvertTo-Json)
-  if ($sqlCheck.ok) { Pass "Gerçek SQL Server bağlantısı doğrulandı: $($sqlCheck.edition) ($($sqlCheck.version))" } else { Fail "SQL Server bağlantı hatası" }
+  $sqlCheck = $null
+  for ($attempt = 1; $attempt -le 4; $attempt++) {
+    try {
+      $sqlCheck = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/mssql/check" -Method Post -Headers (Get-AgentHeaders) -ContentType "application/json" `
+        -Body (@{ serverInstance = $sqlInstance; trustServerCertificate = $true } | ConvertTo-Json) -TimeoutSec 30
+      if ($sqlCheck.ok) { break }
+    } catch {
+      if ($attempt -eq 4) { throw }
+      Start-Sleep -Seconds 3
+    }
+  }
+  if ($sqlCheck -and $sqlCheck.ok) { Pass "Gerçek SQL Server bağlantısı doğrulandı: $($sqlCheck.edition) ($($sqlCheck.version))" } else { Fail "SQL Server bağlantı hatası" }
 
   $dbPwd = "St!dioWinSql2026#Safe"
   $createdDb = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/mssql/databases" -Method Post -Headers (Get-AgentHeaders) -ContentType "application/json" `

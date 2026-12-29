@@ -191,10 +191,10 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
         300_000,
       );
       await fastify.pg.query(
-        `INSERT INTO module_states (module_id, server_id, state, installed_version, detail, updated_at)
-         VALUES ('windows-hosting', $1, 'installed_running', '3.3.0', 'Seçilen Windows/IIS bileşenleri kuruldu.', NOW())
-         ON CONFLICT (module_id, server_id) DO UPDATE
-           SET state = 'installed_running', installed_version = '3.3.0', detail = EXCLUDED.detail, updated_at = NOW()`,
+        `INSERT INTO module_states (module_id, target_key, server_id, last_verified_state, installed_version, last_checked_at, updated_at)
+         VALUES ('windows-hosting', 'windows-' || $1::text, $1, 'installed_running', '3.3.0', NOW(), NOW())
+         ON CONFLICT (module_id, target_key) DO UPDATE
+           SET last_verified_state = 'installed_running', installed_version = '3.3.0', last_checked_at = NOW(), updated_at = NOW()`,
         [server.id],
       );
       return result;
