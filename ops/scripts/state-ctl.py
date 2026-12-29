@@ -32,7 +32,7 @@ KEY = re.compile(r"^AGE-SECRET-KEY-1[A-Z0-9]{58}$")
 FORMAT = 1
 MAX_FILE = 20 * 1024 * 1024
 LABELS = {"dns": "DNSSEC anahtarları ve ikincil DNS", "access": "IP ve ülke kuralları", "waf": "WAF ayarları", "mail_limits": "Posta gönderim limitleri",
-          "spam": "Spam filtresi ayarları", "scan": "Zararlı yazılım tarama zamanı", "php": "PHP sürüm ve eklenti seçimleri", "firewall": "Güvenlik duvarı ve Fail2ban"}
+          "mail_relay": "SMTP aktarım ayarları", "spam": "Spam filtresi ayarları", "scan": "Zararlı yazılım tarama zamanı", "php": "PHP sürüm ve eklenti seçimleri", "firewall": "Güvenlik duvarı ve Fail2ban"}
 
 
 # --- kurtarma anahtarı ---
@@ -84,6 +84,7 @@ def collect() -> dict:
         "access": {"sites": access.get("sites") or {}, "panel": access.get("panel")} if access else None,
         "waf": {name: {"mode": item["mode"], "exceptions": item["exceptions"]} for name, item in (waf.get("sites") or {}).items()},
         "mail_limits": read_json(ROOT / "mail-limits/config.json", None),
+        "mail_relay": read_json(Path("/etc/postfix/panel-relay/relay.json"), None),
         "spam": read_json(ROOT / "spam/config.json", None),
         "scan": read_json(ROOT / "scan/schedule.json", None),
         "php": read_json(ROOT / "php/php.json", None),
@@ -220,6 +221,7 @@ def restore(_) -> dict:
     attempt("access", put_access)
     attempt("waf", put_waf)
     attempt("mail_limits", lambda part: ask("mail-limits.py", "save", part) and None)
+    attempt("mail_relay", lambda part: ask("mail-rules.py", "relay-restore", part) and None)
     attempt("spam", put_spam)
     attempt("scan", lambda part: ask("scan-ctl.py", "schedule", part) and None)
     attempt("php", put_php)

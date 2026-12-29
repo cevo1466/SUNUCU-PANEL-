@@ -214,15 +214,15 @@ SETTINGS = {"smtp_sasl_auth_enable": "yes", "smtp_sasl_security_options": "noano
             "smtp_tls_policy_maps": f"lmdb:{RELAY}/tls", "smtp_tls_CAfile": "/etc/ssl/certs/ca-certificates.crt"}
 
 
-def relay(_) -> dict:
-    data = json.loads(sys.stdin.read(20_000))
+def apply_relay(data, *, verify: bool = True) -> dict:
     if data is None:
         for name in (*SETTINGS, "relayhost", "sender_dependent_relayhost_maps"):
             run("postconf", "-X", name)
         shutil.rmtree(RELAY, ignore_errors=True)
     else:
         conf = clean_relay(data)
-        try_login(conf)
+        if verify:
+            try_login(conf)
         RELAY.mkdir(mode=0o700, exist_ok=True)
         RELAY.chmod(0o700)
         target = f"[{conf['host']}]:{conf['port']}"
@@ -241,5 +241,17 @@ def relay(_) -> dict:
     return relay_status(None)
 
 
+def relay(_) -> dict:
+    return apply_relay(json.loads(sys.stdin.read(20_000)), verify=True)
+
+
+def relay_restore(_) -> dict:
+    """Şifreli panel yedeğinden geri yükler; dış sunucu o an erişilmez olsa bile ayarı yazar."""
+    data = json.loads(sys.stdin.read(20_000))
+    if not isinstance(data, dict):
+        raise Failure("SMTP aktarım ayarı okunamadı.")
+    return apply_relay(data, verify=False)
+
+
 if __name__ == "__main__":
-    sys.exit(main(__doc__, {"relay-status": relay_status, "relay-test": relay_test}, {"sync": sync, "relay": relay}, LOCK))
+    sys.exit(main(__doc__, {"relay-status": relay_status, "relay-test": relay_test}, {"sync": sync, "relay": relay, "relay-restore": relay_restore}, LOCK))

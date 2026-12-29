@@ -84,8 +84,8 @@ own_of() { stat -c '%u:%g' "$1" 2>/dev/null || true; }
 resolves_host() {
   _rh_host="$1"
   if command -v dig >/dev/null 2>&1; then
-    _rh_ns="$(dig +noall +authority +answer "$_rh_host" SOA 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
-    if [ -n "$_rh_ns" ] && [ -n "$(dig +short "@$_rh_ns" "$_rh_host" A 2>/dev/null | head -1)" ]; then
+    _rh_ns="$(dig +time=2 +tries=1 +noall +authority +answer "$_rh_host" SOA 2>/dev/null | awk '$4=="SOA"{print $5; exit}')"
+    if [ -n "$_rh_ns" ] && [ -n "$(dig +time=2 +tries=1 +short "@$_rh_ns" "$_rh_host" A 2>/dev/null | head -1)" ]; then
       return 0
     fi
   fi
@@ -212,11 +212,14 @@ run_certbot() {
   return 1
 }
 # Az once eklenen adin DNS'i dogrulayan tarafa bir an sonra ulasabilir; ek adlardan vazgecmeden bir kez daha denenir.
+ALIAS_FAIL_NOTE=""
 with_aliases() {
   run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}" && return 0
   echo "» Ek adlarla dogrulama tamamlanamadi; 10 saniye sonra yeniden deneniyor."
   sleep 10
-  run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}"
+  if run_certbot "${CERT_ARGS[@]}" "${ALIAS_ARGS[@]}"; then return 0; fi
+  ALIAS_FAIL_NOTE="$(grep -iE 'Detail:|Challenge failed|error|Another instance|unauthorized|Invalid' "$WORK/certbot.txt" | tail -n 3 | tr '\n' ' ' | cut -c1-240 || true)"
+  return 1
 }
 
 echo "» Let's Encrypt sertifikasi isteniyor: $DOMAIN"
@@ -360,5 +363,6 @@ if [ -z "$EXPIRY_ISO" ]; then
 fi
 [ -n "$EXPIRY_ISO" ] || fail "Sertifika kuruldu ama bitis tarihi okunamadi: $CERT_DIR/fullchain.pem"
 
+[ -n "$ALIAS_FAIL_NOTE" ] && echo "» Ek ad sertifika notu: $ALIAS_FAIL_NOTE"
 echo "✓ $DOMAIN artik HTTPS uzerinden yayinda (HTTP -> HTTPS yonlendirmesi dahil)."
 echo "SSL_RESULT domain=$DOMAIN expiry=$EXPIRY_ISO www=$WWW_INCLUDED webmail=$WEBMAIL_STATUS"

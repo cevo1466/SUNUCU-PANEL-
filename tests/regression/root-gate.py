@@ -49,7 +49,7 @@ KEYS = ("domain", "path", "id", "name", "account", "mailbox", "source", "target"
 JSON = {
     "php-ctl.py": ["version", "extension"], "waf-ctl.py": ["site", "site-undo"], "scan-ctl.py": ["report", "scan", "quarantine", "restore", "purge", "schedule"],
     "mail-queue.py": ["act"], "zone-ctl.py": ["zone", "dnssec-enable", "dnssec-disable", "dnssec-rollover", "primary", "join"],
-    "access-ctl.py": ["site", "panel", "lists"], "state-ctl.py": ["inspect", "check", "restore"], "mail-rules.py": ["sync", "relay", "relay-test"],
+    "access-ctl.py": ["site", "panel", "lists"], "state-ctl.py": ["inspect", "check", "restore"], "mail-rules.py": ["sync", "relay", "relay-test", "relay-restore"],
     "imap-import.py": ["check", "start", "stop"], "wp-ctl.py": ["find", "run", "copy", "dump", "load", "keep", "restore", "offline", "test-open"],
     "diagnose.py": ["site", "dnssec"], "quota-ctl.py": ["apply"], "limits-ctl.py": ["apply"],
 }

@@ -122,6 +122,40 @@ write "$SUB" public/index.html alt; publish "$SUB"; is 'alt alan adı kendi klas
 api_as "$C" DELETE "/api/domains/$B" '{"confirm":"b.test"}'; is 'müşteri ana alan adını silemez' 403 "$CODE"
 api_as "$C" DELETE "/api/domains/$SUB" '{"confirm":"blog.b.test"}'; is 'müşteri kendi alt alan adını sildi' 200 "$CODE"
 
+# --- Birleşik doğrulama: WordPress kalıcı bağlantı, Laravel public, statik, ACME ve ters proxy ---
+new_domain wp-kural.test; WPK=$DOMAIN_ID
+write "$WPK" public/index.php '<?php echo "wp-rota:".($_SERVER["REQUEST_URI"]??"");'
+write "$WPK" public/statik.txt 'statik-dosya-ok'
+write "$WPK" public/.htaccess $'RewriteEngine On\nRewriteBase /\nRewriteRule ^index\\.php$ - [L]\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteCond %{REQUEST_FILENAME} !-d\nRewriteRule . /index.php [L]\n'
+api DELETE "/api/domains/$WPK/files?path=public/index.html"
+use_php "$WPK"
+web "$WPK" '{"engine":"apache"}'
+is 'WordPress kalıcı bağlantı sitesi Apache kipinde' 200 "$CODE"
+has 'WordPress kalıcı bağlantısı index.php üzerinden çalışıyor' 'wp-rota:/2026/merhaba-dunya/' "$(site wp-kural.test /2026/merhaba-dunya/)"
+is 'WordPress sitesinde statik dosya doğrudan sunuluyor' 'statik-dosya-ok' "$(site wp-kural.test /statik.txt)"
+px sh -c 'mkdir -p /var/www/vhosts/_acme/.well-known/acme-challenge && printf acme-wp-ok > /var/www/vhosts/_acme/.well-known/acme-challenge/wp-kural-token'
+is 'Apache rewrite varken ACME doğrulaması bozulmuyor' 'acme-wp-ok' "$(site wp-kural.test /.well-known/acme-challenge/wp-kural-token)"
+
+new_domain laravel.test; LV=$DOMAIN_ID
+write "$LV" public/app/public/index.php '<?php echo "laravel-rota:".($_SERVER["REQUEST_URI"]??"");'
+write "$LV" public/app/public/css/app.css 'body{color:#252b33}'
+write "$LV" public/app/public/.htaccess $'RewriteEngine On\nRewriteCond %{REQUEST_FILENAME} !-d\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ index.php [L]\n'
+api DELETE "/api/domains/$LV/files?path=public/index.html"
+use_php "$LV"
+web "$LV" '{"document_root":"public/app/public","engine":"apache"}'
+is 'Laravel public kök ve Apache kipi' 200 "$CODE"
+has 'Laravel temiz rota çalışıyor' 'laravel-rota:/urunler/42' "$(site laravel.test /urunler/42)"
+is 'Laravel statik varlığı doğrudan geliyor' 'body{color:#252b33}' "$(site laravel.test /css/app.css)"
+is 'Laravel kökünde ACME doğrulaması çalışıyor' 'acme-wp-ok' "$(site laravel.test /.well-known/acme-challenge/wp-kural-token)"
+
+new_domain vekil.test; VK=$DOMAIN_ID
+must PUT "/api/domains/$VK/runtime" '{"runtime_type":"proxy","proxy_port":8210}'
+publish "$VK"
+docker exec -d -u 1001 "$NAME" node -e 'require("http").createServer((q,r)=>r.end("vekil-ok:"+q.url)).listen(8210,"0.0.0.0")'
+until_ok 15 sh -c "curl -s -H 'Host: vekil.test' http://$IP/deneme | grep -qx 'vekil-ok:/deneme'"
+is 'ters proxy yanıt veriyor' 'vekil-ok:/deneme' "$(site vekil.test /deneme)"
+is 'ters proxy varken ACME doğrulaması çalışıyor' 'acme-wp-ok' "$(site vekil.test /.well-known/acme-challenge/wp-kural-token)"
+
 # --- Panel yeniden kurulunca ---
 web "$A" '{"engine":"apache"}'
 recreate_panel; login "$JAR" "$ADMIN_EMAIL" "$ADMIN_PASSWORD"

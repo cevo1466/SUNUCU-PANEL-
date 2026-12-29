@@ -42,12 +42,14 @@ api GET "/api/dns-server/zones/$O"; DS="$(json '.dnssec.keys[0].ds')"; parent "$
 KEY1="$(ds_here ornek.test)"
 px /opt/panel-template/ops/scripts/mail-limits.py save <<<'{}' >/dev/null 2>&1
 docker exec -i "$NAME" /opt/panel-template/ops/scripts/mail-limits.py save <<<'{"enabled":true,"own_domain":false,"account":{"hour":77,"day":500},"domain":{"hour":300,"day":1500},"overrides":{}}' >/dev/null
+docker exec -i "$NAME" /opt/panel-template/ops/scripts/mail-rules.py relay-restore <<<'{"host":"smtp.aktarim.test","port":587,"username":"aktarim@ornek.test","password":"relay-gizli-parola","domains":["ornek.test"]}' >/dev/null
 docker exec -i "$NAME" /opt/panel-template/ops/scripts/access-ctl.py panel <<<'{"policy":{"countries":"any","codes":[],"allow":[],"deny":["198.51.100.0/24"]}}' >/dev/null
 must POST /api/backups/panel; must GET /api/backups/panel; STATE="$(json '.backups[0].name')"
 ok 'şifreli bölüm arşive girdi' sudo tar -tzf "$DATA/vhosts/studio-panel/ops/backups/$(sudo sh -c "cd '$DATA/vhosts/studio-panel/ops/backups' && find . -name '$STATE'")" _studio-panel/secure-state.age
 ARCHIVE="$DATA/vhosts/studio-panel/ops/backups/$(sudo sh -c "cd '$DATA/vhosts/studio-panel/ops/backups' && find . -name '$STATE'")"
 sudo tar -xzf "$ARCHIVE" -C "$WORK"; private="$(px sh -c 'sed -n "s/^PrivateKey: //p" /etc/bind/keys/Kornek.test.*.private' | head -1)"
 [[ -n "$private" ]] && ! sudo grep -rqF "$private" "$WORK/_studio-panel" && pass 'özel anahtar arşivde açık durmuyor' || fail 'özel anahtar arşivde okunuyor'
+! sudo grep -rqF 'relay-gizli-parola' "$WORK/_studio-panel" && pass 'SMTP aktarım parolası arşivde açık durmuyor' || fail 'SMTP aktarım parolası arşivde okunuyor'
 ! sudo grep -rq 'AGE-SECRET-KEY' "$WORK/_studio-panel" && pass 'kurtarma anahtarı arşivde yok' || fail 'kurtarma anahtarı arşivde'
 is 'kurtarma anahtarını yalnız root okur' 'root 600' "$(px stat -c '%U %a' /var/lib/panel-state/recovery/identity)"
 
@@ -75,6 +77,8 @@ is 'aynı anahtarla imzalı' "${KEY1##*IN}" "$(ds_here ornek.test | sed 's/.*IN/
 is 'DS değişmeden zincir tamam' complete "$(chain "$O")"
 has 'henüz açılmamış alan adı bildirilir' ikinci.test "$(restore "$RK"; json '.notes|join(" ")')"
 is 'posta limiti döndü' 77 "$(px /opt/panel-template/ops/scripts/mail-limits.py status | jq -r '.config.account.hour // .account.hour')"
+is 'SMTP aktarım ayarı döndü' 'smtp.aktarim.test:587 aktarim@ornek.test true ornek.test' "$(px /opt/panel-template/ops/scripts/mail-rules.py relay-status | jq -r '.relay | "\(.host):\(.port) \(.username) \(.has_password) \(.domains|join(","))"')"
+has 'SMTP aktarımı Postfixte etkin' 'panel-relay/senders' "$(px postconf -h sender_dependent_relayhost_maps)"
 has 'panel giriş kuralı döndü' 198.51.100.0/24 "$(px cat /var/lib/panel-state/access/policies.json)"
 api GET /api/auth/me; is 'yönetici kilitlenmedi' 200 "$CODE"
 is 'girilen anahtar bu sunucunun anahtarı oldu' "$RK" "$(px cat /var/lib/panel-state/recovery/identity)"

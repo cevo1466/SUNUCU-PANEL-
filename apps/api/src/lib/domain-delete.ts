@@ -177,7 +177,7 @@ export async function deleteDomain(pg: Pool, domain: { id: number; domain_name: 
       data_removal: "completed",
       note:
         cleanupStatus === "completed"
-          ? "Domain, hesapları, DNS kayıtları ve dosyaları silindi. Alınmış yedekleri Yedekler sayfasında duruyor."
+          ? "Alan adı, dosyaları, hesapları, DNS kayıtları ve bu sunucudaki yedekleri silindi. Sunucu dışındaki yedekler duruyor."
           : "Domain kayıtları silindi; kalan dosya temizliği operatör kuyruğuna alındı.",
     };
   } catch (err) {
