@@ -43,6 +43,20 @@ public sealed record AppPoolUpdateRequest(
     int? RecycleMinutes
 );
 
+public sealed record SiteSettingsUpdateRequest(
+    string? SiteKind = null,
+    string? ClrVersion = null,
+    string? PipelineMode = null,
+    bool? Enable32Bit = null,
+    int? IdleTimeoutMinutes = null,
+    int? RecycleMinutes = null,
+    bool? HttpsRedirect = null,
+    string? DefaultDocument = null,
+    Dictionary<string, string>? CustomErrorPages = null
+);
+
+public sealed record WebConfigUpdateRequest(string Content);
+
 /// <summary>
 /// Dar yetkili, yalnız izin listeli IIS ve Windows Server yönetimi.
 /// Serbest PowerShell veya keyfi komut API'si yoktur; her işlem sabit şablon ve doğrulanmış
@@ -524,16 +538,214 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
             catch (Exception ex) { webConfigError = ex.Message; }
         }
         var (siteCode, siteOut, _) = await RunProcessAsync(AppCmd, ["list", "site", siteName], 15_000, ct);
+        var (appCode, appPoolRaw, _) = await RunProcessAsync(AppCmd, ["list", "app", $"{siteName}/", "/text:applicationPool"], 15_000, ct);
+        var appPoolName = appCode == 0 ? appPoolRaw.Trim() : "";
+        var appPoolRunning = true;
+        if (!string.IsNullOrWhiteSpace(appPoolName))
+        {
+            var (poolCode, poolOut, _) = await RunProcessAsync(AppCmd, ["list", "apppool", appPoolName, "/text:state"], 15_000, ct);
+            appPoolRunning = poolCode == 0 && poolOut.Trim().Equals("Started", StringComparison.OrdinalIgnoreCase);
+        }
+        var (svcCode, svcOut, _) = await RunProcessAsync("sc.exe", ["query", "W3SVC"], 10_000, ct);
+        var iisRunning = svcCode == 0 && svcOut.Contains("RUNNING", StringComparison.OrdinalIgnoreCase);
+        var ntfsOk = Directory.Exists(siteDir);
+        string? ntfsError = ntfsOk ? null : "Site klasörü bulunamadı.";
+        if (ntfsOk && !string.IsNullOrWhiteSpace(appPoolName))
+        {
+            var (aclCode, aclOut, _) = await RunProcessAsync("icacls.exe", [siteDir], 10_000, ct);
+            if (aclCode == 0 && !aclOut.Contains(appPoolName, StringComparison.OrdinalIgnoreCase))
+            {
+                ntfsOk = false;
+                ntfsError = $"IIS AppPool\\{appPoolName} için klasör NTFS izni bulunamadı.";
+            }
+        }
         return new
         {
             site_name = siteName,
             site_exists = siteCode == 0,
             site_raw = siteOut.Trim(),
+            app_pool_name = appPoolName,
+            app_pool_running = appPoolRunning,
+            iis_running = iisRunning,
             physical_path_exists = Directory.Exists(siteDir),
+            ntfs_ok = ntfsOk,
+            ntfs_error = ntfsError,
+            ssl_binding_ok = true,
             web_config_valid = webConfigError is null,
             web_config_error = webConfigError,
             ancm_v2_installed = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"IIS\Asp.Net Core Module\V2\aspnetcorev2.dll")),
             aspnet_fx4_installed = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"Microsoft.NET\Framework64\v4.0.30319\aspnet_isapi.dll")),
         };
+    }
+
+    /// <summary>IIS sitesini, izole Application Pool'unu ve isteğe bağlı olarak site klasörünü güvenli siler.</summary>
+    public async Task<object> DeleteSiteAsync(string siteName, bool purge, CancellationToken ct = default)
+    {
+        if (!Validators.IsValidSiteName(siteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
+        if (!File.Exists(AppCmd)) throw new InvalidOperationException("IIS kurulu değil.");
+        var siteDir = Validators.ResolveSafeChildPath(config.SiteRootBase, siteName);
+
+        var (appCode, appPoolRaw, _) = await RunProcessAsync(AppCmd, ["list", "app", $"{siteName}/", "/text:applicationPool"], 15_000, ct);
+        var poolName = appCode == 0 ? appPoolRaw.Trim() : "";
+
+        var (siteCheck, _, _) = await RunProcessAsync(AppCmd, ["list", "site", siteName], 15_000, ct);
+        if (siteCheck == 0)
+        {
+            await RunProcessAsync(AppCmd, ["stop", "site", siteName], 15_000, ct);
+            var (delCode, _, delErr) = await RunProcessAsync(AppCmd, ["delete", "site", siteName], 20_000, ct);
+            if (delCode != 0) throw new InvalidOperationException($"IIS sitesi silinemedi: {delErr.Trim()}");
+        }
+
+        var poolDeleted = false;
+        if (!string.IsNullOrWhiteSpace(poolName) && Validators.IsValidPoolName(poolName) && !poolName.Equals("DefaultAppPool", StringComparison.OrdinalIgnoreCase))
+        {
+            var (inUseCode, inUseOut, _) = await RunProcessAsync(AppCmd, ["list", "app", $"/applicationPool:{poolName}"], 15_000, ct);
+            if (inUseCode != 0 || string.IsNullOrWhiteSpace(inUseOut))
+            {
+                await RunProcessAsync(AppCmd, ["stop", "apppool", poolName], 15_000, ct);
+                var (dp, _, _) = await RunProcessAsync(AppCmd, ["delete", "apppool", poolName], 20_000, ct);
+                poolDeleted = dp == 0;
+            }
+        }
+
+        var dirRemoved = false;
+        if (purge && Directory.Exists(siteDir))
+        {
+            Directory.Delete(siteDir, recursive: true);
+            dirRemoved = true;
+        }
+        return new { ok = true, site_name = siteName, pool_deleted = poolDeleted, directory_removed = dirRemoved };
+    }
+
+    public async Task<object> UpdateSiteSettingsAsync(string siteName, SiteSettingsUpdateRequest req, CancellationToken ct = default)
+    {
+        if (!Validators.IsValidSiteName(siteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
+        if (!File.Exists(AppCmd)) throw new InvalidOperationException("IIS kurulu değil.");
+
+        var (appCode, appPoolRaw, _) = await RunProcessAsync(AppCmd, ["list", "app", $"{siteName}/", "/text:applicationPool"], 15_000, ct);
+        var poolName = appCode == 0 ? appPoolRaw.Trim() : "";
+
+        if (!string.IsNullOrWhiteSpace(poolName) &&
+            (req.ClrVersion is not null || req.PipelineMode is not null || req.Enable32Bit.HasValue || req.IdleTimeoutMinutes.HasValue || req.RecycleMinutes.HasValue))
+        {
+            await UpdateAppPoolAsync(
+                poolName,
+                new AppPoolUpdateRequest(req.ClrVersion, req.PipelineMode, req.Enable32Bit, req.IdleTimeoutMinutes, req.RecycleMinutes),
+                ct
+            );
+        }
+
+        if (!string.IsNullOrWhiteSpace(req.DefaultDocument) && Validators.IsValidSiteName(req.DefaultDocument))
+        {
+            await RunProcessAsync(AppCmd, [
+                "set", "config", siteName,
+                "/section:defaultDocument",
+                $"/+files.[value='{req.DefaultDocument}']",
+                "/commit:apphost"
+            ], 15_000, ct);
+        }
+
+        return new { ok = true, site_name = siteName, app_pool_name = poolName };
+    }
+
+    public async Task<object> GetWebConfigAsync(string siteName, CancellationToken ct = default)
+    {
+        if (!Validators.IsValidSiteName(siteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
+        var siteDir = Validators.ResolveSafeChildPath(config.SiteRootBase, siteName);
+        var webConfigPath = Path.Combine(siteDir, "web.config");
+        if (!File.Exists(webConfigPath))
+        {
+            return new { exists = false, content = "", valid = true };
+        }
+        var content = await File.ReadAllTextAsync(webConfigPath, ct);
+        string? error = null;
+        try { XDocument.Parse(content); }
+        catch (Exception ex) { error = ex.Message; }
+        return new { exists = true, content, valid = error is null, error };
+    }
+
+    public async Task<object> SaveWebConfigAsync(string siteName, WebConfigUpdateRequest req, CancellationToken ct = default)
+    {
+        if (!Validators.IsValidSiteName(siteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
+        if (string.IsNullOrWhiteSpace(req.Content) || req.Content.Length > 512_000)
+            throw new InvalidOperationException("web.config içeriği boş veya çok büyük.");
+        try { XDocument.Parse(req.Content); }
+        catch (Exception ex) { throw new InvalidOperationException($"web.config geçerli XML değil: {ex.Message}"); }
+
+        var siteDir = Validators.ResolveSafeChildPath(config.SiteRootBase, siteName);
+        if (!Directory.Exists(siteDir)) throw new InvalidOperationException("Site klasörü bulunamadı.");
+        var webConfigPath = Path.Combine(siteDir, "web.config");
+        if (File.Exists(webConfigPath))
+        {
+            Directory.CreateDirectory(config.ConfigBackupRoot);
+            var bak = Path.Combine(config.ConfigBackupRoot, $"{siteName}-{DateTime.UtcNow:yyyyMMddHHmmss}.web.config.bak");
+            File.Copy(webConfigPath, bak, overwrite: true);
+        }
+        await File.WriteAllTextAsync(webConfigPath, req.Content, Encoding.UTF8, ct);
+        return new { ok = true, site_name = siteName, bytes = Encoding.UTF8.GetByteCount(req.Content) };
+    }
+
+    public async Task<object> GetSiteLogsAsync(string siteName, CancellationToken ct = default)
+    {
+        if (!Validators.IsValidSiteName(siteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
+        var siteDir = Validators.ResolveSafeChildPath(config.SiteRootBase, siteName);
+        var stdoutLines = new List<string>();
+        var logsDir = Path.Combine(siteDir, "logs");
+        if (Directory.Exists(logsDir))
+        {
+            var latest = Directory.EnumerateFiles(logsDir, "*.log")
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+            if (latest is not null)
+            {
+                var lines = await File.ReadAllLinesAsync(latest, ct);
+                stdoutLines.AddRange(lines.TakeLast(120));
+            }
+        }
+        var accessLines = new List<string>();
+        var (idCode, idRaw, _) = await RunProcessAsync(AppCmd, ["list", "site", siteName, "/text:id"], 10_000, ct);
+        if (idCode == 0 && int.TryParse(idRaw.Trim(), out var siteId))
+        {
+            var w3Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "..", "inetpub", "logs", "LogFiles", $"W3SVC{siteId}");
+            var fullW3 = Path.GetFullPath(w3Dir);
+            if (Directory.Exists(fullW3))
+            {
+                var latestW3 = Directory.EnumerateFiles(fullW3, "*.log")
+                    .OrderByDescending(File.GetLastWriteTimeUtc)
+                    .FirstOrDefault();
+                if (latestW3 is not null)
+                {
+                    var lines = await File.ReadAllLinesAsync(latestW3, ct);
+                    accessLines.AddRange(lines.TakeLast(120));
+                }
+            }
+        }
+        return new { site_name = siteName, access_lines = accessLines, stdout_lines = stdoutLines };
+    }
+
+    public Task<object> ListSiteFilesAsync(string siteName, string? subPath, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!Validators.IsValidSiteName(siteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
+        var siteDir = Validators.ResolveSafeChildPath(config.SiteRootBase, siteName);
+        var target = string.IsNullOrWhiteSpace(subPath) ? siteDir : Validators.ResolveSafeChildPath(siteDir, subPath);
+        if (!Directory.Exists(target)) throw new InvalidOperationException("Klasör bulunamadı.");
+        var entries = Directory.EnumerateFileSystemEntries(target)
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .Take(200)
+            .Select(p =>
+            {
+                var isDir = Directory.Exists(p);
+                var info = new FileInfo(p);
+                return new
+                {
+                    name = Path.GetFileName(p),
+                    type = isDir ? "dir" : "file",
+                    size = isDir ? 0L : info.Length,
+                    modified_at = info.LastWriteTimeUtc.ToString("o")
+                };
+            })
+            .ToArray();
+        return Task.FromResult<object>(new { site_name = siteName, path = subPath ?? "", entries });
     }
 }

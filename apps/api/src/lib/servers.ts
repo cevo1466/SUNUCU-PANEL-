@@ -53,6 +53,10 @@ export interface ManagedServerRow {
   platform?: "linux" | "windows";
   capabilities?: Record<string, unknown> | null;
   last_compatibility?: Record<string, unknown> | null;
+  maintenance_mode?: boolean;
+  accepting_accounts?: boolean;
+  max_domains_capacity?: number | null;
+  hosted_domains?: number;
   created_at: string;
   updated_at: string;
 }
@@ -88,6 +92,11 @@ export interface PublicManagedServer {
   platform: "linux" | "windows";
   capabilities: Record<string, unknown>;
   last_compatibility: Record<string, unknown> | null;
+  maintenance_mode: boolean;
+  accepting_accounts: boolean;
+  max_domains_capacity: number | null;
+  hosted_domains: number;
+  available_capacity: number | null;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
@@ -130,6 +139,9 @@ export const serverUpdateSchema = z.object({
   port: z.number().int().min(1).max(65_534),
   public_ip: publicIpField,
   enabled: z.boolean(),
+  maintenance_mode: z.boolean().optional(),
+  accepting_accounts: z.boolean().optional(),
+  max_domains_capacity: z.number().int().min(0).max(100_000).nullable().optional(),
   notes: z.string().trim().max(500).nullish().transform((v) => v || null),
 });
 
@@ -140,6 +152,8 @@ export function isValidHost(value: string): boolean {
 }
 
 export function toPublicServer(row: ManagedServerRow, accessLevel: ServerAccessLevel | "admin"): PublicManagedServer {
+  const hostedDomains = Number(row.hosted_domains ?? 0);
+  const maxCapacity = row.max_domains_capacity !== undefined && row.max_domains_capacity !== null ? Number(row.max_domains_capacity) : null;
   return {
     id: row.id,
     name: row.name,
@@ -163,6 +177,11 @@ export function toPublicServer(row: ManagedServerRow, accessLevel: ServerAccessL
     platform: row.platform === "windows" ? "windows" : "linux",
     capabilities: (row.capabilities && typeof row.capabilities === "object" ? row.capabilities : {}) as Record<string, unknown>,
     last_compatibility: (row.last_compatibility && typeof row.last_compatibility === "object" ? row.last_compatibility : null) as Record<string, unknown> | null,
+    maintenance_mode: Boolean(row.maintenance_mode),
+    accepting_accounts: row.accepting_accounts !== false,
+    max_domains_capacity: maxCapacity,
+    hosted_domains: hostedDomains,
+    available_capacity: maxCapacity !== null ? Math.max(0, maxCapacity - hostedDomains) : null,
     access_level: accessLevel,
     created_at: row.created_at,
     updated_at: row.updated_at,

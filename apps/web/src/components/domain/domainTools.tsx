@@ -41,7 +41,7 @@ function note(tab: DomainTab, domain: Domain, counts: ToolCounts): string | unde
 
 /** Bir alan adının araç kutucukları, sayfadaki sekme gruplarıyla aynı sırada. */
 export const buildDomainTools = (domain: Domain, user: CurrentUser | null, counts: ToolCounts = {}): ToolSection[] => {
-  const tools = toolsFor(user).filter((tool) => tool.id !== "panel");
+  const tools = toolsFor(user, domain).filter((tool) => tool.id !== "panel");
   const rows = DOMAIN_GROUPS.map((group) => ({
     title: group.label,
     tools: tools.filter((tool) => tool.group === group.id).map((tool) => ({ key: tool.id, name: tool.label, note: note(tool.id, domain, counts), icon: tool.icon, href: domainHref(domain.id, tool.id) })),

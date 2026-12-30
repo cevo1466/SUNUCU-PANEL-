@@ -246,7 +246,9 @@ export function callWindowsAgent<T>(
 }
 
 /**
- * IIS HTTP hata kodlarını tek başına kesin neden saymadan kanıtlarıyla ayrıştırır.
+ * IIS ve Windows Hosting hata kodlarını tek başına kesin neden saymadan gerçek kanıtlarla ayrıştırır.
+ * Kapsam: W3SVC, Application Pool, HTTP 500.19, 500.30, 500.31, 502.5, 503, eksik .NET runtime,
+ * hatalı web.config, NTFS izin sorunları, MSSQL bağlantı sorunları, SSL binding sorunları.
  */
 export function interpretIisFailure(input: {
   http_status: number | null;
@@ -257,7 +259,34 @@ export function interpretIisFailure(input: {
   ancm_v2_installed: boolean;
   aspnet_fx4_installed: boolean;
   site_kind: string;
+  iis_running?: boolean | null;
+  ntfs_ok?: boolean | null;
+  ntfs_error?: string | null;
+  mssql_ok?: boolean | null;
+  mssql_error?: string | null;
+  ssl_binding_ok?: boolean | null;
+  ssl_binding_error?: string | null;
+  agent_reachable?: boolean | null;
+  agent_error?: string | null;
 }): { code: string; title: string; certain: boolean; detail: string; action: string } | null {
+  if (input.agent_reachable === false) {
+    return {
+      code: "iis:agent-unreachable",
+      title: "Windows sunucu ajanına ulaşılamıyor",
+      certain: false,
+      detail: input.agent_error ?? "Windows Server ajanı yanıt vermedi; IIS ve site durumu doğrulanamadı.",
+      action: "Sunucular ekranından Windows sunucusunun ağ bağlantısını ve StudioPanelWindowsAgent servisini kontrol edin.",
+    };
+  }
+  if (input.iis_running === false) {
+    return {
+      code: "iis:service-stopped",
+      title: "IIS servisi (W3SVC) çalışmıyor",
+      certain: true,
+      detail: "Hedef Windows sunucusunda World Wide Web Publishing Service (W3SVC) durmuş görünüyor.",
+      action: "Windows sunucusunda IIS (W3SVC) servisini başlatın ve Olay Günlüğü (System) kayıtlarını inceleyin.",
+    };
+  }
   if (!input.web_config_valid) {
     return {
       code: "iis:500.19",
@@ -265,6 +294,15 @@ export function interpretIisFailure(input: {
       certain: true,
       detail: input.web_config_error ?? "web.config XML doğrulamasından geçemedi.",
       action: "web.config sözdizimini düzeltin veya son sağlam IIS yapılandırma yedeğine dönün.",
+    };
+  }
+  if (input.ntfs_ok === false) {
+    return {
+      code: "iis:ntfs-permissions",
+      title: "NTFS dosya izinleri site kimliğiyle uyumsuz",
+      certain: true,
+      detail: input.ntfs_error ?? "Application Pool kimliği site kök klasörünü okuyamıyor.",
+      action: "Site dizininde IIS AppPool kimliği için okuma/çalıştırma NTFS izinlerini yeniden uygulayın.",
     };
   }
   if (!input.app_pool_running) {
@@ -292,6 +330,42 @@ export function interpretIisFailure(input: {
       certain: true,
       detail: "aspnet_isapi.dll kurulu değil; kaynak dosyaların düz metin sızması önlendi.",
       action: "Hedef Windows sunucuda ASP.NET Framework 4.x bileşenini etkinleştirin.",
+    };
+  }
+  if (input.ssl_binding_ok === false) {
+    return {
+      code: "iis:ssl-binding",
+      title: "IIS SSL binding veya sertifika bağlantısı hatalı",
+      certain: true,
+      detail: input.ssl_binding_error ?? "HTTPS binding için geçerli bir sertifika eşleşmesi bulunamadı.",
+      action: "Windows SSL ayarlarından sertifikayı yeniden bağlayın veya yenileyin.",
+    };
+  }
+  if (input.mssql_ok === false) {
+    return {
+      code: "iis:mssql-connection",
+      title: "Microsoft SQL Server bağlantısı doğrulanamadı",
+      certain: false,
+      detail: input.mssql_error ?? "Bağlı SQL Server örneğine erişilemedi veya kimlik doğrulama reddedildi.",
+      action: "SQL Server servisini, bağlantı dizesini ve veritabanı kullanıcı yetkilerini kontrol edin.",
+    };
+  }
+  if (input.http_status === 502 && input.substatus === 5) {
+    return {
+      code: "iis:502.5",
+      title: "ASP.NET Core süreci başlatılamadı (IIS 502.5)",
+      certain: false,
+      detail: "502.5 hatası süreç başlatma başarısızlığını gösterir; eksik .NET runtime sürümü veya hatalı başlangıç bağımsız değişkeni olabilir.",
+      action: "Hedef .NET runtime sürümünün kurulu olduğunu doğrulayın ve stdout günlüğünü inceleyin.",
+    };
+  }
+  if (input.http_status === 500 && input.substatus === 31) {
+    return {
+      code: "iis:500.31",
+      title: "Hedef .NET Core çalışma zamanı bulunamadı (IIS 500.31)",
+      certain: false,
+      detail: "Uygulamanın hedeflediği ASP.NET Core / .NET sürümü sunucuda kurulu olmayabilir.",
+      action: "Uygulamanın hedef framework sürümünü ve sunucudaki .NET Hosting Bundle sürümünü karşılaştırın.",
     };
   }
   if (input.http_status === 500 && input.substatus === 30) {

@@ -7,6 +7,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { env } from "../env.js";
 import { dropDatabasesForDomain } from "./databases.js";
+import { cleanupWindowsSitesForDomain } from "./hosting-platforms.js";
 import { domainBackupPath, domainConfPath, domainRootPath, GENERATED_DIR, VHOSTS_ROOT } from "./domain.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "./ftp.js";
 import { zoneFilePath } from "./localDns.js";
@@ -60,6 +61,7 @@ export async function deleteDomain(pg: Pool, domain: { id: number; domain_name: 
       detail: dbFailures,
     };
   }
+  const windowsCleanupErrors = await cleanupWindowsSitesForDomain(pg, id);
 
   const { rows: placed } = await pg.query<{ server_id: number }>("SELECT server_id FROM apps WHERE domain_id = $1 AND server_id IS NOT NULL", [id]);
   const domainRoot = domainRootPath(domain.domain_name);
@@ -146,7 +148,7 @@ export async function deleteDomain(pg: Pool, domain: { id: number; domain_name: 
         ? [`${cleanupTargets[index]}: ${String(result.reason)}`]
         : [],
     );
-    cleanupErrors.push(...isolationErrors);
+    cleanupErrors.push(...isolationErrors, ...windowsCleanupErrors);
 
     // Canlıya alınmış olabilecek /etc/nginx/conf.d/<domain>.conf, deploy-vhost.sh
     // gibi dar kapsamlı sudo kuralıyla (remove-vhost.sh) kaldırılır — reload

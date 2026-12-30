@@ -2511,3 +2511,102 @@ a { color: inherit; text-decoration: none; }
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ---------- v3.5.0: Linux & Windows platform seçim kartları ---------- */
+
+.sp-platform-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sp-platform-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  text-align: left;
+  border: 1px solid var(--sp-line-strong);
+  border-radius: var(--sp-radius-lg);
+  background: var(--sp-surface);
+  color: var(--sp-ink);
+  cursor: pointer;
+  transition:
+    border-color var(--sp-dur-fast) var(--sp-ease-out),
+    background-color var(--sp-dur-fast) var(--sp-ease-out),
+    box-shadow var(--sp-dur-fast) var(--sp-ease-out);
+}
+
+@media (hover: hover) {
+  .sp-platform-card:hover:not(:disabled):not(.sp-platform-card--disabled) {
+    border-color: var(--sp-accent);
+    background: var(--sp-surface-hover);
+  }
+}
+
+.sp-platform-card--active {
+  border-color: var(--sp-accent);
+  background: var(--sp-accent-soft);
+  box-shadow: 0 0 0 1px var(--sp-accent);
+}
+
+.sp-platform-card--disabled {
+  opacity: 0.72;
+  background: var(--sp-surface-alt);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.sp-platform-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sp-platform-card-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sp-tech-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sp-tech-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--sp-radius);
+  border: 1px solid var(--sp-line);
+  background: var(--sp-surface);
+  color: var(--sp-ink-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.sp-platform-reason {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: var(--sp-radius);
+  background: var(--sp-warn-soft);
+  color: var(--sp-warn-ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.sp-stepper--compact {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+@media (max-width: 720px) {
+  .sp-platform-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sp-stepper--compact {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

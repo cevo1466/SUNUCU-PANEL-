@@ -76,7 +76,32 @@ export const planSchema = z.object({
   allow_backups: z.boolean().default(true),
   allow_linux_hosting: z.boolean().default(true),
   allow_windows_hosting: z.boolean().default(false),
+  /** Unified Linux & Windows platform yapılandırması (v3.5.0). */
+  default_platform: z.enum(["linux", "windows"]).default("linux"),
+  allow_platform_choice: z.boolean().default(true),
+  server_assignment_mode: z.enum(["auto", "manual"]).default("auto"),
+  linux_servers: z.array(z.number().int().min(0)).max(100).default([0]).transform((ids) => [...new Set(ids)].sort((a, b) => a - b)),
+  windows_servers: z.array(z.number().int().min(1)).max(100).default([]).transform((ids) => [...new Set(ids)].sort((a, b) => a - b)),
+  allow_php: z.boolean().default(true),
+  allow_aspnet_core: z.boolean().default(false),
+  allow_aspnet_framework: z.boolean().default(false),
+  allow_classic_asp: z.boolean().default(false),
+  allow_mysql: z.boolean().default(true),
+  allow_mssql: z.boolean().default(false),
+  windows_max_sites: optionalInt(0, 10_000),
+  windows_max_mssql_dbs: optionalInt(0, 10_000),
+  windows_disk_mb: optionalInt(1, 100_000_000),
+  windows_memory_mb: optionalInt(64, 10_000_000),
 }).superRefine((plan, context) => {
+  if (!plan.allow_linux_hosting && !plan.allow_windows_hosting) {
+    context.addIssue({ code: "custom", message: "En az bir barındırma platformu (Linux veya Windows) etkin olmalıdır." });
+  }
+  if (plan.default_platform === "windows" && !plan.allow_windows_hosting) {
+    context.addIssue({ code: "custom", message: "Varsayılan platform Windows seçilebilmesi için Windows hosting açık olmalıdır." });
+  }
+  if (plan.default_platform === "linux" && !plan.allow_linux_hosting) {
+    context.addIssue({ code: "custom", message: "Varsayılan platform Linux seçilebilmesi için Linux hosting açık olmalıdır." });
+  }
   if (!plan.apps_enabled) return;
   // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
   const missing = ([["disk_mb", "Disk"], ["max_apps", "Uygulama sayısı"], ["max_memory_mb", "Uygulama belleği"], ["max_cpus", "Uygulama işlemcisi"]] as const)

@@ -245,6 +245,8 @@ function ServersContent() {
           selectedRemote.access_level === "deployer");
 
   const totalCount = (localServer ? 1 : 0) + servers.length;
+  const linuxServers = useMemo(() => servers.filter((s) => s.platform !== "windows"), [servers]);
+  const windowsServers = useMemo(() => servers.filter((s) => s.platform === "windows"), [servers]);
 
   return (
     <>
@@ -299,14 +301,14 @@ function ServersContent() {
 
           <Panel>
             <PanelHead
-              title="Sunucu envanteri"
-              note={`${totalCount} sunucu`}
+              title="Linux Sunucuları"
+              note={`${(localServer ? 1 : 0) + linuxServers.length} sunucu`}
             />
             <PanelBody flush>
-              {totalCount === 0 ? (
+              {!localServer && linuxServers.length === 0 ? (
                 <EmptyState
                   icon={ComputerDesktopIcon}
-                  title="Henüz kayıtlı sunucu yok"
+                  title="Henüz kayıtlı Linux sunucusu yok"
                   text="Uzak bir VDS veya VPS ekleyip mTLS korumalı Studio Panel agent kurulumuyla tek panelden yönetebilirsiniz."
                   action={
                     isAdmin ? (
@@ -322,12 +324,12 @@ function ServersContent() {
                   <table className="sp-table sp-table--stack">
                     <thead>
                       <tr>
-                        <th>Sunucu</th>
-                        <th>Durum</th>
-                        <th>Adres</th>
-                        <th className="sp-num">Gecikme</th>
-                        <th>CPU / RAM</th>
-                        <th>Docker</th>
+                        <th>Sunucu ve İşletim Sistemi</th>
+                        <th>Sağlık / Durum</th>
+                        <th>IP / Adres</th>
+                        <th>Kaynaklar</th>
+                        <th>Alan Adı / Kapasite</th>
+                        <th>Teknolojiler</th>
                         <th className="sp-cell-actions">İşlem</th>
                       </tr>
                     </thead>
@@ -339,7 +341,62 @@ function ServersContent() {
                           onSelect={() => setSelectedId("local")}
                         />
                       )}
-                      {servers.map((server) => (
+                      {linuxServers.map((server) => (
+                        <RemoteServerRow
+                          key={server.id}
+                          server={server}
+                          selected={selectedId === server.id}
+                          isAdmin={isAdmin && server.access_level === "admin"}
+                          testing={testingId === server.id}
+                          onSelect={() => setSelectedId(server.id)}
+                          onTest={() => void runConnectionTest(server)}
+                          onInstall={() => setInstallFor(server)}
+                          onEdit={() => setEditing(server)}
+                          onDelete={() => setDeleting(server)}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </PanelBody>
+          </Panel>
+
+          <Panel>
+            <PanelHead
+              title="Windows Sunucuları"
+              note={`${windowsServers.length} sunucu · IIS / ASP.NET / MSSQL`}
+              actions={
+                isAdmin ? (
+                  <a className="sp-btn sp-btn--sm sp-btn--secondary" href="/modules">
+                    Windows Hosting Kurulumu
+                  </a>
+                ) : undefined
+              }
+            />
+            <PanelBody flush>
+              {windowsServers.length === 0 ? (
+                <EmptyState
+                  icon={ComputerDesktopIcon}
+                  title="Henüz bağlı Windows sunucusu yok"
+                  text="Windows Hosting (IIS, ASP.NET Framework, ASP.NET Core, MSSQL) için Modül Merkezinden Windows Hosting kurulum sihirbazını çalıştırarak gerçek bir Windows Server bağlayabilirsiniz."
+                />
+              ) : (
+                <div className="sp-table-wrap">
+                  <table className="sp-table sp-table--stack">
+                    <thead>
+                      <tr>
+                        <th>Sunucu ve İşletim Sistemi</th>
+                        <th>Sağlık / Durum</th>
+                        <th>IP / Adres</th>
+                        <th>Kaynaklar</th>
+                        <th>Alan Adı / Kapasite</th>
+                        <th>Kurulu Modüller</th>
+                        <th className="sp-cell-actions">İşlem</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {windowsServers.map((server) => (
                         <RemoteServerRow
                           key={server.id}
                           server={server}
@@ -518,6 +575,9 @@ function LocalServerRow({
   onSelect: () => void;
 }) {
   const { cpu, ram } = formatCpuRamSummary(server.metrics);
+  const disk = server.metrics?.inodes
+    ? `İnode: ${formatCount(server.metrics.inodes.used)} / ${formatCount(server.metrics.inodes.total)}`
+    : null;
   return (
     <tr
       onClick={onSelect}
@@ -526,30 +586,38 @@ function LocalServerRow({
         background: selected ? "var(--sp-bg-subtle, rgba(128, 128, 128, 0.08))" : undefined,
       }}
     >
-      <td style={{ minWidth: 180 }}>
-        <div className="sp-row" style={{ gap: 8, flexWrap: "wrap" }}>
+      <td style={{ minWidth: 190 }}>
+        <div className="sp-row" style={{ gap: 6, flexWrap: "wrap" }}>
           <strong>Bu sunucu (yerel)</strong>
-          <Badge tone="info">Yerel</Badge>
+          <Badge tone="info">Linux · Yerel</Badge>
         </div>
-        {server.name && server.name !== "Bu sunucu (yerel)" && (
-          <div className="sp-hint">{server.name}</div>
-        )}
+        <div className="sp-hint">{server.os_info ?? "Linux Server"}</div>
       </td>
-      <td data-label="Durum">
-        <Badge tone="ok">Çevrimiçi</Badge>
+      <td data-label="Sağlık / Durum">
+        <div className="sp-row" style={{ gap: 4, flexWrap: "wrap" }}>
+          <Badge tone="ok">Sağlıklı</Badge>
+          <Badge tone="ok">Hesap kabul ediyor</Badge>
+        </div>
       </td>
-      <td className="sp-mono" data-label="Adres">
+      <td className="sp-mono" data-label="IP / Adres">
         {server.host || "localhost"}
       </td>
-      <td className="sp-num" data-label="Gecikme">
-        —
-      </td>
-      <td data-label="CPU / RAM">
+      <td data-label="Kaynaklar">
         <div>CPU: {cpu}</div>
         <div className="sp-hint">RAM: {ram}</div>
+        {disk && <div className="sp-hint">Disk: {disk}</div>}
       </td>
-      <td data-label="Docker">
-        {server.apps_module ? <Badge tone="ok">Etkin</Badge> : <Badge tone="neutral">Kapalı</Badge>}
+      <td data-label="Alan Adı / Kapasite">
+        <div>{formatCount(server.hosted_domains ?? 0)} alan adı</div>
+        <div className="sp-hint">Kapasite: Sınırsız</div>
+      </td>
+      <td data-label="Teknolojiler">
+        <div className="sp-tech-chips">
+          <span className="sp-tech-chip">PHP</span>
+          <span className="sp-tech-chip">Nginx</span>
+          <span className="sp-tech-chip">MySQL</span>
+          {server.apps_module && <span className="sp-tech-chip">Docker</span>}
+        </div>
       </td>
       <td className="sp-cell-actions">
         <Button
@@ -590,6 +658,30 @@ function RemoteServerRow({
 }) {
   const status = STATUS_BADGE[server.status] ?? { tone: "neutral" as const, label: server.status };
   const { cpu, ram } = formatCpuRamSummary(server.last_metrics);
+  const compatDisk = server.last_compatibility as { disk_c_free_bytes?: number; disk_c_total_bytes?: number } | null | undefined;
+  const disk =
+    compatDisk?.disk_c_total_bytes && compatDisk.disk_c_free_bytes !== undefined
+      ? `${formatBytes(compatDisk.disk_c_total_bytes - compatDisk.disk_c_free_bytes)} / ${formatBytes(compatDisk.disk_c_total_bytes)}`
+      : server.last_metrics?.inodes
+        ? `İnode: ${formatCount(server.last_metrics.inodes.used)} / ${formatCount(server.last_metrics.inodes.total)}`
+        : null;
+  const caps = (server.capabilities ?? {}) as Record<string, boolean | undefined>;
+  const techList =
+    server.platform === "windows"
+      ? [
+          caps.iis_static !== false ? "IIS" : null,
+          caps.aspnet_core_bundle ? "ASP.NET Core" : null,
+          caps.aspnet_framework_4x ? "ASP.NET 4.x" : null,
+          caps.classic_asp ? "Classic ASP" : null,
+          caps.url_rewrite ? "URL Rewrite" : null,
+          caps.mssql_present ? "MSSQL" : null,
+        ].filter((item): item is string => Boolean(item))
+      : [server.docker_version ? `Docker ${server.docker_version}` : "Linux Agent", "Nginx"];
+  const accepting = server.enabled && server.status === "online" && !server.maintenance_mode && server.accepting_accounts !== false;
+  const capacityText =
+    server.max_domains_capacity != null
+      ? `${formatCount(server.hosted_domains ?? 0)} / ${formatCount(server.max_domains_capacity)} (boş: ${formatCount(server.available_capacity ?? 0)})`
+      : `${formatCount(server.hosted_domains ?? 0)} alan adı · Sınırsız`;
   return (
     <tr
       onClick={onSelect}
@@ -598,33 +690,52 @@ function RemoteServerRow({
         background: selected ? "var(--sp-bg-subtle, rgba(128, 128, 128, 0.08))" : undefined,
       }}
     >
-      <td style={{ minWidth: 180 }}>
-        <div className="sp-row" style={{ gap: 8, flexWrap: "wrap" }}>
+      <td style={{ minWidth: 190 }}>
+        <div className="sp-row" style={{ gap: 6, flexWrap: "wrap" }}>
           <strong>{server.name}</strong>
           {!server.enabled && <Badge tone="neutral">Devre dışı</Badge>}
+          {server.maintenance_mode && <Badge tone="warn">Bakımda</Badge>}
         </div>
-        <div className="sp-hint sp-mono">{server.slug}</div>
+        <div className="sp-hint">{server.os_info ?? (server.platform === "windows" ? "Windows Server" : "Linux")}</div>
       </td>
-      <td data-label="Durum">
-        <Badge tone={status.tone}>{status.label}</Badge>
+      <td data-label="Sağlık / Durum">
+        <div className="sp-row" style={{ gap: 4, flexWrap: "wrap" }}>
+          <Badge tone={status.tone}>{status.label}</Badge>
+          {accepting ? (
+            <Badge tone="ok">Hesap kabul ediyor</Badge>
+          ) : (
+            <Badge tone="warn">{server.maintenance_mode ? "Bakım modu" : "Yeni hesap kapalı"}</Badge>
+          )}
+        </div>
         {server.last_error && (
           <div className="sp-hint" style={{ maxWidth: 220, overflowWrap: "anywhere" }}>
             {server.last_error}
           </div>
         )}
       </td>
-      <td className="sp-mono" data-label="Adres" style={{ overflowWrap: "anywhere" }}>
-        {server.host}:{server.port}
+      <td className="sp-mono" data-label="IP / Adres" style={{ overflowWrap: "anywhere" }}>
+        <div>{server.public_ip ?? server.host}</div>
+        <div className="sp-hint">
+          {server.host}:{server.port}
+          {server.latency_ms != null ? ` · ${server.latency_ms} ms` : ""}
+        </div>
       </td>
-      <td className="sp-num sp-mono" data-label="Gecikme">
-        {server.latency_ms != null ? `${server.latency_ms} ms` : "—"}
-      </td>
-      <td data-label="CPU / RAM">
+      <td data-label="Kaynaklar">
         <div>CPU: {cpu}</div>
         <div className="sp-hint">RAM: {ram}</div>
+        {disk && <div className="sp-hint">Disk: {disk}</div>}
       </td>
-      <td className="sp-mono" data-label="Docker">
-        {server.docker_version ?? "—"}
+      <td data-label="Alan Adı / Kapasite">
+        <div>{capacityText}</div>
+      </td>
+      <td data-label={server.platform === "windows" ? "Kurulu Modüller" : "Teknolojiler"}>
+        <div className="sp-tech-chips">
+          {techList.map((t) => (
+            <span className="sp-tech-chip" key={t}>
+              {t}
+            </span>
+          ))}
+        </div>
       </td>
       <td className="sp-cell-actions">
         <Button
@@ -1290,6 +1401,9 @@ function EditServerModal({
   const [host, setHost] = useState(server.host);
   const [port, setPort] = useState(String(server.port));
   const [enabled, setEnabled] = useState(server.enabled);
+  const [maintenanceMode, setMaintenanceMode] = useState(Boolean(server.maintenance_mode));
+  const [acceptingAccounts, setAcceptingAccounts] = useState(server.accepting_accounts !== false);
+  const [capacity, setCapacity] = useState(server.max_domains_capacity != null ? String(server.max_domains_capacity) : "");
   const [notes, setNotes] = useState(server.notes ?? "");
   const [publicIp, setPublicIp] = useState(server.public_ip ?? "");
   const [busy, setBusy] = useState(false);
@@ -1308,6 +1422,11 @@ function EditServerModal({
       setError("Port 1 ile 65534 arasında geçerli bir sayı olmalıdır.");
       return;
     }
+    const parsedCap = capacity.trim() === "" ? null : Number(capacity.trim());
+    if (parsedCap !== null && (!Number.isInteger(parsedCap) || parsedCap < 0 || parsedCap > 100_000)) {
+      setError("Kapasite 0 ile 100.000 arasında bir tam sayı veya boş (sınırsız) olmalıdır.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -1316,6 +1435,9 @@ function EditServerModal({
         host: trimmedHost,
         port: parsedPort,
         enabled,
+        maintenance_mode: maintenanceMode,
+        accepting_accounts: acceptingAccounts,
+        max_domains_capacity: parsedCap,
         notes: notes.trim() || null,
         public_ip: publicIp.trim() || null,
       });
@@ -1371,6 +1493,15 @@ function EditServerModal({
           />
         </Field>
         <PublicIpField value={publicIp} onChange={setPublicIp} />
+        <Field label="En fazla alan adı kapasitesi" hint="Boş bırakılırsa sınırsız kabul edilir. Otomatik sunucu seçimi bu kapasiteyi dikkate alır.">
+          <input
+            className="sp-input sp-mono"
+            inputMode="numeric"
+            placeholder="Sınırsız"
+            value={capacity}
+            onChange={(event) => setCapacity(event.target.value)}
+          />
+        </Field>
         <Field label="Notlar">
           <textarea
             className="sp-textarea"
@@ -1382,7 +1513,15 @@ function EditServerModal({
         </Field>
         <label className="sp-row" style={{ gap: 8, cursor: "pointer" }}>
           <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
-          <span>Sunucu etkin (Docker ve yeni uygulama hedef listesinde görünür)</span>
+          <span>Sunucu etkin (hedef listesinde ve otomatik seçimde kullanılır)</span>
+        </label>
+        <label className="sp-row" style={{ gap: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={acceptingAccounts} onChange={(event) => setAcceptingAccounts(event.target.checked)} />
+          <span>Yeni hosting hesabı kabul et</span>
+        </label>
+        <label className="sp-row" style={{ gap: 8, cursor: "pointer" }}>
+          <input type="checkbox" checked={maintenanceMode} onChange={(event) => setMaintenanceMode(event.target.checked)} />
+          <span>Bakım modu (mevcut siteler çalışır; yeni alan adı yönlendirilmez)</span>
         </label>
       </form>
     </Modal>

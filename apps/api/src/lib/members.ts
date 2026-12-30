@@ -38,14 +38,14 @@ export type MemberScope = z.infer<typeof memberScopeSchema>;
 
 /** /api/domains/:id/ altındaki ilk parça → alan. */
 const DOMAIN_AREAS: Record<string, Area> = {
-  files: "files", web: "web", runtime: "web", aliases: "web", publish: "web", "publish-preview": "web", "nginx-config": "web", isolation: "web", php: "web",
+  files: "files", web: "web", runtime: "web", aliases: "web", publish: "web", "publish-preview": "web", "nginx-config": "web", isolation: "web", php: "web", windows: "web",
   redis: "web", onizleme: "web", dns: "dns", "node-dns": "dns", mail: "mail", databases: "databases", ftp: "ftp", ssl: "ssl", "node-certificate": "ssl",
   cron: "cron", backups: "backups", diagnosis: "diagnose", logs: "diagnose", wordpress: "wordpress",
 };
 /** Hesap sahibinin değil, girişin kendisine ait uçlar: parola, iki adımlı giriş, oturumlar. */
 const SELF = /^\/api\/(auth\/|account\/(security|password|two-factor|sessions|notices)(\/|$))/;
 /** Bütün girişlere açık, hassas olmayan okumalar. */
-const COMMON = new Set(["/api/health", "/api/branding", "/api/branding/logo", "/api/domains", "/api/domains/disk-usage", "/api/domains/verify/policy", "/api/account/plan", "/api/account/subscription", "/api/tasks",
+const COMMON = new Set(["/api/health", "/api/branding", "/api/branding/logo", "/api/domains", "/api/domains/disk-usage", "/api/domains/verify/policy", "/api/hosting/platforms", "/api/account/plan", "/api/account/subscription", "/api/tasks",
   "/api/databases/engines", "/api/mail/autoconfig", "/api/mail/autodiscover"]);
 /** Kendi oturumu olan veya jetonla çalışan uçlar panel girişine bakmaz. */
 const SEPARATE = /^\/api\/(webmail\/|onizleme\/|webhooks\/)/;

@@ -125,5 +125,14 @@ export interface Facts {
     app_pool_running: boolean;
     ancm_v2_installed: boolean;
     aspnet_fx4_installed: boolean;
+    iis_running?: boolean | null;
+    ntfs_ok?: boolean | null;
+    ntfs_error?: string | null;
+    mssql_ok?: boolean | null;
+    mssql_error?: string | null;
+    ssl_binding_ok?: boolean | null;
+    ssl_binding_error?: string | null;
+    agent_reachable?: boolean | null;
+    agent_error?: string | null;
   }>;
 }
