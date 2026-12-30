@@ -523,6 +523,7 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
             triggerClass="sp-dom-title-trigger"
             plain
             wide
+            visibleLabel
             onOpen={() => setSwitcherFilter("")}
             trigger={
               <>

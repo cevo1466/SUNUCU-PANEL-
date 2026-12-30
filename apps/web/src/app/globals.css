@@ -2897,6 +2897,7 @@ a { color: inherit; text-decoration: none; }
   grid-template-columns: clamp(212px, 18.5cqi, 278px) minmax(0, 1fr);
   gap: 24px;
   min-height: 543px;
+  min-width: 0;
   align-items: start;
 }
 
@@ -3148,6 +3149,7 @@ a { color: inherit; text-decoration: none; }
 
 /* Orta içerik alanı: sekmeler ana kartın içinde + kompakt max 798px 3 sütunlu araçlar */
 .sp-dom-content {
+  width: 100%;
   min-width: 0;
   padding-bottom: 16px;
 }
@@ -3157,12 +3159,15 @@ a { color: inherit; text-decoration: none; }
   align-items: flex-end;
   justify-content: space-between;
   gap: 12px;
+  min-width: 0;
   border-bottom: 2px solid var(--sp-dom-tab-line);
 }
 
 .sp-dom-tabs {
   display: flex;
   align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 24px;
   min-height: 30px;
   margin-bottom: -2px;
