@@ -5,6 +5,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { env } from "../env.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { mailboxUsages, webmailHasHttps, webmailUrl } from "../lib/mail-usage.js";
 import { PROVIDER_LABEL, detectMx } from "../lib/mail-routing.js";
 import { checkMailDns, ensureMailDns } from "../lib/mail-dns.js";
@@ -66,6 +67,15 @@ const SELECT_COLS = "id, domain_id, local_part, quota_mb, enabled, created_at";
 
 const mailRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
+  fastify.addHook("preHandler", async (request, reply) => {
+    const id = parseIdParam((request.params as { id?: string } | undefined)?.id ?? "");
+    if (id === null) return;
+    const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
+    if (!owned) return;
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "mail", rows[0]?.user_id);
+    if (denied) return reply.code(403).send({ error: denied });
+  });
 
   /**
    * Kotayi YALNIZCA yonetici belirleyebilir (kullanicinin acik istegi).

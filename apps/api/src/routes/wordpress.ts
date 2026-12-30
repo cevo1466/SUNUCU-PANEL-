@@ -3,7 +3,7 @@ import { z } from "zod";
 import { AppError } from "../lib/apps.js";
 import { createDatabase, dropDatabase, suggestDbName, type PanelDatabaseRow } from "../lib/databases.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
-import { accountPlan, limitMessage } from "../lib/plans.js";
+import { checkFamilyQuota, hostingRightProblem, withFamilyLock } from "../lib/hosting-rights.js";
 import { RootError } from "../lib/root.js";
 import { discoverPhpVersions, readRuntime } from "../lib/runtime.js";
 import { invalidInput } from "../lib/validation.js";
@@ -38,12 +38,18 @@ const wordpressCenterRoutes: FastifyPluginAsync = async (fastify) => {
   const domainOf = async (request: FastifyRequest, id: number | null) => {
     const found = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!found) throw new AppError(404, "Alan adı bulunamadı.");
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [found.id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "wordpress", rows[0]?.user_id);
+    if (denied) throw new AppError(403, denied);
     return found;
   };
   /** Site yalnız kendi alan adının sahibine görünür; başkasının numarası "bulunamadı" döner. */
   const siteOf = async (request: FastifyRequest, id: number | null = parseIdParam((request.params as { id: string }).id)) => {
     const [site] = id === null ? [] : await wp.wordpressSites(fastify.pg, "w.id = $1", [id]);
     if (!site || !(await getOwnedDomain(fastify.pg, site.domain_id, request.currentUser!.id, request.currentUser!.role))) throw new AppError(404, "WordPress kurulumu bulunamadı.");
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [site.domain_id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "wordpress", rows[0]?.user_id);
+    if (denied) throw new AppError(403, denied);
     return site;
   };
   const withSite = (handler: (site: wp.WordPressSite, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => guarded(async (request, reply) => handler(await siteOf(request), request, reply));
@@ -63,14 +69,18 @@ const wordpressCenterRoutes: FastifyPluginAsync = async (fastify) => {
     return role === "reseller" ? ["(d.user_id = $1 OR d.user_id IN (SELECT id FROM users WHERE reseller_id = $1))", [id]] : ["d.user_id = $1", [id]];
   };
 
-  fastify.get("/api/wordpress/sites", async (request) => {
+  fastify.get("/api/wordpress/sites", guarded(async (request) => {
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "wordpress");
+    if (denied) throw new AppError(403, denied);
     const sites = await wp.wordpressSites(fastify.pg, ...visible(request));
     const { rows } = await fastify.pg.query<{ site_id: number; id: string; kind: string }>("SELECT site_id, id, kind FROM wordpress_jobs WHERE state = 'running' AND site_id = ANY($1)", [sites.map((site) => site.id)]);
     return { sites: sites.map((site) => ({ ...view(site), running: rows.find((row) => row.site_id === site.id) ?? null })) };
-  });
+  }));
 
   // Alan adı verilmezse hesabın bütün siteleri taranır; tek sitedeki hata ötekileri durdurmaz.
   fastify.post("/api/wordpress/discover", guarded(async (request) => {
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "wordpress");
+    if (denied) throw new AppError(403, denied);
     const body = z.object({ domain_id: z.number().int().positive().optional() }).parse(request.body ?? {});
     const [where, params] = visible(request);
     const domains = body.domain_id
@@ -135,8 +145,12 @@ const wordpressCenterRoutes: FastifyPluginAsync = async (fastify) => {
     if (target.id === manageable(site).domain_id) throw new AppError(409, "Kopya için başka bir alan adı seçin.");
     const account = user(request);
     if (account.role !== "admin") {
-      const { plan, usage } = await accountPlan(fastify.pg, account.id);
-      if (plan?.max_databases != null && usage.databases >= plan.max_databases) throw new AppError(409, limitMessage(plan, plan.max_databases, "veritabanı"));
+      const { rows: targetOwner } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [target.id]);
+      const ownerId = targetOwner[0]?.user_id ?? account.id;
+      const dbDenied = await hostingRightProblem(fastify.pg, account, "databases", ownerId);
+      if (dbDenied) throw new AppError(403, dbDenied);
+      const quotaError = await withFamilyLock(fastify.pg, ownerId, () => checkFamilyQuota(fastify.pg, ownerId, "databases", 1));
+      if (quotaError) throw new AppError(409, quotaError);
     }
     if ((await fastify.pg.query("SELECT 1 FROM wordpress_sites WHERE domain_id = $1", [target.id])).rowCount) throw new AppError(409, `${target.domain_name} üzerinde zaten bir WordPress var. Kopya yalnız boş bir siteye kurulur.`);
     const runtime = await readRuntime(fastify.pg, target.id);

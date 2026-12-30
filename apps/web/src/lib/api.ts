@@ -176,7 +176,38 @@ export interface PlanAppRights {
   /** 0 = panelin kendi sunucusu. */
   app_servers: number[];
 }
-export type PlanInput = PlanLimits & PlanAppRights & { name: string; traffic_policy: TrafficPolicy; php_version: string | null };
+export interface HostingRights {
+  domain_create: boolean;
+  domain_delete: boolean;
+  subdomains: boolean;
+  aliases: boolean;
+  dns: boolean;
+  ssl: boolean;
+  mail: boolean;
+  ftp: boolean;
+  databases: boolean;
+  wordpress: boolean;
+  backups: boolean;
+  apps: boolean;
+  linux_hosting: boolean;
+  windows_hosting: boolean;
+}
+export interface PlanPermissions {
+  allow_domain_create: boolean;
+  allow_domain_delete: boolean;
+  allow_subdomains: boolean;
+  allow_aliases: boolean;
+  allow_dns: boolean;
+  allow_ssl: boolean;
+  allow_mail: boolean;
+  allow_ftp: boolean;
+  allow_databases: boolean;
+  allow_wordpress: boolean;
+  allow_backups: boolean;
+  allow_linux_hosting: boolean;
+  allow_windows_hosting: boolean;
+}
+export type PlanInput = PlanLimits & PlanAppRights & PlanPermissions & { name: string; traffic_policy: TrafficPolicy; php_version: string | null };
 export type HostingPlan = PlanInput & { id: number; customers: number };
 export interface PlanUsageCounts {
   domains: number;
@@ -219,9 +250,44 @@ export interface CustomerDisk {
 
 export interface AccountPlan {
   plan: (PlanInput & { id: number }) | null;
+  rights?: HostingRights;
   usage: PlanUsageCounts;
   disk: { bytes: number; complete: boolean } | null;
   traffic?: CustomerDisk | null;
+}
+
+export interface DomainDeletePreview {
+  domain_name: string;
+  is_subdomain: boolean;
+  disk_bytes: number | null;
+  counts: {
+    subdomains: number;
+    aliases: number;
+    databases: number;
+    mail: number;
+    ftp: number;
+    cron: number;
+    backups: number;
+    apps: number;
+    windows_sites: number;
+  };
+}
+
+export interface DomainVerificationChallenge {
+  domain_name: string;
+  record_host: string;
+  record_type: "TXT";
+  record_value: string;
+  verified: boolean;
+  verified_at: string | null;
+  expires_at: string;
+}
+
+export interface CustomerCloudflareMeta {
+  configured: boolean;
+  label: string;
+  allowed_zones: string[];
+  updated_at: string | null;
 }
 
 export type UsageLevel = "ok" | "warning" | "critical" | "full";
@@ -409,6 +475,8 @@ export interface CurrentUser {
   member?: { areas: Partial<Record<MemberArea, "read" | "write">>; domains: number[] | null } | null;
   /** Askıdaki hesabın panel erişimi. */
   suspended?: "readonly" | "closed" | null;
+  /** Etkin paket + ekip üyesi yetkileri. */
+  rights?: HostingRights;
 }
 
 /** Giriş yanıtı: oturum açıldı ya da ikinci adım bekleniyor. */
@@ -1346,6 +1414,7 @@ export const api = {
     dns_provider: DnsProvider;
     hosting_platform?: "linux" | "windows";
     windows_server_id?: number | null;
+    user_id?: number | null;
   }) =>
     request<{
       domain: Domain;
@@ -1354,6 +1423,39 @@ export const api = {
     }>("/api/domains", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+  domainDeletePreview: (id: number) =>
+    request<DomainDeletePreview>(`/api/domains/${id}/delete-preview`),
+  domainVerificationPolicy: () =>
+    request<{ required: boolean }>("/api/domains/verify/policy"),
+  setDomainVerificationPolicy: (required: boolean) =>
+    request<{ required: boolean }>("/api/settings/domain-verification", {
+      method: "PUT",
+      body: JSON.stringify({ required }),
+    }),
+  startDomainVerification: (domain_name: string, user_id?: number | null) =>
+    request<{ challenge: DomainVerificationChallenge }>("/api/domains/verify/start", {
+      method: "POST",
+      body: JSON.stringify({ domain_name, ...(user_id ? { user_id } : {}) }),
+    }),
+  checkDomainVerification: (domain_name: string) =>
+    request<{ verified: boolean; challenge: DomainVerificationChallenge; found: string[]; error?: string }>(
+      "/api/domains/verify/check",
+      {
+        method: "POST",
+        body: JSON.stringify({ domain_name }),
+      },
+    ),
+  accountCloudflare: () =>
+    request<{ cloudflare: CustomerCloudflareMeta }>("/api/account/cloudflare"),
+  saveAccountCloudflare: (input: { api_token: string; label?: string; allowed_zones?: string[] }) =>
+    request<{ cloudflare: CustomerCloudflareMeta }>("/api/account/cloudflare", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+  deleteAccountCloudflare: () =>
+    request<{ ok: boolean; removed: boolean }>("/api/account/cloudflare", {
+      method: "DELETE",
     }),
   deleteDomain: (id: number, confirm: string) =>
     request<{

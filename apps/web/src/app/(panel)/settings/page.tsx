@@ -12,7 +12,7 @@ import { PageHeader, useShell, ToolsCrumb } from "@/components/layout/AppShell";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { readOnboarding } from "@/lib/onboarding";
-import { useResource } from "@/lib/useResource";
+import { useAction, useResource } from "@/lib/useResource";
 import { useToast } from "@/components/ui/Toast";
 
 const MAX_LOGO_BYTES = 256 * 1024;
@@ -134,12 +134,47 @@ function AddressPanel() {
   );
 }
 
+/** Müşteri/bayi yeni ana alan adı eklerken DNS TXT sahiplik doğrulaması zorunlu olsun mu? */
+function DomainVerificationPanel() {
+  const data = useResource(api.domainVerificationPolicy);
+  const { busy, error, run } = useAction();
+  const required = data.data?.required ?? false;
+
+  async function toggle(next: boolean) {
+    const res = await run(() => api.setDomainVerificationPolicy(next), next ? "DNS TXT sahiplik doğrulaması zorunlu yapıldı" : "DNS TXT sahiplik doğrulaması isteğe bağlı yapıldı");
+    if (res) await data.reload();
+  }
+
+  return (
+    <Panel>
+      <PanelHead title="Alan adı sahiplik doğrulaması" note={required ? "Zorunlu" : "Kapalı"} />
+      <PanelBody>
+        <div className="sp-stack">
+          <p className="sp-hint">
+            Açıldığında müşteri ve bayiler yeni bir ana alan adı eklemeden önce <span className="sp-mono" translate="no">_studiopanel-verify.&lt;alan-adi&gt;</span> TXT kaydını DNS sağlayıcılarına ekleyip sahipliklerini doğrulamak zorunda kalır.
+          </p>
+          {error && <div role="alert"><Note tone="err">{error}</Note></div>}
+          <label className="sp-check">
+            <input
+              type="checkbox"
+              checked={required}
+              disabled={busy !== null || !data.data}
+              onChange={(event) => void toggle(event.target.checked)}
+            />
+            <span>Müşteri ve bayilerin yeni alan adı eklemesinde DNS TXT sahiplik doğrulamasını zorunlu tut</span>
+          </label>
+        </div>
+      </PanelBody>
+    </Panel>
+  );
+}
+
 function SettingsContent() {
   const { user } = useShell();
   return (
     <>
       <PageHeader title="Panel ayarları" breadcrumb={ToolsCrumb} />
-      {user?.role === "admin" ? <div className="sp-stack"><AddressPanel /><BrandingPanel /></div> : <EmptyState icon={SwatchIcon} title="Bu sayfa yalnız yöneticiye açık" />}
+      {user?.role === "admin" ? <div className="sp-stack"><AddressPanel /><DomainVerificationPanel /><BrandingPanel /></div> : <EmptyState icon={SwatchIcon} title="Bu sayfa yalnız yöneticiye açık" />}
     </>
   );
 }

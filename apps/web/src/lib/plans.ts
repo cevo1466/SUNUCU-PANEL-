@@ -1,4 +1,4 @@
-import type { PlanAppRights, PlanLimits } from "./api";
+import type { PlanAppRights, PlanLimits, PlanPermissions } from "./api";
 import { formatCount, formatBytes } from "./format";
 
 export const PLAN_GROUPS = [
@@ -57,9 +57,47 @@ export const limitText = (field: PlanField, value: number | null | undefined): s
 
 export function planSummary(plan: PlanLimits): string {
   const parts = PLAN_FIELDS.filter(({ key }) => plan[key] !== null && plan[key] !== undefined).map((field) => limitText(field, plan[field.key]));
-  const apps = (plan as Partial<PlanAppRights>).apps_enabled ? ["uygulama yayınlama açık"] : [];
-  return parts.length || apps.length ? [...parts, ...apps].join(", ") : "Sınır yok";
+  const perms = plan as Partial<PlanAppRights & PlanPermissions>;
+  const flags = [
+    perms.allow_domain_create ? "alan adı ekleme açık" : null,
+    perms.allow_windows_hosting ? "Windows hosting açık" : null,
+    perms.apps_enabled ? "uygulama yayınlama açık" : null,
+  ].filter((item): item is string => Boolean(item));
+  return parts.length || flags.length ? [...parts, ...flags].join(", ") : "Sınır yok";
 }
+
+/** Pakette tek tek açılıp kapatılan barındırma yetkileri (v3.4.0). */
+export const PLAN_PERMISSION_ITEMS: Array<{ key: keyof PlanPermissions; label: string; hint: string; group: "domains" | "services" | "platforms" }> = [
+  { key: "allow_domain_create", label: "Alan adı ekleme", hint: "Müşteri/bayi paket limiti dahilinde yeni ana alan adı ekleyebilir.", group: "domains" },
+  { key: "allow_domain_delete", label: "Alan adı silme", hint: "Müşteri/bayi kendi ana alan adını onay vererek silebilir.", group: "domains" },
+  { key: "allow_subdomains", label: "Alt alan adı oluşturma", hint: "Mevcut alan adının altında alt alan adı açıp silebilir.", group: "domains" },
+  { key: "allow_aliases", label: "Alias (ek alan adı) oluşturma", hint: "Mevcut siteye ek alan adı veya yönlendirme ekleyebilir.", group: "domains" },
+  { key: "allow_dns", label: "DNS yönetimi", hint: "Kayıt ekleyip düzenleyebilir; kendi Cloudflare anahtarıyla eşitleyebilir.", group: "services" },
+  { key: "allow_ssl", label: "SSL yönetimi", hint: "Let's Encrypt veya özel SSL sertifikası kurabilir.", group: "services" },
+  { key: "allow_mail", label: "E-posta yönetimi", hint: "Posta kutusu, yönlendirme ve filtreleri yönetebilir.", group: "services" },
+  { key: "allow_ftp", label: "FTP yönetimi", hint: "FTP hesapları oluşturup yönetebilir.", group: "services" },
+  { key: "allow_databases", label: "Veritabanı oluşturma", hint: "MySQL/PostgreSQL veritabanı açıp yönetebilir.", group: "services" },
+  { key: "allow_wordpress", label: "WordPress yönetimi", hint: "WordPress Merkezi, güncelleme ve kopyalama kullanabilir.", group: "services" },
+  { key: "allow_backups", label: "Yedekleme ve geri yükleme", hint: "Site yedeği alabilir, doğrulayabilir ve güvenli geri yükleme yapabilir.", group: "services" },
+  { key: "allow_linux_hosting", label: "Linux hosting", hint: "Linux (Nginx/Apache/PHP) ortamında site barındırabilir.", group: "platforms" },
+  { key: "allow_windows_hosting", label: "Windows hosting", hint: "Eşleştirilmiş Windows (IIS/MSSQL) sunucularında site barındırabilir.", group: "platforms" },
+];
+
+export const DEFAULT_PLAN_PERMISSIONS: PlanPermissions = {
+  allow_domain_create: false,
+  allow_domain_delete: false,
+  allow_subdomains: true,
+  allow_aliases: true,
+  allow_dns: true,
+  allow_ssl: true,
+  allow_mail: true,
+  allow_ftp: true,
+  allow_databases: true,
+  allow_wordpress: true,
+  allow_backups: true,
+  allow_linux_hosting: true,
+  allow_windows_hosting: false,
+};
 
 /** Pakette tek tek açılan uygulama izinleri. */
 export const PLAN_APP_RIGHTS: Array<{ key: Exclude<keyof PlanAppRights, "app_servers" | "apps_enabled">; label: string }> = [

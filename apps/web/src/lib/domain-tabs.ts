@@ -45,10 +45,26 @@ export const DOMAIN_GROUPS = [
 ] as const;
 export type DomainGroup = (typeof DOMAIN_GROUPS)[number]["id"];
 
+/** Alan ile paket yetkisi eşlemesi. */
+const AREA_TO_RIGHT: Partial<Record<MemberArea, keyof NonNullable<CurrentUser["rights"]>>> = {
+  dns: "dns",
+  ssl: "ssl",
+  mail: "mail",
+  ftp: "ftp",
+  databases: "databases",
+  wordpress: "wordpress",
+  backups: "backups",
+  apps: "apps",
+};
+
 /** Bu girişin kullanabileceği araçlar; asıl denetim API'dedir. */
 export const toolsFor = (user: CurrentUser | null): DomainTool[] =>
   DOMAIN_TOOLS.filter((tool) => {
     if ("adminOnly" in tool && tool.adminOnly) return user?.role === "admin";
+    if (user?.role !== "admin" && "area" in tool && user?.rights) {
+      const right = AREA_TO_RIGHT[tool.area];
+      if (right && user.rights[right] === false) return false;
+    }
     return !user?.member || !("area" in tool) || Boolean(user.member.areas[tool.area]);
   });
 export const domainHref = (id: number, tab: DomainTab = "panel"): string => `/domains/${id}${tab === "panel" ? "" : `?tab=${tab}`}`;

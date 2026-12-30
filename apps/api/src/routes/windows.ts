@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { AppsAgentError } from "../lib/apps-agent.js";
 import { parseIdParam } from "../lib/domain.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { getManagedServer, hasServerAccess, toPublicServer, type ManagedServerRow } from "../lib/servers.js";
 import {
   callWindowsAgent,
@@ -75,13 +76,21 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
     authed.get("/api/windows/status", async (request) => {
       const enabled = await windowsModuleEnabled(fastify.pg);
       const user = request.currentUser!;
+      if (user.role !== "admin") {
+        const denied = await hostingRightProblem(fastify.pg, user, "windows_hosting");
+        if (denied) {
+          return { enabled: false, servers: [], mssql_express_limits: MSSQL_EXPRESS_LIMITS };
+        }
+      }
       const { rows } =
         user.role === "admin"
           ? await fastify.pg.query<ManagedServerRow>("SELECT * FROM managed_servers WHERE platform = 'windows' ORDER BY name")
           : await fastify.pg.query<ManagedServerRow>(
-              `SELECT s.* FROM managed_servers s
-                 JOIN server_permissions p ON p.server_id = s.id
-                WHERE s.platform = 'windows' AND p.user_id = $1 ORDER BY s.name`,
+              `SELECT DISTINCT s.* FROM managed_servers s
+                LEFT JOIN server_permissions p ON p.server_id = s.id AND p.user_id = $1
+                WHERE s.platform = 'windows' AND s.enabled = TRUE
+                  AND (p.user_id IS NOT NULL OR s.id = ANY(COALESCE((SELECT app_servers FROM account_plan($1)), '{}')))
+                ORDER BY s.name`,
               [user.id],
             );
       return {
@@ -240,6 +249,8 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     authed.post("/api/windows/sites", async (request, reply) => {
+      const winDenied = await hostingRightProblem(fastify.pg, request.currentUser!, "windows_hosting");
+      if (winDenied) throw new WindowsHostingError(403, winDenied);
       const body = siteCreateSchema.parse(request.body);
       const server = await requireWindowsServer(body.server_id, request.currentUser!, "deployer");
       request.auditTarget = `${body.site_name} (${server.name})`;

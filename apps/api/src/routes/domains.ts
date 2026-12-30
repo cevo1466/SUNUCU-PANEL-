@@ -24,14 +24,25 @@ import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
 import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
 import { env } from "../env.js";
-import { generateDbPassword, withAccountLock } from "../lib/databases.js";
-import { accountPlan, limitMessage } from "../lib/plans.js";
-import { nameInUse } from "../lib/web-hosting.js";
+import { generateDbPassword } from "../lib/databases.js";
+import { resolveCloudflareForActor } from "../lib/customer-cloudflare.js";
+import type { CloudflareClient } from "../lib/cloudflare.js";
+import { assertDomainAvailable, DomainGuardError, validateRootDomainName } from "../lib/domain-guard.js";
+import {
+  checkDomainVerification,
+  consumeDomainVerification,
+  hasValidDomainVerification,
+  isDomainVerificationRequired,
+  setDomainVerificationRequired,
+  startDomainVerification,
+} from "../lib/domain-verification.js";
+import { checkFamilyQuota, hostingRightProblem, withFamilyLock } from "../lib/hosting-rights.js";
+import { hasServerAccess } from "../lib/servers.js";
 import { hashPassword } from "../lib/password.js";
 import { applyDomainLocalDns, provisionDefaultDns, pushDomainDnsToCloudflare } from "../lib/dnsProvision.js";
-import { getCloudflareClient } from "../lib/cloudflare.js";
 import { deleteDomain } from "../lib/domain-delete.js";
 import { domainsDiskUsage } from "../lib/disk-usage.js";
+import { localTarget } from "../lib/backup-storage.js";
 import { initializeClaudeMemory } from "../lib/claude-mem.js";
 import { z } from "zod";
 import { requireRoom } from "../lib/entitlements.js";
@@ -186,7 +197,19 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
   /** Dizini, kaydı ve öneri DNS kayıtlarını açar; alt alan adı da aynı yoldan geçer. */
   const openSite = async (
     reply: FastifyReply,
-    { userId, domain_name, dns_provider, parentId }: { userId: number; domain_name: string; dns_provider: string; parentId: number | null },
+    {
+      userId,
+      domain_name,
+      dns_provider,
+      parentId,
+      cloudflareClient,
+    }: {
+      userId: number;
+      domain_name: string;
+      dns_provider: string;
+      parentId: number | null;
+      cloudflareClient?: CloudflareClient;
+    },
   ) => {
     let directoryPath: string;
     try {
@@ -219,16 +242,13 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       // Alt alan adının kaydı üst alan adının bölgesine yazılır; kendi bölgesi yoktur.
       const dnsResult = parentId ? { warnings: [] } : await provisionDefaultDns(fastify.pg, rows[0].id, domain_name);
 
-      // Admin'in formda az önce seçtiği DNS otoritesine göre öneri
-      // kayıtlarını OTOMATİK devreye alır — iki ayrı manuel buton (Cloudflare'e
-      // Gönder / Zone oluştur ve uygula) yerine tek seçimle tamamlanır. Hata
-      // olursa domain oluşturmayı ENGELLEMEZ, sonuç warnings/apply alanlarında
-      // görünür (nginx config'teki "üretildi ama uygulanamadı" felsefesiyle aynı).
+      // Formda seçilen DNS otoritesine göre öneri kayıtlarını OTOMATİK devreye alır.
+      // Hata olursa domain oluşturmayı ENGELLEMEZ, sonuç dns_deployment alanında görünür.
       let dnsDeployment: unknown = null;
-      if (dns_provider === "cloudflare") {
+      if (dns_provider === "cloudflare" && cloudflareClient) {
         dnsDeployment = await pushDomainDnsToCloudflare(
           fastify.pg,
-          getCloudflareClient(),
+          cloudflareClient,
           rows[0].id,
           domain_name,
         );
@@ -255,30 +275,187 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   };
 
-  // Domain oluşturma/silme yalnızca admin'e açık. Müşteri yalnız kendi alan adının
-  // altında, paketinin izin verdiği kadar alt alan adı açar ve onu silebilir.
-  fastify.post("/api/domains", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+  /** Yeni alan adının sahibini çözer: müşteri yalnız kendisi, bayi kendisi veya müşterisi, admin herkes. */
+  async function resolveDomainTargetOwner(
+    actor: NonNullable<import("fastify").FastifyRequest["currentUser"]>,
+    requestedUserId: number | null | undefined,
+  ): Promise<{ ownerId: number } | { status: number; error: string }> {
+    if (!requestedUserId || requestedUserId === actor.id) return { ownerId: actor.id };
+    if (actor.role === "customer") {
+      return { status: 403, error: "Başka bir hesap adına alan adı ekleyemezsiniz." };
+    }
+    const { rows } = await fastify.pg.query<{ id: number; role: string; reseller_id: number | null }>(
+      "SELECT id, role, reseller_id FROM users WHERE id = $1",
+      [requestedUserId],
+    );
+    if (!rows[0] || rows[0].role === "member") {
+      return { status: 404, error: "Hedef hesap bulunamadı." };
+    }
+    if (actor.role === "reseller" && rows[0].reseller_id !== actor.id) {
+      return { status: 404, error: "Hedef hesap bulunamadı." };
+    }
+    return { ownerId: rows[0].id };
+  }
+
+  // --- DNS TXT alan adı sahiplik doğrulaması ---
+  fastify.get("/api/domains/verify/policy", async () => ({
+    required: await isDomainVerificationRequired(fastify.pg),
+  }));
+
+  fastify.put("/api/settings/domain-verification", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+    const parsed = z.object({ required: z.boolean() }).strict().safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const required = await setDomainVerificationRequired(fastify.pg, parsed.data.required);
+    return { required };
+  });
+
+  fastify.post("/api/domains/verify/start", async (request, reply) => {
+    const actor = request.currentUser!;
+    if (actor.member) {
+      reply.code(403);
+      return { error: "Ekip üyeleri ana alan adı ekleyemez." };
+    }
+    const body = z
+      .object({
+        domain_name: z.string().trim().min(1).max(255),
+        user_id: z.number().int().positive().nullable().optional(),
+      })
+      .safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return invalidInput(body.error.issues);
+    }
+    const target = await resolveDomainTargetOwner(actor, body.data.user_id);
+    if ("error" in target) {
+      reply.code(target.status);
+      return { error: target.error };
+    }
+    const rightError = await hostingRightProblem(fastify.pg, actor, "domain_create", target.ownerId);
+    if (rightError) {
+      reply.code(403);
+      return { error: rightError };
+    }
+    try {
+      const domainName = validateRootDomainName(body.data.domain_name);
+      await assertDomainAvailable(fastify.pg, domainName, target.ownerId);
+      request.auditTarget = domainName;
+      const challenge = await startDomainVerification(fastify.pg, actor.id, domainName);
+      return { challenge };
+    } catch (err) {
+      if (err instanceof DomainGuardError) {
+        reply.code(err.status);
+        return { error: err.message };
+      }
+      throw err;
+    }
+  });
+
+  fastify.post("/api/domains/verify/check", async (request, reply) => {
+    const actor = request.currentUser!;
+    if (actor.member) {
+      reply.code(403);
+      return { error: "Ekip üyeleri ana alan adı doğrulayamaz." };
+    }
+    const body = z.object({ domain_name: z.string().trim().min(1).max(255) }).safeParse(request.body);
+    if (!body.success) {
+      reply.code(400);
+      return invalidInput(body.error.issues);
+    }
+    try {
+      const domainName = validateRootDomainName(body.data.domain_name);
+      request.auditTarget = domainName;
+      const result = await checkDomainVerification(fastify.pg, actor.id, domainName);
+      return result;
+    } catch (err) {
+      if (err instanceof DomainGuardError) {
+        reply.code(err.status);
+        return { error: err.message };
+      }
+      throw err;
+    }
+  });
+
+  // Ana alan adı oluşturma: yönetici her zaman; bayi ve müşteri paket yetkisi (allow_domain_create),
+  // platform yetkisi, kota (aile kilidiyle) ve güvenlik/gasp kontrolleriyle açabilir.
+  fastify.post("/api/domains", async (request, reply) => {
+    const actor = request.currentUser!;
+    if (actor.member) {
+      reply.code(403);
+      return { error: "Ekip üyeleri ana alan adı ekleyemez. Hesap sahibinden isteyin." };
+    }
     const parsed = createDomainInputSchema.safeParse(request.body);
     if (!parsed.success) {
       reply.code(400);
       return invalidInput(parsed.error.issues);
     }
-    const used = nameInUse(parsed.data.domain_name.toLowerCase(), parsed.data.domain_name);
-    if (used) {
-      reply.code(409);
-      return { error: `${parsed.data.domain_name} bu sunucuda zaten kullanılıyor (${used}).` };
-    }
-    const full = await requireRoom(fastify.pg, "domains");
-    if (full) {
-      reply.code(409);
-      return { error: full };
-    }
-    const extra = z
+    const extraParsed = z
       .object({
         hosting_platform: z.enum(["linux", "windows"]).optional().default("linux"),
         windows_server_id: z.number().int().positive().nullable().optional().default(null),
+        user_id: z.number().int().positive().nullable().optional().default(null),
       })
-      .parse(request.body ?? {});
+      .safeParse(request.body ?? {});
+    if (!extraParsed.success) {
+      reply.code(400);
+      return invalidInput(extraParsed.error.issues);
+    }
+    const extra = extraParsed.data;
+    const target = await resolveDomainTargetOwner(actor, extra.user_id);
+    if ("error" in target) {
+      reply.code(target.status);
+      return { error: target.error };
+    }
+    const ownerId = target.ownerId;
+
+    // 1. Paket yetkisi (alan adı ekleme + platform yetkisi)
+    const createDenied = await hostingRightProblem(fastify.pg, actor, "domain_create", ownerId);
+    if (createDenied) {
+      reply.code(403);
+      return { error: createDenied };
+    }
+    const platformRight = extra.hosting_platform === "windows" ? "windows_hosting" : "linux_hosting";
+    const platformDenied = await hostingRightProblem(fastify.pg, actor, platformRight, ownerId);
+    if (platformDenied) {
+      reply.code(403);
+      return { error: platformDenied };
+    }
+
+    // 2. DNS yönetimi yetkisi ve müşteri Cloudflare izolasyonu
+    let domainName: string;
+    try {
+      domainName = validateRootDomainName(parsed.data.domain_name);
+      await assertDomainAvailable(fastify.pg, domainName, ownerId);
+    } catch (err) {
+      if (err instanceof DomainGuardError) {
+        reply.code(err.status);
+        return { error: err.message };
+      }
+      throw err;
+    }
+    request.auditTarget = domainName;
+
+    if (actor.role !== "admin" && parsed.data.dns_provider !== "none") {
+      const dnsDenied = await hostingRightProblem(fastify.pg, actor, "dns", ownerId);
+      if (dnsDenied) {
+        reply.code(403);
+        return { error: "Hosting paketinizde DNS yönetimi kapalı. DNS için 'Başka bir yerde' seçeneğini kullanın." };
+      }
+    }
+
+    let cloudflareClient: CloudflareClient | undefined;
+    if (parsed.data.dns_provider === "cloudflare") {
+      const cf = await resolveCloudflareForActor(fastify.pg, actor, domainName);
+      if (actor.role !== "admin" && !cf.configured) {
+        reply.code(409);
+        return { error: cf.reason ?? "Kendi Cloudflare API anahtarınız tanımlı değil." };
+      }
+      cloudflareClient = cf.client;
+    }
+
+    // 3. Windows Hosting sunucu hazırlığı ve sunucu erişim yetkisi
     if (extra.hosting_platform === "windows") {
       if (!extra.windows_server_id) {
         reply.code(400);
@@ -292,15 +469,90 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         reply.code(409);
         return { error: "Seçilen Windows sunucusu hazır değil. Önce Modül Merkezinden Windows Hosting'i kurun." };
       }
+      if (actor.role !== "admin") {
+        const hasPerm = await hasServerAccess(fastify.pg, { id: ownerId, role: actor.role }, extra.windows_server_id, "viewer");
+        if (!hasPerm) {
+          const { rows: planSrv } = await fastify.pg.query<{ app_servers: number[] | null }>(
+            "SELECT app_servers FROM account_plan($1)",
+            [ownerId],
+          );
+          const allowedByPlan = (planSrv[0]?.app_servers ?? []).includes(extra.windows_server_id);
+          if (!allowedByPlan) {
+            reply.code(403);
+            return { error: "Seçilen Windows sunucusu için erişim yetkiniz yok." };
+          }
+        }
+      }
     }
-    const created = await openSite(reply, { userId: request.currentUser!.id, ...parsed.data, parentId: null });
-    if (extra.hosting_platform === "windows" && created && typeof created === "object" && "domain" in created && created.domain && typeof created.domain === "object" && "id" in created.domain) {
-      const domId = (created.domain as { id: number }).id;
-      await fastify.pg.query("UPDATE domains SET hosting_platform = 'windows', windows_server_id = $2 WHERE id = $1", [domId, extra.windows_server_id]);
-      (created.domain as Record<string, unknown>).hosting_platform = "windows";
-      (created.domain as Record<string, unknown>).windows_server_id = extra.windows_server_id;
+
+    // 4. DNS TXT sahiplik doğrulaması (yönetici politikası açıksa müşteri/bayi için zorunlu)
+    if (actor.role !== "admin" && (await isDomainVerificationRequired(fastify.pg))) {
+      const ok = await hasValidDomainVerification(fastify.pg, actor.id, domainName);
+      if (!ok) {
+        const challenge = await startDomainVerification(fastify.pg, actor.id, domainName);
+        reply.code(412);
+        return {
+          error: "Bu alan adını eklemek için önce DNS TXT sahiplik doğrulamasını tamamlayın.",
+          verification_required: true,
+          challenge,
+        };
+      }
     }
-    return created;
+
+    // 5. Eşzamanlı istek kilidi + paket / üst bayi kotası + lisans hakkı
+    return withFamilyLock(fastify.pg, ownerId, async () => {
+      if (actor.role !== "admin") {
+        const quotaError = await checkFamilyQuota(fastify.pg, ownerId, "domains", 1);
+        if (quotaError) {
+          reply.code(409);
+          return { error: quotaError };
+        }
+      }
+      const full = await requireRoom(fastify.pg, "domains");
+      if (full) {
+        reply.code(409);
+        return { error: full };
+      }
+      // Kilit içinde son çakışma kontrolü (eşzamanlı aynı ad isteği)
+      try {
+        await assertDomainAvailable(fastify.pg, domainName, ownerId);
+      } catch (err) {
+        if (err instanceof DomainGuardError) {
+          reply.code(err.status);
+          return { error: err.message };
+        }
+        throw err;
+      }
+
+      const created = await openSite(reply, {
+        userId: ownerId,
+        domain_name: domainName,
+        dns_provider: parsed.data.dns_provider,
+        parentId: null,
+        cloudflareClient,
+      });
+      if (reply.statusCode === 201) {
+        await consumeDomainVerification(fastify.pg, actor.id, domainName).catch(() => undefined);
+      }
+      if (
+        extra.hosting_platform === "windows" &&
+        created &&
+        typeof created === "object" &&
+        "domain" in created &&
+        created.domain &&
+        typeof created.domain === "object" &&
+        "id" in created.domain
+      ) {
+        const domId = (created.domain as { id: number }).id;
+        await fastify.pg.query(
+          "UPDATE domains SET hosting_platform = 'windows', windows_server_id = $2 WHERE id = $1",
+          [domId, extra.windows_server_id],
+        );
+        (created.domain as Record<string, unknown>).hosting_platform = "windows";
+        (created.domain as Record<string, unknown>).windows_server_id = extra.windows_server_id;
+      }
+      return created;
+    });
   });
 
   fastify.post("/api/domains/:id/subdomains", async (request, reply) => {
@@ -326,17 +578,26 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(409);
       return { error: "Alt alan adını ana alan adının sayfasından ekleyin." };
     }
-    const used = nameInUse(name, name);
-    if (used) {
-      reply.code(409);
-      return { error: `${name} bu sunucuda zaten kullanılıyor.` };
+    const subDenied = await hostingRightProblem(fastify.pg, request.currentUser!, "subdomains", rows[0].user_id);
+    if (subDenied) {
+      reply.code(403);
+      return { error: subDenied };
     }
-    return withAccountLock(`plan:${rows[0].user_id}`, async () => {
+    try {
+      await assertDomainAvailable(fastify.pg, name, rows[0].user_id, { ownDomain: parent.domain_name });
+    } catch (err) {
+      if (err instanceof DomainGuardError) {
+        reply.code(err.status);
+        return { error: err.message };
+      }
+      throw err;
+    }
+    return withFamilyLock(fastify.pg, rows[0].user_id, async () => {
       if (request.currentUser!.role !== "admin") {
-        const { plan, usage } = await accountPlan(fastify.pg, rows[0].user_id);
-        if (plan && plan.max_subdomains !== null && usage.subdomains >= plan.max_subdomains) {
+        const quotaError = await checkFamilyQuota(fastify.pg, rows[0].user_id, "subdomains", 1);
+        if (quotaError) {
           reply.code(409);
-          return { error: limitMessage(plan, plan.max_subdomains, "alt alan adı") };
+          return { error: quotaError };
         }
       }
       const opened = await openSite(reply, { userId: rows[0].user_id, domain_name: name, dns_provider: "none", parentId: parent.id });
@@ -358,17 +619,119 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     });
   });
 
-  fastify.delete("/api/domains/:id", async (request, reply) => {
+  // Silme önizlemesi: silinecek tüm verileri (dosya boyutu, DB, posta, FTP, cron, alt alan adı, alias, yedek, uygulama) döner.
+  fastify.get("/api/domains/:id/delete-preview", async (request, reply) => {
+    const actor = request.currentUser!;
+    if (actor.member) {
+      reply.code(403);
+      return { error: "Ekip üyeleri alan adı silemez." };
+    }
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) {
       reply.code(400);
       return { error: "Geçersiz alan adı numarası." };
     }
-    if (request.currentUser!.role !== "admin") {
-      const { rows } = await fastify.pg.query("SELECT 1 FROM domains WHERE id = $1 AND parent_id IS NOT NULL", [id]);
-      if (!rows.length || !(await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role))) {
+    const owned = await getOwnedDomain(fastify.pg, id, actor.id, actor.role);
+    if (!owned) {
+      reply.code(404);
+      return { error: "Alan adı bulunamadı." };
+    }
+    const { rows: metaRows } = await fastify.pg.query<{ user_id: number; parent_id: number | null }>(
+      "SELECT user_id, parent_id FROM domains WHERE id = $1",
+      [id],
+    );
+    const isSubdomain = metaRows[0].parent_id !== null;
+    if (actor.role !== "admin") {
+      const denied = await hostingRightProblem(
+        fastify.pg,
+        actor,
+        isSubdomain ? "subdomains" : "domain_delete",
+        metaRows[0].user_id,
+      );
+      if (denied) {
         reply.code(403);
-        return { error: "Bu işlem yalnızca yönetici hesabına açık." };
+        return { error: denied };
+      }
+    }
+    const [{ rows: counts }, usage, backups] = await Promise.all([
+      fastify.pg.query<{
+        subdomains: number;
+        aliases: number;
+        databases: number;
+        mail: number;
+        ftp: number;
+        cron: number;
+        apps: number;
+        windows_sites: number;
+      }>(
+        `SELECT
+           (SELECT COUNT(*)::int FROM domains WHERE parent_id = $1) AS subdomains,
+           (SELECT COUNT(*)::int FROM domain_aliases WHERE domain_id = $1) AS aliases,
+           (SELECT COUNT(*)::int FROM panel_databases WHERE domain_id = $1) AS databases,
+           (SELECT COUNT(*)::int FROM mail_accounts WHERE domain_id = $1) AS mail,
+           (SELECT COUNT(*)::int FROM ftp_accounts WHERE domain_id = $1) AS ftp,
+           (SELECT COUNT(*)::int FROM cron_jobs WHERE domain_id = $1) AS cron,
+           (SELECT COUNT(*)::int FROM apps WHERE domain_id = $1) AS apps,
+           (SELECT COUNT(*)::int FROM windows_sites WHERE domain_id = $1) AS windows_sites`,
+        [id],
+      ),
+      domainsDiskUsage([owned.domain_name], { refresh: false }).catch(() => []),
+      localTarget.list(owned.domain_name).catch(() => []),
+    ]);
+    return {
+      domain_name: owned.domain_name,
+      is_subdomain: isSubdomain,
+      disk_bytes: usage[0]?.bytes ?? null,
+      counts: { ...counts[0], backups: backups.length },
+    };
+  });
+
+  fastify.delete("/api/domains/:id", async (request, reply) => {
+    const actor = request.currentUser!;
+    if (actor.member) {
+      reply.code(403);
+      return { error: "Ekip üyeleri alan adı silemez." };
+    }
+    const id = parseIdParam((request.params as { id: string }).id);
+    if (id === null) {
+      reply.code(400);
+      return { error: "Geçersiz alan adı numarası." };
+    }
+    const owned = await getOwnedDomain(fastify.pg, id, actor.id, actor.role);
+    if (!owned) {
+      reply.code(actor.role === "admin" ? 404 : 403);
+      return { error: actor.role === "admin" ? "Alan adı bulunamadı." : "Bu alan adı üzerinde silme yetkiniz yok." };
+    }
+    const { rows: meta } = await fastify.pg.query<{ user_id: number; parent_id: number | null }>(
+      "SELECT user_id, parent_id FROM domains WHERE id = $1",
+      [id],
+    );
+    const isSubdomain = meta[0]?.parent_id !== null;
+    if (actor.role !== "admin") {
+      const denied = await hostingRightProblem(
+        fastify.pg,
+        actor,
+        isSubdomain ? "subdomains" : "domain_delete",
+        meta[0].user_id,
+      );
+      if (denied) {
+        reply.code(403);
+        return { error: denied };
+      }
+      // Yönetici uygulaması bağlıysa müşteri alan adını silemez.
+      const { rowCount: adminApps } = await fastify.pg.query(
+        "SELECT 1 FROM apps WHERE domain_id = $1 AND user_id IS NULL LIMIT 1",
+        [id],
+      );
+      if (adminApps) {
+        reply.code(409);
+        return { error: "Bu alan adına yöneticiye ait bir uygulama bağlı; silmek için yöneticinizle görüşün." };
+      }
+      // Bağlı alt alan adları varken ana alan adını silerek alt alan adlarını öksüz bırakma.
+      const { rowCount: children } = await fastify.pg.query("SELECT 1 FROM domains WHERE parent_id = $1 LIMIT 1", [id]);
+      if (children) {
+        reply.code(409);
+        return { error: "Önce bu alan adına bağlı alt alan adlarını silin." };
       }
     }
 
@@ -376,11 +739,6 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     if (typeof confirmation !== "string") {
       reply.code(400);
       return { error: "Silme işlemi için alan adını confirm alanında gönderin." };
-    }
-    const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!owned) {
-      reply.code(404);
-      return { error: "Alan adı bulunamadı." };
     }
     if (confirmation !== owned.domain_name) {
       reply.code(400);

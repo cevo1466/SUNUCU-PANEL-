@@ -1,6 +1,6 @@
 import * as dns from "node:dns/promises";
 import { env } from "../env.js";
-import { getCloudflareClient } from "./cloudflare.js";
+import { CloudflareClient, getCloudflareClient } from "./cloudflare.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 
 /**
@@ -102,7 +102,7 @@ async function waitForResolution(host: string, seconds: number): Promise<boolean
  * webmail adresi, ucretsiz Universal SSL yalnizca tek seviye alt alan adini
  * kapsadigi icin cok seviyeli adlarda kenar TLS'inde duserdi.
  */
-async function ensureHost(host: string, domainName: string): Promise<HostPrep> {
+async function ensureHost(host: string, domainName: string, cloudflare?: CloudflareClient): Promise<HostPrep> {
   if (await resolves(host)) return { host, outcome: "zaten-var" };
 
   const serverIp = env.SERVER_PUBLIC_IP;
@@ -114,7 +114,7 @@ async function ensureHost(host: string, domainName: string): Promise<HostPrep> {
     };
   }
 
-  const client = getCloudflareClient();
+  const client = cloudflare ?? getCloudflareClient();
   try {
     const { configured, zone } = await resolveZoneForDomain(client, domainName);
     if (!configured) {
@@ -164,13 +164,13 @@ async function ensureHost(host: string, domainName: string): Promise<HostPrep> {
  * Alan adinin kendisi HAZIRLANMAZ — o zaten kullanicinin yonlendirdigi ad ve
  * panel onu degistirmemeli.
  */
-export async function prepareSslHosts(domainName: string): Promise<HostPrep[]> {
+export async function prepareSslHosts(domainName: string, cloudflare?: CloudflareClient): Promise<HostPrep[]> {
   const hosts = domainName.startsWith("www.")
     ? [`webmail.${domainName}`]
     : [`www.${domainName}`, `webmail.${domainName}`];
   const results: HostPrep[] = [];
   for (const host of hosts) {
-    results.push(await ensureHost(host, domainName));
+    results.push(await ensureHost(host, domainName, cloudflare));
   }
   return results;
 }

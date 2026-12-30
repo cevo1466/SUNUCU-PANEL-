@@ -1,6 +1,6 @@
 import type { ComponentType, SVGProps } from "react";
 import type { Role } from "@studio-panel/shared";
-import type { MemberArea } from "./api";
+import type { CurrentUser, HostingRights, MemberArea } from "./api";
 import {
   ArchiveBoxIcon,
   ArchiveBoxXMarkIcon,
@@ -74,10 +74,11 @@ export interface NavItem {
 }
 
 
-/** Menüyü gören giriş: rolü ve ekip üyesiyse yetkisi. */
+/** Menüyü gören giriş: rolü, etkin paket yetkileri ve ekip üyesiyse alanı. */
 export interface Viewer {
   role: Role;
   member?: { areas: Partial<Record<MemberArea, "read" | "write">>; domains: number[] | null } | null;
+  rights?: HostingRights;
 }
 
 export interface NavGroup {
@@ -610,11 +611,26 @@ export const TOOL_GROUPS: NavGroup[] = [
 const TOOL_ITEMS = TOOL_GROUPS.flatMap((group) => group.items);
 export const NAV_ITEMS: NavItem[] = [...NAV_GROUPS.flatMap((group) => group.items), ...TOOL_ITEMS];
 
+const NAV_AREA_TO_RIGHT: Partial<Record<MemberArea, keyof NonNullable<CurrentUser["rights"]>>> = {
+  dns: "dns",
+  ssl: "ssl",
+  mail: "mail",
+  ftp: "ftp",
+  databases: "databases",
+  wordpress: "wordpress",
+  backups: "backups",
+  apps: "apps",
+};
+
 /** Bu girişin açabileceği menü öğesi mi? */
 export function isNavItemVisible(item: NavItem, viewer: Viewer | null | undefined, appsModule: boolean): boolean {
   const role = viewer?.role ?? "customer", member = viewer?.member;
   const roleAllowed = item.roles ? item.roles.includes(role) : !item.adminOnly || role === "admin";
   if (!roleAllowed || (item.appsModule && !appsModule)) return false;
+  if (role !== "admin" && item.area && viewer?.rights) {
+    const right = NAV_AREA_TO_RIGHT[item.area];
+    if (right && viewer.rights[right] === false) return false;
+  }
   return !member || (!item.ownerOnly && (!item.area || Boolean(member.areas[item.area])));
 }
 

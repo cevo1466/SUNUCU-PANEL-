@@ -5,6 +5,7 @@ import { revision } from "../lib/dns-plan.js";
 import { templateSchema } from "../lib/dns-templates.js";
 import { ZoneImportError } from "../lib/dns-zone-import.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { renderZoneFile, secondaryNames, type ZoneRecord } from "../lib/localDns.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -27,7 +28,16 @@ const dnsChangeRoutes: FastifyPluginAsync = async (fastify) => {
   async function ownDomain(request: FastifyRequest, reply: FastifyReply) {
     const id = parseIdParam((request.params as { id: string }).id);
     const domain = id === null ? null : await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!domain) reply.code(404).send({ error: "Alan adı bulunamadı." });
+    if (!domain) {
+      reply.code(404).send({ error: "Alan adı bulunamadı." });
+      return null;
+    }
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [domain.id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "dns", rows[0]?.user_id);
+    if (denied) {
+      reply.code(403).send({ error: denied });
+      return null;
+    }
     return domain;
   }
 

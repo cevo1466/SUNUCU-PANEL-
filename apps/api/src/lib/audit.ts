@@ -24,6 +24,8 @@ export const AUTH_LABELS = {
   "member.changed": "Ekip üyesinin yetkisi değiştirildi",
   "member.reset": "Ekip üyesinin parolası sıfırlandı",
   "member.removed": "Ekip üyesi kaldırıldı",
+  "cloudflare.saved": "Kişisel Cloudflare anahtarı kaydedildi",
+  "cloudflare.deleted": "Kişisel Cloudflare anahtarı kaldırıldı",
 } as const;
 export type AuthAction = keyof typeof AUTH_LABELS;
 
@@ -35,6 +37,9 @@ export type AuthAction = keyof typeof AUTH_LABELS;
 export const CHANGE_LABELS: Record<string, string | null> = {
   "POST /api/domains": "Domain eklendi",
   "DELETE /api/domains/:id": "Domain silindi",
+  "POST /api/domains/verify/start": "Alan adı sahiplik doğrulaması başlatıldı",
+  "POST /api/domains/verify/check": "Alan adı sahiplik doğrulaması denetlendi",
+  "PUT /api/settings/domain-verification": "Alan adı DNS TXT doğrulama ayarı değiştirildi",
   "POST /api/domains/:id/nginx-config": "Site yayınlandı",
   "POST /api/domains/:id/publish/pause": "Yayın durduruldu",
   "POST /api/domains/:id/publish/resume": "Yayın sürdürüldü",

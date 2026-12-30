@@ -1,5 +1,19 @@
 # Değişiklikler
 
+## v3.4.0
+
+### Yenilikler
+- **Self-Service Hosting & Müşteri Alan Adı Yönetimi:** Yönetici, alan adı atamadan müşteri hesabı oluşturabilir; yetkisi açık paketli müşteri ve bayiler giriş yaptıklarında kendi ana alan adlarını ekleyip (`max_domains` sınırı dahilinde) yönetebilir ve paket izin veriyorsa tam veri özeti ve alan adı onayıyla silebilir. Hiç alan adı olmayan yeni müşteriler için anlaşılır başlangıç ekranı ve doğrudan **Alan adı ekle** eylemi eklendi.
+- **Paket Bazlı 14 Barındırma Yetkisi (`hosting_plans`):** Paket oluşturma ve düzenleme ekranına 14 izin eklendi: *Alan adı ekleme, Alan adı silme, Alt alan adı oluşturma, Alias oluşturma, DNS yönetimi, SSL yönetimi, E-posta yönetimi, FTP yönetimi, Veritabanı oluşturma, WordPress yönetimi, Yedekleme ve geri yükleme, Uygulama yayınlama, Linux hosting* ve *Windows hosting*. Geriye dönük uyumlu migration (`1792100000000_self-service-hosting.sql`) mevcut paketlerin ve müşterilerin yetkilerini bozmaz; yeni yetkiler (`allow_domain_create`, `allow_domain_delete`, `allow_windows_hosting`) mevcut paketlerde varsayılan kapalı gelir.
+- **Bayi Yönetimi ve Paylaşılan Üst Hesap Limitleri:** Bayiler kendi müşterilerini açabilir, paket atayabilir ve yetkisi dahilinde kendisi veya müşterisi adına alan adı ekleyebilir. Müşterinin etkin yetkisi `(müşteri paketi) ∩ (bayi paketi)` kesişimidir; bayiye tanımlı kaynak kotaları (`max_domains`, `max_subdomains`, `max_aliases`, `max_databases`, `max_mail_accounts`, `max_ftp_accounts`, `max_cron_jobs`, `disk_mb`, `apps`) bayi ve tüm müşterileri arasında aile kilidiyle (`withFamilyLock`) eşzamanlı yarışa karşı korunarak paylaşılır.
+- **Güvenlik, Alan Adı Gasp Koruması ve DNS TXT Doğrulaması:** Çift yönlü `foreignParent` / `foreignChild` sahiplik kontrolü, ayrılmış ad/IP/panel hostname engeli ve yönetici tarafından açılabilen gerçek **DNS TXT alan adı sahiplik doğrulaması** (`_studiopanel-verify.<domain>`) eklendi.
+- **Müşteri Bazlı Cloudflare API Anahtarı İzolasyonu:** Sunucunun global `CLOUDFLARE_API_TOKEN` anahtarı artık yalnızca yönetici tarafından kullanılır; müşteri ve bayiler **Hesap güvenliği → Cloudflare bağlantısı** üzerinden yalnızca kendi hesaplarına ait, AES-256-GCM şifreli ve opsiyonel alan adı kapsamı (`allowed_zones`) sınırlandırılmış Cloudflare API anahtarlarını ekleyip DNS eşitleme (`push-to-cloudflare` dahil) yapabilir.
+- **Panel Genelinde API + Arayüz Yetki Tutarlılığı:** `GET /api/auth/me` etkin `rights` haritasını döner; sol menü, alan adı araç sekmeleri, ekleme/silme düğmeleri, alt alan adı/alias formları ve Linux/Windows barındırma seçimi API kurallarıyla birebir hizalandı. Silme onay penceresi silinecek tüm verilerin gerçek özetini (`GET /api/domains/:id/delete-preview`) gösterir. Tüm yeni mutasyonlar ve reddedilen denemeler işlem geçmişine (`audit_events`) kaydedilir.
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** olarak korundu: `v3.3.0 → v3.4.0` geçişi çalışan siteleri ve veritabanlarını kesmeden uygulanır.
+- Mevcut paketlerde ve müşterilerde `allow_domain_create`, `allow_domain_delete` ve `allow_windows_hosting` güvenlik gereği varsayılan kapalıdır; müşterilerin kendi alan adlarını ekleyebilmesi için ilgili hosting paketinden **Alan adı ekleme** yetkisini açın.
+
 ## v3.3.0
 
 ### Yenilikler

@@ -90,7 +90,10 @@ function GeneralForm({ domain, web, onSaved }: { domain: Domain; web: WebState; 
 }
 
 function Aliases({ domain, web, onChange }: { domain: Domain; web: WebState; onChange: () => Promise<void> }) {
-  const { reloadDomains, serverIp } = useShell();
+  const { reloadDomains, serverIp, user } = useShell();
+  const isAdmin = user?.role === "admin";
+  const canSubdomains = isAdmin || (!user?.member && user?.rights?.subdomains !== false);
+  const canAliases = isAdmin || user?.rights?.aliases !== false;
   const { busy, error, run } = useAction();
   const toast = useToast();
   const [name, setName] = useState("");
@@ -104,13 +107,15 @@ function Aliases({ domain, web, onChange }: { domain: Domain; web: WebState; onC
     setName("");
     await onChange();
   }
+  if (!canSubdomains && !canAliases && web.aliases.length === 0 && web.subdomains.length === 0) return null;
   return (
     <Panel>
-      <PanelHead title="Ek adlar ve alt alan adları" actions={!domain.parent_id && <Button size="sm" onClick={() => setSubdomain(true)}><PlusIcon aria-hidden="true" />Alt alan adı ekle</Button>} />
+      <PanelHead title="Ek adlar ve alt alan adları" actions={canSubdomains && !domain.parent_id && <Button size="sm" onClick={() => setSubdomain(true)}><PlusIcon aria-hidden="true" />Alt alan adı ekle</Button>} />
       <PanelBody>
         <div className="sp-stack">
           {error && <div role="alert"><Note tone="err">{error}</Note></div>}
-          <form className="sp-form-grid" style={{ alignItems: "end" }} onSubmit={(event) => { event.preventDefault(); void add(); }}>
+          {canAliases && (
+            <form className="sp-form-grid" style={{ alignItems: "end" }} onSubmit={(event) => { event.preventDefault(); void add(); }}>
             <Field label="Ek alan adı" hint={serverIp ? `A kaydını ${serverIp} adresine yönlendirin.` : undefined}>
               <input className="sp-input" placeholder="ornek.net" value={name} onChange={(event) => setName(event.target.value)} autoComplete="off" spellCheck={false} />
             </Field>
@@ -121,7 +126,8 @@ function Aliases({ domain, web, onChange }: { domain: Domain; web: WebState; onC
               </select>
             </Field>
             <div style={{ alignSelf: "start", paddingTop: 22 }}><Button type="submit" loading={busy === "add"} disabled={!name.trim()}>Ek adı kaydet</Button></div>
-          </form>
+            </form>
+          )}
         </div>
       </PanelBody>
       {(web.aliases.length > 0 || web.subdomains.length > 0) && (
@@ -135,7 +141,7 @@ function Aliases({ domain, web, onChange }: { domain: Domain; web: WebState; onC
                     <td data-label="Ad" translate="no">{alias.name}</td>
                     <td data-label="Tür">{alias.kind === "alias" ? "Aynı site" : "Yönlendirme"}</td>
                     <td data-label="HTTPS">{alias.https ? <Badge tone="ok">Sertifikada</Badge> : <Badge tone="warn">Sertifikada yok</Badge>}</td>
-                    <td className="sp-cell-actions"><Button size="sm" variant="ghost" aria-label={`${alias.name} ek adını kaldır`} onClick={() => setRemoving(alias)}><TrashIcon aria-hidden="true" />Kaldır</Button></td>
+                    <td className="sp-cell-actions">{canAliases && <Button size="sm" variant="ghost" aria-label={`${alias.name} ek adını kaldır`} onClick={() => setRemoving(alias)}><TrashIcon aria-hidden="true" />Kaldır</Button>}</td>
                   </tr>
                 ))}
                 {web.subdomains.map((item) => (

@@ -1,8 +1,10 @@
 import type { FastifyPluginAsync } from "fastify";
-import type { Role } from "@studio-panel/shared";
 import { createDnsRecordInputSchema, updateDnsRecordInputSchema } from "@studio-panel/shared";
+import type { CurrentUser } from "../plugins/auth.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
-import { getCloudflareClient, CloudflareError, type CloudflareClient, type CloudflareZone } from "../lib/cloudflare.js";
+import { CloudflareError, type CloudflareClient, type CloudflareZone } from "../lib/cloudflare.js";
+import { resolveCloudflareForActor } from "../lib/customer-cloudflare.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { pullDnsRecordsFromCloudflare, resolveZoneForDomain } from "../lib/dns-sync.js";
 import { applyDomainLocalDns, pushDomainDnsToCloudflare, toCloudflarePayload } from "../lib/dnsProvision.js";
 import { isZoneDeployed, isZoneGenerated } from "../lib/localDns.js";
@@ -47,11 +49,14 @@ async function pushSingleRecordToCloudflare(
 const dnsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
 
-  async function requireOwnedDomain(request: { params: unknown; currentUser: { id: number; role: Role } | null }) {
+  async function requireOwnedDomain(request: { params: unknown; currentUser: CurrentUser | null }) {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) return { error: { status: 400, body: { error: "Geçersiz alan adı numarası." } } };
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) return { error: { status: 404, body: { error: "Alan adı bulunamadı." } } };
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [owned.id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "dns", rows[0]?.user_id);
+    if (denied) return { error: { status: 403, body: { error: denied } } };
     return { domain: owned };
   }
 
@@ -78,14 +83,19 @@ const dnsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(resolved.error.status);
       return resolved.error.body;
     }
-    const client = getCloudflareClient();
+    const cf = await resolveCloudflareForActor(fastify.pg, request.currentUser!, resolved.domain.domain_name);
+    if (!cf.configured) {
+      return { status: "not_configured" as const, scope: cf.scope, message: cf.reason };
+    }
+    const client = cf.client;
     try {
       const { configured, zone } = await resolveZoneForDomain(client, resolved.domain.domain_name);
-      if (!configured) return { status: "not_configured" as const };
-      if (!zone) return { status: "zone_not_found" as const, domain: resolved.domain.domain_name };
+      if (!configured) return { status: "not_configured" as const, scope: cf.scope };
+      if (!zone) return { status: "zone_not_found" as const, scope: cf.scope, domain: resolved.domain.domain_name };
       const liveRecords = await client.listDnsRecords(zone.id);
       return {
         status: "ok" as const,
+        scope: cf.scope,
         zone: { id: zone.id, name: zone.name, status: zone.status },
         liveRecordCount: liveRecords.length,
       };
@@ -116,7 +126,12 @@ const dnsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(resolved.error.status);
       return resolved.error.body;
     }
-    const client = getCloudflareClient();
+    const cf = await resolveCloudflareForActor(fastify.pg, request.currentUser!, resolved.domain.domain_name);
+    if (!cf.configured && cf.scope === "customer") {
+      reply.code(409);
+      return { error: cf.reason ?? "Kendi Cloudflare API anahtarınız tanımlı değil." };
+    }
+    const client = cf.client;
     try {
       const result = await pullDnsRecordsFromCloudflare(
         fastify.pg,
@@ -151,7 +166,8 @@ const dnsRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const { record_type, name, content, ttl, proxied, priority, weight, port } = parsed.data;
 
-    const client = getCloudflareClient();
+    const cf = await resolveCloudflareForActor(fastify.pg, request.currentUser!, resolved.domain.domain_name);
+    const client = cf.client;
     let cloudflareId: string | null = null;
     let cloudflareStatus: "not_configured" | "zone_not_found" | "synced" = "not_configured";
 
@@ -241,7 +257,8 @@ const dnsRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const next = revalidated.data;
 
-    const client = getCloudflareClient();
+    const cf = await resolveCloudflareForActor(fastify.pg, request.currentUser!, resolved.domain.domain_name);
+    const client = cf.client;
     let cloudflareStatus: "not_configured" | "not_synced" | "synced" = "not_synced";
     try {
       if (client.isConfigured && current.cloudflare_id) {
@@ -328,19 +345,21 @@ const dnsRoutes: FastifyPluginAsync = async (fastify) => {
     return { ok: true, deletedCount: result.rowCount ?? 0 };
   });
 
-  // Yerelde cloudflare_id IS NULL olan (domain oluşturulunca otomatik
-  // önerilen ama henüz gerçek Cloudflare'e gönderilmemiş) kayıtları toplu
-  // gönderir. Bilinçli olarak admin'in TETİKLEDİĞİ ayrı bir aksiyon —
-  // guard.json'daki "Cloudflare DNS kaydı ekleme" onay şartına uygun, domain
-  // oluşturma sırasında OTOMATİK çağrılmaz. Kısmi başarıyı destekler: bir
-  // kayıt başarısız olsa da diğerleri denenmeye devam eder.
-  fastify.post("/api/domains/:id/dns/push-to-cloudflare", { preHandler: fastify.requireAdmin }, async (request, reply) => {
+  // Yerelde cloudflare_id IS NULL olan kayıtları toplu gönderir.
+  // Yönetici sunucunun global token'ını; müşteri/bayi yalnızca kendi hesabına kayıtlı
+  // kapsamı sınırlı Cloudflare anahtarını kullanır (asla global token'a erişmez).
+  fastify.post("/api/domains/:id/dns/push-to-cloudflare", async (request, reply) => {
     const resolved = await requireOwnedDomain(request);
     if (resolved.error) {
       reply.code(resolved.error.status);
       return resolved.error.body;
     }
-    return pushDomainDnsToCloudflare(fastify.pg, getCloudflareClient(), resolved.domain.id, resolved.domain.domain_name);
+    const cf = await resolveCloudflareForActor(fastify.pg, request.currentUser!, resolved.domain.domain_name);
+    if (!cf.configured && cf.scope === "customer") {
+      reply.code(409);
+      return { error: cf.reason ?? "Kendi Cloudflare API anahtarınız tanımlı değil." };
+    }
+    return pushDomainDnsToCloudflare(fastify.pg, cf.client, resolved.domain.id, resolved.domain.domain_name);
   });
 
   // --- Sunucunun kendi (Cloudflare dışı) otoriter DNS'i — madde 5 ---

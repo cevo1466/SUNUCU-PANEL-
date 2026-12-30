@@ -4,16 +4,19 @@ Hangi sınırı ne uygular, nerede sınanır ve nerede biter?
 
 ## Roller
 
-| | Yönetici | Bayi | Müşteri |
-| --- | --- | --- | --- |
-| Domain, posta, veritabanı | hepsi | kendi müşterileri | kendisi |
-| Uygulamalar | hepsi | kendisi ve müşterileri | kendisi |
-| Uygulama sahibi değiştirme, sunucu ekleme, paket açma | evet | hayır | hayır |
-| GitHub bağlantısı | hepsi | yalnız kendi eklediği; müşterisininkini göremez, onunla yeni depo okuyamaz | yalnız kendi eklediği |
-| Sistem konteynerleri, Docker ekranı, sunucu dosyaları | evet | hayır | hayır |
+| | Yönetici | Bayi | Müşteri | Ekip üyesi |
+| --- | --- | --- | --- | --- |
+| Ana alan adı ekleme / silme | her zaman | paketi izin veriyorsa (kendisi ve müşterisi; aile kotası dahilinde) | paketi izin veriyorsa (`allow_domain_create` / `allow_domain_delete`, `max_domains` dahilinde) | hayır |
+| Domain, posta, veritabanı, DNS, SSL, FTP, WordPress, yedek | hepsi | kendi müşterileri (paket yetkisi kesişimiyle) | kendisi (paket yetkileri dahilinde) | yalnız verilen alanlar ve alan adları |
+| Uygulamalar | hepsi | kendisi ve müşterileri | kendisi | yalnız `apps` alanı verilmişse |
+| Uygulama sahibi değiştirme, sunucu ekleme, paket açma | evet | hayır | hayır | hayır |
+| GitHub ve Cloudflare API anahtarları | global / kendi | yalnız kendi eklediği; müşterisininkini göremez | yalnız kendi eklediği (asla global sunucu anahtarı değil) | hayır |
+| Sistem konteynerleri, Docker ekranı, sunucu dosyaları | evet | hayır | hayır | hayır |
 
 Bayi, kendi paketinde olmayan izni müşterisine veremez: geçerli yetki, müşterinin paketi ile bayinin paketinin
-**ortak** kısmıdır.
+**ortak** kısmıdır. Bayinin toplam kaynak kotaları (`max_domains`, alt alan adı, alias, veritabanı, posta, FTP, cron, disk, uygulamalar)
+bayi ve tüm müşterileri arasında aile kilidiyle paylaşılır. Alan adı ekleme ve alias oluşturmada çift yönlü `foreignParent` /
+`foreignChild` gasp koruması ve isteğe bağlı zorunlu DNS TXT (`_studiopanel-verify.<domain>`) sahiplik doğrulaması uygulanır.
 
 ## Katmanlar
 

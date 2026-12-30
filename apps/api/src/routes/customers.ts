@@ -6,6 +6,7 @@ import { generateDbPassword } from "../lib/databases.js";
 import { parseIdParam } from "../lib/domain.js";
 import { hashPassword } from "../lib/password.js";
 import { accountPlan, accountsDisk, accountsTraffic, limitMessage, PLAN_COLUMNS, planSchema, USAGE_SQL } from "../lib/plans.js";
+import { checkFamilyQuota, effectiveRights, withFamilyLock } from "../lib/hosting-rights.js";
 import { addEvent, getSubscription, resume } from "../lib/subscriptions.js";
 import { emit, requireRoom } from "../lib/entitlements.js";
 import { invalidInput } from "../lib/validation.js";
@@ -240,46 +241,58 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const actor = request.currentUser!;
     const isAdmin = actor.role === "admin";
-    const client = await fastify.pg.connect();
-    try {
-      await client.query("BEGIN");
-      const { rows } = isAdmin
-        ? await client.query<{ id: number; email: string }>(
-            "SELECT id, email FROM users WHERE id = $1 AND role IN ('customer', 'reseller') FOR UPDATE",
-            [parseIdParam((request.params as { id: string }).id)],
-          )
-        : await client.query<{ id: number; email: string }>(
-            "SELECT id, email FROM users WHERE id = $1 AND role = 'customer' AND reseller_id = $2 FOR UPDATE",
-            [parseIdParam((request.params as { id: string }).id), actor.id],
-          );
-      if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
-      request.auditTarget = rows[0].email;
-      const { plan, usage } = await accountPlan(client, rows[0].id);
-      if (plan && plan.max_domains !== null && usage.domains >= plan.max_domains) {
-        reply.code(409);
-        return { error: limitMessage(plan, plan.max_domains, "domain") };
+    const targetCustomerId = parseIdParam((request.params as { id: string }).id);
+    if (targetCustomerId === null) return missing(reply, "Müşteri bulunamadı.");
+    return withFamilyLock(fastify.pg, targetCustomerId, async () => {
+      const client = await fastify.pg.connect();
+      try {
+        await client.query("BEGIN");
+        const { rows } = isAdmin
+          ? await client.query<{ id: number; email: string }>(
+              "SELECT id, email FROM users WHERE id = $1 AND role IN ('customer', 'reseller') FOR UPDATE",
+              [targetCustomerId],
+            )
+          : await client.query<{ id: number; email: string }>(
+              "SELECT id, email FROM users WHERE id = $1 AND role = 'customer' AND reseller_id = $2 FOR UPDATE",
+              [targetCustomerId, actor.id],
+            );
+        if (!rows[0]) return missing(reply, "Müşteri bulunamadı.");
+        request.auditTarget = rows[0].email;
+        // Yönetici atamasında müşterinin kendi sınırı denetlenir; bayi atamasında bayinin kendi üzerindeki domain zaten aile toplamındadır.
+        const { plan, usage } = await accountPlan(client, rows[0].id);
+        if (plan && plan.max_domains !== null && usage.domains >= plan.max_domains) {
+          reply.code(409);
+          return { error: limitMessage(plan, plan.max_domains, "domain") };
+        }
+        if (isAdmin) {
+          const familyProblem = await checkFamilyQuota(client, rows[0].id, "domains", 1);
+          if (familyProblem) {
+            reply.code(409);
+            return { error: familyProblem };
+          }
+        }
+        const { rowCount } = isAdmin
+          ? await client.query(
+              `UPDATE domains SET user_id = $1
+                WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = domains.user_id AND u.role IN ('customer', 'reseller'))`,
+              [rows[0].id, input.data.domain_id],
+            )
+          : await client.query(
+              `UPDATE domains SET user_id = $1 WHERE id = $2 AND user_id = $3`,
+              [rows[0].id, input.data.domain_id, actor.id],
+            );
+        if (!rowCount) {
+          reply.code(409);
+          return { error: "Alan adı bulunamadı veya başka bir hesaba ait." };
+        }
+        await client.query("COMMIT");
+        return { ok: true };
+      } finally {
+        // Yarıda dönen yolların tamamı geri alınır; COMMIT sonrasında etkisizdir.
+        await client.query("ROLLBACK").catch(() => {});
+        client.release();
       }
-      const { rowCount } = isAdmin
-        ? await client.query(
-            `UPDATE domains SET user_id = $1
-              WHERE id = $2 AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = domains.user_id AND u.role IN ('customer', 'reseller'))`,
-            [rows[0].id, input.data.domain_id],
-          )
-        : await client.query(
-            `UPDATE domains SET user_id = $1 WHERE id = $2 AND user_id = $3`,
-            [rows[0].id, input.data.domain_id, actor.id],
-          );
-      if (!rowCount) {
-        reply.code(409);
-        return { error: "Alan adı bulunamadı veya başka bir hesaba ait." };
-      }
-      await client.query("COMMIT");
-      return { ok: true };
-    } finally {
-      // Yarıda dönen yolların tamamı geri alınır; COMMIT sonrasında etkisizdir.
-      await client.query("ROLLBACK").catch(() => {});
-      client.release();
-    }
+    });
   });
 
   fastify.delete("/api/customers/:id/domains/:domainId", adminOrReseller, async (request, reply) => {
@@ -365,17 +378,20 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  /** Hesabın kendi paketi, kullanımı, diski ve aylık trafiği. */
+  /** Hesabın kendi paketi, etkin yetkileri, kullanımı, diski ve aylık trafiği. */
   fastify.get("/api/account/plan", { preHandler: fastify.requireAuth }, async (request) => {
     const userId = request.currentUser!.id;
-    const { plan, usage } = await accountPlan(fastify.pg, userId);
+    const [{ plan, usage }, rights] = await Promise.all([
+      accountPlan(fastify.pg, userId),
+      effectiveRights(fastify.pg, request.currentUser!),
+    ]);
     const [disk, traffic] = plan
       ? await Promise.all([
           accountsDisk(fastify.pg, [userId]).then((m) => m.get(userId)!),
           accountsTraffic(fastify.pg, [userId]).then((m) => m.get(userId)!),
         ])
       : [null, null];
-    return { plan, usage, disk, traffic };
+    return { plan, rights, usage, disk, traffic };
   });
 };
 
