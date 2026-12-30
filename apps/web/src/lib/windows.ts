@@ -68,7 +68,43 @@ export interface WindowsSiteRow {
   enable_32bit: boolean;
   imported_existing: boolean;
   status: string;
+  default_doc?: string;
+  https_redirect?: boolean;
+  custom_error_pages?: Record<string, string>;
+  ssl_subject?: string | null;
+  ssl_expires_at?: string | null;
+  ftp_enabled?: boolean;
+  idle_timeout_minutes?: number;
+  recycle_minutes?: number;
   created_at: string;
+}
+
+export interface DomainWindowsWorkspace {
+  domain: { id: number; domain_name: string; hosting_platform: "windows" };
+  site: WindowsSiteRow | null;
+  server: {
+    id?: number;
+    name?: string;
+    status: string;
+    os_info?: string | null;
+    capabilities?: WindowsCapabilities;
+  } | null;
+  databases: WindowsMssqlDatabase[];
+  mssql_instances: Array<{
+    id: number;
+    server_id: number;
+    instance_name: string;
+    edition: string;
+    version: string | null;
+    max_db_size_gb: number | null;
+  }>;
+  allowed_technologies: {
+    aspnet_core: boolean;
+    aspnet_framework: boolean;
+    classic_asp: boolean;
+    mssql: boolean;
+  };
+  live: Record<string, unknown> | null;
 }
 
 export interface WindowsMssqlInstance {
@@ -139,6 +175,75 @@ export const windowsApi = {
       { method: "POST", body: JSON.stringify(input) },
     ),
 
+  assignPlans: (
+    serverId: number,
+    input: {
+      plan_ids: number[];
+      enable_windows_hosting?: boolean;
+      enable_aspnet_core?: boolean;
+      enable_aspnet_framework?: boolean;
+      enable_classic_asp?: boolean;
+      enable_mssql?: boolean;
+    },
+  ) =>
+    request<{ ok: boolean; server_id: number; updated_plan_ids: number[] }>(
+      `/api/windows/servers/${serverId}/assign-plans`,
+      { method: "POST", body: JSON.stringify(input) },
+    ),
+
+  domainWorkspace: (domainId: number) => request<DomainWindowsWorkspace>(`/api/domains/${domainId}/windows`),
+
+  updateDomainAppPool: (
+    domainId: number,
+    input: {
+      site_kind?: "static" | "aspnet_core" | "aspnet_framework" | "classic_asp";
+      clr_version?: "" | "v4.0";
+      pipeline_mode?: "Integrated" | "Classic";
+      enable_32bit?: boolean;
+      idle_timeout_minutes?: number;
+      recycle_minutes?: number;
+    },
+  ) =>
+    request<{ site: WindowsSiteRow }>(`/api/domains/${domainId}/windows/apppool`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  updateDomainSettings: (
+    domainId: number,
+    input: {
+      https_redirect?: boolean;
+      default_doc?: string;
+      ftp_enabled?: boolean;
+      custom_error_pages?: Record<string, string>;
+    },
+  ) =>
+    request<{ site: WindowsSiteRow }>(`/api/domains/${domainId}/windows/settings`, {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
+
+  getWebConfig: (domainId: number) =>
+    request<{ exists: boolean; content: string; valid: boolean; error?: string; note?: string }>(
+      `/api/domains/${domainId}/windows/web-config`,
+    ),
+
+  saveWebConfig: (domainId: number, content: string) =>
+    request<{ ok: boolean; bytes?: number }>(`/api/domains/${domainId}/windows/web-config`, {
+      method: "PUT",
+      body: JSON.stringify({ content }),
+    }),
+
+  getDomainLogs: (domainId: number) =>
+    request<{ access_lines: string[]; stdout_lines: string[]; error_lines?: string[] }>(
+      `/api/domains/${domainId}/windows/logs`,
+    ),
+
+  getDomainFiles: (domainId: number, path = "") =>
+    request<{ entries: Array<{ name: string; type: "dir" | "file"; size: number; modified_at: string }>; path?: string }>(
+      `/api/domains/${domainId}/windows/files${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    ),
+
   detachServer: (serverId: number) =>
     request<{ ok: boolean; detached: boolean; note: string }>(`/api/windows/servers/${serverId}/detach`, {
       method: "POST",
@@ -193,6 +298,7 @@ export const windowsApi = {
     password: string;
     collation: string;
     quota_mb?: number | null;
+    domain_id?: number | null;
   }) => request<{ database: WindowsMssqlDatabase }>("/api/windows/mssql/databases", { method: "POST", body: JSON.stringify(input) }),
 
   backupMssqlDatabase: (id: number) =>

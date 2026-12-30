@@ -61,6 +61,7 @@ async function slot<T>(work: () => Promise<T>): Promise<T> {
 export async function diagnosedDomain(pg: Pool, id: number): Promise<DiagnosedDomain | null> {
   const { rows } = await pg.query<DiagnosedDomain>(
     `SELECT d.id, d.domain_name, d.user_id, d.runtime_type, d.php_version, d.ssl_status, d.dns_provider, d.mail_routing,
+            d.hosting_platform, d.windows_server_id,
             (SELECT server_id FROM apps WHERE apps.domain_id = d.id AND server_id IS NOT NULL LIMIT 1) AS node_id
        FROM domains d WHERE d.id = $1`, [id]);
   return rows[0] ?? null;

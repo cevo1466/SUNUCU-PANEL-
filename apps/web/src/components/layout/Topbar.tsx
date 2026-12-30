@@ -129,7 +129,7 @@ function Search() {
     const [first, ...rest] = needle.split(/\s+/), tool = rest.join(" ");
     const combined = !tool ? [] : (domains ?? [])
       .filter((domain) => matches(first, domain.domain_name))
-      .flatMap((domain) => toolsFor(user).filter((item) => matches(tool, item.label, item.keywords)).map((item) => ({ domain, item })))
+      .flatMap((domain) => toolsFor(user, domain).filter((item) => matches(tool, item.label, item.keywords)).map((item) => ({ domain, item })))
       .slice(0, 5);
     const pages = NAV_ITEMS.filter((item) => isNavItemVisible(item, user, appsModule) && matches(needle, item.label, ...item.keywords)).slice(0, 5);
     return [

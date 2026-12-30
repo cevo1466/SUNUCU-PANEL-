@@ -38,6 +38,8 @@ import { SiteLogs } from "@/components/features/SiteLogs";
 import { SslManager } from "@/components/features/SslManager";
 import { WebSettings } from "@/components/features/web/WebSettings";
 import { WordPressSites } from "@/components/features/wordpress/WordPressSites";
+import { WindowsDomainWorkspace } from "@/components/features/windows/WindowsDomainWorkspace";
+import { Badge } from "@/components/ui/Bits";
 
 function DomainWorkspace({ domain }: { domain: Domain }) {
   const { reloadDomains, user, serverIp } = useShell();
@@ -50,7 +52,8 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
   const [mail, setMail] = useState<number | undefined>();
   const [backup, setBackup] = useState<BackupVersion | null | undefined>();
 
-  const tools = useMemo(() => toolsFor(user), [user]);
+  const isWindows = domain.hosting_platform === "windows";
+  const tools = useMemo(() => toolsFor(user, domain), [user, domain]);
   const active: DomainTab = tools.find((tool) => tool.id === query.get("tab"))?.id ?? "panel";
   const group = tools.find((tool) => tool.id === active)!.group as DomainGroup;
   const inGroup = tools.filter((tool) => tool.group === group);
@@ -85,7 +88,7 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
   }, [domain.id, active, tools]);
 
   const groups: TabDef<DomainGroup>[] = DOMAIN_GROUPS.filter((item) => tools.some((tool) => tool.group === item.id)).map((item) => ({ id: item.id, label: item.label }));
-  const pending = pendingStep(domain);
+  const pending = isWindows ? null : pendingStep(domain);
 
   const views: Record<Exclude<DomainTab, "panel">, () => ReactNode> = {
     web: () => <WebSettings domain={domain} />,
@@ -95,11 +98,16 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
         {isAdmin && <SiteIsolation domain={domain} onChange={reloadDomains} />}
       </div>
     ),
+    iis: () => <WindowsDomainWorkspace domain={domain} section="iis" />,
+    webconfig: () => <WindowsDomainWorkspace domain={domain} section="webconfig" />,
+    mssql: () => <WindowsDomainWorkspace domain={domain} section="mssql" />,
     dns: () => <DnsManager domainId={domain.id} domainName={domain.domain_name} onCountChange={setDns} />,
     ssl: () => <SslManager domainId={domain.id} onChange={reloadDomains} />,
     nginx: () => <NginxPanel domain={domain} onGenerated={reloadDomains} />,
     files: () =>
-      domain.directory_exists ? (
+      isWindows ? (
+        <WindowsDomainWorkspace domain={domain} section="files" />
+      ) : domain.directory_exists ? (
         <FileManager domainId={domain.id} rootLabel={domain.domain_name} />
       ) : (
         <Note tone="err">
@@ -118,7 +126,7 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
     cron: () => <CronManager domainId={domain.id} isAdmin={isAdmin} />,
     redis: () => <RedisManager domainId={domain.id} />,
     diagnosis: () => <SiteDiagnosis domain={domain} />,
-    logs: () => <SiteLogs domainId={domain.id} />,
+    logs: () => (isWindows ? <WindowsDomainWorkspace domain={domain} section="logs" /> : <SiteLogs domainId={domain.id} />),
     access: () => <CustomerAccessManager domain={domain} onChange={reloadDomains} />,
   };
 
@@ -159,11 +167,11 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
           {active === "panel" && (
             <TabPanel id="general" active>
               <div className="sp-site-facts sp-row">
-                <DomainStatusBadges domain={domain} />
+                {isWindows ? <Badge tone="info">Windows Hosting (IIS)</Badge> : <DomainStatusBadges domain={domain} />}
                 <dl className="sp-row" style={{ gap: "4px 24px", margin: 0 }}>
-                  <div><dt>Site klasörü</dt><dd className="sp-mono" translate="no">{domain.directory_path}</dd></div>
-                  <div><dt>Barındırma</dt><dd>{runtimeText(domain)}</dd></div>
-                  {serverIp && <div><dt>IP adresi</dt><dd className="sp-mono">{serverIp}</dd></div>}
+                  {!isWindows && <div><dt>Site klasörü</dt><dd className="sp-mono" translate="no">{domain.directory_path}</dd></div>}
+                  <div><dt>Barındırma</dt><dd>{isWindows ? "Windows Server · Microsoft IIS" : runtimeText(domain)}</dd></div>
+                  {serverIp && !isWindows && <div><dt>IP adresi</dt><dd className="sp-mono">{serverIp}</dd></div>}
                   <div><dt>Eklenme</dt><dd>{formatDate(domain.created_at)}</dd></div>
                 </dl>
               </div>

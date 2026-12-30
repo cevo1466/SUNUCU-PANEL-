@@ -25,6 +25,7 @@ import {
   type ManagedServerRow,
   type ServerAccessLevel,
 } from "../lib/servers.js";
+import { listServersWithLoad } from "../lib/hosting-platforms.js";
 import { invalidInput } from "../lib/validation.js";
 import crypto from "node:crypto";
 
@@ -87,16 +88,26 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/servers", async (request) => {
     const user = request.currentUser!;
     if (user.role === "admin") {
-      const [localMetrics, { rows }] = await Promise.all([
+      const [localMetrics, rows, { rows: localCounts }] = await Promise.all([
         getLatestHost().catch(() => null),
-        fastify.pg.query<ManagedServerRow>("SELECT * FROM managed_servers ORDER BY name"),
+        listServersWithLoad(fastify.pg),
+        fastify.pg.query<{ count: number }>(
+          "SELECT COUNT(*)::int AS count FROM domains WHERE hosting_platform = 'linux' AND linux_server_id IS NULL AND parent_id IS NULL",
+        ),
       ]);
       return {
         local: {
           id: "local" as const,
           name: "Bu sunucu (yerel)",
           host: os.hostname(),
+          platform: "linux" as const,
+          os_info: `${os.type()} ${os.release()} (${os.arch()})`,
+          cpu_cores: os.cpus().length,
+          memory_total_bytes: os.totalmem(),
+          hosted_domains: Number(localCounts[0]?.count ?? 0),
           status: "online" as const,
+          maintenance_mode: false,
+          accepting_accounts: true,
           apps_module: appsModuleEnabled(),
           metrics: localMetrics,
         },
@@ -104,7 +115,14 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
       };
     }
     const { rows } = await fastify.pg.query<ManagedServerRow & { access_level: ServerAccessLevel }>(
-      `SELECT s.*, p.access_level
+      `SELECT s.*, p.access_level,
+              (
+                CASE WHEN s.platform = 'windows' THEN (
+                  SELECT COUNT(*)::int FROM domains d WHERE d.hosting_platform = 'windows' AND d.windows_server_id = s.id AND d.parent_id IS NULL
+                ) ELSE (
+                  SELECT COUNT(*)::int FROM domains d WHERE d.hosting_platform = 'linux' AND d.linux_server_id = s.id AND d.parent_id IS NULL
+                ) END
+              ) AS hosted_domains
          FROM managed_servers s
          JOIN server_permissions p ON p.server_id = s.id
         WHERE p.user_id = $1
@@ -154,13 +172,20 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
     request.auditTarget = input.name;
 
     // Host değiştiyse SAN uyumu için mTLS sertifikaları da yeniden üretilir.
+    const nextMaintenance = input.maintenance_mode ?? Boolean(existing.maintenance_mode);
+    const nextAccepting = input.accepting_accounts ?? existing.accepting_accounts !== false;
+    const nextCapacity =
+      input.max_domains_capacity !== undefined ? input.max_domains_capacity : (existing.max_domains_capacity ?? null);
+
     if (input.host !== existing.host) {
       const bundle = await generateServerCertBundle(input.host, existing.slug);
       const { rows } = await fastify.pg.query<ManagedServerRow>(
         `UPDATE managed_servers
             SET name = $2, host = $3, port = $4, enabled = $5, notes = $6,
                 ca_cert_pem = $7, client_cert_pem = $8, client_key_encrypted = $9,
-                agent_cert_pem = $10, agent_key_encrypted = $11, public_ip = $12, status = 'pending', updated_at = NOW()
+                agent_cert_pem = $10, agent_key_encrypted = $11, public_ip = $12,
+                maintenance_mode = $13, accepting_accounts = $14, max_domains_capacity = $15,
+                status = 'pending', updated_at = NOW()
           WHERE id = $1 RETURNING *`,
         [
           id,
@@ -175,6 +200,9 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
           bundle.agentCertPem,
           sealSecret(bundle.agentKeyPem),
           input.public_ip,
+          nextMaintenance,
+          nextAccepting,
+          nextCapacity,
         ],
       );
       return { server: toPublicServer(rows[0], "admin") };
@@ -182,9 +210,10 @@ const serversRoutes: FastifyPluginAsync = async (fastify) => {
 
     const { rows } = await fastify.pg.query<ManagedServerRow>(
       `UPDATE managed_servers
-          SET name = $2, host = $3, port = $4, enabled = $5, notes = $6, public_ip = $7, updated_at = NOW()
+          SET name = $2, host = $3, port = $4, enabled = $5, notes = $6, public_ip = $7,
+              maintenance_mode = $8, accepting_accounts = $9, max_domains_capacity = $10, updated_at = NOW()
         WHERE id = $1 RETURNING *`,
-      [id, input.name, input.host, input.port, input.enabled, input.notes, input.public_ip],
+      [id, input.name, input.host, input.port, input.enabled, input.notes, input.public_ip, nextMaintenance, nextAccepting, nextCapacity],
     );
     return { server: toPublicServer(rows[0], "admin") };
   });

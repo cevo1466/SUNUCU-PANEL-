@@ -506,7 +506,7 @@ export async function runSelfServiceSelfTest(server: FastifyInstance): Promise<v
     const memCf = await req(memCookie, "GET", "/api/account/cloudflare");
     assert.equal(memCf.statusCode, 403);
 
-    // 10. Windows Hosting senaryosu (sunucu izni olan vs olmayan müşteri)
+    // 10. Windows Hosting senaryosu (paket otomatik yetkisi + müşteri bazlı kısıtlama + kapalı paket)
     const { rows: winSrv } = await server.pg.query<{ id: number }>(
       `INSERT INTO managed_servers (name, slug, host, port, enabled, platform, token_encrypted, ca_cert_pem, client_cert_pem, client_key_encrypted, agent_cert_pem, agent_key_encrypted, status)
        VALUES ($1, $2, '192.0.2.55', 9445, TRUE, 'windows', 'x', 'x', 'x', 'x', 'x', 'x', 'online')
@@ -516,20 +516,21 @@ export async function runSelfServiceSelfTest(server: FastifyInstance): Promise<v
     const winSrvId = winSrv[0].id;
     createdServerIds.push(winSrvId);
 
-    // c1'in paketinde allow_windows_hosting=true ama sunucu izni henüz yok -> 403
+    // c1 için bu sunucuya özel 'deny' kısıtı ekle -> 403
+    const denyRes = await req(adminCookie, "PUT", `/api/customers/${c1Id}/server-restrictions`, {
+      restrictions: [{ server_id: winSrvId, mode: "deny" }],
+    });
+    assert.equal(denyRes.statusCode, 200, `server restriction deny: ${denyRes.body}`);
     const winNoPerm = await req(c1Cookie, "POST", "/api/domains", {
       domain_name: `v34-win-${ts}.invalid`,
       dns_provider: "none",
       hosting_platform: "windows",
       windows_server_id: winSrvId,
     });
-    assert.equal(winNoPerm.statusCode, 403, "sunucu izni olmadan Windows alan adı açılamaz");
+    assert.equal(winNoPerm.statusCode, 403, "müşteri kısıtlaması varken Windows alan adı açılamaz");
 
-    // c1'e sunucu izni ver -> Windows alan adı açılabilir!
-    await server.pg.query(
-      "INSERT INTO server_permissions (server_id, user_id, access_level) VALUES ($1, $2, 'deployer')",
-      [winSrvId, c1Id],
-    );
+    // Kısıtı kaldır -> paket allow_windows_hosting=true olduğu için manuel server_permissions gerekmeden otomatik açılır!
+    await req(adminCookie, "PUT", `/api/customers/${c1Id}/server-restrictions`, { restrictions: [] });
     const winOk = await req(c1Cookie, "POST", "/api/domains", {
       domain_name: `v34-win-${ts}.invalid`,
       dns_provider: "none",

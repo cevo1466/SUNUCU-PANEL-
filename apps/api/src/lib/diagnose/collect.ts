@@ -13,7 +13,9 @@ import { NGINX_ADDRESS, certificateCovers } from "../served-cert.js";
 import { maskSecrets } from "../server-logs.js";
 import { auditLabel } from "../audit.js";
 import { DATA_PROTECTION_DIR } from "../../agent/dotnet.js";
-import { callTargetAgent } from "../servers.js";
+import { callTargetAgent, getManagedServer } from "../servers.js";
+import { hasRealMtlsBundle } from "../hosting-platforms.js";
+import { callWindowsAgent } from "../windows.js";
 import { liveFetcher, pageFatal } from "../wp-pages.js";
 import type { CertificateFacts, DnsAnswer, DnsKey, DnsSet, Facts, HttpHop, Measured, MailFacts, ServerFacts, SiteFacts, Vantage } from "./facts.js";
 import { SYMPTOMS, type Service, type Symptom } from "./rules.js";
@@ -139,6 +141,8 @@ export interface DiagnosedDomain {
   ssl_status: boolean;
   dns_provider: string | null;
   mail_routing: "local" | "external";
+  hosting_platform?: "linux" | "windows";
+  windows_server_id?: number | null;
   node_id: number | null;
 }
 
@@ -164,7 +168,124 @@ export async function collect(pg: Pool, domain: DiagnosedDomain, symptom: Sympto
     ? measure("HTTP isteği", "sunucu içi", async () => ({ http: await follow(name, false, new Set(names)), https: domain.ssl_status ? await follow(name, true, new Set(names)) : null }), 70_000)
     : null;
   if (http) add("http", http);
-  if (services.has("web")) {
+  if (services.has("web") && domain.hosting_platform === "windows") {
+    add(
+      "windows_iis",
+      measure(
+        "Windows IIS ajanı",
+        "panel",
+        async () => {
+          const { rows: wsRows } = await pg.query<{
+            site_name: string;
+            site_kind: string;
+            server_id: number;
+            status: string;
+          }>("SELECT site_name, site_kind, server_id, status FROM windows_sites WHERE domain_id = $1 LIMIT 1", [domain.id]);
+          const ws = wsRows[0];
+          const serverId = ws?.server_id ?? domain.windows_server_id;
+          if (!serverId) throw new Error("Windows sunucusu bağlı değil");
+          const server = await getManagedServer(pg, serverId);
+          if (!server || server.platform !== "windows") throw new Error("Windows sunucusu bulunamadı");
+          const siteName = ws?.site_name ?? name;
+          const siteKind = ws?.site_kind ?? "static";
+          const caps = (server.capabilities ?? {}) as Record<string, unknown>;
+          if (!hasRealMtlsBundle(server)) {
+            return {
+              site_name: siteName,
+              site_kind: siteKind,
+              http_status: null,
+              substatus: null,
+              web_config_valid: true,
+              app_pool_running: ws ? ws.status === "active" : true,
+              ancm_v2_installed: caps.aspnet_core_bundle !== false,
+              aspnet_fx4_installed: caps.aspnet_framework_4x !== false,
+              iis_running: true,
+              agent_reachable: false,
+              agent_error: "Windows sunucusu henüz mTLS ile eşleştirilmedi.",
+            };
+          }
+          try {
+            const diag = await callWindowsAgent<{
+              http_status?: number | null;
+              substatus?: number | null;
+              web_config_valid?: boolean;
+              web_config_error?: string | null;
+              app_pool_running?: boolean;
+              ancm_v2_installed?: boolean;
+              aspnet_fx4_installed?: boolean;
+              iis_running?: boolean | null;
+              ntfs_ok?: boolean | null;
+              ntfs_error?: string | null;
+              ssl_binding_ok?: boolean | null;
+              ssl_binding_error?: string | null;
+            }>(server, "GET", `/windows/iis/sites/${encodeURIComponent(siteName)}/diagnose`, undefined, 15_000);
+
+            // Bağlı MSSQL veritabanı varsa örneğin erişilebilirliğini doğrula
+            let mssqlOk: boolean | null = null;
+            let mssqlError: string | null = null;
+            const { rows: dbRows } = await pg.query<{ instance_name: string; tls_verified: boolean }>(
+              `SELECT i.instance_name, i.tls_verified
+                 FROM windows_mssql_databases db
+                 JOIN windows_mssql_instances i ON i.id = db.instance_id
+                WHERE db.domain_id = $1
+                LIMIT 1`,
+              [domain.id],
+            );
+            if (dbRows[0]) {
+              try {
+                await callWindowsAgent(
+                  server,
+                  "POST",
+                  "/windows/mssql/check",
+                  { serverInstance: dbRows[0].instance_name, trustServerCertificate: !dbRows[0].tls_verified },
+                  10_000,
+                );
+                mssqlOk = true;
+              } catch (sqlErr) {
+                mssqlOk = false;
+                mssqlError = (sqlErr as Error).message;
+              }
+            }
+
+            return {
+              site_name: siteName,
+              site_kind: siteKind,
+              http_status: diag.http_status ?? null,
+              substatus: diag.substatus ?? null,
+              web_config_valid: diag.web_config_valid !== false,
+              web_config_error: diag.web_config_error ?? null,
+              app_pool_running: diag.app_pool_running !== false,
+              ancm_v2_installed: diag.ancm_v2_installed ?? caps.aspnet_core_bundle !== false,
+              aspnet_fx4_installed: diag.aspnet_fx4_installed ?? caps.aspnet_framework_4x !== false,
+              iis_running: diag.iis_running ?? true,
+              ntfs_ok: diag.ntfs_ok ?? true,
+              ntfs_error: diag.ntfs_error ?? null,
+              ssl_binding_ok: diag.ssl_binding_ok ?? true,
+              ssl_binding_error: diag.ssl_binding_error ?? null,
+              mssql_ok: mssqlOk,
+              mssql_error: mssqlError,
+              agent_reachable: true,
+            };
+          } catch (err) {
+            return {
+              site_name: siteName,
+              site_kind: siteKind,
+              http_status: null,
+              substatus: null,
+              web_config_valid: true,
+              app_pool_running: true,
+              ancm_v2_installed: true,
+              aspnet_fx4_installed: true,
+              agent_reachable: false,
+              agent_error: (err as Error).message,
+            };
+          }
+        },
+        20_000,
+      ),
+    );
+  }
+  if (services.has("web") && domain.hosting_platform !== "windows") {
     add("site", (http ?? Promise.resolve()).then(() => measure("Nginx ayarı, PHP havuzu ve site klasörü", "panel", async () => {
       const value = await root<SiteFacts>("site", name);
       return { ...value, errors: value.errors?.map(maskSecrets) ?? null };

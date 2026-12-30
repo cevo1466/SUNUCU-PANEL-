@@ -393,6 +393,78 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
       : [null, null];
     return { plan, rights, usage, disk, traffic };
   });
+
+  /** Müşteri bazlı isteğe bağlı sunucu kısıtlamaları (paket izinlerini daraltmak için). */
+  fastify.get("/api/customers/:id/server-restrictions", admin, async (request, reply) => {
+    const customerId = parseIdParam((request.params as { id: string }).id);
+    if (customerId === null) return missing(reply, "Müşteri bulunamadı.");
+    const { rows: userRows } = await fastify.pg.query<{ id: number }>(
+      "SELECT id FROM users WHERE id = $1 AND role IN ('customer', 'reseller')",
+      [customerId],
+    );
+    if (!userRows[0]) return missing(reply, "Müşteri bulunamadı.");
+    const { rows } = await fastify.pg.query<{
+      server_id: number;
+      mode: "allow" | "deny";
+      server_name: string;
+      platform: "linux" | "windows";
+    }>(
+      `SELECT r.server_id, r.mode, s.name AS server_name, s.platform
+         FROM customer_server_restrictions r
+         JOIN managed_servers s ON s.id = r.server_id
+        WHERE r.user_id = $1
+        ORDER BY s.name`,
+      [customerId],
+    );
+    return { restrictions: rows };
+  });
+
+  fastify.put("/api/customers/:id/server-restrictions", admin, async (request, reply) => {
+    const customerId = parseIdParam((request.params as { id: string }).id);
+    if (customerId === null) return missing(reply, "Müşteri bulunamadı.");
+    const parsed = z
+      .object({
+        restrictions: z
+          .array(z.object({ server_id: id, mode: z.enum(["allow", "deny"]) }))
+          .max(200),
+      })
+      .safeParse(request.body);
+    if (!parsed.success) {
+      reply.code(400);
+      return invalidInput(parsed.error.issues);
+    }
+    const { rows: userRows } = await fastify.pg.query<{ email: string }>(
+      "SELECT email FROM users WHERE id = $1 AND role IN ('customer', 'reseller')",
+      [customerId],
+    );
+    if (!userRows[0]) return missing(reply, "Müşteri bulunamadı.");
+    request.auditTarget = userRows[0].email;
+
+    const client = await fastify.pg.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DELETE FROM customer_server_restrictions WHERE user_id = $1", [customerId]);
+      for (const item of parsed.data.restrictions) {
+        await client.query(
+          `INSERT INTO customer_server_restrictions (user_id, server_id, mode)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (user_id, server_id) DO UPDATE SET mode = EXCLUDED.mode`,
+          [customerId, item.server_id, item.mode],
+        );
+      }
+      await client.query("COMMIT");
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if (pgCode(err) === "23503") {
+        reply.code(404);
+        return { error: "Seçilen sunuculardan biri bulunamadı." };
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+    return { ok: true, count: parsed.data.restrictions.length };
+  });
 };
 
 export default customersRoutes;

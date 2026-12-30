@@ -164,6 +164,10 @@ export interface PlanLimits {
   max_connections: number | null;
   entry_processes: number | null;
   db_connections: number | null;
+  windows_max_sites: number | null;
+  windows_max_mssql_dbs: number | null;
+  windows_disk_mb: number | null;
+  windows_memory_mb: number | null;
 }
 export type TrafficPolicy = "warn" | "pause";
 /** Müşterinin kendi uygulamasını yayınlaması. Hepsi kapalı gelir. */
@@ -191,6 +195,13 @@ export interface HostingRights {
   apps: boolean;
   linux_hosting: boolean;
   windows_hosting: boolean;
+  platform_choice?: boolean;
+  php?: boolean;
+  aspnet_core?: boolean;
+  aspnet_framework?: boolean;
+  classic_asp?: boolean;
+  mysql?: boolean;
+  mssql?: boolean;
 }
 export interface PlanPermissions {
   allow_domain_create: boolean;
@@ -206,6 +217,42 @@ export interface PlanPermissions {
   allow_backups: boolean;
   allow_linux_hosting: boolean;
   allow_windows_hosting: boolean;
+  default_platform: "linux" | "windows";
+  allow_platform_choice: boolean;
+  server_assignment_mode: "auto" | "manual";
+  linux_servers: number[];
+  windows_servers: number[];
+  allow_php: boolean;
+  allow_aspnet_core: boolean;
+  allow_aspnet_framework: boolean;
+  allow_classic_asp: boolean;
+  allow_mysql: boolean;
+  allow_mssql: boolean;
+}
+export interface HostingPlatformCard {
+  platform: "linux" | "windows";
+  available: boolean;
+  disabled_reason: string | null;
+  technologies: string[];
+  eligible_servers?: Array<{
+    id: number;
+    name: string;
+    status: string;
+    hosted_domains: number;
+    max_domains_capacity: number | null;
+    available_capacity: number | null;
+    maintenance_mode: boolean;
+    accepting_accounts: boolean;
+  }>;
+}
+export interface HostingPlatformResolution {
+  default_platform: "linux" | "windows";
+  allow_platform_choice: boolean;
+  server_assignment_mode: "auto" | "manual";
+  platforms: {
+    linux: HostingPlatformCard;
+    windows: HostingPlatformCard;
+  };
 }
 export type PlanInput = PlanLimits & PlanAppRights & PlanPermissions & { name: string; traffic_policy: TrafficPolicy; php_version: string | null };
 export type HostingPlan = PlanInput & { id: number; customers: number };
@@ -553,6 +600,8 @@ export interface Domain {
   proxy_port: number | null;
   /** Alt alan adıysa bağlı olduğu alan adı. */
   parent_id: number | null;
+  hosting_platform?: "linux" | "windows";
+  windows_server_id?: number | null;
 }
 
 export interface NginxConfigResult {
@@ -1283,6 +1332,12 @@ export interface ManagedServer {
   } | null;
   platform?: "linux" | "windows";
   capabilities?: Record<string, unknown>;
+  last_compatibility?: Record<string, unknown> | null;
+  maintenance_mode?: boolean;
+  accepting_accounts?: boolean;
+  max_domains_capacity?: number | null;
+  hosted_domains?: number;
+  available_capacity?: number | null;
   access_level: ServerAccessLevel | "admin";
   created_at: string;
   updated_at: string;
@@ -1304,6 +1359,13 @@ export interface LocalServerSummary {
   id: "local";
   name: string;
   host: string;
+  platform?: "linux";
+  os_info?: string;
+  cpu_cores?: number;
+  memory_total_bytes?: number;
+  hosted_domains?: number;
+  maintenance_mode?: boolean;
+  accepting_accounts?: boolean;
   status: "online";
   apps_module: boolean;
   metrics: HostMetrics | null;
@@ -1409,17 +1471,21 @@ export const api = {
    */
   domainsDiskUsage: (refresh = false) =>
     request<DiskUsageResponse>(`/api/domains/disk-usage${refresh ? "?refresh=1" : ""}`),
+  hostingPlatforms: (userId?: number | null) =>
+    request<HostingPlatformResolution>(`/api/hosting/platforms${userId ? `?user_id=${userId}` : ""}`),
   createDomain: (input: {
     domain_name: string;
     dns_provider: DnsProvider;
     hosting_platform?: "linux" | "windows";
     windows_server_id?: number | null;
+    windows_site_kind?: "static" | "aspnet_core" | "aspnet_framework" | "classic_asp";
     user_id?: number | null;
   }) =>
     request<{
       domain: Domain;
       dns_warnings: string[];
       dns_deployment: { status?: string; applied?: boolean; apply_error?: string } | null;
+      windows_provisioning?: { provisioned: boolean; site_name: string; app_pool_name: string; verified?: boolean };
     }>("/api/domains", {
       method: "POST",
       body: JSON.stringify(input),
@@ -2167,8 +2233,29 @@ export const api = {
   servers: () => request<{ local: LocalServerSummary | null; servers: ManagedServer[] }>("/api/servers"),
   createServer: (input: { name: string; slug: string; host: string; port?: number; notes?: string | null; public_ip?: string | null }) =>
     request<{ server: ManagedServer }>("/api/servers", { method: "POST", body: JSON.stringify(input) }),
-  updateServer: (id: number, input: { name: string; host: string; port: number; enabled: boolean; notes: string | null; public_ip: string | null }) =>
-    request<{ server: ManagedServer }>(`/api/servers/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  updateServer: (
+    id: number,
+    input: {
+      name: string;
+      host: string;
+      port: number;
+      enabled: boolean;
+      notes: string | null;
+      public_ip: string | null;
+      maintenance_mode?: boolean;
+      accepting_accounts?: boolean;
+      max_domains_capacity?: number | null;
+    },
+  ) => request<{ server: ManagedServer }>(`/api/servers/${id}`, { method: "PUT", body: JSON.stringify(input) }),
+  customerServerRestrictions: (customerId: number) =>
+    request<{ restrictions: Array<{ server_id: number; mode: "allow" | "deny"; server_name: string; platform: "linux" | "windows" }> }>(
+      `/api/customers/${customerId}/server-restrictions`,
+    ),
+  saveCustomerServerRestrictions: (customerId: number, restrictions: Array<{ server_id: number; mode: "allow" | "deny" }>) =>
+    request<{ ok: boolean; count: number }>(`/api/customers/${customerId}/server-restrictions`, {
+      method: "PUT",
+      body: JSON.stringify({ restrictions }),
+    }),
   deleteServer: (id: number) => request<{ ok: boolean }>(`/api/servers/${id}`, { method: "DELETE" }),
   testServer: (id: number) => request<ServerTestResult>(`/api/servers/${id}/test`, { method: "POST" }),
   rotateServerToken: (id: number) => request<{ ok: boolean }>(`/api/servers/${id}/rotate-token`, { method: "POST" }),

@@ -142,9 +142,26 @@ try {
     Fail ".aspx işlenmedi, gelen: $aspxBody"
   }
 
-  # Teşhis ve yapılandırma geri alma kontrolü
+  # Teşhis ve yapılandırma geri alma kontrolü + v3.5.0 web.config/files/logs/delete-rollback doğrulaması
   $diag = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/iis/sites/webforms.win.test/diagnose" -Headers (Get-AgentHeaders)
-  Assert-Eq "IIS site teşhisi doğrulandı" "True" "$($diag.site_exists -and $diag.aspnet_fx4_installed)"
+  Assert-Eq "IIS site teşhisi doğrulandı (site + W3SVC + AppPool + NTFS + .NET 4.x)" "True" "$($diag.site_exists -and $diag.iis_running -and $diag.app_pool_running -and $diag.ntfs_ok -and $diag.aspnet_fx4_installed)"
+
+  # v3.5.0: web.config XML doğrulaması (bozuk XML reddi + geçerli XML kaydı)
+  try {
+    Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/iis/sites/static-b.win.test/web-config" -Method Put -Headers (Get-AgentHeaders) -ContentType "application/json" `
+      -Body (@{ content = "<configuration><broken>" } | ConvertTo-Json) | Out-Null
+    Fail "Bozuk web.config XML reddedilmeliydi"
+  } catch { Pass "Bozuk web.config XML reddedildi" }
+
+  $wcSaved = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/iis/sites/static-b.win.test/web-config" -Method Put -Headers (Get-AgentHeaders) -ContentType "application/json" `
+    -Body (@{ content = '<?xml version="1.0" encoding="utf-8"?><configuration><system.webServer /></configuration>' } | ConvertTo-Json)
+  if ($wcSaved.ok) { Pass "Geçerli web.config yedeklenerek kaydedildi" } else { Fail "web.config kaydedilemedi" }
+
+  $filesList = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/iis/sites/static-b.win.test/files" -Headers (Get-AgentHeaders)
+  if ($filesList.entries.Count -ge 1) { Pass "Windows site dosya listesi okundu ($($filesList.entries.Count) öğe)" } else { Fail "Dosya listesi boş" }
+
+  $delSite = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/iis/sites/static-b.win.test?purge=true" -Method Delete -Headers (Get-AgentHeaders)
+  if ($delSite.ok -and $delSite.pool_deleted -and $delSite.directory_removed) { Pass "IIS site + izole AppPool + dizin temiz silindi (rollback hazır)" } else { Fail "IIS site silme eksik: $($delSite | ConvertTo-Json -Compress)" }
 
   Write-Host "» 7) Gerçek Microsoft SQL Server: DB, yetkisiz kullanıcı, test verisi, .bak yedek ve FARKLI DB'ye geri yükleme"
   $sqlInstance = $null

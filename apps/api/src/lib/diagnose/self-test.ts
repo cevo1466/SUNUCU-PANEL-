@@ -270,5 +270,52 @@ export function runDiagnoseSelfTest(): void {
   assert.ok(dotnetDiag.findings.some((f) => f.cause === "dotnet:release"), "ASP.NET Core başarısız yayını bulgu üretmeli");
   assert.ok(dotnetDiag.findings.some((f) => f.cause === "dotnet:dataprotection"), "Eksik Data Protection hacmi bulgu üretmeli");
 
+  // Windows IIS teşhis kuralları: W3SVC, AppPool, 500.19, 500.30, 500.31, 502.5, 503, NTFS, MSSQL, SSL binding, ajan erişimi
+  const winCases: Array<{
+    label: string;
+    patch: Partial<NonNullable<Facts["windows_iis"]>["value"]>;
+    cause: string;
+    certainty: "certain" | "probable";
+  }> = [
+    { label: "W3SVC durmuş", patch: { iis_running: false }, cause: "iis:service-stopped", certainty: "certain" },
+    { label: "NTFS izin hatası", patch: { ntfs_ok: false, ntfs_error: "Erişim reddedildi" }, cause: "iis:ntfs-permissions", certainty: "certain" },
+    { label: "AppPool durmuş", patch: { app_pool_running: false, http_status: 503 }, cause: "iis:503", certainty: "certain" },
+    { label: "500.31 eksik ANCM", patch: { site_kind: "aspnet_core", ancm_v2_installed: false }, cause: "iis:500.31", certainty: "certain" },
+    { label: "Eksik .NET Framework", patch: { site_kind: "aspnet_framework", aspnet_fx4_installed: false }, cause: "iis:handler-missing", certainty: "certain" },
+    { label: "SSL binding hatası", patch: { ssl_binding_ok: false, ssl_binding_error: "Sertifika eşleşmedi" }, cause: "iis:ssl-binding", certainty: "certain" },
+    { label: "MSSQL bağlantı sorunu", patch: { mssql_ok: false, mssql_error: "Login failed" }, cause: "iis:mssql-connection", certainty: "probable" },
+    { label: "HTTP 502.5", patch: { http_status: 502, substatus: 5 }, cause: "iis:502.5", certainty: "probable" },
+    { label: "HTTP 500.30", patch: { http_status: 500, substatus: 30 }, cause: "iis:500.30", certainty: "probable" },
+    { label: "Ajan erişilemiyor", patch: { agent_reachable: false, agent_error: "Zaman aşımı" }, cause: "iis:agent-unreachable", certainty: "probable" },
+  ];
+  for (const wc of winCases) {
+    const f = healthy();
+    f.windows_iis = {
+      at: AT,
+      source: "Windows IIS ajanı",
+      vantage: "panel",
+      value: {
+        site_name: "win.ornek.test",
+        site_kind: "aspnet_core",
+        http_status: 200,
+        substatus: 0,
+        web_config_valid: true,
+        app_pool_running: true,
+        ancm_v2_installed: true,
+        aspnet_fx4_installed: true,
+        iis_running: true,
+        ntfs_ok: true,
+        ssl_binding_ok: true,
+        mssql_ok: true,
+        agent_reachable: true,
+        ...wc.patch,
+      },
+    };
+    const res = evaluate(f, "full");
+    const hit = res.findings.find((item) => item.cause === wc.cause);
+    assert.ok(hit, `Windows teşhis kuralı eşleşmeli (${wc.label}): aldı ${res.findings.map((x) => x.cause).join(",")}`);
+    assert.equal(hit.certainty, wc.certainty, `Windows teşhis kesinliği (${wc.label})`);
+  }
+
   console.log(`✓ Teşhis kuralları: ${RULE_IDS.length} kural, ${SAMPLES.length + WARN_ONLY.length} sorunlu ve ${SAMPLES.length + WARN_ONLY.length} yetersiz örnek; kaçırılan ${missed}, yanlış alarm ${falseAlarms}`);
 }

@@ -44,6 +44,17 @@ const OVERRIDABLE = PLAN_COLUMNS.filter(
       "allow_backups",
       "allow_linux_hosting",
       "allow_windows_hosting",
+      "default_platform",
+      "allow_platform_choice",
+      "server_assignment_mode",
+      "linux_servers",
+      "windows_servers",
+      "allow_php",
+      "allow_aspnet_core",
+      "allow_aspnet_framework",
+      "allow_classic_asp",
+      "allow_mysql",
+      "allow_mssql",
     ].includes(key),
 );
 const day = z.iso.date();

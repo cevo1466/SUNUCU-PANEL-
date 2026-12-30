@@ -4,7 +4,8 @@ import { formatCount, formatBytes } from "./format";
 export const PLAN_GROUPS = [
   { id: "space", title: "Siteler ve alan", note: null },
   { id: "services", title: "Hesap sayıları", note: null },
-  { id: "resources", title: "Çalışma kaynakları", note: "Hesabın bütün siteleri bu payı paylaşır. Bir müşteri sunucunun tamamını tüketemez." },
+  { id: "resources", title: "Çalışma kaynakları (Linux)", note: "Hesabın bütün Linux siteleri bu payı paylaşır. Bir müşteri sunucunun tamamını tüketemez." },
+  { id: "windows_resources", title: "Windows kaynak limitleri", note: "Yalnız Windows hosting açık olan paketlerde uygulanır." },
   { id: "apps", title: "Uygulamalar", note: "Yalnız uygulama yayınlama açıksa kullanılır." },
   { id: "reseller", title: "Bayi", note: null },
 ] as const;
@@ -33,6 +34,10 @@ export const PLAN_FIELDS: PlanField[] = [
   { key: "max_connections", group: "resources", label: "Site başına bağlantı", unit: "bağlantı", min: 1 },
   { key: "entry_processes", group: "resources", label: "Site başına eşzamanlı PHP isteği", unit: "PHP isteği", min: 1, max: 10_000 },
   { key: "redis_mb", group: "resources", label: "Redis belleği (MB)", unit: "MB Redis", min: 0, hint: "0 yazarsanız Redis açılamaz." },
+  { key: "windows_max_sites", group: "windows_resources", label: "Windows sitesi sayısı", unit: "Windows sitesi", min: 0, hint: "Bu paketteki hesabın açabileceği en fazla Windows IIS sitesi." },
+  { key: "windows_max_mssql_dbs", group: "windows_resources", label: "MSSQL veritabanı sayısı", unit: "MSSQL DB", min: 0, hint: "Microsoft SQL Server veritabanı kotası." },
+  { key: "windows_disk_mb", group: "windows_resources", label: "Windows disk sınırı (MB)", unit: "MB Windows disk", min: 1 },
+  { key: "windows_memory_mb", group: "windows_resources", label: "Application Pool belleği (MB)", unit: "MB AppPool", min: 64 },
   { key: "max_apps", group: "apps", label: "Uygulama sayısı", unit: "uygulama", min: 0 },
   { key: "max_memory_mb", group: "apps", label: "Uygulama belleği (MB)", unit: "MB uygulama belleği", min: 64 },
   { key: "max_cpus", group: "apps", label: "Uygulama işlemcisi (çekirdek)", unit: "çekirdek", min: 0.1, decimal: true },
@@ -67,7 +72,23 @@ export function planSummary(plan: PlanLimits): string {
 }
 
 /** Pakette tek tek açılıp kapatılan barındırma yetkileri (v3.4.0). */
-export const PLAN_PERMISSION_ITEMS: Array<{ key: keyof PlanPermissions; label: string; hint: string; group: "domains" | "services" | "platforms" }> = [
+export const PLAN_PERMISSION_ITEMS: Array<{
+  key:
+    | "allow_domain_create"
+    | "allow_domain_delete"
+    | "allow_subdomains"
+    | "allow_aliases"
+    | "allow_dns"
+    | "allow_ssl"
+    | "allow_mail"
+    | "allow_ftp"
+    | "allow_databases"
+    | "allow_wordpress"
+    | "allow_backups";
+  label: string;
+  hint: string;
+  group: "domains" | "services";
+}> = [
   { key: "allow_domain_create", label: "Alan adı ekleme", hint: "Müşteri/bayi paket limiti dahilinde yeni ana alan adı ekleyebilir.", group: "domains" },
   { key: "allow_domain_delete", label: "Alan adı silme", hint: "Müşteri/bayi kendi ana alan adını onay vererek silebilir.", group: "domains" },
   { key: "allow_subdomains", label: "Alt alan adı oluşturma", hint: "Mevcut alan adının altında alt alan adı açıp silebilir.", group: "domains" },
@@ -79,8 +100,20 @@ export const PLAN_PERMISSION_ITEMS: Array<{ key: keyof PlanPermissions; label: s
   { key: "allow_databases", label: "Veritabanı oluşturma", hint: "MySQL/PostgreSQL veritabanı açıp yönetebilir.", group: "services" },
   { key: "allow_wordpress", label: "WordPress yönetimi", hint: "WordPress Merkezi, güncelleme ve kopyalama kullanabilir.", group: "services" },
   { key: "allow_backups", label: "Yedekleme ve geri yükleme", hint: "Site yedeği alabilir, doğrulayabilir ve güvenli geri yükleme yapabilir.", group: "services" },
-  { key: "allow_linux_hosting", label: "Linux hosting", hint: "Linux (Nginx/Apache/PHP) ortamında site barındırabilir.", group: "platforms" },
-  { key: "allow_windows_hosting", label: "Windows hosting", hint: "Eşleştirilmiş Windows (IIS/MSSQL) sunucularında site barındırabilir.", group: "platforms" },
+];
+
+export const PLAN_TECH_ITEMS: Array<{
+  key: "allow_php" | "allow_mysql" | "allow_aspnet_core" | "allow_aspnet_framework" | "allow_classic_asp" | "allow_mssql";
+  platform: "linux" | "windows";
+  label: string;
+  hint: string;
+}> = [
+  { key: "allow_php", platform: "linux", label: "PHP desteği", hint: "Linux sitelerinde PHP-FPM çalışma zamanı seçimi." },
+  { key: "allow_mysql", platform: "linux", label: "MySQL / MariaDB desteği", hint: "Linux siteleri için MySQL/MariaDB veritabanı." },
+  { key: "allow_aspnet_core", platform: "windows", label: "ASP.NET Core desteği", hint: "IIS ANCM V2 ile .NET Core / .NET 8–10 uygulamaları." },
+  { key: "allow_aspnet_framework", platform: "windows", label: "ASP.NET Framework desteği", hint: ".NET Framework 4.x Web Forms (.aspx) ve MVC 5." },
+  { key: "allow_classic_asp", platform: "windows", label: "Classic ASP desteği", hint: "Klasik .asp uygulamaları (isteğe bağlı)." },
+  { key: "allow_mssql", platform: "windows", label: "Microsoft SQL Server (MSSQL) desteği", hint: "Windows sunucusundaki SQL Server veritabanları." },
 ];
 
 export const DEFAULT_PLAN_PERMISSIONS: PlanPermissions = {
@@ -97,6 +130,17 @@ export const DEFAULT_PLAN_PERMISSIONS: PlanPermissions = {
   allow_backups: true,
   allow_linux_hosting: true,
   allow_windows_hosting: false,
+  default_platform: "linux",
+  allow_platform_choice: true,
+  server_assignment_mode: "auto",
+  linux_servers: [0],
+  windows_servers: [],
+  allow_php: true,
+  allow_aspnet_core: false,
+  allow_aspnet_framework: false,
+  allow_classic_asp: false,
+  allow_mysql: true,
+  allow_mssql: false,
 };
 
 /** Pakette tek tek açılan uygulama izinleri. */

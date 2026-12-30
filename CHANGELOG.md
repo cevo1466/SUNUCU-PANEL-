@@ -1,5 +1,21 @@
 # Değişiklikler
 
+## v3.5.0
+
+### Yenilikler
+- **Birleşik Linux & Windows Hosting Mimarisi:** Hosting paketleri artık *Yalnızca Linux*, *Yalnızca Windows* veya *Linux ve Windows* kipinde yapılandırılabilir. Varsayılan platform, müşterinin platform seçebilme yetkisi, otomatik veya manuel sunucu ataması, izin verilen Linux/Windows sunucuları, 6 teknoloji anahtarı (*PHP, ASP.NET Core, ASP.NET Framework, Classic ASP, MySQL/MariaDB, Microsoft SQL Server*) ve Windows kaynak limitleri (`windows_max_sites`, `windows_max_mssql_dbs`, `windows_disk_mb`, `windows_memory_mb`) paket düzeyinde tanımlanır.
+- **Otomatik Paket Sunucu Yetkisi ve Müşteri Bazlı Kısıtlamalar:** Yönetici bir müşteriye paket atadığında platform ve sunucu yetkileri otomatik uygulanır; her müşteri için manuel `server_permissions` tanımlamak zorunlu değildir. Gerektiğinde `customer_server_restrictions` ile müşteri bazlı özel sunucu kısıtı uygulanabilir.
+- **Merkezi Sunucu Envanteri ve Akıllı Otomatik Sunucu Seçimi:** Sunucular ekranı **Linux Sunucuları** ve **Windows Sunucuları** olarak iki ayrı kategoride işletim sistemi, IP, sağlık, CPU/RAM/disk, barındırılan alan adı sayısı, kurulu modüller, kullanılabilir kapasite, bakım modu (`maintenance_mode`) ve yeni hesap kabul durumu (`accepting_accounts`) bilgilerini gösterir. Birden fazla uygun sunucu varsa kapasite oranı, CPU/RAM kullanımı ve gecikmeye göre en uygun sunucu otomatik seçilir.
+- **10 Adımlı Windows Hosting Kurulum Sihirbazı:** Modül Merkezi içindeki Windows Hosting sihirbazı 10 adıma çıkarıldı: *(1) Bağlantı ve güvenli mTLS eşleştirme → (2) İşletim sistemi ve donanım uyumluluğu → (3) IIS kurulumu → (4) ASP.NET Framework → (5) ASP.NET Core Hosting Bundle → (6) İsteğe bağlı Classic ASP → (7) İsteğe bağlı Microsoft SQL Server → (8) Güvenlik ve ağ doğrulaması → (9) Servis sağlık kontrolleri → (10) Hosting paketlerine sunucu tanımlama*. Yalnız ihtiyaç duyulan bileşenler kurulur; Linux sunucusuna asla Windows paketi kurulmaz.
+- **Profesyonel Platform Seçim Kartları (Müşteri Alan Adı Ekleme):** Müşteri alan adı eklerken **Linux Hosting** (PHP, WordPress, Nginx, Apache, MySQL/MariaDB) ve **Windows Hosting** (Microsoft IIS, ASP.NET Framework, ASP.NET Core, Web Forms, Classic ASP, Microsoft SQL Server) kartlarını görür. Windows seçeneği gizlenmez; kullanılamıyorsa pasif gösterilir ve gerçek nedeni açıkça belirtilir (*paket desteği yok*, *altyapı henüz hazır değil*, *bakımda*, *kapasite dolu*). Müşteriye iç sunucu ayrıntısı veya kurulum komutu gösterilmez.
+- **Platforma Özel Windows Alan Adı Çalışma Alanı:** Windows alan adlarında yalnızca Windows araçları (IIS site ve Application Pool, ASP.NET/.NET çalışma zamanı, Managed Pipeline Mode, 32-bit, `web.config` XML düzenleyici, Windows dosya ve NTFS durumu, MSSQL veritabanları, HTTP/HTTPS yönlendirme, özel hata sayfaları, IIS/stdout günlükleri, SSL, DNS, yedekleme, Studio Teşhis) gösterilir; desteklenmeyen Linux (Nginx/PHP-FPM/Redis/WordPress) sekmeleri gizlenir.
+- **Otomatik Windows Hosting Provisioning ve Atomik Rollback:** Windows alan adı oluşturulurken uygun sunucu otomatik seçilir; IIS sitesi, izole Application Pool, klasör ve NTFS izinleri kurulup doğrulanır. Herhangi bir aşama başarısız olursa yarım kalmış IIS sitesi, havuz, klasör, DNS veya veritabanı kaydı bırakmadan atomik geri alma uygulanır.
+- **Genişletilmiş Studio Teşhis Windows Kuralları:** IIS servisi (`W3SVC`), Application Pool durumu, HTTP `500.19`, `500.30`, `500.31`, `502.5`, `503`, eksik .NET runtime, bozuk `web.config`, NTFS izin uyumsuzluğu, MSSQL bağlantı hatası, SSL binding ve ajan erişimi için kanıtlı teşhis kuralları eklendi.
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** olarak korundu: `v3.4.0 → v3.5.0` yükseltmesi mevcut Linux sitelerini ve veritabanlarını kesmeden uygulanır.
+- Eklemeli migration (`1792200000000_unified-linux-windows-hosting.sql`) mevcut paket ve müşterilerin çalışma biçimini korur.
+
 ## v3.4.0
 
 ### Yenilikler

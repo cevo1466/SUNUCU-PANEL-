@@ -4,8 +4,8 @@ import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
-import { api, type HostingPlan, type PlanAppRights, type PlanLimits, type PlanInput, type PlanPermissions } from "@/lib/api";
-import { DEFAULT_PLAN_PERMISSIONS, parseLimit, PLAN_APP_RIGHTS, PLAN_FIELDS, PLAN_GROUPS, PLAN_PERMISSION_ITEMS } from "@/lib/plans";
+import { api, type HostingPlan, type ManagedServer, type PlanAppRights, type PlanLimits, type PlanInput, type PlanPermissions } from "@/lib/api";
+import { DEFAULT_PLAN_PERMISSIONS, parseLimit, PLAN_APP_RIGHTS, PLAN_FIELDS, PLAN_GROUPS, PLAN_PERMISSION_ITEMS, PLAN_TECH_ITEMS } from "@/lib/plans";
 import { useAction, useResource } from "@/lib/useResource";
 import { serverPhp } from "@/lib/server-php";
 import { PageHeader } from "@/components/layout/AppShell";
@@ -14,25 +14,57 @@ import { Button } from "@/components/ui/button";
 import { Loaded } from "@/components/ui/Loaded";
 import { Panel, PanelBody, PanelHead } from "@/components/ui/Panel";
 
+type PlatformMode = "linux_only" | "windows_only" | "both";
+
+function platformModeOf(p: Pick<PlanPermissions, "allow_linux_hosting" | "allow_windows_hosting">): PlatformMode {
+  if (p.allow_linux_hosting && p.allow_windows_hosting) return "both";
+  if (p.allow_windows_hosting) return "windows_only";
+  return "linux_only";
+}
+
 /** Paket formu uzun olduğu için pencere değil tam sayfadır. `new`: boş paket. */
 export default function PlanPage() {
   const { id } = useParams<{ id: string }>();
   const data = useResource(useCallback(async () => {
-    const [{ plans }, access, php] = await Promise.all([api.plans(), api.appAccess().catch(() => null), serverPhp.read().catch(() => null)]);
+    const [{ plans }, access, php, inv] = await Promise.all([
+      api.plans(),
+      api.appAccess().catch(() => null),
+      serverPhp.read().catch(() => null),
+      api.servers().catch(() => null),
+    ]);
     const plan = id === "new" ? null : (plans.find((item) => item.id === Number(id)) ?? undefined);
     if (plan === undefined) throw new Error("missing");
-    return { plan, servers: access?.servers ?? [], versions: php?.versions.filter((item) => item.enabled).map((item) => item.name) ?? [] };
+    return {
+      plan,
+      servers: access?.servers ?? [],
+      managedServers: inv?.servers ?? [],
+      versions: php?.versions.filter((item) => item.enabled).map((item) => item.name) ?? [],
+    };
   }, [id]));
   const title = id === "new" ? "Paket oluştur" : (data.data?.plan?.name ?? "Paket");
   return (
     <>
       <PageHeader title={id === "new" ? title : <span translate="no">{title}</span>} breadcrumb={<><Link href="/plans">Paketler</Link><ChevronRightIcon aria-hidden="true" /><span translate={id === "new" ? undefined : "no"}>{title}</span></>} />
-      <Loaded resource={{ ...data, error: data.error && "Paket okunamadı veya silinmiş." }} rows={10}>{({ plan, servers, versions }) => <PlanForm key={plan?.id ?? "new"} plan={plan} servers={servers} versions={versions} />}</Loaded>
+      <Loaded resource={{ ...data, error: data.error && "Paket okunamadı veya silinmiş." }} rows={10}>
+        {({ plan, servers, managedServers, versions }) => (
+          <PlanForm key={plan?.id ?? "new"} plan={plan} servers={servers} managedServers={managedServers} versions={versions} />
+        )}
+      </Loaded>
     </>
   );
 }
 
-function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; servers: Array<{ id: number; name: string }>; versions: string[] }) {
+function PlanForm({
+  plan,
+  servers,
+  managedServers,
+  versions,
+}: {
+  plan: HostingPlan | null;
+  servers: Array<{ id: number; name: string }>;
+  managedServers: ManagedServer[];
+  versions: string[];
+}) {
   const router = useRouter();
   const { busy, error, run } = useAction();
   const [name, setName] = useState(plan?.name ?? "");
@@ -54,12 +86,63 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
     allow_backups: plan?.allow_backups ?? DEFAULT_PLAN_PERMISSIONS.allow_backups,
     allow_linux_hosting: plan?.allow_linux_hosting ?? DEFAULT_PLAN_PERMISSIONS.allow_linux_hosting,
     allow_windows_hosting: plan?.allow_windows_hosting ?? DEFAULT_PLAN_PERMISSIONS.allow_windows_hosting,
+    default_platform: plan?.default_platform ?? DEFAULT_PLAN_PERMISSIONS.default_platform,
+    allow_platform_choice: plan?.allow_platform_choice ?? DEFAULT_PLAN_PERMISSIONS.allow_platform_choice,
+    server_assignment_mode: plan?.server_assignment_mode ?? DEFAULT_PLAN_PERMISSIONS.server_assignment_mode,
+    linux_servers: plan?.linux_servers ?? DEFAULT_PLAN_PERMISSIONS.linux_servers,
+    windows_servers: plan?.windows_servers ?? DEFAULT_PLAN_PERMISSIONS.windows_servers,
+    allow_php: plan?.allow_php ?? DEFAULT_PLAN_PERMISSIONS.allow_php,
+    allow_aspnet_core: plan?.allow_aspnet_core ?? DEFAULT_PLAN_PERMISSIONS.allow_aspnet_core,
+    allow_aspnet_framework: plan?.allow_aspnet_framework ?? DEFAULT_PLAN_PERMISSIONS.allow_aspnet_framework,
+    allow_classic_asp: plan?.allow_classic_asp ?? DEFAULT_PLAN_PERMISSIONS.allow_classic_asp,
+    allow_mysql: plan?.allow_mysql ?? DEFAULT_PLAN_PERMISSIONS.allow_mysql,
+    allow_mssql: plan?.allow_mssql ?? DEFAULT_PLAN_PERMISSIONS.allow_mssql,
   }));
   const [tried, setTried] = useState(false);
+
+  const linuxNodes = [{ id: 0, name: "Bu sunucu (yerel Linux)" }, ...managedServers.filter((s) => s.platform !== "windows").map((s) => ({ id: s.id, name: `${s.name} (${s.host})` }))];
+  const windowsNodes = managedServers.filter((s) => s.platform === "windows");
+
   const parsed = Object.fromEntries(PLAN_FIELDS.map((field) => [field.key, parseLimit(field, values[field.key])]));
   const errorOf = (key: keyof PlanLimits) => { const result = parsed[key]; return "error" in result ? result.error : undefined; };
   const needed = rights.apps_enabled ? (["disk_mb", "max_apps", "max_memory_mb", "max_cpus"] as const).filter((key) => !values[key].trim()) : [];
   const invalid = !name.trim() || PLAN_FIELDS.some(({ key }) => errorOf(key)) || needed.length > 0 || (rights.apps_enabled && rights.app_servers.length === 0);
+
+  const platformMode = platformModeOf(permissions);
+  function setPlatformMode(mode: PlatformMode) {
+    setPermissions((prev) => {
+      if (mode === "linux_only") {
+        return { ...prev, allow_linux_hosting: true, allow_windows_hosting: false, default_platform: "linux", allow_platform_choice: false };
+      }
+      if (mode === "windows_only") {
+        return {
+          ...prev,
+          allow_linux_hosting: false,
+          allow_windows_hosting: true,
+          default_platform: "windows",
+          allow_platform_choice: false,
+          allow_aspnet_core: true,
+          allow_aspnet_framework: true,
+          allow_mssql: true,
+        };
+      }
+      return {
+        ...prev,
+        allow_linux_hosting: true,
+        allow_windows_hosting: true,
+        allow_platform_choice: true,
+        allow_aspnet_core: prev.allow_aspnet_core || !plan,
+        allow_aspnet_framework: prev.allow_aspnet_framework || !plan,
+      };
+    });
+  }
+
+  function toggleServerIn(field: "linux_servers" | "windows_servers", serverId: number, checked: boolean) {
+    setPermissions((prev) => ({
+      ...prev,
+      [field]: checked ? [...new Set([...prev[field], serverId])] : prev[field].filter((id) => id !== serverId),
+    }));
+  }
 
   async function save() {
     setTried(true);
@@ -68,9 +151,6 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
     const input: PlanInput = { name: name.trim(), traffic_policy: policy, php_version: php || null, ...rights, ...permissions, ...limits };
     if (await run(() => (plan ? api.updatePlan(plan.id, input) : api.createPlan(input)), plan ? "Paket kaydedildi" : "Paket oluşturuldu")) router.push("/plans");
   }
-
-  const togglePermission = (key: keyof PlanPermissions, checked: boolean) =>
-    setPermissions((prev) => ({ ...prev, [key]: checked }));
 
   return (
     <form className="sp-stack" noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -82,6 +162,126 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
           </div>
         </PanelBody>
       </Panel>
+
+      <Panel>
+        <PanelHead title="Barındırma platformları ve sunucu ataması" note="Linux, Windows veya her iki platform; otomatik veya manuel sunucu seçimi" />
+        <PanelBody>
+          <div className="sp-stack">
+            <div className="sp-form-grid">
+              <Field label="Platform kapsamı" hint="Müşteriye paket atandığında seçilen platform ve sunucu yetkileri otomatik uygulanır.">
+                <select className="sp-select" value={platformMode} onChange={(e) => setPlatformMode(e.target.value as PlatformMode)}>
+                  <option value="linux_only">Yalnızca Linux hosting</option>
+                  <option value="windows_only">Yalnızca Windows hosting</option>
+                  <option value="both">Linux ve Windows hosting</option>
+                </select>
+              </Field>
+              <Field label="Varsayılan hosting platformu">
+                <select
+                  className="sp-select"
+                  value={permissions.default_platform}
+                  disabled={platformMode !== "both"}
+                  onChange={(e) => setPermissions((prev) => ({ ...prev, default_platform: e.target.value as "linux" | "windows" }))}
+                >
+                  {permissions.allow_linux_hosting && <option value="linux">Linux Hosting</option>}
+                  {permissions.allow_windows_hosting && <option value="windows">Windows Hosting</option>}
+                </select>
+              </Field>
+              <Field label="Sunucu ataması" hint="Otomatik modda kapasite ve sağlık durumuna göre en uygun sunucu seçilir.">
+                <select
+                  className="sp-select"
+                  value={permissions.server_assignment_mode}
+                  onChange={(e) => setPermissions((prev) => ({ ...prev, server_assignment_mode: e.target.value as "auto" | "manual" }))}
+                >
+                  <option value="auto">Otomatik sunucu ataması (önerilen)</option>
+                  <option value="manual">Manuel sunucu seçimi</option>
+                </select>
+              </Field>
+            </div>
+
+            {platformMode === "both" && (
+              <label className="sp-check">
+                <input
+                  type="checkbox"
+                  checked={permissions.allow_platform_choice}
+                  onChange={(e) => setPermissions((prev) => ({ ...prev, allow_platform_choice: e.target.checked }))}
+                />
+                <span>Müşteri alan adı eklerken Linux veya Windows platformunu seçebilsin</span>
+              </label>
+            )}
+
+            <div className="sp-form-grid">
+              {permissions.allow_linux_hosting && (
+                <fieldset className="sp-stack">
+                  <legend className="sp-label">İzin verilen Linux sunucuları</legend>
+                  <p className="sp-hint">Boş bırakılırsa yerel Linux sunucusu kullanılır.</p>
+                  {linuxNodes.map((srv) => (
+                    <label className="sp-check" key={`lin-${srv.id}`}>
+                      <input
+                        type="checkbox"
+                        checked={permissions.linux_servers.includes(srv.id)}
+                        onChange={(e) => toggleServerIn("linux_servers", srv.id, e.target.checked)}
+                      />
+                      <span translate="no">{srv.name}</span>
+                    </label>
+                  ))}
+                </fieldset>
+              )}
+
+              {permissions.allow_windows_hosting && (
+                <fieldset className="sp-stack">
+                  <legend className="sp-label">İzin verilen Windows sunucuları</legend>
+                  <p className="sp-hint">
+                    Hiçbiri işaretlenmezse etkin ve kapasitesi uygun tüm Windows sunucuları otomatik olarak kullanılır.
+                  </p>
+                  {windowsNodes.length === 0 ? (
+                    <Note tone="warn">
+                      Henüz bağlı bir Windows sunucusu yok. Modül Merkezinden Windows Hosting kurulum sihirbazıyla sunucu bağlayabilirsiniz.
+                    </Note>
+                  ) : (
+                    windowsNodes.map((srv) => (
+                      <label className="sp-check" key={`win-${srv.id}`}>
+                        <input
+                          type="checkbox"
+                          checked={permissions.windows_servers.includes(srv.id)}
+                          onChange={(e) => toggleServerIn("windows_servers", srv.id, e.target.checked)}
+                        />
+                        <span translate="no">
+                          {srv.name} ({srv.host}) — {srv.status === "online" ? "çevrimiçi" : srv.status}
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </fieldset>
+              )}
+            </div>
+
+            <fieldset className="sp-stack">
+              <legend className="sp-label">Desteklenen teknolojiler</legend>
+              <div className="sp-form-grid">
+                {PLAN_TECH_ITEMS.filter(
+                  (item) =>
+                    (item.platform === "linux" && permissions.allow_linux_hosting) ||
+                    (item.platform === "windows" && permissions.allow_windows_hosting),
+                ).map((item) => (
+                  <label className="sp-check" key={item.key} style={{ alignItems: "flex-start" }}>
+                    <input
+                      type="checkbox"
+                      checked={permissions[item.key]}
+                      onChange={(e) => setPermissions((prev) => ({ ...prev, [item.key]: e.target.checked }))}
+                    />
+                    <span>
+                      <strong>{item.label}</strong>
+                      <br />
+                      <span className="sp-hint">{item.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          </div>
+        </PanelBody>
+      </Panel>
+
       <Panel>
         <PanelHead title="Barındırma yetkileri" note="Müşteri ve bayilerin bu pakette yapabileceği işlemler" />
         <PanelBody>
@@ -93,7 +293,7 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
                   <input
                     type="checkbox"
                     checked={permissions[item.key]}
-                    onChange={(event) => togglePermission(item.key, event.target.checked)}
+                    onChange={(event) => setPermissions((prev) => ({ ...prev, [item.key]: event.target.checked }))}
                   />
                   <span>
                     <strong>{item.label}</strong>
@@ -106,7 +306,7 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
           </div>
         </PanelBody>
       </Panel>
-      {PLAN_GROUPS.map((group) => (
+      {PLAN_GROUPS.filter((g) => g.id !== "windows_resources" || permissions.allow_windows_hosting).map((group) => (
         <Panel key={group.id}>
           <PanelHead title={group.title} />
           <PanelBody>

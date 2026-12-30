@@ -33,6 +33,13 @@ export interface HostingRights {
   apps: boolean;
   linux_hosting: boolean;
   windows_hosting: boolean;
+  platform_choice: boolean;
+  php: boolean;
+  aspnet_core: boolean;
+  aspnet_framework: boolean;
+  classic_asp: boolean;
+  mysql: boolean;
+  mssql: boolean;
 }
 
 export type HostingRightKey = keyof HostingRights;
@@ -52,6 +59,13 @@ export const ALL_HOSTING_RIGHTS: HostingRights = {
   apps: true,
   linux_hosting: true,
   windows_hosting: true,
+  platform_choice: true,
+  php: true,
+  aspnet_core: true,
+  aspnet_framework: true,
+  classic_asp: true,
+  mysql: true,
+  mssql: true,
 };
 
 /** Paketi seçilmemiş hesaplar için geriye dönük uyumlu varsayılan yetkiler. */
@@ -70,6 +84,13 @@ export const NO_PLAN_RIGHTS: HostingRights = {
   apps: false,
   linux_hosting: true,
   windows_hosting: false,
+  platform_choice: false,
+  php: true,
+  aspnet_core: false,
+  aspnet_framework: false,
+  classic_asp: false,
+  mysql: true,
+  mssql: false,
 };
 
 export const HOSTING_RIGHT_LABELS: Record<HostingRightKey, string> = {
@@ -87,6 +108,13 @@ export const HOSTING_RIGHT_LABELS: Record<HostingRightKey, string> = {
   apps: "uygulama yayınlama",
   linux_hosting: "Linux barındırma",
   windows_hosting: "Windows barındırma",
+  platform_choice: "barındırma platformu seçimi",
+  php: "PHP desteği",
+  aspnet_core: "ASP.NET Core desteği",
+  aspnet_framework: "ASP.NET Framework desteği",
+  classic_asp: "Classic ASP desteği",
+  mysql: "MySQL/MariaDB desteği",
+  mssql: "Microsoft SQL Server desteği",
 };
 
 export const PLAN_PERMISSION_COLUMNS = [
@@ -103,6 +131,13 @@ export const PLAN_PERMISSION_COLUMNS = [
   "allow_backups",
   "allow_linux_hosting",
   "allow_windows_hosting",
+  "allow_platform_choice",
+  "allow_php",
+  "allow_aspnet_core",
+  "allow_aspnet_framework",
+  "allow_classic_asp",
+  "allow_mysql",
+  "allow_mssql",
 ] as const;
 
 export function rightsFromPlan(plan: Plan | null): HostingRights {
@@ -122,6 +157,13 @@ export function rightsFromPlan(plan: Plan | null): HostingRights {
     apps: Boolean(plan.apps_enabled),
     linux_hosting: Boolean(plan.allow_linux_hosting),
     windows_hosting: Boolean(plan.allow_windows_hosting),
+    platform_choice: Boolean(plan.allow_platform_choice),
+    php: Boolean(plan.allow_php),
+    aspnet_core: Boolean(plan.allow_aspnet_core),
+    aspnet_framework: Boolean(plan.allow_aspnet_framework),
+    classic_asp: Boolean(plan.allow_classic_asp),
+    mysql: Boolean(plan.allow_mysql),
+    mssql: Boolean(plan.allow_mssql),
   };
 }
 
@@ -141,6 +183,13 @@ export function intersectHostingRights(own: HostingRights, parent: HostingRights
     apps: own.apps && parent.apps,
     linux_hosting: own.linux_hosting && parent.linux_hosting,
     windows_hosting: own.windows_hosting && parent.windows_hosting,
+    platform_choice: own.platform_choice && parent.platform_choice,
+    php: own.php && parent.php,
+    aspnet_core: own.aspnet_core && parent.aspnet_core,
+    aspnet_framework: own.aspnet_framework && parent.aspnet_framework,
+    classic_asp: own.classic_asp && parent.classic_asp,
+    mysql: own.mysql && parent.mysql,
+    mssql: own.mssql && parent.mssql,
   };
 }
 
@@ -166,6 +215,13 @@ export async function hostingRights(pg: Db, userId: number): Promise<HostingRigh
       apps: false,
       linux_hosting: false,
       windows_hosting: false,
+      platform_choice: false,
+      php: false,
+      aspnet_core: false,
+      aspnet_framework: false,
+      classic_asp: false,
+      mysql: false,
+      mssql: false,
     };
   }
   if (rows[0].role === "admin") return { ...ALL_HOSTING_RIGHTS };
@@ -196,6 +252,13 @@ export async function effectiveRights(pg: Db, user: CurrentUser): Promise<Hostin
     apps: base.apps && Boolean(areas.apps),
     linux_hosting: base.linux_hosting,
     windows_hosting: base.windows_hosting,
+    platform_choice: false,
+    php: base.php,
+    aspnet_core: base.aspnet_core,
+    aspnet_framework: base.aspnet_framework,
+    classic_asp: base.classic_asp,
+    mysql: base.mysql,
+    mssql: base.mssql && Boolean(areas.databases),
   };
 }
 
@@ -239,7 +302,9 @@ export type FamilyQuotaResource =
   | "mail"
   | "ftp"
   | "cron"
-  | "redis_mb";
+  | "redis_mb"
+  | "windows_sites"
+  | "windows_mssql_dbs";
 
 const FAMILY_LIMIT_META: Record<FamilyQuotaResource, { column: keyof Plan; label: string; unit?: string }> = {
   domains: { column: "max_domains", label: "alan adı" },
@@ -250,6 +315,8 @@ const FAMILY_LIMIT_META: Record<FamilyQuotaResource, { column: keyof Plan; label
   ftp: { column: "max_ftp_accounts", label: "FTP hesabı" },
   cron: { column: "max_cron_jobs", label: "zamanlanmış görev" },
   redis_mb: { column: "redis_mb", label: "MB Redis belleği" },
+  windows_sites: { column: "windows_max_sites", label: "Windows sitesi" },
+  windows_mssql_dbs: { column: "windows_max_mssql_dbs", label: "MSSQL veritabanı" },
 };
 
 /** Hesabın bağlı olduğu kök hesap: bayinin müşterisiyse bayinin id'si, yoksa kendisi. */
@@ -293,6 +360,15 @@ async function countFamilyResource(pg: Db, ownerIds: number[], resource: FamilyQ
       break;
     case "redis_mb":
       sql = "SELECT COALESCE(SUM(r.memory_mb), 0)::int AS total FROM domain_redis r JOIN domains d ON d.id = r.domain_id WHERE d.user_id = ANY($1)";
+      break;
+    case "windows_sites":
+      sql = `SELECT (
+        (SELECT COUNT(*)::int FROM domains WHERE user_id = ANY($1) AND parent_id IS NULL AND hosting_platform = 'windows')
+        + (SELECT COUNT(*)::int FROM windows_sites WHERE user_id = ANY($1) AND domain_id IS NULL)
+      )::int AS total`;
+      break;
+    case "windows_mssql_dbs":
+      sql = "SELECT COUNT(*)::int AS total FROM windows_mssql_databases WHERE user_id = ANY($1)";
       break;
   }
   const { rows } = await pg.query<{ total: number }>(sql, [ownerIds]);

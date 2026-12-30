@@ -97,7 +97,7 @@ app.Use(async (ctx, next) =>
 app.MapGet("/v1/windows/health", () => Results.Ok(new
 {
     ok = true,
-    agent_version = "3.3.0",
+    agent_version = "3.5.0",
     platform = "windows",
     machine = Environment.MachineName,
     utc = DateTimeOffset.UtcNow
@@ -111,6 +111,24 @@ app.MapPost("/v1/windows/features", async (FeatureSelectionRequest req, IisServi
 
 app.MapPost("/v1/windows/iis/sites", async (SiteCreateRequest req, IisService iis, CancellationToken ct) =>
     Results.Ok(await iis.CreateOrUpdateSiteAsync(req, ct)));
+
+app.MapDelete("/v1/windows/iis/sites/{siteName}", async (string siteName, bool? purge, IisService iis, CancellationToken ct) =>
+    Results.Ok(await iis.DeleteSiteAsync(siteName, purge ?? false, ct)));
+
+app.MapPut("/v1/windows/iis/sites/{siteName}/settings", async (string siteName, SiteSettingsUpdateRequest req, IisService iis, CancellationToken ct) =>
+    Results.Ok(await iis.UpdateSiteSettingsAsync(siteName, req, ct)));
+
+app.MapGet("/v1/windows/iis/sites/{siteName}/web-config", async (string siteName, IisService iis, CancellationToken ct) =>
+    Results.Ok(await iis.GetWebConfigAsync(siteName, ct)));
+
+app.MapPut("/v1/windows/iis/sites/{siteName}/web-config", async (string siteName, WebConfigUpdateRequest req, IisService iis, CancellationToken ct) =>
+    Results.Ok(await iis.SaveWebConfigAsync(siteName, req, ct)));
+
+app.MapGet("/v1/windows/iis/sites/{siteName}/logs", async (string siteName, IisService iis, CancellationToken ct) =>
+    Results.Ok(await iis.GetSiteLogsAsync(siteName, ct)));
+
+app.MapGet("/v1/windows/iis/sites/{siteName}/files", async (string siteName, string? path, IisService iis, CancellationToken ct) =>
+    Results.Ok(await iis.ListSiteFilesAsync(siteName, path, ct)));
 
 app.MapPost("/v1/windows/iis/sites/{siteName}/{action}", async (string siteName, string action, IisService iis, CancellationToken ct) =>
     Results.Ok(await iis.ControlSiteAsync(siteName, action, ct)));

@@ -37,7 +37,14 @@ import {
   startDomainVerification,
 } from "../lib/domain-verification.js";
 import { checkFamilyQuota, hostingRightProblem, withFamilyLock } from "../lib/hosting-rights.js";
-import { hasServerAccess } from "../lib/servers.js";
+import {
+  provisionWindowsDomainOnAgent,
+  resolvePlatformOptions,
+  resolveTargetWindowsServer,
+  type ServerWithLoad,
+  type WindowsSiteKind,
+} from "../lib/hosting-platforms.js";
+import { accountPlan } from "../lib/plans.js";
 import { hashPassword } from "../lib/password.js";
 import { applyDomainLocalDns, provisionDefaultDns, pushDomainDnsToCloudflare } from "../lib/dnsProvision.js";
 import { deleteDomain } from "../lib/domain-delete.js";
@@ -378,8 +385,24 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  fastify.get("/api/hosting/platforms", async (request, reply) => {
+    const actor = request.currentUser!;
+    const rawUserId = (request.query as { user_id?: string } | undefined)?.user_id;
+    const requestedUserId = rawUserId ? parseIdParam(rawUserId) : null;
+    if (rawUserId && requestedUserId === null) {
+      reply.code(400);
+      return { error: "Geçersiz hedef kullanıcı." };
+    }
+    const target = await resolveDomainTargetOwner(actor, requestedUserId);
+    if ("error" in target) {
+      reply.code(target.status);
+      return { error: target.error };
+    }
+    return resolvePlatformOptions(fastify.pg, actor, target.ownerId);
+  });
+
   // Ana alan adı oluşturma: yönetici her zaman; bayi ve müşteri paket yetkisi (allow_domain_create),
-  // platform yetkisi, kota (aile kilidiyle) ve güvenlik/gasp kontrolleriyle açabilir.
+  // platform yetkisi, otomatik/manuel sunucu seçimi, kota (aile kilidiyle) ve güvenlik/gasp kontrolleriyle açabilir.
   fastify.post("/api/domains", async (request, reply) => {
     const actor = request.currentUser!;
     if (actor.member) {
@@ -393,8 +416,9 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const extraParsed = z
       .object({
-        hosting_platform: z.enum(["linux", "windows"]).optional().default("linux"),
+        hosting_platform: z.enum(["linux", "windows"]).optional(),
         windows_server_id: z.number().int().positive().nullable().optional().default(null),
+        windows_site_kind: z.enum(["static", "aspnet_core", "aspnet_framework", "classic_asp"]).optional().default("static"),
         user_id: z.number().int().positive().nullable().optional().default(null),
       })
       .safeParse(request.body ?? {});
@@ -409,18 +433,52 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       return { error: target.error };
     }
     const ownerId = target.ownerId;
+    const ownerPlan = actor.role === "admin" && ownerId === actor.id ? null : (await accountPlan(fastify.pg, ownerId)).plan;
+    const chosenPlatform: "linux" | "windows" =
+      extra.hosting_platform ?? (ownerPlan?.default_platform === "windows" ? "windows" : "linux");
 
-    // 1. Paket yetkisi (alan adı ekleme + platform yetkisi)
+    // 1. Paket yetkisi (alan adı ekleme + platform yetkisi + sabit platform kontrolü)
     const createDenied = await hostingRightProblem(fastify.pg, actor, "domain_create", ownerId);
     if (createDenied) {
       reply.code(403);
       return { error: createDenied };
     }
-    const platformRight = extra.hosting_platform === "windows" ? "windows_hosting" : "linux_hosting";
+    const platformRight = chosenPlatform === "windows" ? "windows_hosting" : "linux_hosting";
     const platformDenied = await hostingRightProblem(fastify.pg, actor, platformRight, ownerId);
     if (platformDenied) {
       reply.code(403);
-      return { error: platformDenied };
+      return {
+        error:
+          chosenPlatform === "windows"
+            ? "Hosting paketiniz Windows desteği içermiyor."
+            : "Hosting paketiniz Linux desteği içermiyor.",
+      };
+    }
+    if (actor.role !== "admin" && ownerPlan && !ownerPlan.allow_platform_choice && chosenPlatform !== ownerPlan.default_platform) {
+      reply.code(403);
+      return {
+        error:
+          ownerPlan.default_platform === "windows"
+            ? "Hosting paketiniz yalnızca Windows barındırma için sabitlenmiş."
+            : "Hosting paketiniz yalnızca Linux barındırma için sabitlenmiş.",
+      };
+    }
+
+    // Windows teknoloji yetkisi kontrolü (ASP.NET Core / Framework / Classic ASP)
+    if (chosenPlatform === "windows" && actor.role !== "admin") {
+      const kindRightMap: Partial<Record<WindowsSiteKind, "aspnet_core" | "aspnet_framework" | "classic_asp">> = {
+        aspnet_core: "aspnet_core",
+        aspnet_framework: "aspnet_framework",
+        classic_asp: "classic_asp",
+      };
+      const reqTech = kindRightMap[extra.windows_site_kind];
+      if (reqTech) {
+        const techDenied = await hostingRightProblem(fastify.pg, actor, reqTech, ownerId);
+        if (techDenied) {
+          reply.code(403);
+          return { error: techDenied };
+        }
+      }
     }
 
     // 2. DNS yönetimi yetkisi ve müşteri Cloudflare izolasyonu
@@ -455,34 +513,15 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       cloudflareClient = cf.client;
     }
 
-    // 3. Windows Hosting sunucu hazırlığı ve sunucu erişim yetkisi
-    if (extra.hosting_platform === "windows") {
-      if (!extra.windows_server_id) {
-        reply.code(400);
-        return { error: "Windows Hosting için eşleştirilmiş bir Windows sunucusu seçin." };
+    // 3. Windows Hosting sunucu seçimi (otomatik en uygun sunucu veya izinli manuel seçim)
+    let selectedWindowsServer: ServerWithLoad | null = null;
+    if (chosenPlatform === "windows") {
+      const resolved = await resolveTargetWindowsServer(fastify.pg, actor, ownerId, extra.windows_server_id);
+      if ("error" in resolved) {
+        reply.code(resolved.status);
+        return { error: resolved.error };
       }
-      const { rows: ws } = await fastify.pg.query<{ id: number }>(
-        "SELECT id FROM managed_servers WHERE id = $1 AND platform = 'windows' AND enabled = TRUE",
-        [extra.windows_server_id],
-      );
-      if (!ws[0]) {
-        reply.code(409);
-        return { error: "Seçilen Windows sunucusu hazır değil. Önce Modül Merkezinden Windows Hosting'i kurun." };
-      }
-      if (actor.role !== "admin") {
-        const hasPerm = await hasServerAccess(fastify.pg, { id: ownerId, role: actor.role }, extra.windows_server_id, "viewer");
-        if (!hasPerm) {
-          const { rows: planSrv } = await fastify.pg.query<{ app_servers: number[] | null }>(
-            "SELECT app_servers FROM account_plan($1)",
-            [ownerId],
-          );
-          const allowedByPlan = (planSrv[0]?.app_servers ?? []).includes(extra.windows_server_id);
-          if (!allowedByPlan) {
-            reply.code(403);
-            return { error: "Seçilen Windows sunucusu için erişim yetkiniz yok." };
-          }
-        }
-      }
+      selectedWindowsServer = resolved.server;
     }
 
     // 4. DNS TXT sahiplik doğrulaması (yönetici politikası açıksa müşteri/bayi için zorunlu)
@@ -499,13 +538,20 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       }
     }
 
-    // 5. Eşzamanlı istek kilidi + paket / üst bayi kotası + lisans hakkı
+    // 5. Eşzamanlı istek kilidi + paket / üst bayi kotası + lisans hakkı + atomik Windows provisioning
     return withFamilyLock(fastify.pg, ownerId, async () => {
       if (actor.role !== "admin") {
         const quotaError = await checkFamilyQuota(fastify.pg, ownerId, "domains", 1);
         if (quotaError) {
           reply.code(409);
           return { error: quotaError };
+        }
+        if (chosenPlatform === "windows") {
+          const winQuotaError = await checkFamilyQuota(fastify.pg, ownerId, "windows_sites", 1);
+          if (winQuotaError) {
+            reply.code(409);
+            return { error: winQuotaError };
+          }
         }
       }
       const full = await requireRoom(fastify.pg, "domains");
@@ -524,6 +570,16 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         throw err;
       }
 
+      // Kilit içinde Windows sunucu kapasitesini son kez doğrula
+      if (chosenPlatform === "windows") {
+        const recheck = await resolveTargetWindowsServer(fastify.pg, actor, ownerId, extra.windows_server_id ?? selectedWindowsServer?.id);
+        if ("error" in recheck) {
+          reply.code(recheck.status);
+          return { error: recheck.error };
+        }
+        selectedWindowsServer = recheck.server;
+      }
+
       const created = await openSite(reply, {
         userId: ownerId,
         domain_name: domainName,
@@ -535,7 +591,8 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         await consumeDomainVerification(fastify.pg, actor.id, domainName).catch(() => undefined);
       }
       if (
-        extra.hosting_platform === "windows" &&
+        chosenPlatform === "windows" &&
+        selectedWindowsServer &&
         created &&
         typeof created === "object" &&
         "domain" in created &&
@@ -546,10 +603,32 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         const domId = (created.domain as { id: number }).id;
         await fastify.pg.query(
           "UPDATE domains SET hosting_platform = 'windows', windows_server_id = $2 WHERE id = $1",
-          [domId, extra.windows_server_id],
+          [domId, selectedWindowsServer.id],
         );
-        (created.domain as Record<string, unknown>).hosting_platform = "windows";
-        (created.domain as Record<string, unknown>).windows_server_id = extra.windows_server_id;
+        try {
+          const provisioning = await provisionWindowsDomainOnAgent(fastify.pg, {
+            domainId: domId,
+            domainName,
+            ownerId,
+            server: selectedWindowsServer,
+            siteKind: extra.windows_site_kind,
+            https: false,
+          });
+          (created.domain as Record<string, unknown>).hosting_platform = "windows";
+          (created.domain as Record<string, unknown>).windows_server_id = selectedWindowsServer.id;
+          (created as Record<string, unknown>).windows_provisioning = provisioning;
+        } catch (provErr) {
+          // Atomik geri alma: IIS kurulumu başarısızsa veritabanı, dizin ve DNS kayıtlarını tamamen temizle!
+          await deleteDomain(fastify.pg, { id: domId, domain_name: domainName }, request.log).catch((rbErr: unknown) => {
+            request.log.error({ err: rbErr, domain: domainName }, "Windows provisioning geri alma hatası");
+          });
+          const status = (provErr as { status?: number }).status ?? 502;
+          reply.code(status >= 400 && status < 600 ? status : 502);
+          return {
+            error: (provErr as Error).message || "Windows hosting oluşturulamadı; tüm işlemler güvenli biçimde geri alındı.",
+            rolled_back: true,
+          };
+        }
       }
       return created;
     });

@@ -11,8 +11,8 @@ import {
   type DnsProvider,
   type Domain,
   type DomainVerificationChallenge,
+  type HostingPlatformResolution,
 } from "@/lib/api";
-import { windowsApi, type WindowsServerSummary } from "@/lib/windows";
 import { useAction } from "@/lib/useResource";
 import { useShell } from "@/components/layout/AppShell";
 import { Badge, Field, Note } from "@/components/ui/Bits";
@@ -27,22 +27,23 @@ const PROVIDERS: Array<{ value: DnsProvider; label: string; hint: string }> = [
   { value: "cloudflare", label: "Cloudflare", hint: "Kayıtlar bağlı Cloudflare hesabınıza yazılır; alan adı orada ekli olmalı." },
   { value: "none", label: "Başka bir yerde", hint: "Kayıtlar yalnız panelde öneri olarak durur, siz kendi sağlayıcınıza eklersiniz." },
 ];
+const FALLBACK_LINUX_TECH = ["PHP", "WordPress", "Nginx", "Apache", "MySQL/MariaDB"];
+const FALLBACK_WINDOWS_TECH = ["Microsoft IIS", "ASP.NET Framework", "ASP.NET Core", "Web Forms", "Classic ASP", "Microsoft SQL Server"];
 
 export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: (id: number) => void }) {
   const { reloadDomains, user } = useShell();
   const isAdmin = user?.role === "admin";
   const isReseller = user?.role === "reseller";
-  const canLinux = isAdmin || user?.rights?.linux_hosting !== false;
-  const canWindows = isAdmin || user?.rights?.windows_hosting === true;
   const canDns = isAdmin || user?.rights?.dns !== false;
 
   const toast = useToast();
   const { busy, error, run, clear } = useAction();
   const [name, setName] = useState("");
   const [provider, setProvider] = useState<DnsProvider>(canDns ? "local" : "none");
-  const [platform, setPlatform] = useState<"linux" | "windows">(canLinux ? "linux" : "windows");
-  const [windowsServers, setWindowsServers] = useState<WindowsServerSummary[]>([]);
+  const [platform, setPlatform] = useState<"linux" | "windows">("linux");
+  const [platformInfo, setPlatformInfo] = useState<HostingPlatformResolution | null>(null);
   const [windowsServerId, setWindowsServerId] = useState("");
+  const [windowsSiteKind, setWindowsSiteKind] = useState<"static" | "aspnet_core" | "aspnet_framework" | "classic_asp">("static");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [ownerId, setOwnerId] = useState("");
   const [cfMeta, setCfMeta] = useState<CustomerCloudflareMeta | null>(null);
@@ -54,27 +55,14 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
   useEffect(() => {
     if (!open) return;
     setName("");
-    setPlatform(canLinux ? "linux" : "windows");
     setProvider(canDns ? "local" : "none");
     setWindowsServerId("");
+    setWindowsSiteKind("static");
     setOwnerId("");
     setChallenge(null);
     setVerifyMsg(null);
     setTouched(false);
     clear();
-
-    if (canWindows) {
-      windowsApi
-        .status()
-        .then((res) => {
-          const active = res.servers.filter((s) => s.enabled);
-          setWindowsServers(active);
-          if (active.length === 1) setWindowsServerId(String(active[0].id));
-        })
-        .catch(() => setWindowsServers([]));
-    } else {
-      setWindowsServers([]);
-    }
 
     if (isAdmin || isReseller) {
       api.customers().then((res) => setCustomers(res.customers), () => setCustomers([]));
@@ -93,11 +81,51 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
     } else {
       setTxtRequired(false);
     }
-  }, [open, clear, canLinux, canWindows, canDns, isAdmin, isReseller]);
+  }, [open, clear, canDns, isAdmin, isReseller]);
+
+  // Hedef hesap değiştiğinde Linux/Windows platform uygunluğunu sunucudan tazele
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    api
+      .hostingPlatforms(ownerId ? Number(ownerId) : null)
+      .then((res) => {
+        if (cancelled) return;
+        setPlatformInfo(res);
+        setPlatform(res.default_platform);
+        setWindowsServerId("");
+      })
+      .catch(() => {
+        if (!cancelled) setPlatformInfo(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, ownerId]);
+
+  const linuxCard = platformInfo?.platforms.linux ?? {
+    platform: "linux" as const,
+    available: isAdmin || user?.rights?.linux_hosting !== false,
+    disabled_reason: !isAdmin && user?.rights?.linux_hosting === false ? "Hosting paketiniz Linux desteği içermiyor." : null,
+    technologies: FALLBACK_LINUX_TECH,
+  };
+  const windowsCard = platformInfo?.platforms.windows ?? {
+    platform: "windows" as const,
+    available: false,
+    disabled_reason: !isAdmin && !user?.rights?.windows_hosting ? "Hosting paketiniz Windows desteği içermiyor." : "Windows hosting altyapısı henüz hazır değil.",
+    technologies: FALLBACK_WINDOWS_TECH,
+  };
+  const showManualWindowsServer = Boolean(
+    platform === "windows" &&
+      windowsCard.available &&
+      (isAdmin || platformInfo?.server_assignment_mode === "manual") &&
+      (windowsCard.eligible_servers?.length ?? 0) > 0,
+  );
 
   const value = name.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "").replace(/\.+$/, "");
   const invalid = touched && !NAME.test(value);
   const cfUnavailable = !isAdmin && provider === "cloudflare" && !cfMeta?.configured;
+  const selectedUnavailable = platform === "windows" ? !windowsCard.available : !linuxCard.available;
 
   // Alan adı değişince önceki TXT doğrulama oturumu sıfırlanır.
   useEffect(() => {
@@ -133,7 +161,7 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
     event?.preventDefault();
     setTouched(true);
     if (!NAME.test(value)) return;
-    if (platform === "windows" && !windowsServerId) return;
+    if (selectedUnavailable) return;
     if (cfUnavailable) return;
     try {
       const result = await run(
@@ -141,7 +169,13 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
           api.createDomain({
             domain_name: value,
             dns_provider: canDns ? provider : "none",
-            ...(platform === "windows" ? { hosting_platform: "windows", windows_server_id: Number(windowsServerId) } : { hosting_platform: "linux" }),
+            hosting_platform: platform,
+            ...(platform === "windows"
+              ? {
+                  ...(windowsServerId ? { windows_server_id: Number(windowsServerId) } : {}),
+                  windows_site_kind: windowsSiteKind,
+                }
+              : {}),
             ...(ownerId ? { user_id: Number(ownerId) } : {}),
           }),
         undefined,
@@ -178,6 +212,7 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
     <Modal
       open={open}
       onClose={onClose}
+      wide
       locked={busy !== null}
       title="Alan adı ekle"
       footer={
@@ -186,7 +221,7 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
           <Button
             variant="primary"
             loading={busy === "submit"}
-            disabled={busy !== null || cfUnavailable || (txtRequired && !challenge?.verified) || (platform === "windows" && !windowsServerId)}
+            disabled={busy !== null || cfUnavailable || (txtRequired && !challenge?.verified) || selectedUnavailable}
             onClick={() => void submit()}
           >
             Alan adı ekle
@@ -223,47 +258,95 @@ export function AddDomainDialog({ open, onClose, onAdded }: { open: boolean; onC
           </Field>
         )}
 
-        {(canLinux || canWindows) && (
-          <Field label="Barındırma ortamı">
-            <div className="sp-row" role="group" aria-label="Barındırma ortamı">
-              {canLinux && (
-                <Button type="button" size="sm" variant={platform === "linux" ? "primary" : "secondary"} aria-pressed={platform === "linux"} onClick={() => setPlatform("linux")}>
-                  Linux Hosting
-                </Button>
+        <Field label="Barındırma platformu" hint="Platform seçiminize göre en uygun sunucu otomatik belirlenir.">
+          <div className="sp-platform-grid" role="group" aria-label="Barındırma platformu seçimi">
+            <button
+              type="button"
+              disabled={!linuxCard.available}
+              aria-pressed={platform === "linux"}
+              className={`sp-platform-card${platform === "linux" && linuxCard.available ? " sp-platform-card--active" : ""}${!linuxCard.available ? " sp-platform-card--disabled" : ""}`}
+              onClick={() => linuxCard.available && setPlatform("linux")}
+            >
+              <div className="sp-platform-card-head">
+                <span className="sp-platform-card-title">Linux Hosting</span>
+                {linuxCard.available ? (
+                  <Badge tone={platform === "linux" ? "info" : "ok"}>{platform === "linux" ? "Seçili" : "Hazır"}</Badge>
+                ) : (
+                  <Badge tone="neutral">Kullanılamıyor</Badge>
+                )}
+              </div>
+              <div className="sp-tech-chips">
+                {linuxCard.technologies.map((tech) => (
+                  <span className="sp-tech-chip" key={tech}>{tech}</span>
+                ))}
+              </div>
+              {!linuxCard.available && linuxCard.disabled_reason && (
+                <div className="sp-platform-reason">{linuxCard.disabled_reason}</div>
               )}
-              {canWindows && (isAdmin || windowsServers.length > 0) && (
-                <Button type="button" size="sm" variant={platform === "windows" ? "primary" : "secondary"} aria-pressed={platform === "windows"} onClick={() => setPlatform("windows")}>
-                  Windows Hosting (IIS)
-                </Button>
+            </button>
+
+            <button
+              type="button"
+              disabled={!windowsCard.available}
+              aria-pressed={platform === "windows"}
+              className={`sp-platform-card${platform === "windows" && windowsCard.available ? " sp-platform-card--active" : ""}${!windowsCard.available ? " sp-platform-card--disabled" : ""}`}
+              onClick={() => windowsCard.available && setPlatform("windows")}
+            >
+              <div className="sp-platform-card-head">
+                <span className="sp-platform-card-title">Windows Hosting</span>
+                {windowsCard.available ? (
+                  <Badge tone={platform === "windows" ? "info" : "ok"}>{platform === "windows" ? "Seçili" : "Hazır"}</Badge>
+                ) : (
+                  <Badge tone="neutral">Kullanılamıyor</Badge>
+                )}
+              </div>
+              <div className="sp-tech-chips">
+                {windowsCard.technologies.map((tech) => (
+                  <span className="sp-tech-chip" key={tech}>{tech}</span>
+                ))}
+              </div>
+              {!windowsCard.available && windowsCard.disabled_reason && (
+                <div className="sp-platform-reason">{windowsCard.disabled_reason}</div>
               )}
-            </div>
-          </Field>
+            </button>
+          </div>
+        </Field>
+
+        {isAdmin && !windowsCard.available && (
+          <div className="sp-row">
+            <Link className="sp-link" href="/modules" onClick={onClose}>
+              Modül Merkezinden Windows Hosting kur ve yapılandır →
+            </Link>
+          </div>
         )}
 
-        {platform === "windows" && (
-          windowsServers.length > 0 ? (
-            <Field label="Hedef Windows sunucusu" hint="Merkezdeki Linux DNS ve posta kayıtları (MX, TXT, DKIM, DMARC) korunur.">
-              <select className="sp-input" value={windowsServerId} onChange={(e) => setWindowsServerId(e.target.value)}>
-                <option value="">— Windows sunucusu seçin —</option>
-                {windowsServers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.host})
-                  </option>
-                ))}
+        {platform === "windows" && windowsCard.available && (
+          <div className="sp-form-grid">
+            <Field label="Windows uygulama türü" hint="Site oluşturulduktan sonra IIS ayarlarından değiştirilebilir.">
+              <select
+                className="sp-select"
+                value={windowsSiteKind}
+                onChange={(e) => setWindowsSiteKind(e.target.value as typeof windowsSiteKind)}
+              >
+                <option value="static">Statik / HTML (IIS)</option>
+                {(isAdmin || user?.rights?.aspnet_core !== false) && <option value="aspnet_core">ASP.NET Core</option>}
+                {(isAdmin || user?.rights?.aspnet_framework !== false) && <option value="aspnet_framework">ASP.NET Framework 4.x (Web Forms)</option>}
+                {(isAdmin || user?.rights?.classic_asp === true) && <option value="classic_asp">Classic ASP</option>}
               </select>
             </Field>
-          ) : (
-            <Note tone="warn">
-              <div>Henüz eşleştirilmiş bir Windows Server yok. {isAdmin ? "Linux Hosting kurulumuna devam edebilir veya Windows desteğini kurabilirsiniz." : "Windows sunucusu için hosting sağlayıcınızla görüşün."}</div>
-              {isAdmin && (
-                <div style={{ marginTop: 8 }}>
-                  <Link className="sp-btn sp-btn--sm sp-btn--primary" href="/tools/modules?q=windows" onClick={onClose}>
-                    Windows desteğini kur
-                  </Link>
-                </div>
-              )}
-            </Note>
-          )
+            {showManualWindowsServer && (
+              <Field label="Windows sunucusu (isteğe bağlı)" hint="Boş bırakılırsa en uygun sunucu otomatik seçilir.">
+                <select className="sp-select" value={windowsServerId} onChange={(e) => setWindowsServerId(e.target.value)}>
+                  <option value="">Otomatik en uygun sunucu</option>
+                  {windowsCard.eligible_servers?.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.hosted_domains} site{s.max_domains_capacity != null ? ` / ${s.max_domains_capacity}` : ""})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </div>
         )}
 
         {txtRequired && !isAdmin && (
