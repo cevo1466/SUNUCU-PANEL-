@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { rootArgs } from "./root.js";
 import { GENERATED_DIR, domainRootPath } from "./domain.js";
+import { panelName } from "./branding.js";
 import { siteUid } from "./site-user.js";
 import { sha512Crypt } from "./crypt.js";
 
@@ -119,7 +120,7 @@ export async function writePureFtpdPasswd(
       row.password_hash,
       String(isolated ?? uid),
       String(isolated ?? gid),
-      `Studio Panel FTP (${row.domain_name})`,
+      `${panelName()} FTP (${row.domain_name})`,
       // Sondaki "/." pure-ftpd'ye kullanıcıyı bu dizine chroot etmesini söyler.
       `${row.home_dir}/./`,
       "", // upload bandwidth

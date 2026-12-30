@@ -9,7 +9,7 @@ Başka bir panelin yedeğini bu sunucuya taşır. Yalnız yönetici kullanır. K
 | cPanel | Tam hesap yedeği: `cpmove-KULLANICI.tar.gz`, `backup-TARİH_KULLANICI.tar.gz` | Siteler (ek ve alt alan adları), PHP sürümü, MySQL ve PostgreSQL, posta kutuları, yönlendirme, tatil yanıtı, FTP, cron, DNS, sertifika |
 | Plesk | Panel yedeği (`backup_info_*.xml` içeren `.tar`), Obsidian 18 | Siteler, PHP sürümü, veritabanları, posta kutuları, takma ad, yönlendirme, tatil yanıtı, FTP, DNS, sertifika |
 | DirectAdmin | Kullanıcı yedeği: `user.*.tar.gz`, `user.*.tar.zst` | Siteler, alt alan adları, ek adlar, MySQL, posta kutuları, yönlendirme, FTP, cron, DNS, sertifika |
-| Studio Panel | Site yedeği (tam ya da indirilen birleşik dosya) | Yedekteki bütün ayarlar |
+| Katvo | Site yedeği (tam ya da indirilen birleşik dosya) | Yedekteki bütün ayarlar |
 | Elle | Site dosyaları (`.zip`, `.tar.gz`) ve `.sql` ya da `.sql.gz` dökümü | Dosyalar ve veritabanı; iletiler E-posta ekranındaki IMAP taşıma ile gelir |
 
 ### Neye göre okunuyor?

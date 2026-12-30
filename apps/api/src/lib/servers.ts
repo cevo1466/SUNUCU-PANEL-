@@ -13,6 +13,7 @@ import type { HostMetrics, Role } from "@studio-panel/shared";
 import { z } from "zod";
 import { env, PROJECT_ROOT } from "../env.js";
 import { AppsAgentError, callAgent, downloadFromAgent, postArchiveToAgent, uploadToAgent } from "./apps-agent.js";
+import { panelName } from "./branding.js";
 import { secretBox } from "./secret-box.js";
 import { formatAlertCard, sendTelegramMessage } from "./telegram.js";
 
@@ -600,7 +601,7 @@ export async function buildNodeInstallScript(server: ManagedServerRow): Promise<
   const token = openSecret(server.token_encrypted);
   const agentKey = openSecret(server.agent_key_encrypted);
   return `#!/usr/bin/env bash
-# Studio Panel — Uzak sunucu kurulumu (${server.name.replace(/[^\p{L}\p{N} ._-]/gu, "")} / ${server.slug})
+# ${panelName()} — Uzak sunucu kurulumu (${server.name.replace(/[^\p{L}\p{N} ._-]/gu, "")} / ${server.slug})
 # Yalnız uzak sunucuda, root olarak çalıştırılır: sudo bash bu-dosya.sh
 # Bu dosya o sunucunun gizli anahtarını içerir; kurulumdan sonra silin.
 set -euo pipefail

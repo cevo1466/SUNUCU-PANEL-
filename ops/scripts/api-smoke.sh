@@ -1,5 +1,5 @@
 #!/bin/sh
-# Studio Panel — calisan panele karsi uctan uca API denetimi.
+# Katvo — calisan panele karsi uctan uca API denetimi.
 #
 # Self-test'ten farki: bu script CANLI surece, gercek Nginx/Next.js/Fastify
 # zincirinin ucundan konusur. Amac "kod derleniyor mu" degil, "kullanici
@@ -45,7 +45,7 @@ skip() {
   SKIP=$((SKIP + 1))
 }
 
-echo "Studio Panel API denetimi — $BASE"
+echo "Katvo API denetimi — $BASE"
 echo
 
 echo "Oturum gerektirmeyenler"

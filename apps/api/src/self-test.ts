@@ -40,6 +40,7 @@ import { runAppsSelfTest } from "./lib/apps-self-test.js";
 import { runArchiveSelfTest } from "./lib/archive-self-test.js";
 import { runPanelUpdateSelfTest } from "./lib/panel-update-self-test.js";
 import { runModulesSelfTest } from "./lib/modules-self-test.js";
+import { runSecuritySelfTest } from "./lib/security-regression-self-test.js";
 import { runWindowsSelfTest } from "./lib/windows-self-test.js";
 import { runSelfServiceSelfTest } from "./lib/self-service-self-test.js";
 import { runUnifiedHostingSelfTest } from "./lib/unified-hosting-self-test.js";
@@ -3891,6 +3892,7 @@ async function main() {
     await runPanelUpdateSelfTest(server);
     await runModulesSelfTest();
     runWindowsSelfTest();
+    await runSecuritySelfTest();
     await runSelfServiceSelfTest(server);
     await runUnifiedHostingSelfTest(server);
 

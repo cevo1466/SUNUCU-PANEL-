@@ -34,7 +34,7 @@ admin_password=...
 
 # İsteğe bağlı; yazılmayan alan varsayılanı alır
 domain=ornek.com
-panel_name=Studio Panel
+panel_name=Katvo
 container_name=core-panel
 shell_user=devuser
 public_ip=203.0.113.10

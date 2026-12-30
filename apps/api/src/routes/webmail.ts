@@ -1,3 +1,4 @@
+import { cookieOptsFor } from "./auth.js";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { hitRateLimit } from "../lib/rate-limit.js";
@@ -39,13 +40,6 @@ import {
  * yetkisi yalnızca kendi posta kutusuyla sınırlıdır — domain, dosya, DNS gibi
  * hiçbir panel kaynağına erişemez. Bu ayrım kasıtlı ve sınırı burasıdır.
  */
-
-const COOKIE_OPTS = {
-  path: "/",
-  httpOnly: true,
-  sameSite: "lax" as const,
-  secure: process.env.NODE_ENV === "production",
-};
 
 const loginSchema = z.object({
   address: z.string().min(3).max(320),
@@ -172,7 +166,7 @@ const webmailRoutes: FastifyPluginAsync = async (fastify) => {
       account.id,
       parsed.data.password,
     );
-    reply.setCookie(WEBMAIL_COOKIE_NAME, token, { ...COOKIE_OPTS, expires: expiresAt });
+    reply.setCookie(WEBMAIL_COOKIE_NAME, token, { ...cookieOptsFor(request), expires: expiresAt });
 
     // Sent/Drafts/Trash yoksa ilk girişte oluştur — kullanıcı "gönderdiğim
     // mail nerede?" sorusuyla karşılaşmasın.

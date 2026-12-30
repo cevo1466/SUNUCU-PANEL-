@@ -45,7 +45,7 @@ const DOMAIN_AREAS: Record<string, Area> = {
 /** Hesap sahibinin değil, girişin kendisine ait uçlar: parola, iki adımlı giriş, oturumlar. */
 const SELF = /^\/api\/(auth\/|account\/(security|password|two-factor|sessions|notices)(\/|$))/;
 /** Bütün girişlere açık, hassas olmayan okumalar. */
-const COMMON = new Set(["/api/health", "/api/branding", "/api/branding/logo", "/api/domains", "/api/domains/disk-usage", "/api/domains/verify/policy", "/api/hosting/platforms", "/api/account/plan", "/api/account/subscription", "/api/tasks",
+const COMMON = new Set(["/api/health", "/api/branding", "/api/branding/logo", "/api/branding/logo-dark", "/api/branding/favicon", "/api/branding/login-logo", "/api/domains", "/api/domains/disk-usage", "/api/domains/verify/policy", "/api/hosting/platforms", "/api/account/plan", "/api/account/subscription", "/api/tasks",
   "/api/databases/engines", "/api/mail/autoconfig", "/api/mail/autodiscover"]);
 /** Kendi oturumu olan veya jetonla çalışan uçlar panel girişine bakmaz. */
 const SEPARATE = /^\/api\/(webmail\/|onizleme\/|webhooks\/)/;
@@ -59,8 +59,9 @@ export function memberProblem(scope: MemberScope, method: string, route: string 
   let area: Area | undefined;
   if (route.startsWith("/api/domains/:id/")) {
     // Müşteri girişini yöneten uçlar listede yoktur, kapalı kalır.
-    area = DOMAIN_AREAS[route.split("/")[4]];
     if (scope.domains !== null && !scope.domains.includes(Number(params.id))) return "Bu alan adı için yetkiniz yok.";
+    if (reads(method) && route === "/api/domains/:id/overview") return null;
+    area = DOMAIN_AREAS[route.split("/")[4]];
   } else if (/^\/api\/wordpress(\/|$)/.test(route)) area = "wordpress";
   else if (/^\/api\/(apps|store)(\/|$)/.test(route)) area = "apps";
   if (!area) return refuse;

@@ -1,6 +1,6 @@
 <?php
 /**
- * Plugin Name: Studio Panel deneme kopyası koruması
+ * Plugin Name: Katvo deneme kopyası koruması
  * Description: Bu bir kopyadır. E-posta göndermez, ödeme almaz, arama motorlarına kapalıdır. Dosyayı silmek sunucudaki ağ engelini kaldırmaz.
  */
 if (!defined('ABSPATH')) exit;

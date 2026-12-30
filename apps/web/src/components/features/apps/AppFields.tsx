@@ -697,7 +697,7 @@ export function DotnetDatabaseHelper({ form, onChange }: Props) {
     <div className="sp-stack">
       <Field
         label="Veritabanı motoru"
-        hint="Bağlantı dizesi şifreli ortam değişkeni olarak eklenir. Studio Panel veritabanı şemanızı izinsiz değiştirmez; EF Core şema geçişleri yayın sonrası önizleme, yedek ve yetkili onayıyla yapılır."
+        hint="Bağlantı dizesi şifreli ortam değişkeni olarak eklenir. Katvo veritabanı şemanızı izinsiz değiştirmez; EF Core şema geçişleri yayın sonrası önizleme, yedek ve yetkili onayıyla yapılır."
       >
         <select
           className="sp-input"

@@ -1,4 +1,4 @@
-# Studio Panel'i Windows 10/11 bilgisayardan kurar.
+# Katvo'yu Windows 10/11 bilgisayardan kurar.
 #
 #   irm https://raw.githubusercontent.com/cevo1466/SUNUCU-PANEL-/main/kur.ps1 | iex
 #
@@ -38,7 +38,7 @@ function Install-StudioPanel {
   }
 
   if (-not $Target) {
-    Write-Host (T 'Studio Panel kurulumu') -ForegroundColor Cyan
+    Write-Host (T 'Katvo kurulumu') -ForegroundColor Cyan
     Write-Host (T 'Panelin kurulaca\u011f\u0131 sunucunun SSH bilgilerini girin. Parola gerekirse ssh ayr\u0131ca sorar.')
     Write-Host ''
     $Target = Read-Value (T 'Sunucu IP adresi') ''

@@ -19,7 +19,7 @@ import { createEntry, deleteEntries, extractArchive, listDirectory, renameEntry,
 export const WORDPRESS = {
   version: "7.2",
   url: "https://downloads.wordpress.org/release/tr_TR/wordpress-7.2.tar.gz",
-  sha256: "d01ddd6611df5a3744b004a97b1d733ff31d5267584044bff99eb03ea4d5c531",
+  sha256: "386d3400aed9aa9bbdb73a803b760977a8862f151fbe388cf6e101fb5c4699cd",
 };
 const NGINX_ADDRESS = "172.19.0.2";
 const ARCHIVE = "wordpress-kurulum.tar.gz";

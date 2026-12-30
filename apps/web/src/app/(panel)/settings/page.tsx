@@ -16,7 +16,9 @@ import { useAction, useResource } from "@/lib/useResource";
 import { useToast } from "@/components/ui/Toast";
 
 const MAX_LOGO_BYTES = 256 * 1024;
+const MAX_FAVICON_BYTES = 128 * 1024;
 const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const FAVICON_TYPES = ["image/png", "image/webp", "image/x-icon", "image/vnd.microsoft.icon"];
 
 const readFile = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -26,26 +28,51 @@ const readFile = (file: File) =>
     reader.readAsDataURL(file);
   });
 
+function stripDataPrefix(value: string | null | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const idx = value.indexOf(",");
+  return idx >= 0 ? value.slice(idx + 1) : value;
+}
+
 function BrandingPanel() {
   const brand = useBrand();
   const router = useRouter();
   const toast = useToast();
   const [name, setName] = useState(brand.name);
-  /** data: adresi = yeni logo, null = kaldır, undefined = değişmedi. */
-  const [logo, setLogo] = useState<string | null | undefined>(undefined);
+  /** data: adresi = yeni görsel, null = kaldır, undefined = değişmedi. */
+  const [logoLight, setLogoLight] = useState<string | null | undefined>(undefined);
+  const [logoDark, setLogoDark] = useState<string | null | undefined>(undefined);
+  const [favicon, setFavicon] = useState<string | null | undefined>(undefined);
+  const [loginLogo, setLoginLogo] = useState<string | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const shown = logo === undefined ? brand.logo_url : logo;
+  const [busy, setBusy] = useState<"save" | "reset" | null>(null);
 
-  async function pick(event: ChangeEvent<HTMLInputElement>) {
+  const shownLight = logoLight === undefined ? brand.logo_url : logoLight;
+  const shownDark = logoDark === undefined ? (brand.logo_dark_url ?? null) : logoDark;
+  const shownFavicon = favicon === undefined ? (brand.favicon_url ?? null) : favicon;
+  const shownLogin = loginLogo === undefined ? (brand.login_logo_url ?? null) : loginLogo;
+  const previewName = name.trim() || brand.name;
+
+  async function pickImage(
+    event: ChangeEvent<HTMLInputElement>,
+    setter: (value: string) => void,
+    kind: "logo" | "favicon",
+  ) {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
     setError(null);
-    if (!LOGO_TYPES.includes(file.type)) return setError("Logo PNG, JPEG veya WebP olmalı.");
-    if (file.size > MAX_LOGO_BYTES) return setError("Logo en çok 256 KB olabilir.");
+    if (kind === "favicon") {
+      const okType = FAVICON_TYPES.includes(file.type) || file.name.toLowerCase().endsWith(".ico");
+      if (!okType) return setError("Favicon PNG, WebP veya ICO olmalı.");
+      if (file.size > MAX_FAVICON_BYTES) return setError("Favicon en çok 128 KB olabilir.");
+    } else {
+      if (!LOGO_TYPES.includes(file.type)) return setError("Logo PNG, JPEG veya WebP olmalı.");
+      if (file.size > MAX_LOGO_BYTES) return setError("Logo en çok 256 KB olabilir.");
+    }
     try {
-      setLogo(await readFile(file));
+      setter(await readFile(file));
     } catch (err) {
       setError(errorText(err));
     }
@@ -53,18 +80,46 @@ function BrandingPanel() {
 
   async function save(event: FormEvent) {
     event.preventDefault();
-    setBusy(true);
+    setBusy("save");
     setError(null);
     try {
-      const saved = await api.saveBranding({ name: name.trim() || null, logo: logo && logo.slice(logo.indexOf(",") + 1) });
+      const saved = await api.saveBranding({
+        name: name.trim() || null,
+        logo: stripDataPrefix(logoLight),
+        logo_dark: stripDataPrefix(logoDark),
+        favicon: stripDataPrefix(favicon),
+        login_logo: stripDataPrefix(loginLogo),
+      });
       setName(saved.name);
-      setLogo(undefined);
+      setLogoLight(undefined);
+      setLogoDark(undefined);
+      setFavicon(undefined);
+      setLoginLogo(undefined);
       router.refresh();
-      toast.ok("Görünüm kaydedildi", "Ad ve logo giriş ekranında da değişti.");
+      toast.ok("Marka ayarları kaydedildi", "Ad, logolar ve favicon tüm ekranlarda güncellendi.");
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  }
+
+  async function resetToDefault() {
+    setBusy("reset");
+    setError(null);
+    try {
+      const saved = await api.saveBranding({ reset: true });
+      setName(saved.name);
+      setLogoLight(undefined);
+      setLogoDark(undefined);
+      setFavicon(undefined);
+      setLoginLogo(undefined);
+      router.refresh();
+      toast.ok("Varsayılan markaya dönüldü", "Özel logolar ve özel ad kaldırıldı.");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -79,34 +134,112 @@ function BrandingPanel() {
         }
       />
       <PanelBody>
-        <form className="sp-stack" onSubmit={save} style={{ maxWidth: 420 }}>
+        <form className="sp-stack" onSubmit={save}>
           {error && (
             <div role="alert">
               <Note tone="err">{error}</Note>
             </div>
           )}
-          <Field label="Panel adı" hint="Menüde, giriş ekranında, tarayıcı sekmesinde ve bildirimlerde görünür. Boş bırakırsanız kurulumdaki ada döner.">
-            <input className="sp-input" value={name} maxLength={40} autoComplete="off" onChange={(event) => setName(event.target.value)} />
-          </Field>
-          <Field label="Logo" hint="PNG, JPEG veya WebP; en çok 256 KB. Koyu menüde de okunan, şeffaf zeminli bir logo seçin.">
-            <input className="sp-input" type="file" accept={LOGO_TYPES.join(",")} onChange={pick} />
-          </Field>
+
+          <div className="sp-form-grid">
+            <Field label="Panel adı" hint="Menüde, giriş ekranında, tarayıcı sekmesinde ve bildirimlerde görünür. Boş bırakırsanız kurulumdaki ada döner.">
+              <input className="sp-input" value={name} maxLength={40} autoComplete="off" onChange={(event) => setName(event.target.value)} />
+            </Field>
+
+            <Field label="Favicon" hint="PNG, WebP veya ICO; en çok 128 KB. Tarayıcı sekmesi simgesi olarak kullanılır.">
+              <div className="sp-row">
+                <input className="sp-input" type="file" accept=".png,.webp,.ico,image/png,image/webp,image/x-icon" onChange={(e) => void pickImage(e, setFavicon, "favicon")} />
+                {shownFavicon && (
+                  <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => setFavicon(null)}>
+                    Kaldır
+                  </Button>
+                )}
+              </div>
+            </Field>
+
+            <Field label="Açık tema logosu" hint="PNG, JPEG veya WebP; en çok 256 KB. Açık zeminlerde ve koyu logo yoksa her yerde kullanılır.">
+              <div className="sp-row">
+                <input className="sp-input" type="file" accept={LOGO_TYPES.join(",")} onChange={(e) => void pickImage(e, setLogoLight, "logo")} />
+                {shownLight && (
+                  <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => setLogoLight(null)}>
+                    Kaldır
+                  </Button>
+                )}
+              </div>
+            </Field>
+
+            <Field label="Koyu tema logosu" hint="PNG, JPEG veya WebP; en çok 256 KB. Koyu sol menüde ve koyu temada kullanılır.">
+              <div className="sp-row">
+                <input className="sp-input" type="file" accept={LOGO_TYPES.join(",")} onChange={(e) => void pickImage(e, setLogoDark, "logo")} />
+                {shownDark && (
+                  <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => setLogoDark(null)}>
+                    Kaldır
+                  </Button>
+                )}
+              </div>
+            </Field>
+
+            <Field label="Giriş ekranı logosu" hint="İsteğe bağlı. Boş bırakılırsa açık/koyu tema logosu kullanılır.">
+              <div className="sp-row">
+                <input className="sp-input" type="file" accept={LOGO_TYPES.join(",")} onChange={(e) => void pickImage(e, setLoginLogo, "logo")} />
+                {shownLogin && (
+                  <Button type="button" size="sm" variant="ghost" disabled={busy !== null} onClick={() => setLoginLogo(null)}>
+                    Kaldır
+                  </Button>
+                )}
+              </div>
+            </Field>
+          </div>
+
           <div>
-            <p className="sp-hint">Menüde böyle görünür</p>
-            <div className="sp-brand-preview">
-              <BrandMark src={shown} />
-              <span className="sp-nav-brand-name">{name.trim() || brand.name}</span>
+            <p className="sp-hint">Kaydetmeden önce canlı önizleme</p>
+            <div className="sp-brand-previews">
+              <div className="sp-brand-preview-card">
+                <span className="sp-brand-preview-label">Sol menü</span>
+                <div className="sp-brand-preview">
+                  <BrandMark variant="sidebar" srcLight={shownLight} srcDark={shownDark} name={previewName} />
+                  <span className="sp-nav-brand-name" translate="no">{previewName}</span>
+                </div>
+              </div>
+
+              <div className="sp-brand-preview-card">
+                <span className="sp-brand-preview-label">Açık tema / Giriş</span>
+                <div className="sp-brand-preview sp-brand-preview--light">
+                  <BrandMark variant="login" srcLight={shownLight} srcDark={shownDark} srcLogin={shownLogin} name={previewName} />
+                  <span className="sp-nav-brand-name" translate="no">{previewName}</span>
+                </div>
+              </div>
+
+              <div className="sp-brand-preview-card">
+                <span className="sp-brand-preview-label">Koyu tema</span>
+                <div className="sp-brand-preview sp-brand-preview--dark">
+                  <BrandMark variant="dark" srcLight={shownLight} srcDark={shownDark} name={previewName} />
+                  <span className="sp-nav-brand-name" translate="no">{previewName}</span>
+                </div>
+              </div>
+
+              <div className="sp-brand-preview-card">
+                <span className="sp-brand-preview-label">Tarayıcı sekmesi</span>
+                <div className="sp-brand-tab-preview">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- küçük favicon önizlemesi */}
+                  <img
+                    className="sp-brand-tab-ico"
+                    src={shownFavicon ?? shownLight ?? "/katvo-icon.svg"}
+                    alt=""
+                  />
+                  <span className="sp-brand-tab-title" translate="no">{previewName}</span>
+                </div>
+              </div>
             </div>
           </div>
+
           <div className="sp-row">
-            <Button type="submit" variant="primary" loading={busy}>
+            <Button type="submit" variant="primary" loading={busy === "save"} disabled={busy !== null}>
               Kaydet
             </Button>
-            {shown && (
-              <Button variant="ghost" disabled={busy} onClick={() => setLogo(null)}>
-                Logoyu kaldır
-              </Button>
-            )}
+            <Button type="button" variant="secondary" loading={busy === "reset"} disabled={busy !== null} onClick={() => void resetToDefault()}>
+              Varsayılan markaya dön
+            </Button>
           </div>
         </form>
       </PanelBody>

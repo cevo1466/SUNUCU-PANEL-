@@ -33,6 +33,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.errors(), {})
         self.assertEqual(self.errors(domain=""), {})
 
+    def test_brand_defaults(self):
+        self.assertEqual(rules.normalize({})["panel_name"], "Katvo")
+        self.assertEqual(rules.normalize({"panel_name": "Studio Panel"})["panel_name"], "Katvo")
+        self.assertEqual(rules.normalize({"panel_name": "Deneme Paneli"})["panel_name"], "Deneme Paneli")
+        self.assertIn("panel_name", self.errors(panel_name=""))
+
     def test_bad_values(self):
         cases = {
             "panel_name": ["x", "a" * 61, "Ad;rm -rf", "Ad\nX=1", "$(id)"],

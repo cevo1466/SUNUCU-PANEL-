@@ -1,6 +1,13 @@
-# Studio Panel
+# Katvo
 
-Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten Türkçe öncelikli hosting paneli (Türkçe ve İngilizce arayüz). Ayırt edici özelliği, bir alan adının sorununu kanıtıyla açıklayan ve onaylı onarım sunan **Studio Teşhis**'tir. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/katvo-dark.svg">
+  <img src="docs/brand/katvo.svg" width="228" alt="Katvo">
+</picture>
+
+Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten Türkçe öncelikli hosting paneli (Türkçe ve İngilizce arayüz). Ayırt edici özelliği, bir alan adının sorununu kanıtıyla açıklayan ve onaylı onarım sunan **Katvo Teşhis**'tir. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
+
+Önceki adı Studio Panel olan projenin varsayılan adı artık **Katvo**. Özel ad ve logolar korunur. Yönetici hesabınızla **Araçlar ve ayarlar → Panel ayarları → Ad ve logo** bölümünden panel adı, açık/koyu tema logosu, giriş ekranı logosu ve favicon'u canlı önizleme ile özelleştirebilirsiniz. Marka kullanım kılavuzu ve tüm logo/simge dosyaları: [BRAND.md](docs/brand/BRAND.md) · [katvo-brand-kit.zip](docs/brand/katvo-brand-kit.zip). Servis adları, kurulum dizinleri ve yedek biçimleri değişmedi.
 
 ![Kurulum sihirbazı, ilerleme ekranı](docs/images/kurulum-ilerleme.webp)
 
@@ -79,6 +86,12 @@ sudo bash -c 'cd /opt/studio-panel-installer && git pull --ff-only origin main &
 
 Panel güncellemesi yeni sürümü çalışan panelin yanında açar, verilerin kopyasıyla dener ve istekleri ona aktarır; siteler, posta, DNS, FTP ve veritabanları çalışmaya devam eder. Yeni sürüm denemeyi geçemezse eski panel hizmeti sürdürür. Veritabanları her güncellemeden önce yedeklenir, ama hiçbir geri dönüş müşteri verisini eski yedekle değiştirmez. **v2.x → v3.0.0** (`deploy/infra-level = 2`), **v2.0.0'dan ilk geçişte** ve Nginx, PHP, veritabanı gibi altyapı paketleri yenilenirken siteler bir kez kısa süre kapanır; panel bunu baştan söyler ([v3.0.0 yükseltme rehberi](docs/UPGRADE_TO_V3_TR.md), [güncelleme türleri](docs/UPGRADE_AND_ROLLBACK.md)). Altyapı güvenlik düzeltmeleri için ayda bir bakım saatinde `sudo bash update.sh --infra` çalıştırın. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
 
+### İsteğe bağlı geliştirme kanalı
+
+Yalnız geliştirme dalına yazabilen kişilere sunucuda root yetkisiyle kod çalıştırma konusunda güveniyorsanız açın. Kurulum dizininde `sudo git config --local katvo.developmentUpdates true` çalıştırın. Yönetici hesabıyla **Sunucu → Güncellemeler → Şimdi denetle** üzerinden `gelistirme/katvo` dalının son commit’ini inceleyin. **GitHub’dan güncelle** ile onayladığınız commit kurulur. Dal bu sırada değişirse yeniden onay gerekir. Güncel kurulumda düğme yeniden denetim başlatır. Kurulum aynı yedekleme ve geri dönüş adımlarını kullanır. Otomatik kurulum yapılmaz.
+
+Kapatmak için aynı dizinde `sudo git config --local katvo.developmentUpdates false` çalıştırıp yeniden denetleyin. Kararlı sürüm denetimi her iki durumda da çalışır.
+
 ### Yeni sürüm yayınlama
 
 1. Dependabot'un ve kendi değişikliklerinin PR'larını testler geçince `main` dalına birleştir. Bu, müşterileri değiştirmez.
@@ -103,7 +116,7 @@ Depo özel tutulursa yukarıdaki kurulum komutları çalışmaz. Bu durumda yeni
 
 ## Kurulan bileşenler
 
-Next.js web ve webmail (Türkçe ve İngilizce), Fastify API, PostgreSQL 16, MariaDB, Redis, çoklu PHP-FPM (8.3, 8.4, 8.5), site bazlı isteğe bağlı Apache (`.htaccess`), Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot (Sieve kuralları dahil), OpenDKIM, Pure-FTPd, Certbot, `age` şifreli ayar yedeği ve cron. Studio Teşhis, WordPress Merkezi, Taşıma Merkezi, artımlı/parça parça yedekleme, ekip üyeleri, abonelik yönetimi ve cgroup v2 kaynak sınırları kurulumla hazır gelir. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
+Next.js web ve webmail (Türkçe ve İngilizce), Fastify API, PostgreSQL 16, MariaDB, Redis, çoklu PHP-FPM (8.3, 8.4, 8.5), site bazlı isteğe bağlı Apache (`.htaccess`), Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot (Sieve kuralları dahil), OpenDKIM, Pure-FTPd, Certbot, `age` şifreli ayar yedeği ve cron. Katvo Teşhis, WordPress Merkezi, Taşıma Merkezi, artımlı/parça parça yedekleme, ekip üyeleri, abonelik yönetimi ve cgroup v2 kaynak sınırları kurulumla hazır gelir. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
 
 Dosya yöneticisinde `.zip`, `.tar.gz` ve `.tgz` arşivleri yüklenip bulundukları klasöre çıkartılabilir. Yedekleme her domainin dosyalarını, paneldeki domain ayarlarını, posta/FTP hesap özetlerini ve tanımlı veritabanlarının dökümlerini kapsar. Yedekler aynı VDS üzerinde tutulur; başka VDS'ye kopyalama için ayrıca uzak yedek hedefi gerekir.
 

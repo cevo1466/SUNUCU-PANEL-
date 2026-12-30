@@ -15,6 +15,32 @@ import zlib from "node:zlib";
  */
 
 const TAR_BLOCK = 512;
+const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+const MAX_TAR_BYTES = 256 * 1024 * 1024;
+
+function readPax(data: Buffer, members: ArchiveMember[]): void {
+  const invalid = new Error("Geçersiz PAX kaydı.");
+  if (!data.length) throw invalid;
+  for (let start = 0; start < data.length;) {
+    const space = data.indexOf(32, start);
+    if (space < 0 || space - start > 9) throw invalid;
+    const length = data.toString("latin1", start, space);
+    if (!/^[1-9][0-9]*$/.test(length)) throw invalid;
+    const end = start + Number(length);
+    if (end <= space + 3 || end > data.length || data[end - 1] !== 10) throw invalid;
+    const record = data.subarray(space + 1, end - 1);
+    const equals = record.indexOf(61);
+    if (equals < 1 || record.includes(0)) throw invalid;
+    const key = record.toString("utf8", 0, equals);
+    // Boyut ve sparse uzantıları sonraki başlık konumunu veya dosya adını değiştirebilir.
+    if (/[\s=]/.test(key) || key === "size" || key.startsWith("GNU.sparse.")) throw invalid;
+    if (key === "path" || key === "linkpath") {
+      if (equals + 1 === record.length || members.length >= 250_000) throw invalid;
+      members.push({ name: record.toString("utf8", equals + 1), special: key === "linkpath" });
+    }
+    start = end;
+  }
+}
 
 export interface ArchiveMember {
   name: string;
@@ -44,7 +70,15 @@ function readOctal(buffer: Buffer, start: number, length: number): number {
 
 /** gzip'lenmiş tar içindeki üyeler. */
 export function listTarGzMembers(gzipped: Buffer): ArchiveMember[] {
-  const tar = zlib.gunzipSync(gzipped);
+  let tar: Buffer;
+  try {
+    tar = zlib.gunzipSync(gzipped, { maxOutputLength: MAX_TAR_BYTES });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+      throw new Error("Açılmış arşiv 256 MiB sınırını aşıyor.");
+    }
+    throw error;
+  }
   const members: ArchiveMember[] = [];
 
   for (let offset = 0; offset + TAR_BLOCK <= tar.length; ) {
@@ -57,6 +91,10 @@ export function listTarGzMembers(gzipped: Buffer): ArchiveMember[] {
     const size = readOctal(header, 124, 12);
     const typeflag = String.fromCharCode(header[156]);
 
+    if (offset + TAR_BLOCK + size > tar.length) throw new Error("Eksik tar verisi.");
+    if (typeflag === "x" || typeflag === "g") {
+      readPax(tar.subarray(offset + TAR_BLOCK, offset + TAR_BLOCK + size), members);
+    }
     if (name) {
       members.push({
         name: prefix ? `${prefix}/${name}` : name,
@@ -120,6 +158,14 @@ export async function listArchiveMembers(
   kind: "zip" | "tar.gz",
   archivePath: string,
 ): Promise<ArchiveMember[]> {
-  const buffer = await fs.readFile(archivePath);
+  const file = await fs.open(archivePath, "r");
+  let buffer: Buffer;
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > MAX_ARCHIVE_BYTES) throw new Error("Arşiv 64 MiB sınırını aşıyor.");
+    buffer = await file.readFile();
+  } finally {
+    await file.close();
+  }
   return kind === "zip" ? listZipMembers(buffer) : listTarGzMembers(buffer);
 }

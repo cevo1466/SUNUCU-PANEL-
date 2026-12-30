@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Studio Panel Windows Hosting Ajanını güvenli biçimde kaldırır.
+  Katvo Windows Hosting Ajanını güvenli biçimde kaldırır.
   Mevcut IIS sitelerini, Application Pool'ları, müşteri dosyalarını ve SQL Server verilerini SİLMEZ.
 #>
 [CmdletBinding()]

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Katvo App Icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B1F4A"/>
+      <stop offset="100%" stop-color="#081838"/>
+    </linearGradient>
+    <linearGradient id="stem" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0%" stop-color="#2D6BFF"/>
+      <stop offset="100%" stop-color="#0B45F5"/>
+    </linearGradient>
+    <linearGradient id="arm" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00C4A7"/>
+      <stop offset="100%" stop-color="#00DDB5"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g transform="translate(222 254) scale(1.4)">
+    <path fill="url(#stem)" d="M0 0H120V192H260L418 368H248L120 210V368H0Z"/>
+    <path fill="url(#arm)" d="M124 172 264 0H408L268 172Z"/>
+  </g>
+</svg>

@@ -97,7 +97,7 @@ class Terminal(unittest.TestCase):
 
     def test_questions(self):
         code, out = self.run_tty(["cli"], [
-            ("Studio Panel\\]", ""), ("core-panel\\]", "a;id"), ("core-panel\\]|a;id\\]", "core-panel"), ("devuser\\]", ""),
+            ("Katvo\\]", ""), ("core-panel\\]", "a;id"), ("core-panel\\]|a;id\\]", "core-panel"), ("devuser\\]", ""),
             ("203.0.113.10\\]", "8.8.8.8"), ("\\]: ", "203.0.113.10"), ("\\(e/h\\)", "h"), (": $", "example.org"),
             ("ns1.example.org\\]", ""), (": $", "ns2.example.org"), ("admin@example.org\\]", ""), ("admin\\]", ""),
             (": $", "123"), ("\\(e/h\\)", "h"), (": $", PASSWORD), (": $", "baska-bir-parola"), (": $", PASSWORD), (": $", PASSWORD),

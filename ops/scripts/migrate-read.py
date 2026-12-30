@@ -854,7 +854,7 @@ def hash_of(plain):
     return openssl("passwd", "-6", "-stdin", body=plain).strip() if plain else None
 
 
-# --- Studio Panel ve elle ---------------------------------------------------------------------------------
+# --- Katvo ve elle ---------------------------------------------------------------------------------
 
 def studio(plan: Plan, root: Path) -> None:
     meta = root / "_studio-panel"
@@ -863,7 +863,7 @@ def studio(plan: Plan, root: Path) -> None:
     records = json.loads(text(meta / "panel-records.json"))
     name = next((item.name for item in root.iterdir() if item.is_dir() and host(item.name)), None)
     if not name:
-        raise Problem("Studio Panel yedeğinde alan adı klasörü yok.")
+        raise Problem("Katvo yedeğinde alan adı klasörü yok.")
     entry = plan.domain(name, "ana")
     about = records.get("domain") or {}
     entry.update(package=plan.rel(meta), runtime=about.get("runtime_type") or "static", php=about.get("php_version"), document_root="",

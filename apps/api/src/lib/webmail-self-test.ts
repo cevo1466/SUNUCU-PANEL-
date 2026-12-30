@@ -1,3 +1,4 @@
+import { cookieOptsFor } from "../routes/auth.js";
 import assert from "node:assert/strict";
 import { sanitizeHtml } from "./webmail-mail.js";
 import { encryptSecret, decryptSecret } from "./webmail-crypt.js";
@@ -17,6 +18,8 @@ import { encryptSecret, decryptSecret } from "./webmail-crypt.js";
  *      da çözülemeyip herkesin oturumu kopar.
  */
 export async function runWebmailSelfTest(): Promise<void> {
+  assert.equal(cookieOptsFor({ headers: { "x-forwarded-proto": "http" } }).secure, false);
+  assert.equal(cookieOptsFor({ headers: { "x-forwarded-proto": "https, http" } }).secure, true);
   // --- HTML temizliği ---
 
   assert.ok(

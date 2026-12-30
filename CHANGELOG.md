@@ -1,5 +1,21 @@
 # Değişiklikler
 
+## v3.6.0
+
+### Yenilikler
+- **Katvo Marka Kimliği ve Tam White-Label Desteği:** Varsayılan ürün adı **Katvo**, teşhis modülü adı **Katvo Teşhis** oldu. Geometrik K monogramlı tam marka seti (açık/koyu/tek renk SVG, şeffaf PNG, çok boyutlu `favicon.ico`, 16–512 px simgeler, mobil uygulama simgesi, GitHub sosyal görsel, `docs/brand/BRAND.md` ve `docs/brand/katvo-brand-kit.zip`) eklendi. Yöneticiler **Panel ayarları → Ad ve logo** üzerinden panel adını, açık tema logosunu, koyu tema logosunu, giriş ekranı logosunu ve favicon'u kaydetmeden önce canlı önizleme ile yönetebilir veya tek tıkla varsayılan markaya dönebilir. Mevcut özel markalı kurulumlar (ör. `Eko Panel`) ve özel logolar yükseltmede aynen korunur.
+- **Yenilenen Alan Adı Yönetim Ekranı (`/domains/[id]`):** Alan adı detay sayfası Plesk yoğunluğunda, 3 sütunlu profesyonel çalışma alanına kavuştu. Geniş masaüstü görünümünde sol ana menü varsayılan olarak daraltılır ve sol kenar tutamacı ile tek tıkla açılıp kapatılabilir (`studio-panel:domain-nav-open`); panelin diğer sayfalarındaki sol menü davranışı korunur.
+- **Sade Üst Başlık ve Yatay Sekme Şeridi:** Üst bölümde `Ana sayfa › Alan adları` yolu, 30px mavi alan adı başlığı, satır içi aranabilir alan adı değiştirici, sade yayın durumu göstergesi, `⋯` eylemler menüsü ve gizlenebilir sağ sütun düğmesi bulunur. Altındaki sade çizgili sekmeler (*Genel Bakış, Barındırma ve DNS, E-posta, Başlarken, Diğer*) mevcut tüm `?tab=<araç>` derin bağlantılarını geriye dönük korur.
+- **3 Sütunlu Genel Bakış ve Gerçek Site Özeti (`GET /api/domains/:id/overview`):**
+  - *Sol sütun:* Güvenli 4:3 site önizleme kartı (dış servis veya güvenilmez `iframe` kullanmadan gerçek durum ve tek tıkla DNS'siz önizleme/site açma) ile bu alan adına ait gerçek disk ve aylık trafik kullanımını gösteren **İstatistikler** kutusu.
+  - *Orta sütun:* **Dosyalar ve Veritabanları**, **Geliştirici Araçları** ve **Güvenlik** başlıkları altında 3 sütunlu, 42×42px çok tonlu SVG simgeli araç karoları ve canlı alt bilgiler (PHP sürümü / IIS uygulama türü, kayıt sayıları, SSL durumu). Yalnızca kullanıcının rolü, paket yetkileri, ekip üyesi kapsamı ve Linux/Windows platformu kapsamında izin verilen araçlar gösterilir.
+  - *Sağ sütun:* İzinli araçlar için hızlı kısayollar ve daraltılabilir **Abonelik Bilgileri** (durum, paket adı, hesap, ince 3px disk/trafik çubukları ve tam `Kullanım ayrıntıları` penceresi).
+- **Bağlantı Bilgileri Penceresi ve Alt Teknik Özet Şeridi:** Güvenli bağlantı özeti penceresi parola veya gizli anahtar göstermeden web adresi, site kökü, sunucu IP'si, FTP/FTPS ve veritabanı bağlantı noktalarını kopyalanabilir biçimde sunar. Alt teknik özet şeridi gerçek site kökünü, ilgili sunucu IP'sini (uzak veya Windows sitelerde merkezi Linux IP'sini sızdırmadan), sistem kullanıcısını / Application Pool adını ve önizleme eylemini tek satırda toplar.
+- **Gerçek Duruma Dayalı Başlarken Kontrol Listesi:** Yayın, SSL, DNS kayıtları, site dosyaları ve ilk yedek durumunu alan adının gerçek kayıtlarından okuyarak tek tıkla ilgili araca yönlendirir.
+
+### Yöneticinin bilmesi gerekenler
+- `deploy/infra-level` değeri **2** olarak korundu; `v3.5.0 → v3.6.0` yükseltmesi çalışan siteleri ve veritabanlarını kesmeden uygulanır.
+
 ## v3.5.0
 
 ### Yenilikler

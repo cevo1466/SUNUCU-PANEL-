@@ -151,6 +151,9 @@ export async function runUnifiedHostingSelfTest(server: FastifyInstance): Promis
           createdMssqlDbs.push(String(body.databaseName));
           return send(200, { ok: true, database: body.databaseName, login: body.loginName, is_sysadmin: false });
         }
+        if (req.method === "POST" && p === "/v1/windows/mssql/databases/drop") {
+          return send(200, { ok: true, database: body.databaseName, login: body.loginName });
+        }
         return send(404, { error: `Bilinmeyen mock ajan yolu: ${req.method} ${p}` });
       });
     },

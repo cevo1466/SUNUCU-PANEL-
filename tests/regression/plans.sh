@@ -79,9 +79,14 @@ print(base64.b64encode(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',1,1
 request "$WORK/bos.jar" GET /api/branding; is 'kurulumdaki ad oturumsuz okunuyor' 'Deneme Paneli null' "$(json '"\(.name) \(.logo_url)"')"
 api_as "$CJ" PUT /api/branding '{"name":"Ele Gecirildi"}'; is 'müşteri değiştiremiyor' 403 "$CODE"
 api PUT /api/branding "{\"name\":null,\"logo\":\"$(printf '<svg onload="alert(1)"/>' | base64 -w0)\"}"; is 'SVG reddediliyor' 400 "$CODE"
+api PUT /api/branding "{\"name\":null,\"favicon\":\"$(printf '<svg onload="alert(1)"/>' | base64 -w0)\"}"; is 'favicon SVG reddediliyor' 400 "$CODE"
 api PUT /api/branding '{"name":"<b>ad</b>"}'; is 'addaki etiket reddediliyor' 400 "$CODE"
-must PUT /api/branding "{\"name\":\"Ornek Hosting\",\"logo\":\"$LOGO\"}"
+must PUT /api/branding "{\"name\":\"Ornek Hosting\",\"logo\":\"$LOGO\",\"logo_dark\":\"$LOGO\",\"favicon\":\"$LOGO\",\"login_logo\":\"$LOGO\"}"
 is 'logo aynı içerik ve türle geliyor' "image/png $(base64 -d <<<"$LOGO" | sha256sum | cut -c1-64)" "$(curl -sS -m 20 -o "$WORK/logo" -w '%{content_type}' "http://$IP$(json .logo_url)") $(sha256sum "$WORK/logo" | cut -c1-64)"
+is 'koyu logo, favicon ve giriş logosu dönüyor' 'true true true' "$(json '"\(.logo_dark_url!=null) \(.favicon_url!=null) \(.login_logo_url!=null)"')"
+is 'koyu logo servis ediliyor' 200 "$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "http://$IP$(json .logo_dark_url)")"
+is 'favicon servis ediliyor' 200 "$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "http://$IP$(json .favicon_url)")"
+is 'giriş logosu servis ediliyor' 200 "$(curl -sS -m 20 -o /dev/null -w '%{http_code}' "http://$IP$(json .login_logo_url)")"
 has 'giriş ekranı ve sekme yeni adı gösteriyor' '<title>Ornek Hosting</title>' "$(curl -sS -m 30 "http://$IP/login")"
 
 echo '» Yedek'
@@ -91,7 +96,9 @@ move_to_new_server
 api GET /api/plans; is 'yeni sunucuda paket yok' 0 "$(json '.plans|length')"
 must GET /api/backups/panel; must POST /api/backups/panel/restore "{\"name\":\"$(json '.backups[0].name')\"}"
 api GET /api/plans; is 'paket sınırlarıyla geri geldi' 'Baslangic 2 20 1 2 0 1' "$(json '.plans[0]|"\(.name) \(.max_domains) \(.disk_mb) \(.max_databases) \(.max_mail_accounts) \(.max_ftp_accounts) \(.max_cron_jobs)"')"
-request "$WORK/bos.jar" GET /api/branding; is 'panel adı ve logosu geri geldi' 'Ornek Hosting true' "$(json '"\(.name) \(.logo_url!=null)"')"
+request "$WORK/bos.jar" GET /api/branding; is 'panel adı ve logoları geri geldi' 'Ornek Hosting true true true true' "$(json '"\(.name) \(.logo_url!=null) \(.logo_dark_url!=null) \(.favicon_url!=null) \(.login_logo_url!=null)"')"
+must PUT /api/branding '{"reset":true}'
+request "$WORK/bos.jar" GET /api/branding; is 'varsayılan markaya dönünce kurulum adı korunur' 'Deneme Paneli false false false false' "$(json '"\(.name) \(.logo_url!=null) \(.logo_dark_url!=null) \(.favicon_url!=null) \(.login_logo_url!=null)"')"
 api GET /api/customers; is 'müşteri paketiyle geri geldi' 'domainsiz true' "$(json '.customers|map("\(.username) \(.plan_id!=null)")|join(",")')"
 
 echo '» Hesap silme'

@@ -69,7 +69,7 @@ install_limits() {
   command -v python3 >/dev/null || { echo 'UYARI: python3 yok; ayrı ortamların diski yalnız ölçülecek.' >&2; return 0; }
   cat > "/etc/systemd/system/$LIMITS.service" <<EOF
 [Unit]
-Description=Studio Panel ayri uygulama ortamlarinin disk siniri
+Description=Katvo ayri uygulama ortamlarinin disk siniri
 
 [Service]
 Type=oneshot
@@ -78,7 +78,7 @@ PrivateTmp=yes
 EOF
   cat > "/etc/systemd/system/$LIMITS.timer" <<EOF
 [Unit]
-Description=Studio Panel ayri uygulama ortamlarinin disk siniri
+Description=Katvo ayri uygulama ortamlarinin disk siniri
 
 [Timer]
 OnBootSec=2min

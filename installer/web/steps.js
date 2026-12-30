@@ -294,7 +294,7 @@ function twoFactor() {
   return box(notice("ok", t("admin.twofa_on"), "", h("div", { class: "row" }, remove)),
     state.codes && h("p", {}, t("admin.twofa_codes")),
     state.codes && h("ul", { class: "codes" }, state.codes.map((code) => h("li", {}, code))),
-    state.codes && button(t("admin.twofa_download"), () => download("studio-panel-kurtarma-kodlari.txt", `${state.codes.join("\n")}\n`), { symbol: "download" }));
+    state.codes && button(t("admin.twofa_download"), () => download("katvo-kurtarma-kodlari.txt", `${state.codes.join("\n")}\n`), { symbol: "download" }));
 }
 
 // --- servisler ---

@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { env } from "../env.js";
-import { brandNameSchema, imageType, MAX_LOGO_BYTES, saveBranding } from "./branding.js";
+import { brandNameSchema, faviconType, imageType, MAX_FAVICON_BYTES, MAX_LOGO_BYTES, saveBranding } from "./branding.js";
 import { type FinishedBackup, listRecorded, recordBackup } from "./backup-runs.js";
 import { policySchema, readPolicies, writePolicy } from "./backup-policy.js";
 import { automaticBackups, setBackupSchedule } from "./backup-schedule.js";
@@ -82,7 +82,15 @@ const stateSchema = z.object({
   ),
   /** Paketlerden önce alınmış yedekte yoktur. */
   plans: z.array(planSchema).optional(),
-  branding: z.object({ name: brandNameSchema.nullable(), logo: z.base64().max(Math.ceil(MAX_LOGO_BYTES / 3) * 4).nullable() }).nullish(),
+  branding: z
+    .object({
+      name: brandNameSchema.nullable(),
+      logo: z.base64().max(Math.ceil(MAX_LOGO_BYTES / 3) * 4 + 4).nullable(),
+      logo_dark: z.base64().max(Math.ceil(MAX_LOGO_BYTES / 3) * 4 + 4).nullable().optional(),
+      favicon: z.base64().max(Math.ceil(MAX_FAVICON_BYTES / 3) * 4 + 4).nullable().optional(),
+      login_logo: z.base64().max(Math.ceil(MAX_LOGO_BYTES / 3) * 4 + 4).nullable().optional(),
+    })
+    .nullish(),
   audit_events: z.array(
     z.object({
       created_at: timestamp,
@@ -140,7 +148,13 @@ async function readState(pg: Pool): Promise<PanelState> {
                     FROM subscriptions s WHERE s.user_id = users.id) AS subscription
             FROM users) u) AS users,
        (SELECT COALESCE(jsonb_agg(to_jsonb(p) ORDER BY p.id), '[]') FROM hosting_plans p) AS plans,
-       (SELECT jsonb_build_object('name', name, 'logo', translate(encode(logo, 'base64'), E'\\n', '')) FROM panel_branding) AS branding,
+       (SELECT jsonb_build_object(
+          'name', name,
+          'logo', translate(encode(logo, 'base64'), E'\\n', ''),
+          'logo_dark', translate(encode(logo_dark, 'base64'), E'\\n', ''),
+          'favicon', translate(encode(favicon, 'base64'), E'\\n', ''),
+          'login_logo', translate(encode(login_logo, 'base64'), E'\\n', '')
+        ) FROM panel_branding) AS branding,
        (SELECT COALESCE(jsonb_agg(e ORDER BY e.id), '[]') FROM (
           SELECT id, created_at, kind, actor, action, target, outcome, ip FROM audit_events) e) AS audit_events,
        (SELECT COALESCE(jsonb_agg(to_jsonb(b) - 'updated_at' ORDER BY b.scope), '[]') FROM backup_policies b) AS backup_policies,
@@ -280,7 +294,16 @@ export async function restorePanelBackup(pg: Pool, archiveName: string): Promise
   // Bu panelde seçilmiş ad ve logo korunur.
   if (state.branding && !(await pg.query("SELECT 1 FROM panel_branding")).rowCount) {
     const logo = state.branding.logo ? Buffer.from(state.branding.logo, "base64") : null;
-    await saveBranding(pg, { name: state.branding.name, logo: logo && imageType(logo) ? logo : null });
+    const logoDark = state.branding.logo_dark ? Buffer.from(state.branding.logo_dark, "base64") : null;
+    const favicon = state.branding.favicon ? Buffer.from(state.branding.favicon, "base64") : null;
+    const loginLogo = state.branding.login_logo ? Buffer.from(state.branding.login_logo, "base64") : null;
+    await saveBranding(pg, {
+      name: state.branding.name,
+      logo: logo && imageType(logo) ? logo : null,
+      logo_dark: logoDark && imageType(logoDark) ? logoDark : null,
+      favicon: favicon && faviconType(favicon) ? favicon : null,
+      login_logo: loginLogo && imageType(loginLogo) ? loginLogo : null,
+    });
     result.restored.push("panel adı ve logosu");
   }
   if (state.automatic_backups && !(await automaticBackups())) {

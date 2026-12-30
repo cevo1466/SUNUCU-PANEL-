@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { AppRow } from "./apps.js";
+import { panelName } from "./branding.js";
 import { emit } from "./entitlements.js";
 import { isNginxDeployed, isPublishPaused } from "./domain.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "./ftp.js";
@@ -330,11 +331,11 @@ export async function expiryRound(pg: Pool, onError: (err: unknown) => void, tod
         const [level, title, body] = texts[term.state];
         await pg.query("UPDATE subscriptions SET last_notice = $2 WHERE user_id = $1", [sub.user_id, mark]);
         await addNotice(pg, sub.user_id, level, title, body);
-        await addEvent(pg, sub.user_id, "Studio Panel", "notice", { state: term.state, renews_at: sub.renews_at });
+        await addEvent(pg, sub.user_id, panelName(), "notice", { state: term.state, renews_at: sub.renews_at });
         await sendTelegramMessage(formatAlertCard(level === "warning" ? "status" : "critical", "Abonelik süresi", [["Hesap", sub.username], ["Yenileme", sub.renews_at!], ["Durum", title]])).catch(onError);
       }
       if (term.state === "over" && sub.on_expiry === "suspend") {
-        const problems = await suspend(pg, sub.user_id, { effects: DEFAULT_EFFECTS, note: "Abonelik süresi ve ek süre doldu.", reason: "expired", actor: "Studio Panel" });
+        const problems = await suspend(pg, sub.user_id, { effects: DEFAULT_EFFECTS, note: "Abonelik süresi ve ek süre doldu.", reason: "expired", actor: panelName() });
         for (const problem of problems) onError(new Error(`Askı (${sub.username}): ${problem}`));
       }
     } catch (err) {

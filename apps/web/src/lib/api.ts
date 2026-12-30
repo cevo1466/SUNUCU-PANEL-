@@ -303,6 +303,49 @@ export interface AccountPlan {
   traffic?: CustomerDisk | null;
 }
 
+export interface DomainOverview {
+  domain_id: number;
+  hosting_platform: "linux" | "windows";
+  document_root: string;
+  server_ip: string | null;
+  system_user: string | null;
+  disk_bytes: number | null;
+  traffic_bytes: number | null;
+  traffic_requests: number | null;
+  measured_at: string;
+  counts: {
+    dns: number;
+    databases: number;
+    mail: number;
+    ftp: number;
+    cron: number;
+    aliases: number;
+    subdomains: number;
+    wordpress: number;
+    apps: number;
+    redis: number;
+    backups: number | null;
+  };
+  windows: {
+    site_name: string;
+    app_pool_name: string;
+    site_kind: string;
+    status: string;
+  } | null;
+  subscription: {
+    owner_id: number;
+    name: string;
+    status: "active" | "suspended";
+    plan_name: string | null;
+    owner_username: string | null;
+    renews_at: string | null;
+    disk_used_bytes: number | null;
+    disk_limit_mb: number | null;
+    traffic_used_bytes: number | null;
+    traffic_limit_gb: number | null;
+  } | null;
+}
+
 export interface DomainDeletePreview {
   domain_name: string;
   is_subdomain: boolean;
@@ -544,6 +587,10 @@ export interface AccountSession {
 export interface Branding {
   name: string;
   logo_url: string | null;
+  logo_dark_url?: string | null;
+  favicon_url?: string | null;
+  login_logo_url?: string | null;
+  is_custom?: boolean;
 }
 
 export interface ApiKey {
@@ -1160,6 +1207,8 @@ export interface PanelUpdateInfo {
       published_at: string | null;
       url: string | null;
     } | null;
+    development?: { version: string; available: boolean; maintenance: boolean; subject: string } | null;
+    development_error?: string | null;
     update_available: boolean;
     /** Sıradaki sürüm altyapıyı da değiştiriyor: siteler kısa süre kapanır. */
     maintenance: boolean;
@@ -1413,8 +1462,14 @@ export const api = {
     }),
   verifyLogin: (input: { challenge: string; code: string }) =>
     request<{ user: CurrentUser }>("/api/auth/login/verify", { method: "POST", body: JSON.stringify(input) }),
-  saveBranding: (input: { name: string | null; logo?: string | null }) =>
-    request<Branding>("/api/branding", { method: "PUT", body: JSON.stringify(input) }),
+  saveBranding: (input: {
+    name?: string | null;
+    logo?: string | null;
+    logo_dark?: string | null;
+    favicon?: string | null;
+    login_logo?: string | null;
+    reset?: boolean;
+  }) => request<Branding>("/api/branding", { method: "PUT", body: JSON.stringify(input) }),
   apiKeys: () => request<{ keys: ApiKey[] }>("/api/account/api-keys"),
   createApiKey: (input: { name: string; read_only: boolean; days: number | null; password: string }) =>
     request<{ key: ApiKey; token: string }>("/api/account/api-keys", { method: "POST", body: JSON.stringify(input) }),
@@ -2331,6 +2386,8 @@ export const api = {
     }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
+  domainOverview: (id: number, refresh = false) =>
+    request<DomainOverview>(`/api/domains/${id}/overview${refresh ? "?refresh=1" : ""}`),
   getRedis: (id: number) => request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`),
   enableRedis: (id: number, memory_mb: number) =>
     request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`, { method: "POST", body: JSON.stringify({ memory_mb }) }),

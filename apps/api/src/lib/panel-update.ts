@@ -9,11 +9,13 @@ import { env } from "../env.js";
  *
  * Güncellemeyi panel YAPMAZ: imaj derlemek ve konteyneri değiştirmek VDS'in
  * işi. Buradaki kod yalnız host'taki panel-updater.sh'ın yazdığı durumu okur ve
- * ona istek bırakır. Hangi kodun kurulacağına host karar verir; panel ele
- * geçirilse bile yayınlanmamış bir sürüm kurdurulamaz.
+ * ona istek bırakır. Hangi kodun kurulacağına host karar verir; geliştirme
+ * kanalı yalnız sunucuda açıkça etkinleştirilebilir.
  */
 
 const releaseVersion = z.string().regex(/^v\d+\.\d+\.\d+$/);
+
+const developmentVersion = z.string().regex(/^dev-[0-9a-f]{40}$/);
 
 const statusSchema = z.object({
   state: z.enum(["idle", "updating"]),
@@ -30,6 +32,10 @@ const statusSchema = z.object({
       url: z.string().nullable(),
     })
     .nullable(),
+  development: z.object({
+    version: developmentVersion, available: z.boolean(), maintenance: z.boolean(), subject: z.string(),
+  }).nullish(),
+  development_error: z.string().nullish(),
   update_available: z.boolean(),
   /** Sıradaki sürüm altyapıyı da değiştiriyor: siteler kısa süre kapanır. */
   maintenance: z.boolean().default(false),
@@ -48,7 +54,7 @@ const statusSchema = z.object({
 });
 export type PanelUpdateStatus = z.infer<typeof statusSchema>;
 
-export const installRequestSchema = z.object({ version: releaseVersion });
+export const installRequestSchema = z.object({ version: z.union([releaseVersion, developmentVersion]) });
 
 export class PanelUpdateError extends Error {
   constructor(
@@ -125,7 +131,10 @@ export async function requestUpdateCheck(): Promise<void> {
 
 export async function requestPanelUpdate(version: string): Promise<void> {
   const status = await requireIdle();
-  if (!status.update_available || status.latest?.version !== version) {
+  const allowed = version.startsWith("dev-")
+    ? status.development?.available && status.development.version === version
+    : status.update_available && status.latest?.version === version;
+  if (!allowed) {
     throw new PanelUpdateError("Bu sürüm artık kurulabilir değil. Sayfayı yenileyin.", 409);
   }
   await leaveRequest("update", version);

@@ -29,7 +29,7 @@ PROFILES = {
 }
 
 DEFAULTS = {
-    "panel_name": "Studio Panel",
+    "panel_name": "Katvo",
     "container_name": "core-panel",
     "shell_user": "devuser",
     "public_ip": "",
@@ -66,6 +66,11 @@ def clean_domain(value: str) -> str:
     return value[4:] if value.startswith("www.") else value
 
 
+def display_name(value: str) -> str:
+    """Eski kurulumdaki varsayılan adı, ortam dosyasını değiştirmeden göster."""
+    return DEFAULTS["panel_name"] if value == "Studio Panel" else value
+
+
 def normalize(raw: dict) -> dict:
     """Bilinmeyen alanı atar, metinleri kırpar, eksikleri varsayılanla doldurur."""
     config = dict(DEFAULTS)
@@ -79,6 +84,7 @@ def normalize(raw: dict) -> dict:
             config[key] = str(value).strip()[:300]
     for key in ("domain", "dns_primary_ns", "dns_secondary_ns"):
         config[key] = clean_domain(config[key])
+    config["panel_name"] = display_name(config["panel_name"])
     config["hostname"] = config["hostname"].lower()
     if config["profile"] in PROFILES:
         config.update(PROFILES[config["profile"]])

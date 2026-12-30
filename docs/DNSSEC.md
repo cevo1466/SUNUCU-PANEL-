@@ -39,7 +39,7 @@ v2.1.0'a dönmeden önce de aynı şekilde kapatın: eski sürüm imzalı bölge
 
 ## İkincil DNS
 
-İkinci bir Studio Panel sunucusu bölgelerin kopyasını yayınlar; birincil kapansa da alan adları çözülür.
+İkinci bir Katvo sunucusu bölgelerin kopyasını yayınlar; birincil kapansa da alan adları çözülür.
 
 1. Birincilde **DNS → İkincil DNS**: ikincinin adını (`ns2.ornek.com`) ve IP adresini yazın, eşleştirme kodunu alın.
 2. İkincide aynı sayfaya kodu yapıştırın.

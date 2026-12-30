@@ -553,7 +553,30 @@ export async function provisionWindowsDomainOnAgent(
   }
 }
 
-/** Alan adı silinirken bağlı Windows IIS sitesi ve havuzunu güvenli biçimde kaldırır. */
+/** Uzak silme doğrulanmadan yerel SQL kaydını kaldırma. */
+export async function cleanupWindowsDatabasesForDomain(pg: Db, domainId: number): Promise<void> {
+  const { rows } = await pg.query(
+    `SELECT db.id, db.server_id, db.db_name, db.login_name, db.database_guid, db.login_sid,
+            i.instance_name, i.tls_verified
+       FROM windows_mssql_databases db JOIN windows_mssql_instances i ON i.id = db.instance_id
+      WHERE db.domain_id = $1`, [domainId],
+  );
+  for (const row of rows) {
+    const { rows: [server] } = await pg.query<ManagedServerRow>(
+      "SELECT * FROM managed_servers WHERE id = $1 AND platform = 'windows'", [row.server_id],
+    );
+    if (!server?.enabled || !hasRealMtlsBundle(server)) {
+      throw new WindowsHostingError(409, "SQL Server bağlantısı etkin değil. Veritabanı silinemedi.");
+    }
+    const result = await callWindowsAgent<{ ok: boolean }>(server, "POST", "/windows/mssql/databases/drop", {
+      serverInstance: row.instance_name, databaseName: row.db_name, loginName: row.login_name,
+      databaseGuid: row.database_guid, loginSid: row.login_sid, trustServerCertificate: !row.tls_verified,
+    });
+    if (!result.ok) throw new WindowsHostingError(502, "SQL Server silme işlemini doğrulamadı.");
+    await pg.query("DELETE FROM windows_mssql_databases WHERE domain_id = $1 AND id = $2", [domainId, row.id]);
+  }
+}
+
 export async function cleanupWindowsSitesForDomain(pg: Pool, domainId: number): Promise<string[]> {
   const { rows } = await pg.query<{
     id: number;

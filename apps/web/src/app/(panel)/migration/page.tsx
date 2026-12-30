@@ -15,7 +15,7 @@ export default function MigrationsPage() {
   const data = useResource(migrations.list, 15_000);
   return (
     <>
-      <PageHeader title="Taşıma Merkezi" sub="cPanel, Plesk, DirectAdmin veya başka bir Studio Panel yedeğinden site taşıyın. Eski sunucu, siz DNS'i çevirene kadar yayında kalır." />
+      <PageHeader title="Taşıma Merkezi" sub="cPanel, Plesk, DirectAdmin veya başka bir Katvo yedeğinden site taşıyın. Eski sunucu, siz DNS'i çevirene kadar yayında kalır." />
       <Loaded resource={data} rows={5}>
         {({ migrations: list, inbox }) => (
           <div className="sp-stack">

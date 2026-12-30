@@ -44,7 +44,7 @@ copy_code() {
 write_unit() {
   cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=Studio Panel guvenlik servisi (guvenlik duvari, Fail2ban, SSH bilgisi)
+Description=Katvo guvenlik servisi (guvenlik duvari, Fail2ban, SSH bilgisi)
 # Bu servisler acilista kendi kurallarini yukler; panelinki onlardan sonra gelir.
 After=local-fs.target nftables.service ufw.service firewalld.service
 # Kayitli engeller, yayinlanan portlar acilmadan yerine konur.

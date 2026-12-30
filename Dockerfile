@@ -60,7 +60,7 @@ RUN find apps packages ops -type f \( -name '*.sh' -o -name '*.ts' -o -name '*.t
     && npm ci --no-audit --no-fund \
     && npm run build --workspace=apps/api
 
-ARG PANEL_DISPLAY_NAME="Studio Panel"
+ARG PANEL_DISPLAY_NAME="Katvo"
 ENV PANEL_DISPLAY_NAME="${PANEL_DISPLAY_NAME}" \
     NEXT_PUBLIC_PANEL_DISPLAY_NAME="${PANEL_DISPLAY_NAME}" \
     NEXT_TELEMETRY_DISABLED=1 \

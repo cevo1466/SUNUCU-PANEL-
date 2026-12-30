@@ -106,7 +106,7 @@ export async function uploadArchive(file: File, name: string, from: number, sign
 export const safeName = (name: string): string => name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/ı/g, "i").replace(/[^A-Za-z0-9._@+-]+/g, "-").replace(/^[^A-Za-z0-9]+/, "").slice(-190);
 
 export const PART_TEXT: Record<MigrationPart, string> = { files: "Dosyalar", databases: "Veritabanları", mail: "E-posta", dns: "DNS taslağı", ssl: "SSL", ftp: "FTP hesapları", cron: "Zamanlanmış görevler" };
-export const KIND_TEXT: Record<string, string> = { cpanel: "cPanel", plesk: "Plesk", directadmin: "DirectAdmin", studio: "Studio Panel", manual: "Dosya ve SQL" };
+export const KIND_TEXT: Record<string, string> = { cpanel: "cPanel", plesk: "Plesk", directadmin: "DirectAdmin", studio: "Katvo", manual: "Dosya ve SQL" };
 export const DOMAIN_KIND: Record<SourceDomain["kind"], string> = { ana: "Ana alan adı", ek: "Ek alan adı", alt: "Alt alan adı", site: "Site" };
 export const STATUS: Record<MigrationStatus, { label: string; tone: BadgeTone }> = {
   analyzing: { label: "Yedek okunuyor", tone: "info" }, ready: { label: "Eşleme bekliyor", tone: "warn" }, queued: { label: "Sırada", tone: "info" }, running: { label: "Taşınıyor", tone: "info" }, paused: { label: "Durduruldu", tone: "warn" },

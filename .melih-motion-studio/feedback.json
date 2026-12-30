@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "date": "2026-12-30",
+      "outcome": "accepted",
+      "subject": "Katvo marka kimliği, tam white-label ve v3.6.0 3 sütunlu alan adı ekranı",
+      "reason": "Mevcut DESIGN.md ve v3.6.0 tasarım sistemi korunarak Katvo logosu, Katvo Teşhis ve çoklu logo/favicon white-label ayarları entegre edildi.",
+      "evidence": [],
+      "metric": "",
+      "concept": null
+    }
+  ]
+}

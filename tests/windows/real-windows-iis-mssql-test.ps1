@@ -48,10 +48,14 @@ $env:SP_WIN_REQUIRE_MTLS = "0"
 
 $agentProc = Start-Process -FilePath "dotnet" -ArgumentList @((Join-Path $publishDir "StudioPanel.WindowsAgent.dll")) -PassThru -NoNewWindow
 try {
+  function Get-AgentHeaders {
+    @{ Authorization = "Bearer $token"; "X-SP-Timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString() }
+  }
+
   $ready = $false
   for ($i = 0; $i -lt 30; $i++) {
     try {
-      $h = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/health" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 2
+      $h = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/health" -Headers (Get-AgentHeaders) -TimeoutSec 2
       if ($h.ok) { $ready = $true; break }
     } catch { Start-Sleep -Milliseconds 500 }
   }
@@ -63,15 +67,21 @@ try {
     Fail "Yetkisiz istek 401 dönmeliydi"
   } catch { Pass "Yetkisiz istek 401 ile reddedildi" }
 
+  try {
+    Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/health" -Headers @{ Authorization = "Bearer $token" } -TimeoutSec 3 | Out-Null
+    Fail "Zaman damgası zorunlu olmalı"
+  } catch { Assert-Eq "Eksik zaman damgası" 401 ([int]$_.Exception.Response.StatusCode) }
+
+  $manual = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/features" -Method Post -Headers (Get-AgentHeaders) -ContentType "application/json" `
+    -Body (@{ iisStatic = $false; aspNetCoreBundle = $true; urlRewrite = $true; mssqlExpress = $true; licenseAccepted = $true } | ConvertTo-Json)
+  Assert-Eq "Elle kurulacak bileşenler başarı sayılmaz" "False" "$($manual.ok)"
+  Assert-Eq "Elle kurulacak bileşen sayısı" 3 $manual.pending_manual.Count
+
   # Süresi dolmuş zaman damgası (replay) reddi
   try {
     Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/health" -Headers @{ Authorization = "Bearer $token"; "X-SP-Timestamp" = "1000000000" } -TimeoutSec 3 | Out-Null
     Fail "Eski zaman damgalı istek reddedilmeliydi"
   } catch { Pass "Replay zaman damgası koruması çalıştı" }
-
-  function Get-AgentHeaders {
-    @{ Authorization = "Bearer $token"; "X-SP-Timestamp" = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds().ToString() }
-  }
 
   Write-Host "» 4) Salt okunur uyumluluk taraması ve 'Yalnız seçtiğimi kur' (statik IIS)"
   $compatBefore = Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/compatibility" -Headers (Get-AgentHeaders)
@@ -192,6 +202,17 @@ try {
     -Body (@{ serverInstance = $sqlInstance; databaseName = "StudioWinAppDb"; loginName = "studio_app_user"; password = $dbPwd; trustServerCertificate = $true } | ConvertTo-Json)
   Assert-Eq "MSSQL DB ve db_owner kullanıcı açıldı (sysadmin değil)" "False" "$($createdDb.is_sysadmin)"
 
+  foreach ($pair in @(
+    @{ databaseName = "StudioWinAppDb"; loginName = "studio_other_user" },
+    @{ databaseName = "StudioOtherDb"; loginName = "studio_app_user" }
+  )) {
+    try {
+      $body = $pair + @{ serverInstance = $sqlInstance; password = "Unused!Other1234"; trustServerCertificate = $true }
+      Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/mssql/databases" -Method Post -Headers (Get-AgentHeaders) -ContentType "application/json" -Body ($body | ConvertTo-Json) | Out-Null
+      Fail "Mevcut DB veya login reddedilmeliydi"
+    } catch { Assert-Eq "MSSQL ad çakışması" 422 ([int]$_.Exception.Response.StatusCode) }
+  }
+
   # Gerçek test verisi yaz (sqlcmd ile)
   $sqlcmdExtra = @()
   if ((sqlcmd -? 2>&1 | Out-String) -match '\s-C\b') { $sqlcmdExtra += '-C' }
@@ -217,9 +238,17 @@ try {
     -Body (@{ serverInstance = $sqlInstance; backupFileName = $bak.backup_file; targetDatabaseName = "StudioWinAppDb_Restored"; verifyTable = "StudioOrders"; trustServerCertificate = $true } | ConvertTo-Json)
   Assert-Eq "Farklı veritabanına gerçek geri yükleme ve örnek satır okuması doğrulandı" "2" "$($restored.sample_row_count)"
 
+  sqlcmd -S $sqlInstance -d master -E -b @sqlcmdExtra -Q "IF DB_ID('StudioWinAppDb_Restored') IS NOT NULL OR DB_ID('StudioOtherDb') IS NOT NULL OR SUSER_ID('studio_other_user') IS NOT NULL THROW 51000, 'Temizlenmeyen kaynak', 1;"
+  Assert-Eq "Geçici ve çakışan kaynaklar bırakılmadı" 0 $LASTEXITCODE
+
   # Özgün veritabanı da hâlâ bozulmadan duruyor
   $origCheck = (sqlcmd -S $sqlInstance -d StudioWinAppDb -E -h -1 -W @sqlcmdExtra -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM StudioOrders;") | Select-Object -First 1
   Assert-Eq "Özgün veritabanı verisi korundu" "2" "$($origCheck.Trim())"
+
+  $drop = @{ serverInstance = $sqlInstance; databaseName = "StudioWinAppDb"; loginName = "studio_app_user"; databaseGuid = $createdDb.database_guid; loginSid = $createdDb.login_sid; trustServerCertificate = $true }
+  Invoke-RestMethod -Uri "http://127.0.0.1:19445/v1/windows/mssql/databases/drop" -Method Post -Headers (Get-AgentHeaders) -ContentType "application/json" -Body ($drop | ConvertTo-Json) | Out-Null
+  sqlcmd -S $sqlInstance -d master -E -b @sqlcmdExtra -Q "IF DB_ID('StudioWinAppDb') IS NOT NULL OR SUSER_ID('studio_app_user') IS NOT NULL THROW 51000, 'Silinmeyen kaynak', 1;"
+  Assert-Eq "Kimliği doğrulanan DB ve login kaldırıldı" 0 $LASTEXITCODE
 }
 finally {
   if ($agentProc -and -not $agentProc.HasExited) { Stop-Process -Id $agentProc.Id -Force -ErrorAction SilentlyContinue }
