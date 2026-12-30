@@ -93,7 +93,6 @@ export function DomainPreviewColumn({
           className="sp-dom-shot"
           onClick={openTarget}
           disabled={previewBusy}
-          aria-label={!isWindows && domain.nginx_deployed ? `${domain.domain_name} sitesini DNS'siz önizle` : `${domain.domain_name} sitesini yeni sekmede aç`}
         >
           <span className="sp-dom-shot-bar" aria-hidden="true">
             <span className="sp-dom-shot-dots">
