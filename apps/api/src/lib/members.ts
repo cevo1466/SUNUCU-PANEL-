@@ -59,8 +59,9 @@ export function memberProblem(scope: MemberScope, method: string, route: string 
   let area: Area | undefined;
   if (route.startsWith("/api/domains/:id/")) {
     // Müşteri girişini yöneten uçlar listede yoktur, kapalı kalır.
-    area = DOMAIN_AREAS[route.split("/")[4]];
     if (scope.domains !== null && !scope.domains.includes(Number(params.id))) return "Bu alan adı için yetkiniz yok.";
+    if (reads(method) && route === "/api/domains/:id/overview") return null;
+    area = DOMAIN_AREAS[route.split("/")[4]];
   } else if (/^\/api\/wordpress(\/|$)/.test(route)) area = "wordpress";
   else if (/^\/api\/(apps|store)(\/|$)/.test(route)) area = "apps";
   if (!area) return refuse;

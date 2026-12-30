@@ -12,6 +12,7 @@ import {
   InvalidDomainError,
   createDomainDirectory,
   directoryExists,
+  domainRootPath,
   getOwnedDomain,
   isConfigGenerated,
   isNginxDeployed,
@@ -22,7 +23,7 @@ import { renderVhostConfig } from "../lib/nginxTemplate.js";
 import { readRuntime, type RuntimeType } from "../lib/runtime.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { ensureIsolatedForPhp, IsolationError, releaseSharedPool, usesSharedPhp } from "../lib/isolation.js";
-import { anyIsolated, isIsolated, siteUserCtl } from "../lib/site-user.js";
+import { anyIsolated, isIsolated, siteUid, siteUserCtl } from "../lib/site-user.js";
 import { env } from "../env.js";
 import { generateDbPassword } from "../lib/databases.js";
 import { resolveCloudflareForActor } from "../lib/customer-cloudflare.js";
@@ -198,6 +199,188 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       total_bytes: measured.reduce((sum, item) => sum + (item.bytes ?? 0), 0),
       measured_count: measured.length,
       total_count: items.length,
+    };
+  });
+
+  /**
+   * Tek bir alan adının genel bakış özeti: bu sitenin kendi disk/trafik kullanımı,
+   * gerçek hedef sunucu IP'si, sistem kullanıcısı, izinli araç sayıları ve abonelik özeti.
+   * Abonelik toplamı ile bu alan adının kendi kullanımı ayrı alanlarda döner; yetkisiz veri gönderilmez.
+   */
+  fastify.get("/api/domains/:id/overview", async (request, reply) => {
+    const actor = request.currentUser!;
+    const id = parseIdParam((request.params as { id: string }).id);
+    if (id === null) {
+      reply.code(400);
+      return { error: "Geçersiz alan adı numarası." };
+    }
+    const owned = await getOwnedDomain(fastify.pg, id, actor.id, actor.role);
+    if (!owned) {
+      reply.code(404);
+      return { error: "Alan adı bulunamadı." };
+    }
+    const refresh = (request.query as { refresh?: string } | undefined)?.refresh === "1";
+
+    const { rows: domRows } = await fastify.pg.query<{
+      id: number;
+      user_id: number;
+      domain_name: string;
+      directory_path: string;
+      hosting_platform: "linux" | "windows";
+      windows_server_id: number | null;
+      linux_server_id: number | null;
+      owner_username: string;
+      owner_role: Role;
+      plan_name: string | null;
+      disk_mb: number | null;
+      traffic_gb: number | null;
+      suspended_at: string | null;
+      renews_at: string | null;
+    }>(
+      `SELECT d.id, d.user_id, d.domain_name, d.directory_path, d.hosting_platform, d.windows_server_id, d.linux_server_id,
+              u.username AS owner_username, u.role AS owner_role,
+              p.name AS plan_name, p.disk_mb, p.traffic_gb,
+              s.suspended_at, to_char(s.renews_at, 'YYYY-MM-DD') AS renews_at
+         FROM domains d
+         JOIN users u ON u.id = d.user_id
+         LEFT JOIN account_plan(d.user_id) p ON TRUE
+         LEFT JOIN subscriptions s ON s.user_id = d.user_id
+        WHERE d.id = $1`,
+      [id],
+    );
+    const dom = domRows[0];
+    if (!dom) {
+      reply.code(404);
+      return { error: "Alan adı bulunamadı." };
+    }
+
+    const isWindows = dom.hosting_platform === "windows";
+    const month = new Date().toISOString().slice(0, 7);
+
+    const [diskEntries, trafficRes, countsRes, winRes, remoteSrvRes, acctTotalsRes] = await Promise.all([
+      isWindows ? Promise.resolve([]) : domainsDiskUsage([dom.domain_name], { refresh }).catch(() => []),
+      fastify.pg.query<{ bytes: string; requests: string }>(
+        "SELECT COALESCE(bytes, 0)::text AS bytes, COALESCE(requests, 0)::text AS requests FROM domain_traffic WHERE user_id = $1 AND domain_name = $2 AND month = $3 LIMIT 1",
+        [dom.user_id, dom.domain_name, month],
+      ),
+      fastify.pg.query<{
+        dns: number;
+        databases: number;
+        mssql_databases: number;
+        mail: number;
+        ftp: number;
+        cron: number;
+        aliases: number;
+        subdomains: number;
+        wordpress: number;
+        apps: number;
+        redis: number;
+      }>(
+        `SELECT
+           (SELECT COUNT(*)::int FROM dns_records WHERE domain_id = $1) AS dns,
+           (SELECT COUNT(*)::int FROM panel_databases WHERE domain_id = $1) AS databases,
+           (SELECT COUNT(*)::int FROM windows_mssql_databases WHERE domain_id = $1) AS mssql_databases,
+           (SELECT COUNT(*)::int FROM mail_accounts WHERE domain_id = $1) AS mail,
+           (SELECT COUNT(*)::int FROM ftp_accounts WHERE domain_id = $1) AS ftp,
+           (SELECT COUNT(*)::int FROM cron_jobs WHERE domain_id = $1) AS cron,
+           (SELECT COUNT(*)::int FROM domain_aliases WHERE domain_id = $1) AS aliases,
+           (SELECT COUNT(*)::int FROM domains WHERE parent_id = $1) AS subdomains,
+           (SELECT COUNT(*)::int FROM wordpress_sites WHERE domain_id = $1) AS wordpress,
+           (SELECT COUNT(*)::int FROM apps WHERE domain_id = $1) AS apps,
+           (SELECT COUNT(*)::int FROM domain_redis WHERE domain_id = $1) AS redis`,
+        [id],
+      ),
+      isWindows
+        ? fastify.pg.query<{ site_name: string; app_pool_name: string; site_kind: string; physical_path: string; status: string }>(
+            "SELECT site_name, app_pool_name, site_kind, physical_path, status FROM windows_sites WHERE domain_id = $1 LIMIT 1",
+            [id],
+          )
+        : Promise.resolve({ rows: [] }),
+      fastify.pg.query<{ public_ip: string | null; host: string; platform: string }>(
+        `SELECT s.public_ip, s.host, s.platform FROM managed_servers s
+          WHERE s.id = COALESCE($1, $2, (SELECT server_id FROM apps WHERE domain_id = $3 AND server_id IS NOT NULL LIMIT 1))
+          LIMIT 1`,
+        [dom.windows_server_id, dom.linux_server_id, id],
+      ),
+      fastify.pg.query<{ disk_bytes: string | null; traffic_bytes: string | null }>(
+        `SELECT
+           (SELECT CASE
+              WHEN web IS NULL AND mail IS NULL AND mysql IS NULL AND postgres IS NULL AND apps IS NULL AND volumes IS NULL THEN NULL
+              ELSE (COALESCE(web, 0) + COALESCE(mail, 0) + COALESCE(mysql, 0) + COALESCE(postgres, 0) + COALESCE(apps, 0) + COALESCE(volumes, 0))::text
+            END
+            FROM account_usage WHERE user_id = $1 ORDER BY day DESC LIMIT 1) AS disk_bytes,
+           (SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE COALESCE(SUM(bytes), 0)::text END
+            FROM domain_traffic WHERE user_id = $1 AND month = $2) AS traffic_bytes`,
+        [dom.user_id, month],
+      ).catch(() => ({ rows: [{ disk_bytes: null, traffic_bytes: null }] })),
+    ]);
+
+    const backupsList = await localTarget.list(dom.domain_name).catch(() => null);
+    const remoteSrv = remoteSrvRes.rows[0] ?? null;
+    // Uzak veya Windows sitede asla merkezi Linux sunucunun IP adresini gösterme!
+    const siteIp = remoteSrv
+      ? (remoteSrv.public_ip ?? (actor.role === "admin" ? remoteSrv.host : null))
+      : isWindows
+        ? null
+        : (env.SERVER_PUBLIC_IP ?? null);
+
+    const winSite = winRes.rows[0] ?? null;
+    const uid = isWindows ? null : siteUid(dom.domain_name);
+    const systemUser = isWindows ? (winSite?.app_pool_name ?? null) : uid !== null ? `sp${uid}` : null;
+
+    const rootBase = isWindows ? "" : domainRootPath(dom.domain_name);
+    const linuxDocRoot = !isWindows && dom.directory_path.startsWith(`${rootBase}/`)
+      ? `/${dom.directory_path.slice(rootBase.length + 1)}`
+      : "/";
+
+    const counts = countsRes.rows[0];
+    const showSubscription = !actor.member && (actor.role === "admin" || actor.role === "reseller" || actor.id === dom.user_id);
+
+    return {
+      domain_id: dom.id,
+      hosting_platform: dom.hosting_platform,
+      document_root: isWindows ? (winSite?.physical_path ?? "/wwwroot") : linuxDocRoot,
+      server_ip: siteIp,
+      system_user: systemUser,
+      disk_bytes: typeof diskEntries[0]?.bytes === "number" ? diskEntries[0].bytes : null,
+      traffic_bytes: trafficRes.rows[0] ? Number(trafficRes.rows[0].bytes) : null,
+      traffic_requests: trafficRes.rows[0] ? Number(trafficRes.rows[0].requests) : null,
+      measured_at: new Date().toISOString(),
+      counts: {
+        dns: counts.dns,
+        databases: isWindows ? counts.mssql_databases : counts.databases,
+        mail: counts.mail,
+        ftp: counts.ftp,
+        cron: counts.cron,
+        aliases: counts.aliases,
+        subdomains: counts.subdomains,
+        wordpress: counts.wordpress,
+        apps: counts.apps,
+        redis: counts.redis,
+        backups: backupsList ? backupsList.length : null,
+      },
+      windows: winSite
+        ? {
+            site_name: winSite.site_name,
+            app_pool_name: winSite.app_pool_name,
+            site_kind: winSite.site_kind,
+            status: winSite.status,
+          }
+        : null,
+      subscription: showSubscription
+        ? {
+            owner_id: dom.user_id,
+            name: dom.domain_name,
+            status: dom.suspended_at ? ("suspended" as const) : ("active" as const),
+            plan_name: dom.plan_name,
+            owner_username: actor.role === "admin" || actor.role === "reseller" || actor.id === dom.user_id ? dom.owner_username : null,
+            renews_at: dom.renews_at,
+            disk_used_bytes: acctTotalsRes.rows[0]?.disk_bytes != null ? Number(acctTotalsRes.rows[0].disk_bytes) : null,
+            disk_limit_mb: dom.disk_mb,
+            traffic_used_bytes: acctTotalsRes.rows[0]?.traffic_bytes != null ? Number(acctTotalsRes.rows[0].traffic_bytes) : null,
+            traffic_limit_gb: dom.traffic_gb,
+          }
+        : null,
     };
   });
 

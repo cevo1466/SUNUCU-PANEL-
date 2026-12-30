@@ -6,6 +6,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from "next/navigat
 import { api, ApiError, type CurrentUser, type Domain } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Note } from "@/components/ui/Bits";
+import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { SimpleViewContext, useSimpleView } from "./simpleView";
 import { Drawer, Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -37,11 +38,19 @@ export function useShell(): ShellContextValue {
 }
 
 const DOMAIN_KEY = "studio-panel:domain";
+const DOMAIN_NAV_KEY = "studio-panel:domain-nav-open";
 function remembered(): number | null {
   try {
     return Number(localStorage.getItem(DOMAIN_KEY)) || null;
   } catch {
     return null;
+  }
+}
+function rememberedDomainNavOpen(): boolean {
+  try {
+    return localStorage.getItem(DOMAIN_NAV_KEY) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -60,6 +69,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [serverIp, setServerIp] = useState<string | null>(null);
   const [dbState, setDbState] = useState<DbState>("idle");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [domainNavOpen, setDomainNavOpen] = useState(false);
   const [appsModule, setAppsModule] = useState(false);
   const [lastDomain, setLastDomain] = useState<number | null>(null);
   // Oturum çözülene kadar sayfa içeriği ÇİZİLMEZ. middleware.ts çerezi olmayanı sunucuda çeviriyor; bu, çerezi olup
@@ -83,6 +93,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false;
     setLastDomain(remembered());
+    setDomainNavOpen(rememberedDomainNavOpen());
     setSession("loading");
     api.me().then(
       (me) => {
@@ -177,6 +188,15 @@ export function AppShell({ children }: { children: ReactNode }) {
     [user, domains, domainsError, serverIp, appsModule, reloadDomains, domain, selectDomain],
   );
 
+  const toggleDomainNav = useCallback((open: boolean) => {
+    setDomainNavOpen(open);
+    try {
+      localStorage.setItem(DOMAIN_NAV_KEY, open ? "1" : "0");
+    } catch {
+      /* tercih kaydedilemese de bu oturumda geçerli */
+    }
+  }, []);
+
   async function logout() {
     try {
       await api.logout();
@@ -205,6 +225,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
+  const isDomainDetail = /^\/domains\/\d+$/.test(pathname);
+  const navCollapsed = isDomainDetail && !domainNavOpen;
+
   const nav = { pathname, domainCount: domains?.length ?? null, dbState, user, appsModule };
   return (
     <SimpleViewContext.Provider value={simple}>
@@ -212,8 +235,20 @@ export function AppShell({ children }: { children: ReactNode }) {
         <a className="sp-skip" href="#icerik">
           İçeriğe geç
         </a>
-        <div className="sp-shell">
-          <Sidebar {...nav} />
+        <div className={`sp-shell${navCollapsed ? " sp-shell--nav-collapsed" : ""}`}>
+          <Sidebar {...nav} onCollapse={isDomainDetail ? () => toggleDomainNav(false) : undefined} />
+          {navCollapsed && (
+            <button
+              type="button"
+              className="sp-nav-handle"
+              onClick={() => toggleDomainNav(true)}
+              aria-label="Ana menüyü aç"
+              aria-expanded={false}
+              title="Ana menüyü aç"
+            >
+              <ChevronRightIcon aria-hidden="true" />
+            </button>
+          )}
           {drawerOpen && <Drawer {...nav} onClose={() => setDrawerOpen(false)} />}
           <div className="sp-main" inert={drawerOpen}>
             <Topbar onOpenMenu={() => setDrawerOpen(true)} menuOpen={drawerOpen} onLogout={logout} />
