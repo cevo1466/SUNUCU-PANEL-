@@ -251,15 +251,18 @@ async function main() {
     }
 
     // 3) Açık & koyu tema WCAG 2.2 AA (axe-core) ve koyu tema görüntüleri
-    const axeRoutes = ["/dashboard", "/domains", `/domains/${D_ATOLYE}`, `/domains/${D_ATOLYE}?tab=dns`, `/domains/${D_ATOLYE}?tab=mail`, "/customers", "/backups", "/diagnosis", "/license", "/tools", "/tools/modules", "/apps/new", "/security/ssh"];
+    const axeRoutes = ["/dashboard", "/domains", `/domains/${D_ATOLYE}`, `/domains/${D_ATOLYE}?tab=dns`, `/domains/${D_ATOLYE}?tab=mail`, "/customers", "/backups", "/diagnosis", "/license", "/tools", "/tools/modules", "/apps/new", "/security/ssh", "/settings"];
     for (const theme of ["light", "dark"]) {
       const s = await openContext(browser, { width: 1280, theme, lang: "tr", email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
       for (const route of axeRoutes) {
         await visit(s.page, route);
         await runAxe(s.page, `yönetici ${route} (1280px, ${theme})`);
-        if (theme === "dark" && (route === "/dashboard" || route === "/domains" || route === `/domains/${D_ATOLYE}` || route === "/customers" || route === "/diagnosis" || route === "/tools/modules" || route === "/apps/new")) {
+        if (theme === "dark" && (route === "/dashboard" || route === "/domains" || route === `/domains/${D_ATOLYE}` || route === "/customers" || route === "/diagnosis" || route === "/tools/modules" || route === "/apps/new" || route === "/settings")) {
           const slug = route === `/domains/${D_ATOLYE}` ? "domain-detail" : route.slice(1).replaceAll("/", "-");
           await capture(s.page, `admin-${slug}-1280-dark`, { role: "admin", route, width: 1280, theme });
+        }
+        if (theme === "light" && route === "/settings") {
+          await capture(s.page, "admin-settings-1280-light", { role: "admin", route, width: 1280, theme });
         }
         s.clearErrors();
       }
@@ -367,7 +370,7 @@ async function main() {
     // 7) İngilizce: yönetici, müşteri ve ekip üyesi (eksik çeviri ve bilinen kusurlar)
     {
       const enAdmin = await openContext(browser, { width: 1280, theme: "light", lang: "en", email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
-      for (const route of ["/dashboard", "/domains", `/domains/${D_ATOLYE}`, `/domains/${D_ATOLYE}?tab=start`, `/domains/${D_ATOLYE}?tab=web`, `/domains/${D_ATOLYE}?tab=databases`, `/domains/${D_ATOLYE}?tab=backups`, "/customers", "/license", "/tools/modules", "/security/ssh"]) {
+      for (const route of ["/dashboard", "/domains", `/domains/${D_ATOLYE}`, `/domains/${D_ATOLYE}?tab=start`, `/domains/${D_ATOLYE}?tab=web`, `/domains/${D_ATOLYE}?tab=databases`, `/domains/${D_ATOLYE}?tab=backups`, "/customers", "/license", "/tools/modules", "/security/ssh", "/settings"]) {
         await visit(enAdmin.page, route);
         const missing = await enAdmin.page.evaluate(() => window.__spMissing?.() ?? []);
         ok(`İngilizce yönetici ${route}: çevrilmemiş Türkçe yok`, missing.length === 0, JSON.stringify(missing.slice(0, 8)));

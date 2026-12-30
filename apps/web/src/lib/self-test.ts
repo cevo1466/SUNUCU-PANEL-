@@ -44,19 +44,22 @@ test("Katvo ilk kurulum ve eski varsayılan ad için kullanılır", () => {
   assert.equal(installedPanelName(), "Katvo");
   assert.equal(installedPanelName(""), "Katvo");
   assert.equal(installedPanelName("Studio Panel"), "Katvo");
+  assert.equal(installedPanelName("Eko Panel"), "Eko Panel");
   assert.equal(installedPanelName("Deneme Paneli"), "Deneme Paneli");
 });
 
-test("özel marka ve yüklenen logo menüde ve sekmede önceliklidir", () => {
-  const custom = { name: "Deneme Paneli", logo_url: null };
+test("özel marka ve yüklenen logo/favicon menüde ve sekmede önceliklidir", () => {
+  const custom = { name: "Eko Panel", logo_url: null };
   const builtin = { name: "Katvo", logo_url: null };
   assert.equal(hasProductLogo(custom), false);
   assert.equal(brandIcon(custom), null);
   assert.match(brandIcon(builtin) ?? "", /^data:image\/svg\+xml,/);
   const logo_url = "/api/branding/logo?v=5";
+  const favicon_url = "/api/branding/favicon?v=9";
   for (const brand of [custom, builtin]) {
     assert.equal(hasProductLogo({ ...brand, logo_url }), false);
     assert.equal(brandIcon({ ...brand, logo_url }), logo_url);
+    assert.equal(brandIcon({ ...brand, logo_url, favicon_url }), favicon_url);
   }
 });
 

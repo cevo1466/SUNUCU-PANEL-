@@ -587,6 +587,10 @@ export interface AccountSession {
 export interface Branding {
   name: string;
   logo_url: string | null;
+  logo_dark_url?: string | null;
+  favicon_url?: string | null;
+  login_logo_url?: string | null;
+  is_custom?: boolean;
 }
 
 export interface ApiKey {
@@ -1456,8 +1460,14 @@ export const api = {
     }),
   verifyLogin: (input: { challenge: string; code: string }) =>
     request<{ user: CurrentUser }>("/api/auth/login/verify", { method: "POST", body: JSON.stringify(input) }),
-  saveBranding: (input: { name: string | null; logo?: string | null }) =>
-    request<Branding>("/api/branding", { method: "PUT", body: JSON.stringify(input) }),
+  saveBranding: (input: {
+    name?: string | null;
+    logo?: string | null;
+    logo_dark?: string | null;
+    favicon?: string | null;
+    login_logo?: string | null;
+    reset?: boolean;
+  }) => request<Branding>("/api/branding", { method: "PUT", body: JSON.stringify(input) }),
   apiKeys: () => request<{ keys: ApiKey[] }>("/api/account/api-keys"),
   createApiKey: (input: { name: string; read_only: boolean; days: number | null; password: string }) =>
     request<{ key: ApiKey; token: string }>("/api/account/api-keys", { method: "POST", body: JSON.stringify(input) }),

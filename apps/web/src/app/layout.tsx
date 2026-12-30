@@ -26,8 +26,16 @@ import "./globals.css";
 
 export async function generateMetadata(): Promise<Metadata> {
   const brand = await readBranding();
-  const icon = brandIcon(brand);
-  return { title: brand.name, description: "Web hosting kontrol paneli", ...(icon && { icons: { icon } }) };
+  const icon = brandIcon(brand) ?? "/favicon.ico";
+  return {
+    title: brand.name,
+    description: "Web hosting kontrol paneli",
+    icons: {
+      icon,
+      shortcut: brand.favicon_url ?? "/favicon.ico",
+      apple: brand.favicon_url ?? "/apple-touch-icon.png",
+    },
+  };
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

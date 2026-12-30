@@ -99,7 +99,7 @@ export function DomainSideColumn({
     ...(allowedTabs.has("cron")
       ? [{ id: "cron", label: "Zamanlanmış görevler", icon: "cron" as const, tab: "cron" as const, count: counts?.cron ?? null }]
       : []),
-    ...(allowedTabs.has("diagnosis") ? [{ id: "diagnosis", label: "Studio Teşhis", icon: "diagnosis" as const, tab: "diagnosis" as const }] : []),
+    ...(allowedTabs.has("diagnosis") ? [{ id: "diagnosis", label: "Katvo Teşhis", icon: "diagnosis" as const, tab: "diagnosis" as const }] : []),
   ];
 
   const shortcuts = candidates.slice(0, 9);

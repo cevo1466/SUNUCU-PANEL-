@@ -7,7 +7,7 @@
 
 Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten Türkçe öncelikli hosting paneli (Türkçe ve İngilizce arayüz). Ayırt edici özelliği, bir alan adının sorununu kanıtıyla açıklayan ve onaylı onarım sunan **Katvo Teşhis**'tir. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
 
-Önceki adı Studio Panel olan projenin varsayılan adı artık **Katvo**. Özel ad ve logolar korunur. Yönetici hesabınızla **Araçlar ve ayarlar → Panel ayarları → Ad ve logo** bölümünden kendi markanızı seçebilirsiniz. Servis adları, kurulum dizinleri ve yedek biçimleri değişmedi.
+Önceki adı Studio Panel olan projenin varsayılan adı artık **Katvo**. Özel ad ve logolar korunur. Yönetici hesabınızla **Araçlar ve ayarlar → Panel ayarları → Ad ve logo** bölümünden panel adı, açık/koyu tema logosu, giriş ekranı logosu ve favicon'u canlı önizleme ile özelleştirebilirsiniz. Marka kullanım kılavuzu ve tüm logo/simge dosyaları: [BRAND.md](docs/brand/BRAND.md) · [katvo-brand-kit.zip](docs/brand/katvo-brand-kit.zip). Servis adları, kurulum dizinleri ve yedek biçimleri değişmedi.
 
 ![Kurulum sihirbazı, ilerleme ekranı](docs/images/kurulum-ilerleme.webp)
 

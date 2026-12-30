@@ -331,7 +331,7 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
           ]
         : []),
       ...(allowedTabs.has("diagnosis")
-        ? [{ id: "diagnosis", label: "Studio Teşhis", icon: "diagnosis" as const, tab: "diagnosis" as const }]
+        ? [{ id: "diagnosis", label: "Katvo Teşhis", icon: "diagnosis" as const, tab: "diagnosis" as const }]
         : []),
       ...(allowedTabs.has("access")
         ? [

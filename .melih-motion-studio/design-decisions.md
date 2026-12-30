@@ -18,3 +18,4 @@ Kullanıcının kabul ettiği, reddettiği veya revize ettirdiği her tasarım: 
 
 | Tarih | Öğe | Sonuç | Neden | Kanıt | Ölçüm | Konsept |
 | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-30 | Katvo marka kimliği, tam white-label ve v3.6.0 3 sütunlu alan adı ekranı | kabul | Mevcut DESIGN.md ve v3.6.0 tasarım sistemi korunarak Katvo logosu, Katvo Teşhis ve çoklu logo/favicon white-label ayarları entegre edildi. | — | — | — |
