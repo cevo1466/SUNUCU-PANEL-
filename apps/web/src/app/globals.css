@@ -2843,7 +2843,10 @@ a { color: inherit; text-decoration: none; }
   border-radius: var(--sp-radius);
   background: transparent;
   color: var(--sp-ink-muted);
-  transition: background-color var(--sp-dur-fast) ease, color var(--sp-dur-fast) ease;
+  transition:
+    background-color var(--sp-dur-fast) ease,
+    color var(--sp-dur-fast) ease,
+    transform var(--sp-dur-fast) var(--sp-ease-out);
 }
 .sp-dom-head-icon svg {
   width: 18px;
@@ -3644,6 +3647,7 @@ a { color: inherit; text-decoration: none; }
   .sp-dom-workspace {
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 16px;
   }
   .sp-dom-content {
@@ -3686,6 +3690,7 @@ a { color: inherit; text-decoration: none; }
   }
   .sp-dom-tabs {
     gap: 14px;
+    padding-right: 12px;
   }
   .sp-dom-tab {
     min-height: 36px;

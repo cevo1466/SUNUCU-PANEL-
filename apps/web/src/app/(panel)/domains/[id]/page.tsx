@@ -154,6 +154,7 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
   useEffect(() => {
     let cancelled = false;
     setOverview(null);
+    setRefreshing(false);
     setOverviewLoading(true);
     api
       .domainOverview(domain.id, false)
@@ -456,17 +457,19 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
     [open, overviewTabs],
   );
 
+  const hasSelectedOverviewTab = overviewTabs.some((item) => item.selected);
+
   const tabBar = (
     <div className="sp-dom-tabs-bar">
       <div className="sp-dom-tabs" role="tablist" aria-label="Araç grupları" onKeyDown={onTabKeyDown}>
-        {overviewTabs.map((item) => (
+        {overviewTabs.map((item, index) => (
           <button
             key={item.id}
             type="button"
             role="tab"
             data-dom-tab={item.id}
             aria-selected={item.selected}
-            tabIndex={item.selected ? 0 : -1}
+            tabIndex={item.selected || (!hasSelectedOverviewTab && index === 0) ? 0 : -1}
             className="sp-dom-tab"
             onClick={() => open(item.id)}
           >
