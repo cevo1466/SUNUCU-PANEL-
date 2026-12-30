@@ -401,6 +401,7 @@ export async function provisionDefaultDns(
   pg: { query: (text: string, params?: unknown[]) => Promise<unknown> },
   domainId: number,
   domainName: string,
+  serverIpOverride?: string | null,
 ): Promise<{ warnings: string[] }> {
   const warnings: string[] = [];
   let dkimTxtValue = "";
@@ -412,7 +413,7 @@ export async function provisionDefaultDns(
   }
 
   const { records, warnings: buildWarnings } = buildDefaultDnsRecords(domainName, {
-    serverIp: env.SERVER_PUBLIC_IP ?? null,
+    serverIp: serverIpOverride || env.SERVER_PUBLIC_IP || null,
     dkimTxtValue: dkimTxtValue || "v=DKIM1; k=rsa; p=",
     panelHost: env.PANEL_HOSTNAME,
   });

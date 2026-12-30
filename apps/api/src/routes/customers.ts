@@ -368,6 +368,8 @@ const customersRoutes: FastifyPluginAsync = async (fastify) => {
         "UPDATE apps SET user_id = NULL, github_app_id = NULL, token_encrypted = NULL, webhook_encrypted = NULL, redeploy = FALSE WHERE user_id = $1",
         [customerId],
       );
+      await client.query("UPDATE windows_sites SET user_id = $1 WHERE user_id = $2", [actor.id, customerId]);
+      await client.query("UPDATE windows_mssql_databases SET user_id = $1 WHERE user_id = $2", [actor.id, customerId]);
       await client.query("UPDATE domains SET user_id = $1 WHERE user_id = $2", [actor.id, customerId]);
       await client.query("DELETE FROM users WHERE id = $1", [customerId]);
       await client.query("COMMIT");

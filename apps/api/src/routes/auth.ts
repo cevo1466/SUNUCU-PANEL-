@@ -65,6 +65,7 @@ interface LoginUser {
   username: string;
   email: string;
   role: Role;
+  suspended?: string | null;
 }
 
 const authRoutes: FastifyPluginAsync = async (fastify) => {
@@ -178,11 +179,16 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(410);
       return { error: "Doğrulama süresi doldu. Parolanızla yeniden giriş yapın." };
     }
-    const { rows } = await fastify.pg.query("SELECT id, username, email, role FROM users WHERE id = $1", [userId]);
+    const { rows } = await fastify.pg.query("SELECT id, username, email, role, account_suspended(COALESCE(owner_id, id), 'panel') AS suspended FROM users WHERE id = $1", [userId]);
     const user = rows[0] as LoginUser | undefined;
     if (!user) {
       reply.code(410);
       return { error: "Doğrulama süresi doldu. Parolanızla yeniden giriş yapın." };
+    }
+    if (user.suspended === "closed") {
+      dropChallenge(challenge);
+      await recordAuth(fastify, request, "login.refused", { actor: user.email, userId, outcome: "denied" });
+      return reply.code(403).send({ error: "Aboneliğiniz askıda ve panel girişi kapalı. Hosting sağlayıcınızla görüşün." });
     }
     if (secondFactorLimited(userId)) {
       reply.code(429);
@@ -216,6 +222,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get("/api/auth/me", async (request, reply) => {
     if (!request.currentUser) {
+      if (request.cookies[SESSION_COOKIE_NAME] !== undefined) reply.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
       reply.code(401);
       return { error: "Yetkisiz" };
     }

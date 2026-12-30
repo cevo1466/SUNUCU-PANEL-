@@ -10,7 +10,7 @@ import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
 import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { MAX_IMPORT_BYTES, importSqlDump } from "../lib/db-import.js";
 import { env } from "../env.js";
-import { planned } from "../lib/plans.js";
+import { diskGuard, planned } from "../lib/plans.js";
 import { invalidInput } from "../lib/validation.js";
 import {
   DatabaseError,
@@ -166,7 +166,7 @@ const databasesRoutes: FastifyPluginAsync = async (fastify) => {
    * uzerinden dokum vermek execFile ile mumkun degil (`input` secenegi yok)
    * ve daha once tam olarak bu yuzden surec girdi beklerken asili kalmisti.
    */
-  fastify.post("/api/domains/:id/databases/:dbId/import", async (request, reply) => {
+  fastify.post("/api/domains/:id/databases/:dbId/import", { preHandler: diskGuard(fastify) }, async (request, reply) => {
     const found = await lookup(request, reply);
     if (!found) return reply;
 

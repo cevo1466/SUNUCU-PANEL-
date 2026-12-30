@@ -21,6 +21,11 @@ public sealed record MssqlCreateDbRequest(
     string? AdminPassword = null
 );
 
+public sealed record MssqlDropRequest(
+    string ServerInstance, string DatabaseName, string LoginName,
+    Guid? DatabaseGuid, string? LoginSid, bool TrustServerCertificate = false
+);
+
 public sealed record MssqlBackupRequest(
     string ServerInstance,
     string DatabaseName,
@@ -34,6 +39,7 @@ public sealed record MssqlRestoreVerifyRequest(
     string BackupFileName,
     string TargetDatabaseName,
     string? VerifyTable = null,
+    bool KeepRestored = false,
     bool TrustServerCertificate = false,
     string? AdminUser = null,
     string? AdminPassword = null
@@ -129,51 +135,119 @@ SELECT
         await using var conn = new SqlConnection(BuildConnectionString(req.ServerInstance, "master", req.TrustServerCertificate, req.AdminUser, req.AdminPassword));
         await conn.OpenAsync(ct);
 
-        await using (var createDb = new SqlCommand($"IF DB_ID(@db) IS NULL CREATE DATABASE {dbIdent} COLLATE {safeCollation};", conn))
+        await using (var exists = new SqlCommand("SELECT CASE WHEN DB_ID(@db) IS NOT NULL OR SUSER_ID(@login) IS NOT NULL THEN 1 ELSE 0 END", conn))
         {
-            createDb.Parameters.AddWithValue("@db", req.DatabaseName);
-            await createDb.ExecuteNonQueryAsync(ct);
+            exists.Parameters.AddWithValue("@db", req.DatabaseName);
+            exists.Parameters.AddWithValue("@login", req.LoginName);
+            if (Convert.ToInt32(await exists.ExecuteScalarAsync(ct)) != 0)
+                throw new InvalidOperationException("Veritabanı veya SQL kullanıcı adı zaten kullanımda.");
         }
 
-        // Parola güvenli tek-tırnak kaçışıyla atanır; asla sysadmin rolü verilmez.
-        var escapedPwd = req.Password.Replace("'", "''");
-        await using (var createLogin = new SqlCommand($"""
-IF SUSER_ID(@login) IS NULL
-  CREATE LOGIN {loginIdent} WITH PASSWORD = N'{escapedPwd}', CHECK_POLICY = ON, DEFAULT_DATABASE = {dbIdent};
-ELSE
-  ALTER LOGIN {loginIdent} WITH PASSWORD = N'{escapedPwd}';
-""", conn))
+        // Eşzamanlı oluşturmada yalnız başarılı CREATE işlemlerimizi geri al.
+        await using var createDb = new SqlCommand($"CREATE DATABASE {dbIdent} COLLATE {safeCollation};", conn);
+        await createDb.ExecuteNonQueryAsync(ct);
+        var loginCreated = false;
+        try
         {
-            createLogin.Parameters.AddWithValue("@login", req.LoginName);
+            var escapedPwd = req.Password.Replace("'", "''");
+            await using var createLogin = new SqlCommand($"CREATE LOGIN {loginIdent} WITH PASSWORD = N'{escapedPwd}', CHECK_POLICY = ON, DEFAULT_DATABASE = {dbIdent};", conn);
             await createLogin.ExecuteNonQueryAsync(ct);
-        }
+            loginCreated = true;
 
-        await using var dbConn = new SqlConnection(BuildConnectionString(req.ServerInstance, req.DatabaseName, req.TrustServerCertificate, req.AdminUser, req.AdminPassword));
-        await dbConn.OpenAsync(ct);
-        await using (var grant = new SqlCommand($"""
+            await using var dbConn = new SqlConnection(BuildConnectionString(req.ServerInstance, req.DatabaseName, req.TrustServerCertificate, req.AdminUser, req.AdminPassword));
+            await dbConn.OpenAsync(ct);
+            await using (var grant = new SqlCommand($"""
 IF USER_ID(@login) IS NULL CREATE USER {loginIdent} FOR LOGIN {loginIdent};
 ALTER ROLE [db_owner] ADD MEMBER {loginIdent};
 """, dbConn))
-        {
-            grant.Parameters.AddWithValue("@login", req.LoginName);
-            await grant.ExecuteNonQueryAsync(ct);
+            {
+                grant.Parameters.AddWithValue("@login", req.LoginName);
+                await grant.ExecuteNonQueryAsync(ct);
+            }
+
+            // Uygulama hesabının sysadmin olmadığını kanıtla.
+            await using var checkSys = new SqlCommand("SELECT IS_SRVROLEMEMBER('sysadmin', @login);", conn);
+            checkSys.Parameters.AddWithValue("@login", req.LoginName);
+            var isSysAdmin = Convert.ToInt32(await checkSys.ExecuteScalarAsync(ct)) == 1;
+            if (isSysAdmin) throw new InvalidOperationException("Güvenlik ihlali: uygulama kullanıcısı sysadmin olamaz.");
+
+            await using var identity = new SqlCommand("SELECT database_guid, CONVERT(varchar(172), SUSER_SID(@login), 2) FROM sys.database_recovery_status WHERE database_id = DB_ID(@db)", conn);
+            identity.Parameters.AddWithValue("@db", req.DatabaseName);
+            identity.Parameters.AddWithValue("@login", req.LoginName);
+            await using var reader = await identity.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) throw new InvalidOperationException("SQL kimliği okunamadı.");
+            return new
+            {
+                ok = true,
+                database = req.DatabaseName,
+                database_guid = reader.GetGuid(0),
+                login_sid = reader.GetString(1),
+                login = req.LoginName,
+                collation = safeCollation,
+                role = "db_owner",
+                is_sysadmin = false
+            };
         }
-
-        // Uygulama hesabının sysadmin olmadığını kanıtla.
-        await using var checkSys = new SqlCommand("SELECT IS_SRVROLEMEMBER('sysadmin', @login);", conn);
-        checkSys.Parameters.AddWithValue("@login", req.LoginName);
-        var isSysAdmin = Convert.ToInt32(await checkSys.ExecuteScalarAsync(ct)) == 1;
-        if (isSysAdmin) throw new InvalidOperationException("Güvenlik ihlali: uygulama kullanıcısı sysadmin olamaz.");
-
-        return new
+        catch
         {
-            ok = true,
-            database = req.DatabaseName,
-            login = req.LoginName,
-            collation = safeCollation,
-            role = "db_owner",
-            is_sysadmin = false
-        };
+            await DropCreatedAsync(conn, dbIdent, loginCreated ? loginIdent : null);
+            throw;
+        }
+    }
+
+    private static async Task DropCreatedAsync(SqlConnection conn, string dbIdent, string? loginIdent)
+    {
+        await using var drop = new SqlCommand($"ALTER DATABASE {dbIdent} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE {dbIdent};", conn);
+        await drop.ExecuteNonQueryAsync(CancellationToken.None);
+        if (loginIdent != null)
+        {
+            await using var login = new SqlCommand($"DROP LOGIN {loginIdent};", conn);
+            await login.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+    }
+
+    public async Task<object> DropDatabaseAsync(MssqlDropRequest req, CancellationToken ct)
+    {
+        if (!Validators.IsValidSqlDatabaseName(req.DatabaseName) || !Validators.IsValidSqlLoginName(req.LoginName))
+            throw new InvalidOperationException("Geçersiz veya korumalı SQL kaynağı.");
+        var db = Validators.QuoteSqlIdent(req.DatabaseName);
+        var login = Validators.QuoteSqlIdent(req.LoginName);
+        await using var conn = new SqlConnection(BuildConnectionString(req.ServerInstance, "master", req.TrustServerCertificate, null, null));
+        await conn.OpenAsync(ct);
+        // Eski kayıtlarda yalnız eşleşen varsayılan DB ve kullanıcı bağını kabul et.
+        // SID kaydı olmayan eski login başka bir veritabanında da kullanılıyor olabilir.
+        await using var check = new SqlCommand($"""
+SELECT CASE
+ WHEN DB_ID(@db) IS NULL THEN 0
+ WHEN DB_ID(@db) <= 4 OR IS_SRVROLEMEMBER('sysadmin', @login) = 1 THEN -1
+ WHEN @guid IS NOT NULL AND EXISTS (
+   SELECT 1 FROM sys.database_recovery_status WHERE database_id = DB_ID(@db) AND database_guid = @guid
+ ) AND CONVERT(varchar(172), SUSER_SID(@login), 2) = @sid THEN 1
+ WHEN @guid IS NULL AND @sid IS NULL AND EXISTS (
+   SELECT 1 FROM sys.sql_logins WHERE name = @login AND default_database_name = @db
+ ) THEN 2 ELSE -1 END
+""", conn);
+        check.Parameters.AddWithValue("@db", req.DatabaseName);
+        check.Parameters.AddWithValue("@login", req.LoginName);
+        check.Parameters.Add("@guid", System.Data.SqlDbType.UniqueIdentifier).Value = (object?)req.DatabaseGuid ?? DBNull.Value;
+        check.Parameters.Add("@sid", System.Data.SqlDbType.VarChar, 172).Value = (object?)req.LoginSid ?? DBNull.Value;
+        var state = Convert.ToInt32(await check.ExecuteScalarAsync(ct));
+        if (state == 2)
+        {
+            await using var mapped = new SqlCommand($"SELECT COUNT(*) FROM {db}.sys.database_principals WHERE name = @login AND sid = SUSER_SID(@login)", conn);
+            mapped.Parameters.AddWithValue("@login", req.LoginName);
+            if (Convert.ToInt32(await mapped.ExecuteScalarAsync(ct)) != 1) state = -1;
+        }
+        if (state < 0) throw new InvalidOperationException("SQL kaynağının sahipliği doğrulanamadı.");
+        if (state > 0) await DropCreatedAsync(conn, db, state == 1 ? login : null);
+        else if (req.LoginSid != null)
+        {
+            await using var retry = new SqlCommand($"IF CONVERT(varchar(172), SUSER_SID(@login), 2) = @sid AND IS_SRVROLEMEMBER('sysadmin', @login) = 0 DROP LOGIN {login}", conn);
+            retry.Parameters.AddWithValue("@login", req.LoginName);
+            retry.Parameters.AddWithValue("@sid", req.LoginSid);
+            await retry.ExecuteNonQueryAsync(ct);
+        }
+        return new { ok = true };
     }
 
     public async Task<object> BackupDatabaseAsync(MssqlBackupRequest req, CancellationToken ct = default)
@@ -232,7 +306,7 @@ ALTER ROLE [db_owner] ADD MEMBER {loginIdent};
     /// Yedeği mevcut veritabanının üzerine yazmadan FARKLI bir adla geri yükler (WITH MOVE)
     /// ve gerçek SQL sorgusuyla örnek satır okumasını doğrular.
     /// </summary>
-    public async Task<object> RestoreToDifferentDatabaseAsync(MssqlRestoreVerifyRequest req, CancellationToken ct = default)
+    public async Task<object> RestoreToDifferentDatabaseAsync(MssqlRestoreVerifyRequest req, CancellationToken ct = default, bool keepRestored = false)
     {
         if (!Validators.IsValidBackupFileName(req.BackupFileName))
             throw new InvalidOperationException("Geçersiz yedek dosya adı.");
@@ -297,29 +371,39 @@ ALTER ROLE [db_owner] ADD MEMBER {loginIdent};
             await restoreCmd.ExecuteNonQueryAsync(ct);
         }
 
-        // Gerçek geri yükleme sonrası okuma doğrulaması
-        await using var verifyConn = new SqlConnection(BuildConnectionString(req.ServerInstance, req.TargetDatabaseName, req.TrustServerCertificate, req.AdminUser, req.AdminPassword));
-        await verifyConn.OpenAsync(ct);
-        int tableCount;
-        await using (var tCmd = new SqlCommand("SELECT COUNT(*) FROM sys.tables;", verifyConn))
+        var verified = false;
+        try
         {
-            tableCount = Convert.ToInt32(await tCmd.ExecuteScalarAsync(ct));
-        }
-        int? sampleRows = null;
-        if (!string.IsNullOrWhiteSpace(req.VerifyTable) && Validators.IsValidSqlDatabaseName(req.VerifyTable))
-        {
-            var tbl = Validators.QuoteSqlIdent(req.VerifyTable);
-            await using var rCmd = new SqlCommand($"SELECT COUNT(*) FROM {tbl};", verifyConn);
-            sampleRows = Convert.ToInt32(await rCmd.ExecuteScalarAsync(ct));
-        }
+            // Gerçek geri yükleme sonrası okuma doğrulaması
+            await using var verifyConn = new SqlConnection(BuildConnectionString(req.ServerInstance, req.TargetDatabaseName, req.TrustServerCertificate, req.AdminUser, req.AdminPassword));
+            await verifyConn.OpenAsync(ct);
+            int tableCount;
+            await using (var tCmd = new SqlCommand("SELECT COUNT(*) FROM sys.tables;", verifyConn))
+            {
+                tableCount = Convert.ToInt32(await tCmd.ExecuteScalarAsync(ct));
+            }
+            int? sampleRows = null;
+            if (!string.IsNullOrWhiteSpace(req.VerifyTable) && Validators.IsValidSqlDatabaseName(req.VerifyTable))
+            {
+                var tbl = Validators.QuoteSqlIdent(req.VerifyTable);
+                await using var rCmd = new SqlCommand($"SELECT COUNT(*) FROM {tbl};", verifyConn);
+                sampleRows = Convert.ToInt32(await rCmd.ExecuteScalarAsync(ct));
+            }
 
-        return new
+            verified = true;
+            return new
+            {
+                ok = true,
+                kept = keepRestored,
+                restored_database = req.TargetDatabaseName,
+                table_count = tableCount,
+                sample_row_count = sampleRows,
+                verified_at = DateTime.UtcNow
+            };
+        }
+        finally
         {
-            ok = true,
-            restored_database = req.TargetDatabaseName,
-            table_count = tableCount,
-            sample_row_count = sampleRows,
-            verified_at = DateTime.UtcNow
-        };
+            if (!keepRestored || !verified) await DropCreatedAsync(conn, targetIdent, null);
+        }
     }
 }

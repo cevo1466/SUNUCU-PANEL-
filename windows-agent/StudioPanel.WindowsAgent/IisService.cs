@@ -203,6 +203,10 @@ $port443Free = -not ($listeners | Where-Object { $_.Port -eq 443 })
             throw new InvalidOperationException("SQL Server Express kurulumu için Microsoft lisans koşullarının onaylanması gerekir.");
 
         // Sabit izin listesi: tarayıcıdan serbest özellik adı kabul edilmez.
+        var pending = new List<string>();
+        if (req.AspNetCoreBundle) pending.Add("aspnet_core_bundle");
+        if (req.UrlRewrite) pending.Add("url_rewrite");
+        if (req.MssqlExpress) pending.Add("mssql_express");
         var features = new List<string>();
         if (req.IisStatic)
         {
@@ -231,12 +235,13 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
   $missing = @(Get-WindowsFeature -Name $wanted | Where-Object { -not $_.Installed } | Select-Object -ExpandProperty Name)
   if ($missing.Count -gt 0) {
     $res = Install-WindowsFeature -Name $missing -IncludeManagementTools:$false
+    if (-not $res.Success) { throw 'IIS kurulumu tamamlanamadı.' }
     @{ installed = $missing; skipped = @($wanted | Where-Object { $_ -notin $missing }); restart_needed = ($res.RestartNeeded -eq 'Yes') } | ConvertTo-Json -Compress
   } else {
     @{ installed = @(); skipped = $wanted; restart_needed = $false } | ConvertTo-Json -Compress
   }
 } else {
-  @{ installed = @(); skipped = $wanted; restart_needed = $false; note = 'Install-WindowsFeature bu Windows sürümünde yok.' } | ConvertTo-Json -Compress
+  throw 'Install-WindowsFeature bu Windows sürümünde yok.'
 }
 """;
             var (code, stdout, stderr) = await RunPowerShellEncodedAsync(script, 300_000, ct);
@@ -252,12 +257,13 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
 
         return new
         {
-            ok = true,
+            ok = pending.Count == 0,
+            pending_manual = pending,
             installed_features = installed,
             already_present = skipped,
             restart_needed = restartNeeded,
             requested = req,
-            note = restartNeeded
+            note = pending.Count > 0 ? "Listelenen bileşenler elle kurulmalıdır." : restartNeeded
                 ? "Bileşen kurulumu tamamlandı; etkinleşmesi için planlı Windows yeniden başlatması gerekiyor (sunucu habersiz yeniden başlatılmadı)."
                 : "Seçilen bileşenler doğrulandı."
         };
@@ -279,10 +285,19 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
         if (code != 0) throw new InvalidOperationException($"IIS yapılandırması geri alınamadı: {stderr.Trim()}");
     }
 
+    private readonly SemaphoreSlim siteCreation = new(1, 1);
+
     /// <summary>
     /// İzole Application Pool, NTFS izinleri, işleyici güvenliği ve Host/SNI bağlamasıyla IIS sitesi açar.
     /// </summary>
-    public async Task<object> CreateOrUpdateSiteAsync(SiteCreateRequest req, CancellationToken ct = default)
+    public async Task<object> CreateSiteAsync(SiteCreateRequest req, CancellationToken ct = default)
+    {
+        await siteCreation.WaitAsync(ct);
+        try { return await CreateSiteCoreAsync(req, ct); }
+        finally { siteCreation.Release(); }
+    }
+
+    private async Task<object> CreateSiteCoreAsync(SiteCreateRequest req, CancellationToken ct)
     {
         if (!Validators.IsValidSiteName(req.SiteName)) throw new InvalidOperationException("Geçersiz IIS site adı.");
         if (!Validators.IsValidPoolName(req.AppPoolName)) throw new InvalidOperationException("Geçersiz Application Pool adı.");
@@ -312,21 +327,21 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
 
         Directory.CreateDirectory(config.SiteRootBase);
         var siteDir = Validators.ResolveSafeChildPath(config.SiteRootBase, req.SiteName);
-        Directory.CreateDirectory(siteDir);
+        if (Directory.Exists(siteDir)) throw new InvalidOperationException("Site dizini zaten var.");
+        var (existing, _, _) = await RunProcessAsync(AppCmd, ["list", "site", req.SiteName], 15_000, ct);
+        if (existing == 0) throw new InvalidOperationException("IIS sitesi zaten var.");
+        var (poolCheck, _, _) = await RunProcessAsync(AppCmd, ["list", "apppool", req.AppPoolName], 15_000, ct);
+        if (poolCheck == 0) throw new InvalidOperationException("Uygulama havuzu zaten var.");
 
         var backupName = await BackupIisConfigAsync(req.SiteName, ct);
+        Directory.CreateDirectory(siteDir);
         try
         {
-            // 1. Siteye özgü Application Pool (idempotent)
+            // 1. Siteye özgü Application Pool
             var clr = req.ClrVersion ?? (req.SiteKind == "aspnet_framework" ? "v4.0" : "");
             var pipeline = req.PipelineMode == "Classic" ? "Classic" : "Integrated";
-
-            var (poolCheck, _, _) = await RunProcessAsync(AppCmd, ["list", "apppool", req.AppPoolName], 15_000, ct);
-            if (poolCheck != 0)
-            {
-                var (addPool, _, err) = await RunProcessAsync(AppCmd, ["add", "apppool", $"/name:{req.AppPoolName}"], 20_000, ct);
-                if (addPool != 0) throw new InvalidOperationException($"Application Pool oluşturulamadı: {err.Trim()}");
-            }
+            var (addPool, _, poolError) = await RunProcessAsync(AppCmd, ["add", "apppool", $"/name:{req.AppPoolName}"], 20_000, ct);
+            if (addPool != 0) throw new InvalidOperationException($"Application Pool oluşturulamadı: {poolError.Trim()}");
             await RunProcessAsync(AppCmd, [
                 "set", "apppool", $"/apppool.name:{req.AppPoolName}",
                 $"/managedRuntimeVersion:{clr}",
@@ -348,24 +363,16 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
             ], 30_000, ct);
             if (aclCode != 0) throw new InvalidOperationException($"NTFS izolasyon izinleri uygulanamadı: {aclErr.Trim()}");
 
-            // 3. IIS sitesi oluştur / güncelle (Host/SNI binding)
+            // 3. IIS sitesi oluştur (Host/SNI binding)
             var protocol = req.Https ? "https" : "http";
             var bindingInfo = $"{protocol}/*:{req.Port}:{req.Hostname}";
-            var (siteCheck, _, _) = await RunProcessAsync(AppCmd, ["list", "site", req.SiteName], 15_000, ct);
-            if (siteCheck != 0)
-            {
-                var (addSite, _, err) = await RunProcessAsync(AppCmd, [
-                    "add", "site",
-                    $"/name:{req.SiteName}",
-                    $"/bindings:{bindingInfo}",
-                    $"/physicalPath:{siteDir}"
-                ], 20_000, ct);
-                if (addSite != 0) throw new InvalidOperationException($"IIS sitesi oluşturulamadı: {err.Trim()}");
-            }
-            else
-            {
-                await RunProcessAsync(AppCmd, ["set", "vdir", $"/vdir.name:{req.SiteName}/", $"/physicalPath:{siteDir}"], 15_000, ct);
-            }
+            var (addSite, _, err) = await RunProcessAsync(AppCmd, [
+                "add", "site",
+                $"/name:{req.SiteName}",
+                $"/bindings:{bindingInfo}",
+                $"/physicalPath:{siteDir}"
+            ], 20_000, ct);
+            if (addSite != 0) throw new InvalidOperationException($"IIS sitesi oluşturulamadı: {err.Trim()}");
 
             await RunProcessAsync(AppCmd, ["set", "app", $"/app.name:{req.SiteName}/", $"/applicationPool:{req.AppPoolName}"], 15_000, ct);
             // Anonim kimlik doğrulama ortak IUSR yerine sitenin kendi ApplicationPoolIdentity kimliğiyle çalışsın
@@ -424,7 +431,8 @@ if (Get-Command Get-WindowsFeature -ErrorAction SilentlyContinue) {
         }
         catch
         {
-            await RollbackIisConfigAsync(backupName, ct);
+            await RollbackIisConfigAsync(backupName, CancellationToken.None);
+            if (!Directory.EnumerateFileSystemEntries(siteDir).Any()) Directory.Delete(siteDir);
             throw;
         }
     }

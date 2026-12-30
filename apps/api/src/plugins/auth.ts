@@ -73,6 +73,7 @@ const authPlugin: FastifyPluginAsync = async (fastify) => {
     }
     const token = request.cookies[SESSION_COOKIE_NAME];
     const session = token ? await resolveSession(fastify.pg, token) : null;
+    if (token !== undefined && !session) reply.clearCookie(SESSION_COOKIE_NAME, { path: "/" });
     request.currentUser = session?.user ?? null;
     request.sessionId = session?.sessionId ?? null;
     const problem = session && accountProblem(session.user, request);

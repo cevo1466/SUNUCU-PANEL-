@@ -11,7 +11,7 @@ import {
 import { checkFamilyQuota, effectiveRights, hostingRightProblem, withFamilyLock } from "../lib/hosting-rights.js";
 import { getManagedServer, toPublicServer, type ManagedServerRow } from "../lib/servers.js";
 import {
-  callWindowsAgent,
+  callWindowsAgent as sendToAgent,
   completeWindowsPairing,
   createWindowsPairing,
   MSSQL_EXPRESS_LIMITS,
@@ -20,6 +20,14 @@ import {
   type WindowsCompatibilityReport,
 } from "../lib/windows.js";
 import { invalidInput } from "../lib/validation.js";
+
+function ownerScope(column: string, parameter: string, role: string) {
+  if (role === "admin") return "TRUE";
+  const own = `${column} = ${parameter}`;
+  return role === "reseller"
+    ? `(${own} OR ${column} IN (SELECT id FROM users WHERE reseller_id = ${parameter}))`
+    : own;
+}
 
 const siteCreateSchema = z.object({
   server_id: z.number().int().positive(),
@@ -36,7 +44,8 @@ const siteCreateSchema = z.object({
   default_doc: z.string().trim().min(1).max(80).default("index.html"),
 });
 
-const windowsRoutes: FastifyPluginAsync = async (fastify) => {
+const windowsRoutes: FastifyPluginAsync<{ agent?: typeof sendToAgent }> = async (fastify, options) => {
+  const callWindowsAgent = options.agent ?? sendToAgent;
   fastify.setErrorHandler((err, _request, reply) => {
     if (err instanceof z.ZodError) {
       const own = err.issues.find((i) => !/^(Invalid|Too|Unrecognized|Expected)/.test(i.message));
@@ -219,6 +228,14 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
         },
         300_000,
       );
+      const pending = [
+        ...(body.aspnet_core_bundle ? ["aspnet_core_bundle"] : []),
+        ...(body.url_rewrite ? ["url_rewrite"] : []),
+        ...(body.mssql_express ? ["mssql_express"] : []),
+      ];
+      if (pending.length || result.ok !== true || (Array.isArray(result.pending_manual) && result.pending_manual.length)) {
+        return { ...result, ok: false, pending_manual: pending.length ? pending : result.pending_manual };
+      }
       await fastify.pg.query(
         `INSERT INTO module_states (module_id, target_key, server_id, last_verified_state, installed_version, last_checked_at, updated_at)
          VALUES ('windows-hosting', 'windows-' || $1::text, $1, 'installed_running', '3.3.0', NOW(), NOW())
@@ -310,7 +327,7 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
                  FROM windows_sites w
                  JOIN managed_servers s ON s.id = w.server_id
                  LEFT JOIN domains d ON d.id = w.domain_id
-                WHERE w.user_id = $1
+                WHERE ${ownerScope("w.user_id", "$1", user.role)}
                 ORDER BY w.site_name`,
               [user.id],
             );
@@ -330,6 +347,31 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
           const quotaErr = await checkFamilyQuota(fastify.pg, actor.id, "windows_sites", 1);
           if (quotaErr) throw new WindowsHostingError(409, quotaErr);
         }
+        const domain = body.domain_id === null ? null : await getOwnedDomain(fastify.pg, body.domain_id, actor.id, actor.role);
+        if (body.domain_id !== null && !domain) throw new WindowsHostingError(404, "Seçilen alan adı bulunamadı.");
+        if (actor.role !== "admin") {
+          const host = body.hostname.toLowerCase();
+          // En yakın alan adını önce seç. Başkasına devredilmiş alt alanı üstüne göre yetkilendirme.
+          const { rows } = await fastify.pg.query(
+            `SELECT 1 FROM (
+               SELECT user_id FROM domains
+                WHERE LOWER(domain_name) = $1 OR $1 LIKE '%.' || LOWER(domain_name)
+                ORDER BY length(domain_name) DESC LIMIT 1
+             ) closest WHERE ${ownerScope("user_id", "$2", actor.role)}`,
+            [host, actor.id],
+          );
+          const base = domain?.domain_name.toLowerCase();
+          if (!rows.length || (base && host !== base && !host.endsWith("." + base))) {
+            throw new WindowsHostingError(403, "Bu alan adını kullanma yetkiniz yok.");
+          }
+        }
+        const conflict = await fastify.pg.query(
+          `SELECT 1 FROM windows_sites WHERE server_id = $1 AND
+            (LOWER(site_name) = LOWER($2) OR LOWER(app_pool_name) = LOWER($3)
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements(bindings) b WHERE LOWER(b->>'host') = LOWER($4))) LIMIT 1`,
+          [server.id, body.site_name, body.app_pool_name, body.hostname],
+        );
+        if (conflict.rows.length) throw new WindowsHostingError(409, "Site, uygulama havuzu veya alan adı zaten kullanımda.");
         const created = await callWindowsAgent<{ physical_path: string; clr_version: string; pipeline_mode: string; binding: string }>(
           server,
           "POST",
@@ -348,28 +390,38 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
           },
           60_000,
         );
-        const { rows } = await fastify.pg.query(
-          `INSERT INTO windows_sites
-             (domain_id, server_id, user_id, site_name, app_pool_name, site_kind, physical_path, clr_version, pipeline_mode, enable_32bit, bindings, default_doc, last_synced_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, NOW())
-           RETURNING *`,
-          [
-            body.domain_id,
-            server.id,
-            actor.id,
-            body.site_name,
-            body.app_pool_name,
-            body.site_kind,
-            created.physical_path,
-            created.clr_version,
-            created.pipeline_mode,
-            body.enable_32bit,
-            JSON.stringify([{ protocol: body.https ? "https" : "http", host: body.hostname, port: body.port }]),
-            body.default_doc,
-          ],
-        );
-        reply.code(201);
-        return { site: rows[0] };
+        try {
+          const { rows } = await fastify.pg.query(
+            `INSERT INTO windows_sites
+               (domain_id, server_id, user_id, site_name, app_pool_name, site_kind, physical_path, clr_version, pipeline_mode, enable_32bit, bindings, default_doc, last_synced_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, NOW())
+             RETURNING *`,
+            [
+              body.domain_id,
+              server.id,
+              actor.id,
+              body.site_name,
+              body.app_pool_name,
+              body.site_kind,
+              created.physical_path,
+              created.clr_version,
+              created.pipeline_mode,
+              body.enable_32bit,
+              JSON.stringify([{ protocol: body.https ? "https" : "http", host: body.hostname, port: body.port }]),
+              body.default_doc,
+            ],
+          );
+          reply.code(201);
+          return { site: rows[0] };
+        } catch (error) {
+          try {
+            await callWindowsAgent(server, "DELETE", `/windows/iis/sites/${encodeURIComponent(body.site_name)}?purge=true`);
+          } catch (cleanupError) {
+            request.log.error({ err: cleanupError, serverId: server.id, target: request.auditTarget }, "Windows kaynağı geri alınamadı");
+            throw new WindowsHostingError(502, "Kayıt başarısız oldu ve uzak kaynak temizlenemedi. Sunucu yöneticisine başvurun.");
+          }
+          throw error;
+        }
       });
     });
 
@@ -401,14 +453,14 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
       const action = (request.params as { action: string }).action;
       if (id === null || !["start", "stop", "recycle"].includes(action)) throw new WindowsHostingError(400, "Geçersiz işlem.");
       const { rows } = await fastify.pg.query<{ id: number; server_id: number; user_id: number | null; site_name: string; app_pool_name: string }>(
-        "SELECT id, server_id, user_id, site_name, app_pool_name FROM windows_sites WHERE id = $1",
-        [id],
+        `SELECT id, server_id, user_id, site_name, app_pool_name FROM windows_sites WHERE id = $1 AND ${ownerScope("user_id", "$2", request.currentUser!.role)}`,
+        request.currentUser!.role === "admin" ? [id] : [id, request.currentUser!.id],
       );
       const site = rows[0];
-      if (!site || (request.currentUser!.role !== "admin" && site.user_id !== request.currentUser!.id)) {
+      if (!site) {
         throw new WindowsHostingError(404, "Windows sitesi bulunamadı.");
       }
-      const server = await requireWindowsServer(site.server_id, request.currentUser!);
+      const server = await requireWindowsServer(site.server_id, request.currentUser!, site.user_id ?? undefined);
       request.auditTarget = `${site.site_name} (${action})`;
       if (action === "recycle") {
         return callWindowsAgent(server, "POST", `/windows/iis/apppools/${encodeURIComponent(site.app_pool_name)}/recycle`);
@@ -423,11 +475,11 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
       const id = parseIdParam((request.params as { id: string }).id);
       if (id === null) throw new WindowsHostingError(400, "Geçersiz site.");
       const { rows } = await fastify.pg.query<{ id: number; user_id: number | null; site_name: string }>(
-        "SELECT id, user_id, site_name FROM windows_sites WHERE id = $1",
-        [id],
+        `SELECT id, user_id, site_name FROM windows_sites WHERE id = $1 AND ${ownerScope("user_id", "$2", request.currentUser!.role)}`,
+        request.currentUser!.role === "admin" ? [id] : [id, request.currentUser!.id],
       );
       const site = rows[0];
-      if (!site || (request.currentUser!.role !== "admin" && site.user_id !== request.currentUser!.id)) {
+      if (!site) {
         throw new WindowsHostingError(404, "Windows sitesi bulunamadı.");
       }
       request.auditTarget = site.site_name;
@@ -506,7 +558,7 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
                  FROM windows_mssql_databases db
                  JOIN windows_mssql_instances i ON i.id = db.instance_id
                  JOIN managed_servers s ON s.id = db.server_id
-                WHERE db.user_id = $1
+                WHERE ${ownerScope("db.user_id", "$1", user.role)}
                 ORDER BY db.db_name`,
               [user.id],
             );
@@ -547,7 +599,13 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
           const quotaErr = await checkFamilyQuota(fastify.pg, actor.id, "windows_mssql_dbs", 1);
           if (quotaErr) throw new WindowsHostingError(409, quotaErr);
         }
-        await callWindowsAgent(
+        const collision = await fastify.pg.query(
+          `SELECT 1 FROM windows_mssql_databases WHERE instance_id = $1
+            AND (LOWER(db_name) = LOWER($2) OR LOWER(login_name) = LOWER($3)) LIMIT 1`,
+          [inst.id, body.db_name, body.login_name],
+        );
+        if (collision.rows.length) throw new WindowsHostingError(409, "Veritabanı veya SQL kullanıcı adı zaten kullanımda.");
+        const created = await callWindowsAgent<{ database_guid: string; login_sid: string }>(
           server,
           "POST",
           "/windows/mssql/databases",
@@ -561,13 +619,26 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
           },
           45_000,
         );
-        const { rows } = await fastify.pg.query(
-          `INSERT INTO windows_mssql_databases (instance_id, server_id, user_id, domain_id, db_name, login_name, db_collation, quota_mb)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *, db_collation AS collation`,
-          [inst.id, server.id, actor.id, body.domain_id, body.db_name, body.login_name, body.collation, body.quota_mb],
-        );
-        reply.code(201);
-        return { database: rows[0] };
+        try {
+          const { rows } = await fastify.pg.query(
+            `INSERT INTO windows_mssql_databases (instance_id, server_id, user_id, domain_id, db_name, login_name, db_collation, quota_mb, database_guid, login_sid)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *, db_collation AS collation`,
+            [inst.id, server.id, actor.id, body.domain_id, body.db_name, body.login_name, body.collation, body.quota_mb, created.database_guid, created.login_sid],
+          );
+          reply.code(201);
+          return { database: rows[0] };
+        } catch (error) {
+          try {
+            await callWindowsAgent(server, "POST", "/windows/mssql/databases/drop", {
+              serverInstance: inst.instance_name, databaseName: body.db_name, loginName: body.login_name,
+              trustServerCertificate: !inst.tls_verified, databaseGuid: created.database_guid, loginSid: created.login_sid,
+            });
+          } catch (cleanupError) {
+            request.log.error({ err: cleanupError, serverId: server.id, target: request.auditTarget }, "Windows kaynağı geri alınamadı");
+            throw new WindowsHostingError(502, "Kayıt başarısız oldu ve uzak kaynak temizlenemedi. Sunucu yöneticisine başvurun.");
+          }
+          throw error;
+        }
       });
     });
 
@@ -576,14 +647,14 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
       if (id === null) throw new WindowsHostingError(400, "Geçersiz veritabanı.");
       const { rows } = await fastify.pg.query<{ id: number; server_id: number; user_id: number | null; db_name: string; instance_name: string; tls_verified: boolean }>(
         `SELECT db.id, db.server_id, db.user_id, db.db_name, i.instance_name, i.tls_verified
-           FROM windows_mssql_databases db JOIN windows_mssql_instances i ON i.id = db.instance_id WHERE db.id = $1`,
-        [id],
+           FROM windows_mssql_databases db JOIN windows_mssql_instances i ON i.id = db.instance_id WHERE db.id = $1 AND ${ownerScope("db.user_id", "$2", request.currentUser!.role)}`,
+        request.currentUser!.role === "admin" ? [id] : [id, request.currentUser!.id],
       );
       const db = rows[0];
-      if (!db || (request.currentUser!.role !== "admin" && db.user_id !== request.currentUser!.id)) {
+      if (!db) {
         throw new WindowsHostingError(404, "Veritabanı bulunamadı.");
       }
-      const server = await requireWindowsServer(db.server_id, request.currentUser!);
+      const server = await requireWindowsServer(db.server_id, request.currentUser!, db.user_id ?? undefined);
       request.auditTarget = db.db_name;
       const bak = await callWindowsAgent<{ backup_file: string; size_bytes: number; sha256: string; header: unknown }>(
         server,
@@ -607,9 +678,13 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
       const body = z
         .object({
           target_db_name: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_]{1,62}$/, "Geçersiz hedef veritabanı adı."),
+          keep_restored: z.boolean().default(false),
           verify_table: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_]{1,62}$/).optional(),
         })
         .parse(request.body);
+      if (body.keep_restored && request.currentUser!.role !== "admin") {
+        throw new WindowsHostingError(403, "Kalıcı geri yüklemeyi yalnızca yönetici yapabilir.");
+      }
       const { rows } = await fastify.pg.query<{
         id: number;
         server_id: number;
@@ -623,17 +698,17 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
            FROM windows_mssql_backups b
            JOIN windows_mssql_databases db ON db.id = b.database_id
            JOIN windows_mssql_instances i ON i.id = db.instance_id
-          WHERE b.id = $1`,
-        [backupId],
+          WHERE b.id = $1 AND ${ownerScope("db.user_id", "$2", request.currentUser!.role)}`,
+        request.currentUser!.role === "admin" ? [backupId] : [backupId, request.currentUser!.id],
       );
       const item = rows[0];
-      if (!item || (request.currentUser!.role !== "admin" && item.user_id !== request.currentUser!.id)) {
+      if (!item) {
         throw new WindowsHostingError(404, "Yedek bulunamadı.");
       }
       if (body.target_db_name.toLowerCase() === item.db_name.toLowerCase()) {
         throw new WindowsHostingError(409, "Güvenlik nedeniyle var olan veritabanının üzerine yazılmaz; farklı bir hedef veritabanı adı girin.");
       }
-      const server = await requireWindowsServer(item.server_id, request.currentUser!);
+      const server = await requireWindowsServer(item.server_id, request.currentUser!, item.user_id ?? undefined);
       request.auditTarget = `${item.backup_file} → ${body.target_db_name}`;
       const verified = await callWindowsAgent<{ restored_database: string; table_count: number; sample_row_count: number | null }>(
         server,
@@ -643,6 +718,7 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
           serverInstance: item.instance_name,
           backupFileName: item.backup_file,
           targetDatabaseName: body.target_db_name,
+          keepRestored: body.keep_restored,
           verifyTable: body.verify_table ?? null,
           trustServerCertificate: !item.tls_verified,
         },

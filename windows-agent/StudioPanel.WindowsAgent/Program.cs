@@ -12,6 +12,15 @@ var serverPfxPass = Environment.GetEnvironmentVariable("SP_WIN_AGENT_PFX_PASSWOR
 var clientCaPath = Environment.GetEnvironmentVariable("SP_WIN_AGENT_CA_CERT");
 var requireClientCert = Environment.GetEnvironmentVariable("SP_WIN_REQUIRE_MTLS") != "0";
 
+if (string.IsNullOrWhiteSpace(authToken))
+{
+    if (!requireClientCert || !File.Exists(serverPfxPath) || !File.Exists(clientCaPath) ||
+        listenUrl.Split(';').Any(url => !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+        throw new InvalidOperationException("SP_WIN_AGENT_TOKEN veya doğrulanmış mTLS zorunludur.");
+    Console.Error.WriteLine("SP_WIN_AGENT_TOKEN boş. Yalnızca mTLS kimlik doğrulaması kullanılıyor.");
+    authToken = "";
+}
+
 var config = new AgentConfig
 {
     AuthToken = authToken,
@@ -71,11 +80,16 @@ app.Use(async (ctx, next) =>
         }
     }
 
-    if (ctx.Request.Headers.TryGetValue("X-SP-Timestamp", out var tsRaw) &&
-        long.TryParse(tsRaw.ToString(), out var unixSec))
+    if (string.IsNullOrEmpty(config.AuthToken) && (!ctx.Request.IsHttps || ctx.Connection.ClientCertificate is null))
     {
-        var skew = Math.Abs(DateTimeOffset.UtcNow.ToUnixTimeSeconds() - unixSec);
-        if (skew > 90)
+        ctx.Response.StatusCode = 401;
+        return;
+    }
+    if (!string.IsNullOrEmpty(config.AuthToken) || ctx.Request.Headers.ContainsKey("X-SP-Timestamp"))
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (!long.TryParse(ctx.Request.Headers["X-SP-Timestamp"].ToString(), out var unixSec)
+            || unixSec < now - 90 || unixSec > now + 90)
         {
             ctx.Response.StatusCode = 401;
             await ctx.Response.WriteAsJsonAsync(new { error = "İstek zaman damgası geçersiz veya süresi dolmuş." });
@@ -110,7 +124,7 @@ app.MapPost("/v1/windows/features", async (FeatureSelectionRequest req, IisServi
     Results.Ok(await iis.InstallFeaturesAsync(req, ct)));
 
 app.MapPost("/v1/windows/iis/sites", async (SiteCreateRequest req, IisService iis, CancellationToken ct) =>
-    Results.Ok(await iis.CreateOrUpdateSiteAsync(req, ct)));
+    Results.Ok(await iis.CreateSiteAsync(req, ct)));
 
 app.MapDelete("/v1/windows/iis/sites/{siteName}", async (string siteName, bool? purge, IisService iis, CancellationToken ct) =>
     Results.Ok(await iis.DeleteSiteAsync(siteName, purge ?? false, ct)));
@@ -157,10 +171,13 @@ app.MapPost("/v1/windows/mssql/check", async (MssqlInstanceCheckRequest req, Mss
 app.MapPost("/v1/windows/mssql/databases", async (MssqlCreateDbRequest req, MssqlService mssql, CancellationToken ct) =>
     Results.Ok(await mssql.CreateDatabaseAndUserAsync(req, ct)));
 
+app.MapPost("/v1/windows/mssql/databases/drop", async (MssqlDropRequest req, MssqlService mssql, CancellationToken ct) =>
+    Results.Ok(await mssql.DropDatabaseAsync(req, ct)));
+
 app.MapPost("/v1/windows/mssql/backups", async (MssqlBackupRequest req, MssqlService mssql, CancellationToken ct) =>
     Results.Ok(await mssql.BackupDatabaseAsync(req, ct)));
 
 app.MapPost("/v1/windows/mssql/restore-verify", async (MssqlRestoreVerifyRequest req, MssqlService mssql, CancellationToken ct) =>
-    Results.Ok(await mssql.RestoreToDifferentDatabaseAsync(req, ct)));
+    Results.Ok(await mssql.RestoreToDifferentDatabaseAsync(req, ct, req.KeepRestored)));
 
 app.Run();

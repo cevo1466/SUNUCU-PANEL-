@@ -7,7 +7,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Pool } from "pg";
 import { env } from "../env.js";
 import { dropDatabasesForDomain } from "./databases.js";
-import { cleanupWindowsSitesForDomain } from "./hosting-platforms.js";
+import { cleanupWindowsDatabasesForDomain, cleanupWindowsSitesForDomain } from "./hosting-platforms.js";
 import { domainBackupPath, domainConfPath, domainRootPath, GENERATED_DIR, VHOSTS_ROOT } from "./domain.js";
 import { applyPureFtpdReload, writePureFtpdPasswd } from "./ftp.js";
 import { zoneFilePath } from "./localDns.js";
@@ -60,6 +60,12 @@ export async function deleteDomain(pg: Pool, domain: { id: number; domain_name: 
       error: "Alan adına bağlı veritabanları düşürülemedi, silme işlemi yapılmadı.",
       detail: dbFailures,
     };
+  }
+  try {
+    await cleanupWindowsDatabasesForDomain(pg, id);
+  } catch (err) {
+    log.error({ err, domainId: id }, "Windows veritabanı temizlenemedi");
+    return { code: 502, error: "SQL Server veritabanları temizlenemedi. Alan adı silinmedi." };
   }
   const windowsCleanupErrors = await cleanupWindowsSitesForDomain(pg, id);
 

@@ -77,7 +77,9 @@ async function sessionIsValid(request: NextRequest): Promise<boolean> {
       cache: "no-store",
       signal: AbortSignal.timeout(5000),
     });
-    return response.ok;
+    if (response.status !== 200) return false;
+    const { user } = await response.json();
+    return user?.role === "admin" || user?.rights?.databases === true;
   } catch {
     return false;
   }

@@ -88,7 +88,7 @@ export default async function brandingRoutes(fastify: FastifyInstance) {
     }
 
     await saveBranding(fastify.pg, {
-      name: parsed.data.name ?? null,
+      name: parsed.data.name,
       logo,
       logo_dark: logoDark,
       favicon,

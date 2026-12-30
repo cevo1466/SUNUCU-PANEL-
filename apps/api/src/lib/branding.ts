@@ -104,7 +104,7 @@ export async function loadBranding(pg: Pool): Promise<void> {
 }
 
 export interface SaveBrandingInput {
-  name: string | null;
+  name?: string | null;
   logo?: Buffer | null;
   logo_dark?: Buffer | null;
   favicon?: Buffer | null;
@@ -144,7 +144,7 @@ export async function saveBranding(pg: Pool, input: SaveBrandingInput): Promise<
        login_logo, login_logo_type
      ) VALUES (1, $1, $2, $3, $5, $6, $8, $9, $11, $12)
      ON CONFLICT (id) DO UPDATE SET
-       name = EXCLUDED.name,
+       name = CASE WHEN $14 THEN EXCLUDED.name ELSE panel_branding.name END,
        updated_at = NOW(),
        logo = CASE WHEN $4 THEN EXCLUDED.logo ELSE panel_branding.logo END,
        logo_type = CASE WHEN $4 THEN EXCLUDED.logo_type ELSE panel_branding.logo_type END,
@@ -168,6 +168,7 @@ export async function saveBranding(pg: Pool, input: SaveBrandingInput): Promise<
       input.login_logo ?? null,
       loginLogoType,
       input.login_logo !== undefined,
+      input.name !== undefined,
     ],
   );
   await loadBranding(pg);

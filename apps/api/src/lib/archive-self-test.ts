@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib";
+import { listTarGzMembers } from "./archive.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
@@ -61,6 +63,20 @@ function crc32(data: Buffer): number {
  * (Aralık 2026 incelemesi). İki sahte alan adıyla gerçek arşivler açılır.
  */
 export async function runArchiveSelfTest(): Promise<void> {
+  function pax(type: string, record: string) {
+    const tar = Buffer.alloc(1024);
+    tar.write(Buffer.byteLength(record).toString(8), 124);
+    tar.write(type, 156);
+    tar.write(record, 512);
+    return gzipSync(tar);
+  }
+  for (const type of ["x", "g"]) {
+    assert.deepEqual(listTarGzMembers(pax(type, "21 path=../../escape\n")), [{ name: "../../escape", special: false }]);
+    assert.deepEqual(listTarGzMembers(pax(type, "14 linkpath=a\n")), [{ name: "a", special: true }]);
+    assert.throws(() => listTarGzMembers(pax(type, "99 path=a\n")), /PAX/);
+  }
+  const bomb = gzipSync(Buffer.alloc(128 * 1024 * 1024 + 1));
+  assert.throws(() => listTarGzMembers(bomb), /128 MiB/);
   const stamp = Date.now();
   const attacker = `arsiv-a-${stamp}.test.invalid`;
   const victim = `arsiv-b-${stamp}.test.invalid`;
@@ -85,6 +101,9 @@ export async function runArchiveSelfTest(): Promise<void> {
     await fs.mkdir(attackerDir, { recursive: true });
     await fs.mkdir(victimDir, { recursive: true });
     await fs.writeFile(victimFile, "B-orijinal");
+
+    await fs.writeFile(path.join(attackerDir, "pax.tar.gz"), pax("x", "21 path=../../escape\n"));
+    await assertRefused("pax.tar.gz", "PAX yol kaçışı açılmadan reddedilmeli");
 
     // 1) Sembolik bağ taşıyan tar
     await fs.symlink(victimDir, path.join(work, "link"));

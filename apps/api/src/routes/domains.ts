@@ -392,12 +392,14 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       domain_name,
       dns_provider,
       parentId,
+      serverIpOverride,
       cloudflareClient,
     }: {
       userId: number;
       domain_name: string;
       dns_provider: string;
       parentId: number | null;
+      serverIpOverride?: string | null;
       cloudflareClient?: CloudflareClient;
     },
   ) => {
@@ -430,7 +432,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       const memoryInit = await initializeClaudeMemory(domain_name);
 
       // Alt alan adının kaydı üst alan adının bölgesine yazılır; kendi bölgesi yoktur.
-      const dnsResult = parentId ? { warnings: [] } : await provisionDefaultDns(fastify.pg, rows[0].id, domain_name);
+      const dnsResult = parentId ? { warnings: [] } : await provisionDefaultDns(fastify.pg, rows[0].id, domain_name, serverIpOverride);
 
       // Formda seçilen DNS otoritesine göre öneri kayıtlarını OTOMATİK devreye alır.
       // Hata olursa domain oluşturmayı ENGELLEMEZ, sonuç dns_deployment alanında görünür.
@@ -768,6 +770,7 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
         domain_name: domainName,
         dns_provider: parsed.data.dns_provider,
         parentId: null,
+        serverIpOverride: selectedWindowsServer?.public_ip,
         cloudflareClient,
       });
       if (reply.statusCode === 201) {
@@ -835,7 +838,10 @@ const domainsRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(409);
       return { error: `${name} panelin kendi hizmetleri için ayrılmış. Başka bir ad seçin.` };
     }
-    const { rows } = await fastify.pg.query<{ user_id: number; dns_provider: string; parent_id: number | null }>("SELECT user_id, dns_provider, parent_id FROM domains WHERE id = $1", [parent.id]);
+    const { rows } = await fastify.pg.query<{ user_id: number; dns_provider: string; parent_id: number | null; hosting_platform: string }>("SELECT user_id, dns_provider, parent_id, hosting_platform FROM domains WHERE id = $1", [parent.id]);
+    if (rows[0].hosting_platform === "windows") {
+      return reply.code(409).send({ error: "Windows barındırmada alt alan adı oluşturma henüz desteklenmiyor." });
+    }
     if (rows[0].parent_id !== null) {
       reply.code(409);
       return { error: "Alt alan adını ana alan adının sayfasından ekleyin." };
