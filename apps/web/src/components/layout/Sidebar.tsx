@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import Link from "next/link";
+import { ChevronLeftIcon } from "@heroicons/react/24/outline";
 import type { CurrentUser } from "@/lib/api";
 import { activeNavHref, isNavItemVisible, NAV_GROUPS } from "@/lib/nav";
 import { StatusDot } from "@/components/ui/Bits";
@@ -16,11 +17,12 @@ interface SidebarProps {
   dbState: DbState;
   user: CurrentUser | null;
   appsModule: boolean;
+  onCollapse?: () => void;
 }
 const DB_TEXT: Record<DbState, string> = { ok: "Veritabanı bağlı", err: "Veritabanına ulaşılamıyor", idle: "Durum kontrol ediliyor" };
 const PROVIDER_PAGES = ["/customers", "/subscriptions", "/plans", "/members"];
 
-function SidebarContent({ pathname, domainCount, dbState, user, appsModule, onNavigate }: SidebarProps & { onNavigate?: () => void }) {
+function SidebarContent({ pathname, domainCount, dbState, user, appsModule, onNavigate, onCollapse }: SidebarProps & { onNavigate?: () => void }) {
   const brand = useBrand();
   const { on: simple } = useSimpleMenu();
   const groups = NAV_GROUPS.map((group) => ({
@@ -31,12 +33,25 @@ function SidebarContent({ pathname, domainCount, dbState, user, appsModule, onNa
 
   return (
     <>
-      <Link href="/dashboard" className="sp-nav-brand" onClick={onNavigate} title={brand.name}>
-        <BrandMark />
-        <span className="sp-nav-brand-name" translate="no">
-          {brand.name}
-        </span>
-      </Link>
+      <div className="sp-nav-head">
+        <Link href="/dashboard" className="sp-nav-brand" onClick={onNavigate} title={brand.name}>
+          <BrandMark />
+          <span className="sp-nav-brand-name" translate="no">
+            {brand.name}
+          </span>
+        </Link>
+        {onCollapse && (
+          <button
+            type="button"
+            className="sp-nav-collapse-btn"
+            onClick={onCollapse}
+            aria-label="Ana menüyü daralt"
+            title="Ana menüyü daralt"
+          >
+            <ChevronLeftIcon aria-hidden="true" />
+          </button>
+        )}
+      </div>
 
       <nav className="sp-nav-scroll" aria-label="Ana menü">
         {groups.map((group) => (

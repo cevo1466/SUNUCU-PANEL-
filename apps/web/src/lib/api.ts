@@ -303,6 +303,49 @@ export interface AccountPlan {
   traffic?: CustomerDisk | null;
 }
 
+export interface DomainOverview {
+  domain_id: number;
+  hosting_platform: "linux" | "windows";
+  document_root: string;
+  server_ip: string | null;
+  system_user: string | null;
+  disk_bytes: number | null;
+  traffic_bytes: number | null;
+  traffic_requests: number | null;
+  measured_at: string;
+  counts: {
+    dns: number;
+    databases: number;
+    mail: number;
+    ftp: number;
+    cron: number;
+    aliases: number;
+    subdomains: number;
+    wordpress: number;
+    apps: number;
+    redis: number;
+    backups: number | null;
+  };
+  windows: {
+    site_name: string;
+    app_pool_name: string;
+    site_kind: string;
+    status: string;
+  } | null;
+  subscription: {
+    owner_id: number;
+    name: string;
+    status: "active" | "suspended";
+    plan_name: string | null;
+    owner_username: string | null;
+    renews_at: string | null;
+    disk_used_bytes: number | null;
+    disk_limit_mb: number | null;
+    traffic_used_bytes: number | null;
+    traffic_limit_gb: number | null;
+  } | null;
+}
+
 export interface DomainDeletePreview {
   domain_name: string;
   is_subdomain: boolean;
@@ -2331,6 +2374,8 @@ export const api = {
     }),
   getRuntime: (id: number) =>
     request<{ runtime: DomainRuntime; installedPhpVersions: string[] }>(`/api/domains/${id}/runtime`),
+  domainOverview: (id: number, refresh = false) =>
+    request<DomainOverview>(`/api/domains/${id}/overview${refresh ? "?refresh=1" : ""}`),
   getRedis: (id: number) => request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`),
   enableRedis: (id: number, memory_mb: number) =>
     request<{ redis: SiteRedis }>(`/api/domains/${id}/redis`, { method: "POST", body: JSON.stringify({ memory_mb }) }),
