@@ -6,13 +6,11 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeftIcon,
   ArrowTopRightOnSquareIcon,
-  CheckCircleIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  EllipsisHorizontalIcon,
+  EllipsisVerticalIcon,
   EyeIcon,
   GlobeAltIcon,
-  InformationCircleIcon,
   LifebuoyIcon,
   LinkIcon,
   PauseCircleIcon,
@@ -59,7 +57,8 @@ import { WebSettings } from "@/components/features/web/WebSettings";
 import { WordPressSites } from "@/components/features/wordpress/WordPressSites";
 import { WindowsDomainWorkspace } from "@/components/features/windows/WindowsDomainWorkspace";
 
-type ViewTab = DomainTab | "start";
+type OverviewTab = "panel" | "group-hosting" | "group-mail" | "start";
+type ViewTab = DomainTab | OverviewTab;
 
 interface OverviewTile {
   id: string;
@@ -129,10 +128,14 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
 
   const rawTab = query.get("tab");
   const active: ViewTab =
-    rawTab === "start" ? "start" : (tools.find((tool) => tool.id === rawTab)?.id ?? "panel");
-  const activeTool = active !== "start" ? tools.find((tool) => tool.id === active) : undefined;
+    rawTab === "start" || rawTab === "group-hosting" || rawTab === "group-mail"
+      ? rawTab
+      : (tools.find((tool) => tool.id === rawTab)?.id ?? "panel");
+
+  const isOverviewMode = active === "panel" || active === "group-hosting" || active === "group-mail" || active === "start";
+  const activeTool = !isOverviewMode ? tools.find((tool) => tool.id === active) : undefined;
   const activeGroup = (activeTool?.group ?? "general") as DomainGroup;
-  const inGroup = active !== "panel" && active !== "start" ? tools.filter((tool) => tool.group === activeGroup) : [];
+  const inGroup = !isOverviewMode ? tools.filter((tool) => tool.group === activeGroup) : [];
 
   const open = useCallback(
     (tab: ViewTab) => {
@@ -192,166 +195,152 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
       ? "Süresi doldu"
       : sslDays !== null && sslDays < 21
         ? `${sslDays} gün kaldı`
-        : "HTTPS etkin";
+        : "Sertifika geçerli";
 
   const counts = overview?.counts;
-  const overviewGroups = useMemo<OverviewGroup[]>(() => {
-    const filesAndDb: OverviewTile[] = [
-      { id: "connect", label: "Bağlantı bilgileri", icon: "connect", action: "connect" },
-      ...(allowedTabs.has("files")
-        ? [{ id: "files", label: "Dosyalar", subtitle: overview?.document_root, icon: "files" as const, tab: "files" as const }]
-        : []),
-      ...(allowedTabs.has("databases")
-        ? [
-            {
-              id: "databases",
-              label: "Veritabanları",
-              subtitle: counts && counts.databases > 0 ? `${counts.databases} veritabanı` : undefined,
-              icon: "databases" as const,
-              tab: "databases" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("mssql")
-        ? [
-            {
-              id: "mssql",
-              label: "MSSQL Veritabanları",
-              subtitle: counts && counts.databases > 0 ? `${counts.databases} veritabanı` : undefined,
-              icon: "mssql" as const,
-              tab: "mssql" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("ftp")
-        ? [
-            {
-              id: "ftp",
-              label: "FTP hesapları",
-              subtitle: counts && counts.ftp > 0 ? `${counts.ftp} hesap` : undefined,
-              icon: "ftp" as const,
-              tab: "ftp" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("backups")
-        ? [
-            {
-              id: "backups",
-              label: "Yedekler",
-              subtitle: counts && counts.backups != null && counts.backups > 0 ? `${counts.backups} yedek` : undefined,
-              icon: "backups" as const,
-              tab: "backups" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("wordpress")
-        ? [
-            {
-              id: "wordpress",
-              label: "WordPress",
-              subtitle: counts && counts.wordpress > 0 ? `${counts.wordpress} kurulum` : undefined,
-              icon: "wordpress" as const,
-              tab: "wordpress" as const,
-            },
-          ]
-        : []),
-    ];
 
-    const devTools: OverviewTile[] = [
-      ...(allowedTabs.has("runtime")
-        ? [{ id: "runtime", label: "PHP ve çalışma ortamı", subtitle: runtimeText(domain), icon: "runtime" as const, tab: "runtime" as const }]
-        : []),
-      ...(allowedTabs.has("iis")
-        ? [
-            {
-              id: "iis",
-              label: "IIS ve Application Pool",
-              subtitle: overview?.windows?.site_kind ? (WINDOWS_KIND_LABELS[overview.windows.site_kind] ?? overview.windows.site_kind) : "Microsoft IIS",
-              icon: "iis" as const,
-              tab: "iis" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("webconfig")
-        ? [{ id: "webconfig", label: "web.config ve Ayarlar", icon: "webconfig" as const, tab: "webconfig" as const }]
-        : []),
-      ...(allowedTabs.has("web")
-        ? [{ id: "web", label: "Barındırma ayarları", icon: "web" as const, tab: "web" as const }]
-        : []),
-      ...(allowedTabs.has("nginx")
-        ? [
-            {
-              id: "nginx",
-              label: "Yayın ve Nginx",
-              subtitle: domain.publish_paused ? "Durduruldu" : domain.nginx_deployed ? "Yayında" : "Hazır değil",
-              icon: "nginx" as const,
-              tab: "nginx" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("logs") ? [{ id: "logs", label: "Günlükler", icon: "logs" as const, tab: "logs" as const }] : []),
-      ...(allowedTabs.has("cron")
-        ? [
-            {
-              id: "cron",
-              label: "Zamanlanmış görevler",
-              subtitle: counts && counts.cron > 0 ? `${counts.cron} görev` : undefined,
-              icon: "cron" as const,
-              tab: "cron" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("redis")
-        ? [
-            {
-              id: "redis",
-              label: "Redis önbelleği",
-              subtitle: counts && counts.redis > 0 ? "Etkin" : undefined,
-              icon: "redis" as const,
-              tab: "redis" as const,
-            },
-          ]
-        : []),
-    ];
+  const tileById = useMemo<Record<string, OverviewTile | null>>(() => {
+    const pick = (tab: DomainTab, tile: Omit<OverviewTile, "tab">): OverviewTile | null =>
+      allowedTabs.has(tab) ? { ...tile, tab } : null;
 
-    const security: OverviewTile[] = [
-      ...(allowedTabs.has("ssl")
-        ? [{ id: "ssl", label: "SSL sertifikası", subtitle: sslSubtitle, icon: "ssl" as const, tab: "ssl" as const }]
-        : []),
-      ...(allowedTabs.has("dns")
-        ? [
-            {
-              id: "dns",
-              label: "DNS kayıtları",
-              subtitle: counts ? `${counts.dns} kayıt` : undefined,
-              icon: "dns" as const,
-              tab: "dns" as const,
-            },
-          ]
-        : []),
-      ...(allowedTabs.has("diagnosis")
-        ? [{ id: "diagnosis", label: "Katvo Teşhis", icon: "diagnosis" as const, tab: "diagnosis" as const }]
-        : []),
-      ...(allowedTabs.has("access")
-        ? [
-            {
-              id: "access",
-              label: "Müşteri girişi",
-              subtitle: domain.has_customer_account ? "Hesap bağlı" : "Bağlı değil",
-              icon: "access" as const,
-              tab: "access" as const,
-            },
-          ]
-        : []),
-    ];
+    return {
+      connect: { id: "connect", label: "Bağlantı bilgileri", subtitle: "FTP ve veritabanı", icon: "connect", action: "connect" },
+      files: pick("files", { id: "files", label: "Dosyalar", icon: "files" }),
+      databases: pick("databases", {
+        id: "databases",
+        label: "Veritabanları",
+        subtitle: counts && counts.databases > 0 ? `${counts.databases} veritabanı` : undefined,
+        icon: "databases",
+      }),
+      mssql: pick("mssql", {
+        id: "mssql",
+        label: "MSSQL Veritabanları",
+        subtitle: counts && counts.databases > 0 ? `${counts.databases} veritabanı` : undefined,
+        icon: "mssql",
+      }),
+      ftp: pick("ftp", {
+        id: "ftp",
+        label: "FTP hesapları",
+        subtitle: counts && counts.ftp > 0 ? `${counts.ftp} hesap` : undefined,
+        icon: "ftp",
+      }),
+      backups: pick("backups", {
+        id: "backups",
+        label: "Yedekle ve geri yükle",
+        subtitle: counts && counts.backups != null && counts.backups > 0 ? `${counts.backups} yedek` : undefined,
+        icon: "backups",
+      }),
+      wordpress: pick("wordpress", {
+        id: "wordpress",
+        label: "WordPress",
+        subtitle: counts && counts.wordpress > 0 ? `${counts.wordpress} kurulum` : undefined,
+        icon: "wordpress",
+      }),
+      runtime: pick("runtime", {
+        id: "runtime",
+        label: "PHP",
+        subtitle: runtimeText(domain),
+        icon: "runtime",
+      }),
+      iis: pick("iis", {
+        id: "iis",
+        label: "IIS ve Application Pool",
+        subtitle: overview?.windows?.site_kind ? (WINDOWS_KIND_LABELS[overview.windows.site_kind] ?? overview.windows.site_kind) : "Microsoft IIS",
+        icon: "iis",
+      }),
+      webconfig: pick("webconfig", { id: "webconfig", label: "web.config ve Ayarlar", icon: "webconfig" }),
+      logs: pick("logs", { id: "logs", label: "Günlükler", icon: "logs" }),
+      cron: pick("cron", {
+        id: "cron",
+        label: "Zamanlanmış görevler",
+        subtitle: counts && counts.cron > 0 ? `${counts.cron} görev` : undefined,
+        icon: "cron",
+      }),
+      web: pick("web", { id: "web", label: "Barındırma ayarları", icon: "web" }),
+      nginx: pick("nginx", {
+        id: "nginx",
+        label: "Yayın ve Nginx",
+        subtitle: domain.publish_paused ? "Durduruldu" : domain.nginx_deployed ? "Yayında" : "Hazır değil",
+        icon: "nginx",
+      }),
+      redis: pick("redis", {
+        id: "redis",
+        label: "Redis önbelleği",
+        subtitle: counts && counts.redis > 0 ? "Etkin" : undefined,
+        icon: "redis",
+      }),
+      dns: pick("dns", {
+        id: "dns",
+        label: "DNS kayıtları",
+        subtitle: counts ? `${counts.dns} kayıt` : undefined,
+        icon: "dns",
+      }),
+      ssl: pick("ssl", { id: "ssl", label: "SSL/TLS sertifikaları", subtitle: sslSubtitle, icon: "ssl" }),
+      diagnosis: pick("diagnosis", { id: "diagnosis", label: "Katvo Teşhis", icon: "diagnosis" }),
+      access: pick("access", {
+        id: "access",
+        label: "Müşteri girişi",
+        subtitle: domain.has_customer_account ? "Hesap bağlı" : undefined,
+        icon: "access",
+      }),
+      mail: pick("mail", {
+        id: "mail",
+        label: "Posta kutuları",
+        subtitle: counts && counts.mail > 0 ? `${counts.mail} hesap` : undefined,
+        icon: "mail",
+      }),
+      mailrules: pick("mailrules", { id: "mailrules", label: "Yönlendirme ve filtreler", icon: "mailrules" }),
+      mailroute: pick("mailroute", { id: "mailroute", label: "Posta yönü ve ayarları", icon: "mailroute" }),
+      mailtrace: pick("mailtrace", { id: "mailtrace", label: "Teslimat takibi", icon: "mailtrace" }),
+      mailimport: pick("mailimport", { id: "mailimport", label: "Kutu taşıma", icon: "mailimport" }),
+    };
+  }, [allowedTabs, counts, domain, overview?.windows?.site_kind, sslSubtitle]);
 
+  const sectionsForOverviewTab = useMemo<OverviewGroup[]>(() => {
+    const pickMany = (ids: string[]) => ids.map((id) => tileById[id]).filter((item): item is OverviewTile => Boolean(item));
+
+    if (active === "group-hosting") {
+      return [
+        { id: "h-web", title: "Web sitesi", items: pickMany(isWindows ? ["iis", "webconfig", "logs"] : ["web", "runtime", "nginx"]) },
+        { id: "h-dns", title: "Alan adı ve güvenlik", items: pickMany(["dns", "ssl", "diagnosis"]) },
+        { id: "h-files", title: "Dosyalar ve erişim", items: pickMany(["files", "ftp", "access"]) },
+      ].filter((g) => g.items.length > 0);
+    }
+
+    if (active === "group-mail") {
+      return [
+        { id: "m-main", title: "Posta yönetimi", items: pickMany(["mail", "mailrules", "mailroute"]) },
+        { id: "m-tools", title: "Takip ve taşıma", items: pickMany(["mailtrace", "mailimport"]) },
+      ].filter((g) => g.items.length > 0);
+    }
+
+    if (active === "start") {
+      return [
+        { id: "s-prep", title: "Siteyi hazırlayın", items: pickMany(isWindows ? ["iis", "files", "mssql"] : ["web", "files", "databases"]) },
+        { id: "s-bind", title: "Alan adını bağlayın", items: pickMany(["dns", "ssl"]) },
+        { id: "s-check", title: "Yayını kontrol edin", items: pickMany(["diagnosis", "backups"]) },
+      ].filter((g) => g.items.length > 0);
+    }
+
+    // Varsayılan "Genel Bakış" — referans HTML'deki 3 kompakt grup
     return [
-      { id: "files-db", title: "Dosyalar ve Veritabanları", items: filesAndDb },
-      { id: "dev", title: "Geliştirici Araçları", items: devTools },
-      { id: "security", title: "Güvenlik", items: security },
-    ].filter((grp) => grp.items.length > 0);
-  }, [allowedTabs, counts, domain, overview?.document_root, overview?.windows?.site_kind, sslSubtitle]);
+      {
+        id: "files-db",
+        title: "Dosyalar ve Veritabanları",
+        items: pickMany(isWindows ? ["connect", "files", "mssql", "ftp", "backups"] : ["connect", "files", "databases", "ftp", "backups", "wordpress"]),
+      },
+      {
+        id: "dev",
+        title: "Geliştirici Araçları",
+        items: pickMany(isWindows ? ["iis", "webconfig", "logs", "cron", "dns"] : ["runtime", "logs", "cron", "web", "redis", "dns"]),
+      },
+      {
+        id: "security",
+        title: "Güvenlik",
+        items: pickMany(isWindows ? ["ssl", "diagnosis", "access"] : ["ssl", "diagnosis", "access", "nginx"]),
+      },
+    ].filter((g) => g.items.length > 0);
+  }, [active, isWindows, tileById]);
 
   const pending = isWindows ? null : pendingStep(domain);
   const siteUrl = `${domain.ssl_status ? "https" : "http"}://${domain.domain_name}`;
@@ -388,77 +377,6 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
     const list = domains ?? [];
     return list.filter((item) => matches(switcherFilter, item.domain_name, item.customer_email)).slice(0, 40);
   }, [domains, switcherFilter]);
-
-  const startChecklist = useMemo(() => {
-    const items: Array<{
-      id: string;
-      done: boolean;
-      title: string;
-      desc: string;
-      actionLabel?: string;
-      tab?: DomainTab;
-    }> = [
-      {
-        id: "publish",
-        done: isWindows ? overview?.windows?.status !== "stopped" : domain.nginx_deployed && !domain.publish_paused,
-        title: isWindows ? "IIS web sitesi yayını" : "Web yayını etkinleştir",
-        desc: isWindows
-          ? "IIS web sitesi ve izole Application Pool durumunu denetleyin."
-          : domain.publish_paused
-            ? "Site yayını şu anda duraklatılmış durumda."
-            : domain.nginx_deployed
-              ? "Nginx yapılandırması uygulandı ve site yayında."
-              : "Sitenin ziyaretçilere açılması için Nginx yapılandırmasını uygulayın.",
-        actionLabel: isWindows ? "IIS ayarları" : "Yayını yönet",
-        tab: isWindows ? (allowedTabs.has("iis") ? "iis" : undefined) : allowedTabs.has("nginx") ? "nginx" : undefined,
-      },
-      {
-        id: "ssl",
-        done: Boolean(domain.ssl_status && (sslDays === null || sslDays >= 0)),
-        title: "HTTPS / SSL sertifikası",
-        desc: domain.ssl_status
-          ? "Sertifika kurulu ve HTTPS bağlantıları etkin."
-          : "Ziyaretçi trafiğini şifrelemek için ücretsiz Let's Encrypt sertifikası alın.",
-        actionLabel: "SSL yönetimi",
-        tab: allowedTabs.has("ssl") ? "ssl" : undefined,
-      },
-      {
-        id: "dns",
-        done: (counts?.dns ?? 0) > 0,
-        title: "DNS kayıtlarını doğrula",
-        desc:
-          counts && counts.dns > 0
-            ? `Bu alan adı için ${counts.dns} DNS kaydı tanımlı.`
-            : "A, CNAME ve MX kayıtlarını kontrol ederek alan adınızı sunucuya yönlendirin.",
-        actionLabel: "DNS kayıtları",
-        tab: allowedTabs.has("dns") ? "dns" : undefined,
-      },
-      {
-        id: "files",
-        done: isWindows ? true : domain.directory_exists,
-        title: "Site dosyalarını yükle",
-        desc: isWindows
-          ? "Dosya yöneticisi veya FTP/FTPS ile uygulama dosyalarınızı yükleyin."
-          : domain.directory_exists
-            ? "Dosya yöneticisi veya FTP ile dosyalarınızı site köküne yükleyebilirsiniz."
-            : "Site klasörü sunucuda bulunamadı; yedekten geri yükleyin veya yeni dosyalar ekleyin.",
-        actionLabel: "Dosya yöneticisi",
-        tab: allowedTabs.has("files") ? "files" : undefined,
-      },
-      {
-        id: "backup",
-        done: (counts?.backups ?? 0) > 0,
-        title: "İlk yedeği oluştur",
-        desc:
-          counts && counts.backups != null && counts.backups > 0
-            ? `Bu alan adı için ${counts.backups} yedek mevcut.`
-            : "Önemli değişikliklerden önce geri dönülebilir bir yedek almanız önerilir.",
-        actionLabel: "Yedekler",
-        tab: allowedTabs.has("backups") ? "backups" : undefined,
-      },
-    ];
-    return items;
-  }, [allowedTabs, counts, domain.directory_exists, domain.nginx_deployed, domain.publish_paused, domain.ssl_status, isWindows, overview?.windows?.status, sslDays]);
 
   const views: Record<Exclude<DomainTab, "panel">, () => ReactNode> = {
     web: () => <WebSettings domain={domain} />,
@@ -500,163 +418,9 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
     access: () => <CustomerAccessManager domain={domain} onChange={reloadDomains} />,
   };
 
-  return (
-    <div className="sp-dom-page">
-      <header className="sp-dom-head">
-        <nav className="sp-crumb" aria-label="Bulunduğunuz yer">
-          <Link href="/dashboard">Ana sayfa</Link>
-          <ChevronRightIcon aria-hidden="true" />
-          <Link href="/domains">Alan adları</Link>
-        </nav>
-
-        <div className="sp-dom-title-row">
-          <div className="sp-dom-title-main">
-            <h1 className="sp-dom-title" translate="no">{domain.domain_name}</h1>
-
-            {(domains?.length ?? 0) > 1 && (
-              <Menu
-                label="Alan adı değiştir"
-                triggerClass="sp-dom-switcher-btn"
-                plain
-                wide
-                onOpen={() => setSwitcherFilter("")}
-                trigger={<ChevronDownIcon aria-hidden="true" />}
-              >
-                {(close) => (
-                  <>
-                    <input
-                      className="sp-input sp-menu-filter"
-                      type="search"
-                      aria-label="Alan adlarında ara"
-                      placeholder="Alan adı ara"
-                      value={switcherFilter}
-                      onChange={(event) => setSwitcherFilter(event.target.value)}
-                    />
-                    {switcherDomains.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="sp-menu-item"
-                        aria-current={item.id === domain.id}
-                        onClick={() => {
-                          close();
-                          selectDomain(item.id);
-                        }}
-                      >
-                        <GlobeAltIcon aria-hidden="true" />
-                        <span translate="no">{item.domain_name}</span>
-                      </button>
-                    ))}
-                    {switcherDomains.length === 0 && <p className="sp-search-empty">Eşleşen alan adı yok.</p>}
-                  </>
-                )}
-              </Menu>
-            )}
-
-            <span className="sp-dom-status" data-tone={statusTone}>
-              <span className="sp-dot" data-state={statusTone} />
-              <span>{statusText}</span>
-            </span>
-
-            {isWindows && <span className="sp-dom-platform-tag">Windows · IIS</span>}
-          </div>
-
-          <div className="sp-dom-head-actions">
-            <Menu
-              label="Alan adı işlemleri"
-              align="right"
-              triggerClass="sp-dom-icon-action"
-              trigger={<EllipsisHorizontalIcon aria-hidden="true" />}
-            >
-              {(close) => (
-                <>
-                  <a
-                    role="menuitem"
-                    className="sp-menu-item"
-                    href={siteUrl}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    onClick={close}
-                  >
-                    <ArrowTopRightOnSquareIcon aria-hidden="true" />
-                    <span>Siteyi aç</span>
-                  </a>
-                  {!isWindows && domain.nginx_deployed && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="sp-menu-item"
-                      disabled={preview.busy}
-                      onClick={() => {
-                        close();
-                        void preview.open(domain);
-                      }}
-                    >
-                      <EyeIcon aria-hidden="true" />
-                      <span>DNS&apos;siz önizle</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="sp-menu-item"
-                    onClick={() => {
-                      close();
-                      setConnectOpen(true);
-                    }}
-                  >
-                    <LinkIcon aria-hidden="true" />
-                    <span>Bağlantı bilgileri</span>
-                  </button>
-                  {allowedTabs.has("diagnosis") && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="sp-menu-item"
-                      onClick={() => {
-                        close();
-                        open("diagnosis");
-                      }}
-                    >
-                      <LifebuoyIcon aria-hidden="true" />
-                      <span>Teşhis et</span>
-                    </button>
-                  )}
-                  {!isWindows && allowedTabs.has("nginx") && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="sp-menu-item"
-                      onClick={() => {
-                        close();
-                        open("nginx");
-                      }}
-                    >
-                      <PauseCircleIcon aria-hidden="true" />
-                      <span>{domain.publish_paused ? "Yayını sürdür" : "Yayını yönet"}</span>
-                    </button>
-                  )}
-                </>
-              )}
-            </Menu>
-
-            {active === "panel" && (
-              <button
-                type="button"
-                className="sp-dom-icon-action sp-dom-side-toggle"
-                onClick={toggleSide}
-                aria-expanded={sideOpen}
-                aria-label={sideOpen ? "Sağ bilgi sütununu gizle" : "Sağ bilgi sütununu göster"}
-                title={sideOpen ? "Sağ bilgi sütununu gizle" : "Sağ bilgi sütununu göster"}
-              >
-                <ViewColumnsIcon aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <nav className="sp-dom-tabs" aria-label="Alan adı bölümleri">
+  const tabBar = (
+    <div className="sp-dom-tabs-bar">
+      <nav className="sp-dom-tabs" aria-label="Araç grupları">
         <button
           type="button"
           className="sp-dom-tab"
@@ -670,8 +434,8 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
           <button
             type="button"
             className="sp-dom-tab"
-            aria-current={active !== "panel" && active !== "start" && activeGroup === "hosting" ? "page" : undefined}
-            onClick={() => open(hostingTools[0].id)}
+            aria-current={active === "group-hosting" || (!isOverviewMode && activeGroup === "hosting") ? "page" : undefined}
+            onClick={() => open("group-hosting")}
           >
             Barındırma ve DNS
           </button>
@@ -681,8 +445,8 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
           <button
             type="button"
             className="sp-dom-tab"
-            aria-current={active !== "panel" && active !== "start" && activeGroup === "mail" ? "page" : undefined}
-            onClick={() => open(mailTools[0].id)}
+            aria-current={active === "group-mail" || (!isOverviewMode && activeGroup === "mail") ? "page" : undefined}
+            onClick={() => open("group-mail")}
           >
             E-posta
           </button>
@@ -696,233 +460,350 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
         >
           Başlarken
         </button>
+      </nav>
 
-        {otherTools.length > 0 && (
+      {otherTools.length > 0 && (
+        <Menu
+          label="Diğer araçlar"
+          align="right"
+          triggerClass="sp-dom-tabs-more"
+          plain
+          trigger={<EllipsisVerticalIcon aria-hidden="true" />}
+        >
+          {(close) => (
+            <>
+              {otherTools.map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  role="menuitem"
+                  className="sp-menu-item"
+                  aria-current={active === tool.id}
+                  onClick={() => {
+                    close();
+                    open(tool.id);
+                  }}
+                >
+                  <tool.icon aria-hidden="true" />
+                  <span>{tool.label}</span>
+                </button>
+              ))}
+            </>
+          )}
+        </Menu>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="sp-dom-page">
+      <nav className="sp-dom-crumb" aria-label="Bulunduğunuz yer">
+        <Link href="/dashboard">Ana sayfa</Link>
+        <ChevronRightIcon aria-hidden="true" />
+        <Link href="/domains">Alan adları</Link>
+      </nav>
+
+      <header className="sp-dom-headline">
+        {(domains?.length ?? 0) > 1 ? (
           <Menu
-            label="Diğer araçlar"
-            triggerClass={`sp-dom-tab sp-dom-tab--menu${active !== "panel" && active !== "start" && activeGroup !== "hosting" && activeGroup !== "mail" ? " sp-dom-tab--active" : ""}`}
+            label="Alan adı değiştir"
+            triggerClass="sp-dom-title-trigger"
             plain
+            wide
+            onOpen={() => setSwitcherFilter("")}
             trigger={
               <>
-                <span>Diğer</span>
-                <ChevronDownIcon aria-hidden="true" />
+                <h1 className="sp-dom-title" translate="no">{domain.domain_name}</h1>
+                <ChevronDownIcon aria-hidden="true" className="sp-dom-title-caret" />
               </>
             }
           >
             {(close) => (
               <>
-                {otherTools.map((tool) => (
+                <input
+                  className="sp-input sp-menu-filter"
+                  type="search"
+                  aria-label="Alan adlarında ara"
+                  placeholder="Alan adı ara"
+                  value={switcherFilter}
+                  onChange={(event) => setSwitcherFilter(event.target.value)}
+                />
+                {switcherDomains.map((item) => (
                   <button
-                    key={tool.id}
+                    key={item.id}
                     type="button"
-                    role="menuitem"
                     className="sp-menu-item"
-                    aria-current={active === tool.id}
+                    aria-current={item.id === domain.id}
                     onClick={() => {
                       close();
-                      open(tool.id);
+                      selectDomain(item.id);
                     }}
                   >
-                    <tool.icon aria-hidden="true" />
-                    <span>{tool.label}</span>
+                    <GlobeAltIcon aria-hidden="true" />
+                    <span translate="no">{item.domain_name}</span>
                   </button>
                 ))}
+                {switcherDomains.length === 0 && <p className="sp-search-empty">Eşleşen alan adı yok.</p>}
               </>
             )}
           </Menu>
+        ) : (
+          <h1 className="sp-dom-title" translate="no">{domain.domain_name}</h1>
         )}
-      </nav>
 
-      {active === "panel" && (
-        <>
-          {(pending || domain.publish_paused || (!isWindows && !domain.directory_exists)) && (
-            <div className="sp-dom-alert">
-              <Note tone={!isWindows && !domain.directory_exists ? "err" : "warn"}>
-                <div className="sp-row" style={{ justifyContent: "space-between" }}>
-                  <span>
-                    {!isWindows && !domain.directory_exists
-                      ? "Site klasörü sunucuda bulunamadı. Yedeklerden geri yükleyebilir veya yeni dosya oluşturabilirsiniz."
-                      : domain.publish_paused
-                        ? "Yayın durduruldu; ziyaretçiler bilgilendirme sayfası görüyor."
-                        : `${pending!.reason}.`}
-                  </span>
-                  {(!isWindows && !domain.directory_exists && allowedTabs.has("backups")) ? (
-                    <Button size="sm" onClick={() => open("backups")}>Yedekleri aç</Button>
-                  ) : domain.publish_paused && allowedTabs.has("nginx") ? (
-                    <Button size="sm" onClick={() => open("nginx")}>Yayını yönet</Button>
-                  ) : pending && allowedTabs.has(pending.tab) ? (
-                    <Button size="sm" onClick={() => open(pending.tab)}>{pending.action}</Button>
-                  ) : null}
-                </div>
-              </Note>
-            </div>
+        <span className="sp-dom-live" data-tone={statusTone}>
+          <i className="sp-dot" data-state={statusTone} />
+          <span>{statusText}</span>
+        </span>
+
+        {isWindows && <span className="sp-dom-platform-tag">Windows · IIS</span>}
+
+        <Menu
+          label="Alan adı işlemleri"
+          triggerClass="sp-dom-head-icon"
+          plain
+          trigger={<EllipsisVerticalIcon aria-hidden="true" />}
+        >
+          {(close) => (
+            <>
+              <a
+                role="menuitem"
+                className="sp-menu-item"
+                href={siteUrl}
+                target="_blank"
+                rel="noreferrer noopener"
+                onClick={close}
+              >
+                <ArrowTopRightOnSquareIcon aria-hidden="true" />
+                <span>Siteyi aç</span>
+              </a>
+              {!isWindows && domain.nginx_deployed && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sp-menu-item"
+                  disabled={preview.busy}
+                  onClick={() => {
+                    close();
+                    void preview.open(domain);
+                  }}
+                >
+                  <EyeIcon aria-hidden="true" />
+                  <span>DNS&apos;siz önizle</span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                className="sp-menu-item"
+                onClick={() => {
+                  close();
+                  setConnectOpen(true);
+                }}
+              >
+                <LinkIcon aria-hidden="true" />
+                <span>Bağlantı bilgileri</span>
+              </button>
+              {allowedTabs.has("diagnosis") && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sp-menu-item"
+                  onClick={() => {
+                    close();
+                    open("diagnosis");
+                  }}
+                >
+                  <LifebuoyIcon aria-hidden="true" />
+                  <span>Teşhis et</span>
+                </button>
+              )}
+              {!isWindows && allowedTabs.has("nginx") && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sp-menu-item"
+                  onClick={() => {
+                    close();
+                    open("nginx");
+                  }}
+                >
+                  <PauseCircleIcon aria-hidden="true" />
+                  <span>{domain.publish_paused ? "Yayını sürdür" : "Yayını yönet"}</span>
+                </button>
+              )}
+            </>
           )}
+        </Menu>
 
-          <div className={`sp-dom-stage${sideOpen ? "" : " sp-dom-stage--no-side"}`}>
-            <DomainPreviewColumn
-              domain={domain}
-              overview={overview}
-              loading={overviewLoading}
-              refreshing={refreshing}
-              previewBusy={preview.busy}
-              onRefresh={() => void refreshOverview()}
-              onPreview={() => void preview.open(domain)}
-              onOpenUsage={canShowUsage ? () => setUsageOpen(true) : undefined}
-            />
+        {isOverviewMode && (
+          <button
+            type="button"
+            className="sp-dom-head-icon sp-dom-end sp-dom-side-toggle"
+            onClick={toggleSide}
+            aria-expanded={sideOpen}
+            aria-label={sideOpen ? "Sağ bilgi sütununu gizle" : "Sağ bilgi sütununu göster"}
+            title={sideOpen ? "Sağ bilgi sütununu gizle" : "Sağ bilgi sütununu göster"}
+          >
+            <ViewColumnsIcon aria-hidden="true" />
+          </button>
+        )}
+      </header>
 
-            <div className="sp-dom-col-tools">
-              {overviewGroups.map((grp) => (
-                <section key={grp.id} className="sp-dom-group" aria-labelledby={`sp-dom-grp-${grp.id}`}>
-                  <h2 id={`sp-dom-grp-${grp.id}`} className="sp-dom-group-title">{grp.title}</h2>
-                  <div className="sp-dom-grid">
-                    {grp.items.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        className="sp-dom-tile"
-                        onClick={() => {
-                          if (item.action === "connect") setConnectOpen(true);
-                          else if (item.tab) open(item.tab);
-                        }}
-                      >
-                        <span className="sp-dom-tile-ico">
-                          <DomainToolIcon name={item.icon} size={24} />
-                        </span>
-                        <span className="sp-dom-tile-text">
-                          <span className="sp-dom-tile-label">{item.label}</span>
-                          {item.subtitle && <span className="sp-dom-tile-sub">{item.subtitle}</span>}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-
-            {sideOpen && (
-              <DomainSideColumn
+      {isOverviewMode ? (
+        <div className={`sp-dom-area${sideOpen ? "" : " sp-dom-area--wide"}`}>
+          <div className="sp-dom-card sp-dom-main">
+            <div className="sp-dom-workspace">
+              <DomainPreviewColumn
                 domain={domain}
                 overview={overview}
-                allowedTabs={allowedTabs}
-                onOpenTab={open}
-                onOpenConnect={() => setConnectOpen(true)}
+                loading={overviewLoading}
+                refreshing={refreshing}
+                previewBusy={preview.busy}
+                onRefresh={() => void refreshOverview()}
+                onPreview={() => void preview.open(domain)}
                 onOpenUsage={canShowUsage ? () => setUsageOpen(true) : undefined}
               />
-            )}
-          </div>
 
-          <footer className="sp-dom-foot" aria-label="Site teknik özeti">
-            <div className="sp-dom-foot-item">
-              <span className="sp-dom-foot-label">Site kökü</span>
-              {allowedTabs.has("files") ? (
-                <button type="button" className="sp-dom-foot-link sp-mono" onClick={() => open("files")} translate="no">
-                  {overview?.document_root ?? (isWindows ? "/wwwroot" : "/public")}
-                </button>
-              ) : (
-                <span className="sp-mono" translate="no">{overview?.document_root ?? (isWindows ? "/wwwroot" : "/public")}</span>
-              )}
+              <div className="sp-dom-content">
+                {tabBar}
+
+                {(pending || domain.publish_paused || (!isWindows && !domain.directory_exists)) && (
+                  <div className="sp-dom-inline-alert">
+                    <Note tone={!isWindows && !domain.directory_exists ? "err" : "warn"}>
+                      <div className="sp-row" style={{ justifyContent: "space-between" }}>
+                        <span>
+                          {!isWindows && !domain.directory_exists
+                            ? "Site klasörü sunucuda bulunamadı. Yedeklerden geri yükleyebilir veya yeni dosya oluşturabilirsiniz."
+                            : domain.publish_paused
+                              ? "Yayın durduruldu; ziyaretçiler bilgilendirme sayfası görüyor."
+                              : `${pending!.reason}.`}
+                        </span>
+                        {!isWindows && !domain.directory_exists && allowedTabs.has("backups") ? (
+                          <Button size="sm" onClick={() => open("backups")}>Yedekleri aç</Button>
+                        ) : domain.publish_paused && allowedTabs.has("nginx") ? (
+                          <Button size="sm" onClick={() => open("nginx")}>Yayını yönet</Button>
+                        ) : pending && allowedTabs.has(pending.tab) ? (
+                          <Button size="sm" onClick={() => open(pending.tab)}>{pending.action}</Button>
+                        ) : null}
+                      </div>
+                    </Note>
+                  </div>
+                )}
+
+                <div className="sp-dom-sections">
+                  {sectionsForOverviewTab.map((grp) => (
+                    <section key={grp.id} className="sp-dom-section" aria-labelledby={`sp-dom-grp-${grp.id}`}>
+                      <h2 id={`sp-dom-grp-${grp.id}`}>{grp.title}</h2>
+                      <div className="sp-dom-grid">
+                        {grp.items.map((item) => (
+                          <button
+                            key={item.id}
+                            type="button"
+                            className="sp-dom-item"
+                            onClick={() => {
+                              if (item.action === "connect") setConnectOpen(true);
+                              else if (item.tab) open(item.tab);
+                            }}
+                          >
+                            <span className="sp-dom-tile">
+                              <DomainToolIcon name={item.icon} size={26} />
+                            </span>
+                            <span className="sp-dom-item-text">
+                              <span className="sp-dom-item-label">{item.label}</span>
+                              {item.subtitle && <small className="sp-dom-item-sub">{item.subtitle}</small>}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              </div>
             </div>
 
-            {overview?.server_ip && (
-              <div className="sp-dom-foot-item">
-                <span className="sp-dom-foot-label">IP adresi</span>
-                <span className="sp-mono" translate="no">{overview.server_ip}</span>
-              </div>
-            )}
+            <footer className="sp-dom-foot" aria-label="Site teknik özeti">
+              <span>
+                Site kökü{" "}
+                {allowedTabs.has("files") ? (
+                  <button type="button" className="sp-dom-foot-blue sp-mono" onClick={() => open("files")} translate="no">
+                    {overview?.document_root ?? (isWindows ? "/wwwroot" : "/public")}
+                  </button>
+                ) : (
+                  <b className="sp-mono" translate="no">{overview?.document_root ?? (isWindows ? "/wwwroot" : "/public")}</b>
+                )}
+              </span>
 
-            {overview?.system_user && (
-              <div className="sp-dom-foot-item">
-                <span className="sp-dom-foot-label">{isWindows ? "Application Pool" : "Sistem kullanıcısı"}</span>
-                <span className="sp-mono" translate="no">{overview.system_user}</span>
-              </div>
-            )}
+              {overview?.server_ip && (
+                <span>
+                  IP adresi <b className="sp-mono" translate="no">{overview.server_ip}</b>
+                </span>
+              )}
 
-            <div className="sp-dom-foot-item sp-dom-foot-end">
+              {overview?.system_user && (
+                <span>
+                  {isWindows ? "Application Pool" : "Sistem kullanıcısı"}{" "}
+                  <b className="sp-mono" translate="no">{overview.system_user}</b>
+                </span>
+              )}
+
               {!isWindows && domain.nginx_deployed ? (
                 <button
                   type="button"
-                  className="sp-dom-foot-link"
+                  className="sp-dom-foot-blue sp-dom-end"
                   disabled={preview.busy}
                   onClick={() => void preview.open(domain)}
                 >
-                  <EyeIcon aria-hidden="true" />
-                  <span>Siteyi önizle</span>
+                  Siteyi önizle
                 </button>
               ) : (
-                <a className="sp-dom-foot-link" href={siteUrl} target="_blank" rel="noreferrer noopener">
-                  <ArrowTopRightOnSquareIcon aria-hidden="true" />
-                  <span>Siteyi aç</span>
+                <a className="sp-dom-foot-blue sp-dom-end" href={siteUrl} target="_blank" rel="noreferrer noopener">
+                  Siteyi aç
                 </a>
               )}
-            </div>
-          </footer>
-        </>
-      )}
-
-      {active === "start" && (
-        <Panel>
-          <PanelBody>
-            <div className="sp-stack">
-              <div>
-                <h2 className="sp-section-title">Başlarken</h2>
-                <p className="sp-hint">
-                  <strong translate="no">{domain.domain_name}</strong> alan adını yayına hazırlamak için temel adımlar.
-                </p>
-              </div>
-              <ul className="sp-dom-checklist">
-                {startChecklist.map((step) => (
-                  <li key={step.id} className="sp-dom-check-item" data-done={step.done}>
-                    <span className="sp-dom-check-ico" aria-hidden="true">
-                      {step.done ? <CheckCircleIcon /> : <InformationCircleIcon />}
-                    </span>
-                    <div className="sp-dom-check-body">
-                      <strong>{step.title}</strong>
-                      <p>{step.desc}</p>
-                    </div>
-                    {step.tab && step.actionLabel && (
-                      <Button size="sm" variant={step.done ? "secondary" : "primary"} onClick={() => open(step.tab!)}>
-                        {step.actionLabel}
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </PanelBody>
-        </Panel>
-      )}
-
-      {active !== "panel" && active !== "start" && (
-        <div className="sp-stack">
-          <div className="sp-dom-subbar">
-            <button type="button" className="sp-dom-back-link" onClick={() => open("panel")}>
-              <ArrowLeftIcon aria-hidden="true" />
-              <span>Genel Bakışa dön</span>
-            </button>
-            {inGroup.length > 1 && (
-              <div className="sp-dom-subtabs-wrap">
-                <Tabs
-                  sub
-                  tabs={inGroup.map(({ id, label, icon }) => ({ id, label, icon }))}
-                  active={active}
-                  onChange={open}
-                  label={DOMAIN_GROUPS.find((item) => item.id === activeGroup)?.label ?? "Araçlar"}
-                />
-              </div>
-            )}
+            </footer>
           </div>
 
-          <div
-            role="tabpanel"
-            id={`panel-${active}`}
-            tabIndex={-1}
-            key={`${domain.id}-${active}`}
-          >
-            {views[active]()}
+          {sideOpen && (
+            <DomainSideColumn
+              domain={domain}
+              overview={overview}
+              allowedTabs={allowedTabs}
+              onOpenTab={open}
+              onOpenConnect={() => setConnectOpen(true)}
+              onOpenUsage={canShowUsage ? () => setUsageOpen(true) : undefined}
+            />
+          )}
+        </div>
+      ) : (
+        <div className="sp-dom-card sp-dom-tool-shell">
+          <div className="sp-dom-tool-head">
+            {tabBar}
+            <div className="sp-dom-subbar">
+              <button type="button" className="sp-dom-back-link" onClick={() => open("panel")}>
+                <ArrowLeftIcon aria-hidden="true" />
+                <span>Genel Bakışa dön</span>
+              </button>
+              {inGroup.length > 1 && (
+                <div className="sp-dom-subtabs-wrap">
+                  <Tabs
+                    sub
+                    tabs={inGroup.map(({ id, label, icon }) => ({ id, label, icon }))}
+                    active={active as DomainTab}
+                    onChange={open}
+                    label={DOMAIN_GROUPS.find((item) => item.id === activeGroup)?.label ?? "Araçlar"}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="sp-dom-tool-body" role="tabpanel" id={`panel-${active}`} tabIndex={-1} key={`${domain.id}-${active}`}>
+            {views[active as Exclude<DomainTab, "panel">]()}
           </div>
 
           {active !== "diagnosis" && allowedTabs.has("diagnosis") && (
-            <p className="sp-hint">
+            <p className="sp-hint sp-dom-tool-hint">
               <LifebuoyIcon aria-hidden="true" style={{ width: 16, height: 16, display: "inline", verticalAlign: "-3px", marginRight: 4 }} />
               Bir şey çalışmıyorsa{" "}
               <Link className="sp-link" href={`/domains/${domain.id}?tab=diagnosis`}>

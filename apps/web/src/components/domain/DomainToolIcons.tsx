@@ -31,15 +31,14 @@ export type DomainToolIconName =
   | "stats";
 
 /**
- * Alan adı detay sayfasındaki araç karoları ve sağ hızlı kısayol listesi için tutarlı çok tonlu SVG simgeleri.
- * Üçüncü taraf ticari logo içermez; açık ve koyu temada yüksek kontrast korur.
+ * Studio-Panel-Onizleme.html referansındaki 28×28 dolu çok tonlu vektör simge dili.
+ * Karo içinde 26px, sağ hızlı kısayol listesinde 18px olarak kullanılır.
  */
-export function DomainToolIcon({ name, size = 24 }: { name: DomainToolIconName; size?: number }): ReactNode {
+export function DomainToolIcon({ name, size = 26 }: { name: DomainToolIconName; size?: number }): ReactNode {
   const props = {
     width: size,
     height: size,
-    viewBox: "0 0 24 24",
-    fill: "none",
+    viewBox: "0 0 28 28",
     "aria-hidden": true as const,
   };
 
@@ -47,172 +46,167 @@ export function DomainToolIcon({ name, size = 24 }: { name: DomainToolIconName; 
     case "connect":
       return (
         <svg {...props}>
-          <path d="M9.5 14.5 14.5 9.5" stroke="#0079b8" strokeWidth="1.9" strokeLinecap="round" />
-          <path d="M7.5 11.5 5.4 13.6a3.2 3.2 0 1 0 4.5 4.5L12 16" stroke="#222e3d" className="sp-ico-ink" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M12 8l2.1-2.1a3.2 3.2 0 1 1 4.5 4.5L16.5 12.5" stroke="#0093c9" strokeWidth="1.8" strokeLinecap="round" />
+          <path fill="#839297" d="M8 2h2v9H8zm10 0h2v9h-2zm-6 15h4v10h-4z" />
+          <path fill="#6cb711" d="M4 9h20v7q0 7-10 7T4 16Z" />
+          <path fill="#9dda31" d="M2 8h24v5H2z" />
         </svg>
       );
     case "files":
+    case "mailimport":
       return (
         <svg {...props}>
-          <path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h4.3l1.7 2h9A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z" fill="#ffd97d" stroke="#b87700" strokeWidth="1.5" strokeLinejoin="round" />
-          <path d="M3 9.5h18" stroke="#b87700" strokeWidth="1.4" />
+          <path fill="#209bd4" d="M1 4h9l3 3h13v17H1z" />
+          <path fill="#cef3ff" d="M3 9h22v8H3z" />
+          <path fill="#35baf1" d="M2 12h25l-2 13H1z" />
         </svg>
       );
     case "databases":
       return (
         <svg {...props}>
-          <ellipse cx="12" cy="6" rx="7.5" ry="2.8" fill="#bfe6f9" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M4.5 6v5.2c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M4.5 11.2v5.8c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8v-5.8" stroke="#0079b8" strokeWidth="1.6" />
+          <path fill="#8972d9" d="M4 7h20v14c0 7-20 7-20 0Z" />
+          <ellipse fill="#b09cf9" cx="14" cy="7" rx="10" ry="4" />
+          <path fill="none" stroke="#efeaff" strokeWidth="1.4" d="M4 13c0 6 20 6 20 0M4 18c0 6 20 6 20 0" />
         </svg>
       );
     case "mssql":
       return (
         <svg {...props}>
-          <ellipse cx="12" cy="6" rx="7.5" ry="2.8" fill="#fde2e4" stroke="#b4232d" strokeWidth="1.6" />
-          <path d="M4.5 6v5.2c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8V6" stroke="#b4232d" strokeWidth="1.6" />
-          <path d="M4.5 11.2v5.8c0 1.55 3.36 2.8 7.5 2.8s7.5-1.25 7.5-2.8v-5.8" stroke="#b4232d" strokeWidth="1.6" />
+          <path fill="#c44451" d="M4 7h20v14c0 7-20 7-20 0Z" />
+          <ellipse fill="#f07884" cx="14" cy="7" rx="10" ry="4" />
+          <path fill="none" stroke="#ffecef" strokeWidth="1.4" d="M4 13c0 6 20 6 20 0M4 18c0 6 20 6 20 0" />
         </svg>
       );
     case "ftp":
+    case "web":
+    case "access":
+    case "nginx":
       return (
         <svg {...props}>
-          <rect x="3.5" y="4.5" width="17" height="15" rx="2.2" fill="#e6f4fb" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M3.5 9h17" stroke="#0079b8" strokeWidth="1.5" />
-          <path d="M9 12.2v4.6M7 14.2l2-2 2 2M15 16.8v-4.6M13 14.8l2 2 2-2" stroke="#287a45" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "backups":
-      return (
-        <svg {...props}>
-          <path d="M4.5 8.5A7.5 7.5 0 1 1 5.6 16" stroke="#287a45" strokeWidth="1.8" strokeLinecap="round" />
-          <path d="M4.5 4.5v4h4" stroke="#287a45" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-          <rect x="9.5" y="9.5" width="6.5" height="6" rx="1.2" fill="#d9f2e1" stroke="#287a45" strokeWidth="1.5" />
-          <path d="M12.75 9.5v6" stroke="#287a45" strokeWidth="1.3" />
-        </svg>
-      );
-    case "wordpress":
-      return (
-        <svg {...props}>
-          <circle cx="12" cy="12" r="8.5" fill="#e6f4fb" stroke="#00679e" strokeWidth="1.6" />
-          <path d="M7.6 9.5 10 16.2l2-5 2 5 2.4-6.7" stroke="#00679e" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "runtime":
-      return (
-        <svg {...props}>
-          <rect x="2.5" y="6" width="19" height="12" rx="6" fill="#ebe9fb" stroke="#5b4db8" strokeWidth="1.6" />
-          <text x="12" y="14.5" textAnchor="middle" fontSize="7.4" fontWeight="700" fontFamily="system-ui, sans-serif" fill="#463a96">PHP</text>
+          <path fill="#657b94" d="M12 16h4v8h5v2H7v-2h5z" />
+          <rect x="2" y="4" width="24" height="17" rx="2" fill="#8494a7" />
+          <path fill="#b6a3f4" d="M4 6h20v12H4Z" />
+          <path fill="#ffffff4d" d="M4 6h17L4 15Z" />
         </svg>
       );
     case "iis":
       return (
         <svg {...props}>
-          <rect x="3.5" y="4" width="17" height="16" rx="2.2" fill="#e6f4fb" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M3.5 9h17M10 9v11" stroke="#0079b8" strokeWidth="1.5" />
-          <circle cx="6.8" cy="14.5" r="1.4" fill="#287a45" />
-          <path d="M13 13h4.5M13 16h3.2" stroke="#0079b8" strokeWidth="1.6" strokeLinecap="round" />
+          <path fill="#657b94" d="M12 16h4v8h5v2H7v-2h5z" />
+          <rect x="2" y="4" width="24" height="17" rx="2" fill="#2d7bb6" />
+          <path fill="#7ecdf4" d="M4 6h20v12H4Z" />
+          <path fill="#ffffff55" d="M4 6h17L4 15Z" />
+          <circle cx="20.5" cy="14.5" r="2.2" fill="#5cb531" />
         </svg>
       );
     case "webconfig":
       return (
         <svg {...props}>
-          <rect x="4" y="3.5" width="16" height="17" rx="2" fill="#f3eefc" stroke="#6c4db8" strokeWidth="1.6" />
-          <path d="M9.5 10 7.2 12.2 9.5 14.4M14.5 10l2.3 2.2-2.3 2.2M12.6 9.5l-1.2 5.4" stroke="#5b3ea8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path fill="#7c66d4" d="M5 2h13l6 6v18H5z" />
+          <path fill="#cbc0f7" d="M17 2v7h7z" />
+          <path fill="none" stroke="#ffffff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" d="m11 13-3 3 3 3m6-6 3 3-3 3" />
+        </svg>
+      );
+    case "backups":
+      return (
+        <svg {...props}>
+          <path fill="#c1cddd" d="M6 3h16l4 15H2Z" />
+          <path fill="#8299ac" d="M2 18h24v7H2z" />
+          <circle cx="21" cy="21.5" r="1.6" fill="#b5ef56" />
+          <path fill="none" stroke="#427d9f" strokeWidth="2" d="M10 7a5 5 0 1 0 7-1M9 4v5h5" />
+        </svg>
+      );
+    case "wordpress":
+      return (
+        <svg {...props}>
+          <circle cx="14" cy="14" r="13" fill="#348cb5" />
+          <circle cx="14" cy="14" r="10.5" fill="none" stroke="white" />
+          <text x="4.5" y="20" fill="white" fontFamily="Georgia, serif" fontSize="19">W</text>
+        </svg>
+      );
+    case "runtime":
+      return (
+        <svg {...props}>
+          <ellipse cx="14" cy="14" rx="13" ry="9" fill="#9bace4" />
+          <ellipse cx="14" cy="14" rx="11" ry="7" fill="#eaedfc" />
+          <text x="4.5" y="17" fontFamily="Arial, sans-serif" fontStyle="italic" fontWeight="bold" fontSize="10" fill="#273977">php</text>
         </svg>
       );
     case "logs":
+    case "mailtrace":
       return (
         <svg {...props}>
-          <rect x="4.5" y="3.5" width="15" height="17" rx="2" fill="#eef3f7" stroke="#4f6070" strokeWidth="1.6" />
-          <path d="M8 8.2h8M8 11.8h8M8 15.4h5.2" stroke="#0079b8" strokeWidth="1.6" strokeLinecap="round" />
+          <path fill="#57c4ed" d="M5 2h13l6 6v18H5z" />
+          <path fill="#b4eeff" d="M17 2v7h7z" />
+          <path stroke="white" strokeWidth="1.5" d="M9 12h11M9 16h11M9 20h8" />
         </svg>
       );
     case "cron":
       return (
         <svg {...props}>
-          <circle cx="12" cy="12" r="8.2" fill="#eef6fc" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M12 7.6v4.6l3.2 2" stroke="#222e3d" className="sp-ico-ink" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "web":
-      return (
-        <svg {...props}>
-          <circle cx="12" cy="12" r="8.2" fill="#e8f5fc" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M4.2 12h15.6M12 3.8c2.4 2.2 3.6 5 3.6 8.2s-1.2 6-3.6 8.2c-2.4-2.2-3.6-5-3.6-8.2s1.2-6 3.6-8.2Z" stroke="#0079b8" strokeWidth="1.4" />
-        </svg>
-      );
-    case "nginx":
-      return (
-        <svg {...props}>
-          <path d="M12 3.5 19.4 7.7v8.6L12 20.5l-7.4-4.2V7.7L12 3.5Z" fill="#e7f6ec" stroke="#287a45" strokeWidth="1.6" strokeLinejoin="round" />
-          <path d="M9.2 15.2V8.8l5.6 6.4V8.8" stroke="#287a45" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="14" cy="14" r="12" fill="#9c8bd6" />
+          <circle cx="14" cy="14" r="10" fill="#eeeafa" />
+          <path d="M14 6v9l-5 4" strokeWidth="2.4" fill="none" stroke="#483c7e" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       );
     case "redis":
       return (
         <svg {...props}>
-          <path d="M12 4 20 8l-8 4-8-4 8-4Z" fill="#fde5e7" stroke="#c02a36" strokeWidth="1.5" strokeLinejoin="round" />
-          <path d="M4 12l8 4 8-4M4 16l8 4 8-4" stroke="#c02a36" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <path fill="#e2443d" d="M1 18l13-5 13 5v3l-13 5-13-5ZM1 13l13-5 13 5v3l-13 5L1 16Z" />
+          <path fill="#ff7262" d="M1 9l13-6 13 6-13 6z" />
+          <path fill="white" d="m9 9 5-3 5 3-5 2z" />
         </svg>
       );
     case "dns":
+    case "mailroute":
       return (
         <svg {...props}>
-          <path d="M6.5 18h11.2a3.8 3.8 0 0 0 .5-7.57A5.5 5.5 0 0 0 7.6 8.9 4 4 0 0 0 6.5 18Z" fill="#e5f4fc" stroke="#0079b8" strokeWidth="1.6" strokeLinejoin="round" />
-          <path d="M9.2 14h5.6" stroke="#0079b8" strokeWidth="1.5" strokeLinecap="round" />
+          <circle fill="#52b4d5" cx="14" cy="14" r="12" />
+          <g stroke="white" fill="none" strokeWidth="1.1">
+            <ellipse cx="14" cy="14" rx="6" ry="12" />
+            <path d="M2 14h24M5 7q9 4 18 0M5 21q9-4 18 0" />
+          </g>
         </svg>
       );
     case "ssl":
       return (
         <svg {...props}>
-          <path d="M12 3.5 18.8 6.4v5.3c0 4.3-2.9 7.6-6.8 8.9-3.9-1.3-6.8-4.6-6.8-8.9V6.4L12 3.5Z" fill="#e6f6eb" stroke="#287a45" strokeWidth="1.6" strokeLinejoin="round" />
-          <path d="M9.2 12.2 11.2 14.2 15 10.2" stroke="#287a45" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M7 14V9a7 7 0 0 1 14 0v5" fill="none" strokeWidth="3.5" stroke="#8195a6" />
+          <rect x="3" y="11" width="22" height="15" rx="3" fill="#f8b52b" />
+          <path fill="#986029" d="M13 18h2v5h-2z" />
+          <circle fill="#986029" cx="14" cy="17" r="2.2" />
         </svg>
       );
     case "diagnosis":
       return (
         <svg {...props}>
-          <circle cx="12" cy="12" r="8.2" fill="#fff4d9" stroke="#b87700" strokeWidth="1.6" />
-          <path d="M12 8v4.5M12 15.8h.01" stroke="#b87700" strokeWidth="1.9" strokeLinecap="round" />
-        </svg>
-      );
-    case "access":
-      return (
-        <svg {...props}>
-          <circle cx="10.5" cy="9" r="3.2" fill="#e6f4fb" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="M4.5 18.5c.8-3 3.2-4.6 6-4.6 2.8 0 5.2 1.6 6 4.6" stroke="#0079b8" strokeWidth="1.6" strokeLinecap="round" />
-          <path d="M16.5 10.5h4M18.5 8.5v4" stroke="#287a45" strokeWidth="1.6" strokeLinecap="round" />
+          <path fill="#169977" d="M14 1 25 5v9q-1 8-11 13Q4 22 3 14V5Z" />
+          <path fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M5 14h5l2-5 4 10 2-5h5" />
         </svg>
       );
     case "mail":
     case "mailrules":
-    case "mailroute":
-    case "mailtrace":
-    case "mailimport":
       return (
         <svg {...props}>
-          <rect x="3.5" y="5.5" width="17" height="13" rx="2" fill="#e6f4fb" stroke="#0079b8" strokeWidth="1.6" />
-          <path d="m4.5 6.8 7.5 5.6 7.5-5.6" stroke="#0079b8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <rect x="1" y="5" rx="2" width="26" height="18" fill="#f7958f" />
+          <path fill="#d75851" d="M1 8l13 11L27 8V5H1Z" />
+          <path fill="#ffb8af" d="M1 5l13 11L27 5Z" />
         </svg>
       );
     case "apps":
       return (
         <svg {...props}>
-          <rect x="4" y="4" width="6.8" height="6.8" rx="1.4" fill="#e6f4fb" stroke="#0079b8" strokeWidth="1.6" />
-          <rect x="13.2" y="4" width="6.8" height="6.8" rx="1.4" fill="#e7f6ec" stroke="#287a45" strokeWidth="1.6" />
-          <rect x="4" y="13.2" width="6.8" height="6.8" rx="1.4" fill="#fff4d9" stroke="#b87700" strokeWidth="1.6" />
-          <rect x="13.2" y="13.2" width="6.8" height="6.8" rx="1.4" fill="#f3eefc" stroke="#5b4db8" strokeWidth="1.6" />
+          <rect x="3" y="3" width="10" height="10" rx="2" fill="#35baf1" />
+          <rect x="15" y="3" width="10" height="10" rx="2" fill="#6cb711" />
+          <rect x="3" y="15" width="10" height="10" rx="2" fill="#fca94e" />
+          <rect x="15" y="15" width="10" height="10" rx="2" fill="#8972d9" />
         </svg>
       );
     case "stats":
       return (
         <svg {...props}>
-          <path d="M4.5 18.5h15" stroke="#52616e" strokeWidth="1.6" strokeLinecap="round" />
-          <rect x="6" y="11.5" width="3" height="7" rx="0.8" fill="#0079b8" />
-          <rect x="10.5" y="8" width="3" height="10.5" rx="0.8" fill="#287a45" />
-          <rect x="15" y="5.5" width="3" height="13" rx="0.8" fill="#b87700" />
+          <path fill="#84c444" d="M3 14h6v11H3z" />
+          <path fill="#fca94e" d="M11 8h6v17h-6z" />
+          <path fill="#54adce" d="M19 3h6v22h-6z" />
         </svg>
       );
   }
