@@ -351,7 +351,7 @@ async function main() {
       const maxDur = await s.page.evaluate(() => {
         let maxMs = 0;
         for (const el of document.querySelectorAll("body *")) {
-          if (el.classList.contains("sp-spinner") || el.classList.contains("sp-boot-spinner")) continue;
+          if (el.classList.contains("sp-spinner") || el.classList.contains("sp-boot-spinner") || el.classList.contains("sp-spin")) continue;
           const st = getComputedStyle(el);
           for (const raw of [st.transitionDuration, st.animationDuration]) {
             for (const token of raw.split(",")) {

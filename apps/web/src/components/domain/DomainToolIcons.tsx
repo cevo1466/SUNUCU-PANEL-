@@ -76,16 +76,39 @@ export function DomainToolIcon({ name, size = 26 }: { name: DomainToolIconName; 
           <path fill="none" stroke="#ffecef" strokeWidth="1.4" d="M4 13c0 6 20 6 20 0M4 18c0 6 20 6 20 0" />
         </svg>
       );
-    case "ftp":
     case "web":
-    case "access":
-    case "nginx":
       return (
         <svg {...props}>
           <path fill="#657b94" d="M12 16h4v8h5v2H7v-2h5z" />
           <rect x="2" y="4" width="24" height="17" rx="2" fill="#8494a7" />
           <path fill="#b6a3f4" d="M4 6h20v12H4Z" />
           <path fill="#ffffff4d" d="M4 6h17L4 15Z" />
+        </svg>
+      );
+    case "ftp":
+      return (
+        <svg {...props}>
+          <rect x="2" y="4" width="24" height="20" rx="2.5" fill="#4f83a8" />
+          <path fill="#dff3ff" d="M4 9h20v13H4Z" />
+          <path fill="#209bd4" d="M10.5 11.5 7 15h2.2v5h2.6v-5H14z" />
+          <path fill="#45a135" d="M17.5 20 21 16.5h-2.2v-5h-2.6v5H14z" />
+        </svg>
+      );
+    case "nginx":
+      return (
+        <svg {...props}>
+          <path fill="#2e8b47" d="M14 2 25 8v12l-11 6-11-6V8Z" />
+          <path fill="#45b563" d="M14 4.2 23 9.2v9.6L14 23.8 5 18.8V9.2Z" />
+          <path fill="none" stroke="#ffffff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" d="M10 18.5v-9l8 9v-9" />
+        </svg>
+      );
+    case "access":
+      return (
+        <svg {...props}>
+          <circle cx="11.5" cy="9" r="4.5" fill="#4c88c4" />
+          <path fill="#7fb5e8" d="M3 22.5c1-4.8 4.4-7.2 8.5-7.2s7.5 2.4 8.5 7.2H3Z" />
+          <circle cx="20.5" cy="14" r="4.5" fill="#f19334" />
+          <path fill="#ffffff" d="M19.7 11.8h1.6v4.4h-1.6zM18.3 13.2h4.4v1.6h-4.4z" />
         </svg>
       );
     case "iis":

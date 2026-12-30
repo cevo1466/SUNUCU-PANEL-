@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import {
@@ -105,6 +105,8 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
   const [connectOpen, setConnectOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const [switcherFilter, setSwitcherFilter] = useState("");
+  const currentDomainIdRef = useRef(domain.id);
+  currentDomainIdRef.current = domain.id;
 
   useEffect(() => {
     setSideOpen(readSideOpen());
@@ -170,14 +172,15 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
   }, [domain.id]);
 
   const refreshOverview = useCallback(async () => {
+    const targetId = domain.id;
     setRefreshing(true);
     try {
-      const [res] = await Promise.all([api.domainOverview(domain.id, true), reloadDomains()]);
-      setOverview(res);
+      const [res] = await Promise.all([api.domainOverview(targetId, true), reloadDomains()]);
+      if (currentDomainIdRef.current === targetId) setOverview(res);
     } catch {
       /* mevcut özet korunur */
     } finally {
-      setRefreshing(false);
+      if (currentDomainIdRef.current === targetId) setRefreshing(false);
     }
   }, [domain.id, reloadDomains]);
 
@@ -418,49 +421,59 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
     access: () => <CustomerAccessManager domain={domain} onChange={reloadDomains} />,
   };
 
+  const overviewTabs = useMemo(() => {
+    const list: Array<{ id: OverviewTab; label: string; selected: boolean }> = [
+      { id: "panel", label: "Genel Bakış", selected: active === "panel" },
+      ...(hostingTools.length > 0
+        ? [{ id: "group-hosting" as const, label: "Barındırma ve DNS", selected: active === "group-hosting" || (!isOverviewMode && activeGroup === "hosting") }]
+        : []),
+      ...(mailTools.length > 0
+        ? [{ id: "group-mail" as const, label: "E-posta", selected: active === "group-mail" || (!isOverviewMode && activeGroup === "mail") }]
+        : []),
+      { id: "start", label: "Başlarken", selected: active === "start" },
+    ];
+    return list;
+  }, [active, activeGroup, hostingTools.length, isOverviewMode, mailTools.length]);
+
+  const onTabKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+      if (!keys.includes(event.key)) return;
+      const idx = overviewTabs.findIndex((t) => t.selected);
+      const cur = idx >= 0 ? idx : 0;
+      const nextIdx =
+        event.key === "Home"
+          ? 0
+          : event.key === "End"
+            ? overviewTabs.length - 1
+            : (cur + (event.key === "ArrowRight" ? 1 : -1) + overviewTabs.length) % overviewTabs.length;
+      event.preventDefault();
+      const target = overviewTabs[nextIdx];
+      open(target.id);
+      const btn = event.currentTarget.querySelector<HTMLButtonElement>(`[data-dom-tab="${target.id}"]`);
+      btn?.focus({ preventScroll: true });
+    },
+    [open, overviewTabs],
+  );
+
   const tabBar = (
     <div className="sp-dom-tabs-bar">
-      <nav className="sp-dom-tabs" aria-label="Araç grupları">
-        <button
-          type="button"
-          className="sp-dom-tab"
-          aria-current={active === "panel" ? "page" : undefined}
-          onClick={() => open("panel")}
-        >
-          Genel Bakış
-        </button>
-
-        {hostingTools.length > 0 && (
+      <div className="sp-dom-tabs" role="tablist" aria-label="Araç grupları" onKeyDown={onTabKeyDown}>
+        {overviewTabs.map((item) => (
           <button
+            key={item.id}
             type="button"
+            role="tab"
+            data-dom-tab={item.id}
+            aria-selected={item.selected}
+            tabIndex={item.selected ? 0 : -1}
             className="sp-dom-tab"
-            aria-current={active === "group-hosting" || (!isOverviewMode && activeGroup === "hosting") ? "page" : undefined}
-            onClick={() => open("group-hosting")}
+            onClick={() => open(item.id)}
           >
-            Barındırma ve DNS
+            {item.label}
           </button>
-        )}
-
-        {mailTools.length > 0 && (
-          <button
-            type="button"
-            className="sp-dom-tab"
-            aria-current={active === "group-mail" || (!isOverviewMode && activeGroup === "mail") ? "page" : undefined}
-            onClick={() => open("group-mail")}
-          >
-            E-posta
-          </button>
-        )}
-
-        <button
-          type="button"
-          className="sp-dom-tab"
-          aria-current={active === "start" ? "page" : undefined}
-          onClick={() => open("start")}
-        >
-          Başlarken
-        </button>
-      </nav>
+        ))}
+      </div>
 
       {otherTools.length > 0 && (
         <Menu
@@ -764,16 +777,14 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
             </footer>
           </div>
 
-          {sideOpen && (
-            <DomainSideColumn
-              domain={domain}
-              overview={overview}
-              allowedTabs={allowedTabs}
-              onOpenTab={open}
-              onOpenConnect={() => setConnectOpen(true)}
-              onOpenUsage={canShowUsage ? () => setUsageOpen(true) : undefined}
-            />
-          )}
+          <DomainSideColumn
+            domain={domain}
+            overview={overview}
+            allowedTabs={allowedTabs}
+            onOpenTab={open}
+            onOpenConnect={() => setConnectOpen(true)}
+            onOpenUsage={canShowUsage ? () => setUsageOpen(true) : undefined}
+          />
         </div>
       ) : (
         <div className="sp-dom-card sp-dom-tool-shell">
@@ -798,9 +809,9 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
             </div>
           </div>
 
-          <div className="sp-dom-tool-body" role="tabpanel" id={`panel-${active}`} tabIndex={-1} key={`${domain.id}-${active}`}>
+          <section className="sp-dom-tool-body" aria-label={activeTool?.label ?? "Araç"} tabIndex={-1} key={`${domain.id}-${active}`}>
             {views[active as Exclude<DomainTab, "panel">]()}
-          </div>
+          </section>
 
           {active !== "diagnosis" && allowedTabs.has("diagnosis") && (
             <p className="sp-hint sp-dom-tool-hint">

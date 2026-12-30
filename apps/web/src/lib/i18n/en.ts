@@ -7278,4 +7278,5 @@ export const EN: Record<string, string> = {
   "IP adresi {}": "IP address {}",
   "Kaynak kullanımı": "Resource usage",
   "Kısayollar": "Shortcuts",
+  "Araç": "Tool",
 };

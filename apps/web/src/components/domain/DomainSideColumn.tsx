@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ChartBarIcon, ChevronDownIcon, ChevronUpIcon } from "@heroicons/react/24/outline";
+import { ChartBarIcon, ChevronDownIcon } from "@heroicons/react/24/outline";
 import type { Domain, DomainOverview } from "@/lib/api";
 import type { DomainTab } from "@/lib/domain-tabs";
 import { formatBytes, formatDate, percentOf } from "@/lib/format";
@@ -37,6 +37,9 @@ function MeterRow({
         ? `${formatBytes(usedBytes)} / ${formatBytes(limitBytes)}`
         : `${formatBytes(usedBytes)} · Sınırsız`;
 
+  const ratio =
+    pct !== null ? Math.min(100, Math.max(pct, usedBytes && usedBytes > 0 ? 3 : 0)) / 100 : 0;
+
   return (
     <div className="sp-dom-meter">
       <b className="sp-dom-meter-title">{pctLabel}</b>
@@ -44,7 +47,7 @@ function MeterRow({
         <i
           className="sp-dom-meter-fill"
           data-tone={tone}
-          style={{ width: pct !== null ? `${Math.min(100, Math.max(pct, usedBytes && usedBytes > 0 ? 3 : 0))}%` : "0%" }}
+          style={{ transform: `scaleX(${ratio})` }}
         />
       </div>
       <span className="sp-dom-meter-val">{valueText}</span>
@@ -137,16 +140,17 @@ export function DomainSideColumn({
             className="sp-dom-sub-head"
             onClick={() => setSubOpen((open) => !open)}
             aria-expanded={subOpen}
+            aria-controls="sp-dom-sub-info"
           >
             <span id="sp-dom-sub-title">Abonelik Bilgileri</span>
-            {subOpen ? <ChevronUpIcon aria-hidden="true" /> : <ChevronDownIcon aria-hidden="true" />}
+            <ChevronDownIcon aria-hidden="true" />
           </button>
 
           {subOpen && (
-            <div className="sp-dom-sub-info">
+            <div id="sp-dom-sub-info" className="sp-dom-sub-info">
               <p>
                 <span>Abonelik</span>{" "}
-                <strong className="sp-dom-sub-link" translate="no">{sub.name}</strong>
+                <b translate="no">{sub.name}</b>
               </p>
               <p>
                 <span>Durum</span>{" "}
