@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Studio Panel'i kendi bilgisayarınızdan kurar (Linux masaüstü, macOS).
+# Katvo'yu kendi bilgisayarınızdan kurar (Linux masaüstü, macOS).
 #
 #   bash <(curl -fsSL https://raw.githubusercontent.com/cevo1466/SUNUCU-PANEL-/main/kur.sh)
 #   … kur.sh) root@203.0.113.10 [-p 22] [-i anahtar]
@@ -34,7 +34,7 @@ ask() { # ask <soru> <varsayılan>
 }
 user=root
 if [[ -z "$target" ]]; then
-  say 'Studio Panel kurulumu'
+  say 'Katvo kurulumu'
   say 'Panelin kurulacağı sunucunun SSH bilgilerini girin. Parola gerekirse ssh ayrıca sorar.'
   say ''
   target=$(ask 'Sunucu IP adresi' '')

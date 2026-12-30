@@ -60,7 +60,7 @@ export interface SourcePlan {
   issues: Issue[];
   totals: { files: number; bytes: number };
 }
-export const KIND_LABELS: Record<SourcePlan["kind"], string> = { cpanel: "cPanel", plesk: "Plesk", directadmin: "DirectAdmin", studio: "Studio Panel", manual: "Elle (dosya ve SQL)" };
+export const KIND_LABELS: Record<SourcePlan["kind"], string> = { cpanel: "cPanel", plesk: "Plesk", directadmin: "DirectAdmin", studio: "Katvo", manual: "Elle (dosya ve SQL)" };
 
 export const readPlan = async (work: string): Promise<SourcePlan> => JSON.parse(await fs.readFile(path.join(work, "plan.json"), "utf8")) as SourcePlan;
 

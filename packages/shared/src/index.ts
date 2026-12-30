@@ -1,5 +1,12 @@
 import { z } from "zod";
 
+export const PRODUCT_NAME = "Katvo";
+
+/** Önceki kurulumlar varsayılan adı .env dosyasına yazıyordu. Özel adları koru. */
+export function installedPanelName(name?: string | null): string {
+  return !name || name === "Studio Panel" ? PRODUCT_NAME : name;
+}
+
 // Verilen PostgreSQL şemasıyla birebir eşleşir (AGENTS.md § 4).
 
 export const userSchema = z.object({

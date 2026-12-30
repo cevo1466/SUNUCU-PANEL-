@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Studio Panel — uzak sunucunun kurulumu. Panelin verdiği betik bu dosyayı,
+# Katvo — uzak sunucunun kurulumu. Panelin verdiği betik bu dosyayı,
 # agent'ı ve sertifikaları yerine koyup çalıştırır. Yeniden çalıştırmak günceller;
 # çalışan uygulamalar ve siteler durmaz.
 #
@@ -104,7 +104,7 @@ install -d -m 0750 -o "$APPS_UID" -g "$APPS_GID" "$STATE" "$STATE/work" "$STATE/
 # Kabuk üzerinden açılır: SELinux açık sistemde httpd kısıtına girmeden kendi klasörünü okur.
 cat > /etc/systemd/system/studio-panel-node-web.service <<EOF
 [Unit]
-Description=Studio Panel uzak sunucu web sunucusu
+Description=Katvo uzak sunucu web sunucusu
 After=network-online.target
 Wants=network-online.target
 ConditionPathExists=$WEB/nginx.conf
@@ -149,7 +149,7 @@ EOF
 # CAP_NET_BIND_SERVICE: "nginx -t" ayarı denerken portları da dener.
 cat > /etc/systemd/system/studio-panel-node-agent.service <<EOF
 [Unit]
-Description=Studio Panel uzak sunucu agent'ı (karşılıklı TLS)
+Description=Katvo uzak sunucu agent'ı (karşılıklı TLS)
 After=network-online.target user@$APPS_UID.service studio-panel-node-web.service
 Wants=network-online.target
 

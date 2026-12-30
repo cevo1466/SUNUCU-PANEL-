@@ -115,17 +115,20 @@ async function fullWalk() {
   await page.waitForSelector(".nameplate");
   ok("kod adres çubuğundan silindi", page.url() === `${BASE}/`, page.url());
   ok("hangi sunucu olduğu görünüyor", (await page.locator(".nameplate").textContent()).includes("203.0.113.10"));
+  ok("başlıkta ve menüde Katvo görünüyor", (await page.title()).endsWith(" | Katvo") && (await page.locator(".brand img").getAttribute("alt")) === "Katvo");
+  ok("yerleşik simge yükleniyor", await page.locator(".brand img").evaluate(async (img) => { await img.decode(); return img.naturalWidth > 0; }));
   await survey(page, "01-hosgeldiniz");
   await page.click("text=English");
-  await title(page, "Let’s install Studio Panel");
+  await title(page, "Let’s install Katvo");
   await page.click("text=Türkçe");
-  await title(page, "Studio Panel’i kuralım");
+  await title(page, "Katvo’yu kuralım");
   await next(page);
   await page.waitForSelector(".facts");
   await survey(page, "02-gereksinimler");
   await next(page);
 
   await title(page, "Sunucu ayarları");
+  ok("kurulumdaki varsayılan ad Katvo", (await page.inputValue("#panel_name")) === "Katvo");
   await page.fill("#public_ip", "198.51.100.9");
   await next(page);
   await page.waitForSelector("#public_ip[aria-invalid=true]");
@@ -191,7 +194,7 @@ async function fullWalk() {
   await survey(page, "08-ozet");
   await next(page);
 
-  await title(page, "Studio Panel kuruluyor");
+  await title(page, "Katvo kuruluyor");
   await page.waitForFunction(() => document.querySelectorAll('.stages [data-status="done"]').length >= 2);
   await page.click("text=Teknik günlüğü göster");
   await page.waitForFunction(() => document.getElementById("run-log")?.textContent.includes("sahte"));
@@ -205,10 +208,10 @@ async function fullWalk() {
   ok("ikinci kurulum başlatılamıyor", again[0].error === "already_started", JSON.stringify(again[0]));
   ok("kurulum sürerken servis kapatılamıyor", again[1].error === "still_running", JSON.stringify(again[1]));
   await page.reload();
-  await title(page, "Studio Panel kuruluyor");
+  await title(page, "Katvo kuruluyor");
   ok("sayfa yenilenince kurulum ekranı geri geliyor", true);
 
-  await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Studio Panel hazır", null, { timeout: 40_000 });
+  await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Katvo hazır", null, { timeout: 40_000 });
   await page.waitForSelector("table");
   await survey(page, "10-tamamlandi");
   const files = host.files();
@@ -248,7 +251,7 @@ async function interruptions() {
   await page.fill("#admin_password", PASSWORD);
   await page.fill("#password_again", PASSWORD);
   await next(page);
-  await title(page, "Studio Panel kuruluyor");
+  await title(page, "Katvo kuruluyor");
   await page.waitForSelector('#run-problem [data-tone="fail"]');
   const problem = await page.locator("#run-problem").textContent();
   ok("başarısız adım nedeniyle gösteriliyor", problem.includes("Docker hazırlanıyor") && problem.includes("ağ bağlantısı"), problem);
@@ -268,7 +271,7 @@ async function interruptions() {
   await page.context().close();
   page = await tab();
   await enter(page, host);
-  await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Studio Panel hazır", null, { timeout: 30_000 });
+  await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Katvo hazır", null, { timeout: 30_000 });
   ok("başka tarayıcıdan yeni kodla devam edildi", true);
   await host.stop();
   await page.context().close();
@@ -293,7 +296,7 @@ async function lostPassword() {
   await page.fill("#admin_password", PASSWORD);
   await page.fill("#password_again", PASSWORD);
   await page.keyboard.press("Enter");
-  await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Studio Panel hazır", null, { timeout: 30_000 });
+  await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Katvo hazır", null, { timeout: 30_000 });
   ok("kurulum tamamlandı", host.state().status === "done");
   await host.stop();
   await page.context().close();
@@ -334,7 +337,8 @@ async function limits() {
   await host.start();
   page = await tab();
   await enter(page, host);
-  await title(page, "Bu sunucuda Studio Panel zaten kurulu");
+  await title(page, "Bu sunucuda Katvo zaten kurulu");
+  ok("kurulu panelin özel adı korunuyor", (await page.locator("main").textContent()).includes("Eski Panel"));
   await survey(page, "13-kurulu");
   const refused = await page.evaluate(async () => (await fetch("/api/start", { method: "POST", headers: { "Content-Type": "application/json", "X-Installer-Token": sessionStorage.getItem("sp-installer-token") },
     body: JSON.stringify({ config: { public_ip: "203.0.113.10", admin_email: "a@firmaniz.com" }, admin_password: "Uzun-Deneme-Parolasi-4417" }) })).json());

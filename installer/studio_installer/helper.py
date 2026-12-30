@@ -134,7 +134,7 @@ class Helper:
         pending = env.get("PANEL_DOMAIN_PENDING") == "1"
         found["host"] = "" if pending else env.get("PANEL_HOSTNAME", "")
         found["ip"] = env.get("SERVER_PUBLIC_IP", "")
-        found["name"] = env.get("PANEL_DISPLAY_NAME", "")
+        found["name"] = rules.display_name(env.get("PANEL_DISPLAY_NAME", ""))
         return found
 
     def op_facts(self, data) -> dict:

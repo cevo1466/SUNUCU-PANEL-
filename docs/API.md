@@ -286,7 +286,7 @@ Yanıtlar JSON'dur. Hatalar `{"error":"açıklama"}` biçimindedir.
 - **Posta kuralları, yön, aktarım ve IMAP taşıma:** `PUT /api/domains/:id/mail/:accountId/rules`, `PUT /api/domains/:id/mail/filters`, `/mail/aliases`, `PUT /api/domains/:id/mail/routing`, `/mail/imports`, `GET/PUT/DELETE /api/mail/relay`, `GET /api/mail/autoconfig`, `/api/mail/autodiscover`.
 - **Taşıma Merkezi:** `PUT/DELETE /api/migrations/files/:name`, `GET/POST /api/migrations`, `start`, `stop`, `delta`, `cutover`, `revert`, `close`.
 - **Yedek zinciri ve parça geri yükleme:** `PUT /api/domains/:id/backups/policy`, `POST /api/domains/:id/backups/preview`, `restore-items`, `POST /api/backups/accounts/:user/backup|plan|restore`, `POST /api/backups/panel/inspect|restore-security`, `GET/POST /api/backups/recovery-key`.
-- **Studio Teşhis:** `POST /api/domains/:id/diagnosis`, `POST /api/domains/:id/diagnosis/incidents/:incident/repair`.
+- **Katvo Teşhis:** `POST /api/domains/:id/diagnosis`, `POST /api/domains/:id/diagnosis/incidents/:incident/repair`.
 - **Abonelik, ekip, sınırlar ve lisans:** `GET/PUT /api/customers/:id/subscription`, `renew`, `suspension`, `GET /api/limits`, `GET/POST/PUT/DELETE /api/account/members`, `GET /api/tasks`, `GET /api/reports/accounts`, `GET/PUT /api/entitlements`.
 
 ## v2.2.0 ile gelenler

@@ -92,7 +92,7 @@ export default function LoginPage() {
       <div className="sp-auth-card">
         <div className="sp-auth-head">
           <BrandMark />
-          <span className="sp-auth-title">{brand.name}</span>
+          <span className="sp-auth-title" translate="no">{brand.name}</span>
         </div>
 
         {challenge ? (

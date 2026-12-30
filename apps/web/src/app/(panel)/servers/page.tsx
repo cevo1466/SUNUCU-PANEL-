@@ -309,7 +309,7 @@ function ServersContent() {
                 <EmptyState
                   icon={ComputerDesktopIcon}
                   title="Henüz kayıtlı Linux sunucusu yok"
-                  text="Uzak bir VDS veya VPS ekleyip mTLS korumalı Studio Panel agent kurulumuyla tek panelden yönetebilirsiniz."
+                  text="Uzak bir VDS veya VPS ekleyip mTLS korumalı Katvo ajanıyla tek panelden yönetebilirsiniz."
                   action={
                     isAdmin ? (
                       <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>

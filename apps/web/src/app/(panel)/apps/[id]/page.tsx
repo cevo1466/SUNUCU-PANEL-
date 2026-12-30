@@ -786,7 +786,7 @@ function EfMigrationsPanel({ app }: { app: AppDetail }) {
         <PanelBody>
           <div className="sp-stack">
             <Note tone="info">
-              Studio Panel müşteri veritabanı şemasını yayın sırasında kendiliğinden değiştirmez. Önce SQL betiğini önizleme olarak kaydedin,
+              Katvo müşteri veritabanı şemasını yayın sırasında kendiliğinden değiştirmez. Önce SQL betiğini önizleme olarak kaydedin,
               veritabanı yedeğini doğrulayın ve yetkili onayı verin.
             </Note>
             <div className="sp-grid-2">

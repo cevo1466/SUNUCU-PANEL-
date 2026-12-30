@@ -3,8 +3,7 @@ import type { Metadata } from "next";
 /**
  * Webmail'in kendi başlığı.
  *
- * Kök layout "Studio Panel" diyor; posta kutusu sahibi için o ad bir şey ifade
- * etmiyor ve sekmeler arasında maili bulmayı zorlaştırıyor. Buradaki metadata
+ * Panelin marka adı yerine posta kutusu için sabit bir sekme başlığı kullanılır. Buradaki metadata
  * yalnızca /webmail altındaki sayfaları etkiler, panelin başlığına dokunmaz.
  */
 export const metadata: Metadata = {

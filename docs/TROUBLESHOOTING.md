@@ -1,10 +1,10 @@
-# Studio Panel Sorun Giderme Rehberi
+# Katvo Sorun Giderme Rehberi
 
 Bu rehber panelin **Yardım** menüsünden erişilen temel sorun giderme adımlarını ve sık karşılaşılan durumların kesin çözümlerini özetler.
 
-## 1. İlk adım: Studio Teşhis
+## 1. İlk adım: Katvo Teşhis
 
-Bir alan adı açılmıyor, 502/500 hatası veriyor, sertifika yenilenmiyor ya da posta gitmiyorsa önce panelde **Teşhis** ekranını (veya alan adı satırındaki **Teşhis et** düğmesini) çalıştırın. Studio Teşhis; DNS, Nginx, PHP-FPM, Apache, SSL, dosya izinleri, disk/kota, veritabanı ve posta günlüklerini okuyup sorunu kanıtıyla raporlar.
+Bir alan adı açılmıyor, 502/500 hatası veriyor, sertifika yenilenmiyor ya da posta gitmiyorsa önce panelde **Teşhis** ekranını (veya alan adı satırındaki **Teşhis et** düğmesini) çalıştırın. Katvo Teşhis; DNS, Nginx, PHP-FPM, Apache, SSL, dosya izinleri, disk/kota, veritabanı ve posta günlüklerini okuyup sorunu kanıtıyla raporlar.
 
 ## 2. Güncelleme engelleri (`update-check.sh`)
 

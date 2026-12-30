@@ -4,7 +4,7 @@ import { BrandProvider } from "@/components/layout/Brand";
 import { LangGate } from "@/components/layout/LangGate";
 import { ToastProvider } from "@/components/ui/Toast";
 import { LANG_COOKIE } from "@/lib/i18n";
-import { readBranding } from "@/lib/branding";
+import { brandIcon, readBranding } from "@/lib/branding";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
@@ -25,8 +25,9 @@ import "./globals.css";
 */
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { name, logo_url } = await readBranding();
-  return { title: name, description: "Web hosting kontrol paneli", ...(logo_url && { icons: { icon: logo_url } }) };
+  const brand = await readBranding();
+  const icon = brandIcon(brand);
+  return { title: brand.name, description: "Web hosting kontrol paneli", ...(icon && { icons: { icon } }) };
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

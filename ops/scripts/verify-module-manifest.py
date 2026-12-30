@@ -166,7 +166,7 @@ def verify_manifest(manifest_path: Path, core_version: str, artifact_dir: Path |
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Studio Panel modül manifest doğrulayıcısı")
+    parser = argparse.ArgumentParser(description="Katvo modül manifest doğrulayıcısı")
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_ver = sub.add_parser("verify")
     p_ver.add_argument("--manifest", required=True)

@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-  Studio Panel Windows Hosting Ajanı Kurucusu (v3.3.0).
+  Katvo Windows Hosting Ajanı Kurucusu (v3.3.0).
   Rutin kullanım için PowerShell kopyalatmaz; çift tıklandığında görsel eşleştirme penceresi açar.
   Kalıcı Windows yönetici parolasını panelde saklamaz; tek kullanımlık eşleştirme kodu ile mTLS kurar.
   Mevcut IIS sitelerine, SQL verilerine ve güvenlik duvarı portlarına (RDP/SMB/WinRM/1433) dokunmaz.
@@ -26,12 +26,12 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 if (-not $Unattended -and ([string]::IsNullOrWhiteSpace($PanelUrl) -or [string]::IsNullOrWhiteSpace($PairingCode))) {
   Add-Type -AssemblyName System.Windows.Forms
   $form = New-Object System.Windows.Forms.Form
-  $form.Text = "Studio Panel - Windows Hosting Kurucusu"
+  $form.Text = "Katvo - Windows Hosting Kurucusu"
   $form.Width = 520; $form.Height = 290; $form.StartPosition = "CenterScreen"
   $form.FormBorderStyle = "FixedDialog"; $form.MaximizeBox = $false
 
   $lblUrl = New-Object System.Windows.Forms.Label
-  $lblUrl.Text = "Studio Panel Adresi (https://panel.alanadiniz.com):"; $lblUrl.Left = 20; $lblUrl.Top = 20; $lblUrl.Width = 460
+  $lblUrl.Text = "Katvo Adresi (https://panel.alanadiniz.com):"; $lblUrl.Left = 20; $lblUrl.Top = 20; $lblUrl.Width = 460
   $txtUrl = New-Object System.Windows.Forms.TextBox
   $txtUrl.Text = $PanelUrl; $txtUrl.Left = 20; $txtUrl.Top = 45; $txtUrl.Width = 460
 
@@ -91,8 +91,8 @@ Set-Content -Path $tokenPath -Value $resp.token -Encoding ascii
 
 $exePath = Join-Path $InstallDir "StudioPanel.WindowsAgent.exe"
 if (-not $existing) {
-  sc.exe create $serviceName binPath= "`"$exePath`"" start= auto DisplayName= "Studio Panel Windows Hosting Agent" | Out-Null
-  sc.exe description $serviceName "Studio Panel icin dar yetkili IIS ve istege bagli MSSQL yonetim ajani." | Out-Null
+  sc.exe create $serviceName binPath= "`"$exePath`"" start= auto DisplayName= "Katvo Windows Hosting Agent" | Out-Null
+  sc.exe description $serviceName "Katvo icin dar yetkili IIS ve istege bagli MSSQL yonetim ajani." | Out-Null
 }
 
 # Yalnızca panel ajan portu için yerel kural (RDP/SMB/WinRM/1433 ASLA otomatik açılmaz)

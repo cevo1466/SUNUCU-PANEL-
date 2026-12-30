@@ -35,7 +35,7 @@ export default function SecondaryDnsPage() {
           {code && (
             <Modal open onClose={() => setCode(null)} title="Eşleştirme kodu" footer={<Button variant="primary" onClick={() => setCode(null)}>Kapat</Button>}>
               <div className="sp-stack">
-                <p>İkinci sunucudaki Studio Panel&apos;de bu sayfayı açın, &quot;Bu sunucuyu ikincil yap&quot; düğmesine basıp kodu yapıştırın.</p>
+                <p>İkinci sunucudaki Katvo&apos;da bu sayfayı açın, &quot;Bu sunucuyu ikincil yap&quot; düğmesine basıp kodu yapıştırın.</p>
                 <textarea className="sp-input sp-mono" readOnly rows={5} value={code} onFocus={(event) => event.target.select()} aria-label="Eşleştirme kodu" />
                 <Note tone="warn">Kod, bölgelerinizi okuyabilen anahtarı içerir. E-posta veya sohbetle göndermeyin.</Note>
               </div>
@@ -70,7 +70,7 @@ function AsPrimary({ server, onOpen }: { server: DnsServer; onOpen: (dialog: Dia
             <EmptyState
               icon={ServerStackIcon}
               title="İkincil DNS sunucusu yok"
-              text="Bu sunucu kapanınca alan adları çözülmez. Studio Panel kurulu ikinci bir sunucu, bölgelerin kopyasını tutar ve yeni alan adlarını kendiliğinden alır."
+              text="Bu sunucu kapanınca alan adları çözülmez. Katvo kurulu ikinci bir sunucu, bölgelerin kopyasını tutar ve yeni alan adlarını kendiliğinden alır."
               action={<div className="sp-row" style={{ justifyContent: "center" }}><Button variant="primary" onClick={() => onOpen({ kind: "add" })}>İkincil sunucu ekle</Button><Button onClick={() => onOpen({ kind: "join" })}>Bu sunucuyu ikincil yap</Button></div>}
             />
           ) : (

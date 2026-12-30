@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Studio Panel — Sunucu tarafı modül görev yürütücüsü.
+# Katvo — Sunucu tarafı modül görev yürütücüsü.
 #
 # panel-updater.sh'tan AYRI bir güven sınırında çalışır; güncelleyicinin yetki
 # alanını genişletmez. Panel konteyneri bu servise kabuk komutu, paket URL'si
@@ -614,7 +614,7 @@ install_units() {
   prepare
   cat > /etc/systemd/system/studio-panel-modules.service <<EOF
 [Unit]
-Description=Studio Panel modul kurulum ve yonetim gorev yurutucusu
+Description=Katvo modul kurulum ve yonetim gorev yurutucusu
 After=docker.service network-online.target
 Wants=network-online.target
 
@@ -634,7 +634,7 @@ WantedBy=multi-user.target
 EOF
   cat > /etc/systemd/system/studio-panel-modules-recover.service <<EOF
 [Unit]
-Description=Yarida kalan Studio Panel modul islemlerini acilista toparlar
+Description=Yarida kalan Katvo modul islemlerini acilista toparlar
 After=docker.service
 Wants=docker.service
 
@@ -647,7 +647,7 @@ WantedBy=multi-user.target
 EOF
   cat > /etc/systemd/system/studio-panel-modules-inventory.service <<EOF
 [Unit]
-Description=Studio Panel sunucu modul envanterini yeniler
+Description=Katvo sunucu modul envanterini yeniler
 After=docker.service
 
 [Service]
@@ -656,7 +656,7 @@ ExecStart=/usr/bin/env bash "$ROOT/module-runner.sh" inventory
 EOF
   cat > /etc/systemd/system/studio-panel-modules-inventory.timer <<EOF
 [Unit]
-Description=Studio Panel modul envanterini duzenli yeniler
+Description=Katvo modul envanterini duzenli yeniler
 
 [Timer]
 OnBootSec=30s

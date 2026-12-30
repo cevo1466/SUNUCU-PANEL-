@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Studio Panel Windows Hosting isteğe bağlı dağıtım paketi ve imzalı manifest üreticisi.
+Katvo Windows Hosting isteğe bağlı dağıtım paketi ve imzalı manifest üreticisi.
 
 Kurallar:
 - Çekirdek Linux imajına gizlice taşınmaz; ayrı, sürümlü dağıtım paketi üretir.
@@ -50,7 +50,7 @@ def sign_manifest(canonical_bytes: bytes, key_pem: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Package Studio Panel Windows Hosting optional module")
+    parser = argparse.ArgumentParser(description="Package Katvo Windows Hosting optional module")
     parser.add_argument("--version", required=True, help="Release version (e.g. 3.3.0)")
     parser.add_argument("--agent-dir", required=True, help="Published Windows agent directory")
     parser.add_argument("--installer-dir", required=True, help="Windows installer scripts directory")

@@ -222,7 +222,7 @@ install_units() {
   prepare
   cat > /etc/systemd/system/studio-panel-update.service <<EOF
 [Unit]
-Description=Studio Panel surum denetimi ve guncelleme
+Description=Katvo surum denetimi ve guncelleme
 After=docker.service network-online.target
 Wants=network-online.target
 
@@ -233,7 +233,7 @@ EOF
   # Zamanlayıcının rastgele gecikmesi toparlanmayı saatlerce bekletmesin diye ayrı.
   cat > /etc/systemd/system/studio-panel-recover.service <<EOF
 [Unit]
-Description=Yarida kalan Studio Panel guncellemesini acilista toparlar
+Description=Yarida kalan Katvo guncellemesini acilista toparlar
 After=docker.service
 Wants=docker.service
 

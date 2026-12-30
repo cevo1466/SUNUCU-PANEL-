@@ -68,7 +68,7 @@ export async function* decryptBackup(
     head = Buffer.concat([head, next.value]);
   }
   if (head.length < header || !head.subarray(0, MAGIC.length).equals(MAGIC)) {
-    throw new BackupCryptError("Dosya bir Studio Panel yedeği değil.");
+    throw new BackupCryptError("Dosya bir Katvo yedeği değil.");
   }
   const key = fileKey(master, head.subarray(MAGIC.length, header), name);
   async function* rest(): AsyncGenerator<Buffer> {

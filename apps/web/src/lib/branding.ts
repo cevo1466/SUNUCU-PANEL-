@@ -1,6 +1,20 @@
+import { installedPanelName, PRODUCT_NAME } from "@studio-panel/shared";
 import type { Branding } from "@/lib/api";
 
-export const DEFAULT_BRANDING: Branding = { name: process.env.NEXT_PUBLIC_PANEL_DISPLAY_NAME ?? "Studio Panel", logo_url: null };
+export const DEFAULT_BRANDING: Branding = { name: installedPanelName(process.env.NEXT_PUBLIC_PANEL_DISPLAY_NAME), logo_url: null };
+
+export const KATVO_STEM = "M0 0H120V192H260L418 368H248L120 210V368H0Z";
+export const KATVO_ARM = "M124 172 264 0H408L268 172Z";
+
+export const hasProductLogo = ({ name, logo_url }: Branding): boolean => !logo_url && name === PRODUCT_NAME;
+
+// Sadece paketteki sabit şekiller. Yüklenen logolar kendi güvenli API adresini kullanır.
+const icon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 448"><g transform="translate(15 40)"><path fill="#245CFF" d="${KATVO_STEM}"/><path fill="#00DDB5" d="${KATVO_ARM}"/></g></svg>`;
+const productIcon = `data:image/svg+xml,${encodeURIComponent(icon)}`;
+
+export function brandIcon(brand: Branding): string | null {
+  return hasProductLogo(brand) ? productIcon : brand.logo_url;
+}
 
 /** Sunucu tarafında okunur: ad ve logo ilk HTML'de gelir, sonradan değişip titremez. */
 export async function readBranding(): Promise<Branding> {

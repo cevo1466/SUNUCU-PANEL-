@@ -51,4 +51,4 @@ kendi duyurularından alındı; ticari dağıtımdan önce bir hukukçuya danı�
 | Next.js, React, Fastify ve npm bağımlılıkları | Çoğu MIT | `npm ls --all` |
 
 DB-IP Lite ülke verisi CC BY 4.0 lisanslıdır; panelde kaynak gösterilir. Plesk, cPanel ve DirectAdmin adları yalnız uyumluluğu
-anlatmak için geçer; Studio Panel bu ürünlerle ilişkili değildir.
+anlatmak için geçer; Katvo bu ürünlerle ilişkili değildir.

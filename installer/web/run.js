@@ -173,7 +173,7 @@ export function install() {
       h("progress", { id: "run-bar", max: 1, value: 0, "aria-label": t(`run.title_${job()}`) }),
       h("ol", { class: "stages", id: "run-stages" }),
       h("div", { class: "row" }, toggle, button(t("run.log_download"), async () => {
-        download("studio-panel-kurulum.log", (await call("log")).text);
+        download("katvo-kurulum.log", (await call("log")).text);
       }, { kind: "small", symbol: "download" })),
       live.showLog && h("pre", { class: "log", id: "run-log", tabIndex: 0, "aria-label": t("run.log_label") }, live.log))],
     next: null, back: false,
@@ -221,7 +221,7 @@ export function done() {
       h("div", { class: "row" },
         // Yeni sekme gezinmeyle açılır; servis ancak bundan sonra kapanır.
         isInstall && h("a", { class: "btn primary large", href: url, target: "_blank", rel: "noopener", onclick: () => { setTimeout(() => close().catch(() => {}), 400); } }, t("done.open"), icon("open")),
-        button(t("done.report"), () => download("studio-panel-kurulum-raporu.txt", live.report), { symbol: "download" }),
+        button(t("done.report"), () => download("katvo-kurulum-raporu.txt", live.report), { symbol: "download" }),
         button(t("done.close"), (event) => busy(event.currentTarget, close))),
       h("div", { class: "columns" },
         section(t("done.details"), facts([
@@ -241,7 +241,7 @@ export function done() {
 
 export function closed() {
   return { title: t("done.closed_title"), lead: t("done.closed_text"), body: [
-    live.report && button(t("done.report"), () => download("studio-panel-kurulum-raporu.txt", live.report), { symbol: "download" })], next: null, back: false };
+    live.report && button(t("done.report"), () => download("katvo-kurulum-raporu.txt", live.report), { symbol: "download" })], next: null, back: false };
 }
 
 // --- kurulu panel ---

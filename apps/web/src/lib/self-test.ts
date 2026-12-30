@@ -25,7 +25,8 @@ import { explainSmtp, filterDeliveries, filterQueue, type Delivery, type QueuedM
 import { periodText, portAccess, ruleDiff, type FirewallStatus } from "./security.js";
 import { loadEnglish, translate } from "./i18n/index.js";
 import { filterModules, needsAttention, type ModuleItem } from "./modules.js";
-import { passwordProblem } from "@studio-panel/shared";
+import { installedPanelName, passwordProblem } from "@studio-panel/shared";
+import { brandIcon, hasProductLogo } from "./branding.js";
 
 let failures = 0;
 function test(name: string, run: () => void): void {
@@ -38,6 +39,26 @@ function test(name: string, run: () => void): void {
     console.error(`    ${(err as Error).message}`);
   }
 }
+
+test("Katvo ilk kurulum ve eski varsayılan ad için kullanılır", () => {
+  assert.equal(installedPanelName(), "Katvo");
+  assert.equal(installedPanelName(""), "Katvo");
+  assert.equal(installedPanelName("Studio Panel"), "Katvo");
+  assert.equal(installedPanelName("Deneme Paneli"), "Deneme Paneli");
+});
+
+test("özel marka ve yüklenen logo menüde ve sekmede önceliklidir", () => {
+  const custom = { name: "Deneme Paneli", logo_url: null };
+  const builtin = { name: "Katvo", logo_url: null };
+  assert.equal(hasProductLogo(custom), false);
+  assert.equal(brandIcon(custom), null);
+  assert.match(brandIcon(builtin) ?? "", /^data:image\/svg\+xml,/);
+  const logo_url = "/api/branding/logo?v=5";
+  for (const brand of [custom, builtin]) {
+    assert.equal(hasProductLogo({ ...brand, logo_url }), false);
+    assert.equal(brandIcon({ ...brand, logo_url }), logo_url);
+  }
+});
 
 console.log("— yükleme ilerlemesi (overallUploadedBytes)");
 

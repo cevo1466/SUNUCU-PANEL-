@@ -1,8 +1,9 @@
+import { installedPanelName } from "@studio-panel/shared";
 import type { Pool } from "pg";
 import { z } from "zod";
 
 export const MAX_LOGO_BYTES = 256 * 1024;
-const DEFAULT_NAME = process.env.PANEL_DISPLAY_NAME || "Studio Panel";
+const DEFAULT_NAME = installedPanelName(process.env.PANEL_DISPLAY_NAME);
 
 // Telegram ve iki adımlı giriş de aynı adı kullanır; her seferinde veritabanına sorulmaz.
 let current: { name: string | null; logoVersion: string | null } = { name: null, logoVersion: null };

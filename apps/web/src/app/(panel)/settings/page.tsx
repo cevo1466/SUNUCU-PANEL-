@@ -94,8 +94,8 @@ function BrandingPanel() {
           <div>
             <p className="sp-hint">Menüde böyle görünür</p>
             <div className="sp-brand-preview">
-              <BrandMark src={shown} />
-              <span className="sp-nav-brand-name">{name.trim() || brand.name}</span>
+              <BrandMark src={shown} name={name.trim() || brand.name} />
+              <span className="sp-nav-brand-name" translate="no">{name.trim() || brand.name}</span>
             </div>
           </div>
           <div className="sp-row">

@@ -20,7 +20,7 @@ function rail() {
       h("span", {}, t(`nav.${step}`)), past && icon("check"), past && h("span", { class: "hidden" }, t("ui.done"))));
   };
   return h("aside", { class: "rail" }, h("div", {},
-    h("div", { class: "brand" }, h("img", { src: "/icon.svg", alt: "" }), "Studio Panel", app.boot && h("small", {}, app.boot.version)),
+    h("div", { class: "brand" }, h("img", { src: "/katvo.svg", alt: "Katvo" }), app.boot && h("small", {}, app.boot.version)),
     app.boot && !app.existing && !app.closed && h("nav", { "aria-label": t("ui.rail") }, h("ol", { class: "rack" }, STEPS.map(unit))),
     server && h("div", { class: "plate" }, h("span", { class: "label-text" }, t("ui.server")), h("strong", {}, server.ip || server.hostname), h("span", {}, server.hostname), h("span", {}, server.os))));
 }
@@ -43,7 +43,7 @@ app.render = ({ moved, errors, top } = {}) => {
   const focused = document.activeElement?.id;
   const scroll = window.scrollY;
   root.replaceChildren(frame(view()));
-  document.title = `${document.querySelector("h1").textContent} | Studio Panel`;
+  document.title = `${document.querySelector("h1").textContent} | Katvo`;
   if (moved || top) {
     window.scrollTo(0, 0);
     if (moved) document.getElementById("page").focus({ preventScroll: true });

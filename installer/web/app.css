@@ -79,7 +79,7 @@ svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; s
 /* Uzun sayfada adımlar ve sunucu kimliği görünür kalır. */
 .rail > div { position: sticky; top: 0; display: flex; flex-direction: column; min-height: min(860px, 100vh); }
 .brand { display: flex; align-items: center; gap: 10px; padding: 20px 20px 18px; font-size: 16px; font-weight: 650; color: #fff; }
-.brand img { width: 28px; height: 28px; }
+.brand img { width: 104px; height: 28px; }
 .brand small { margin-left: auto; font: 500 12px var(--mono); color: var(--rail-dim); }
 .rack { display: grid; gap: 3px; padding: 0 12px; }
 .unit { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 3px; background: transparent; color: var(--rail-dim); text-align: left; font-size: 14px; }

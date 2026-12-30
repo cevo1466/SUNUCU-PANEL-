@@ -4,7 +4,7 @@
 }
 
 /*
-  Studio Panel arayüzü. Ölçüler ve renkler v3.0.0 tasarım rehberinden gelir: sıkı ama okunur satırlar,
+  Katvo arayüzü. Ölçüler ve renkler v3.0.0 tasarım rehberinden gelir: sıkı ama okunur satırlar,
   ince kenarlıklar, gölge yalnız açılan katmanlarda. Gradyan, cam efekti ve hap biçimli rozet yoktur.
 */
 
@@ -204,7 +204,9 @@ a { color: inherit; text-decoration: none; }
 
 .sp-mono { font-family: var(--font-mono); }
 
-.sp-visually-hidden {
+.sp-visually-hidden,
+.sp-katvo-word + .sp-nav-brand-name,
+.sp-katvo-word + .sp-auth-title {
   position: absolute;
   width: 1px; height: 1px;
   margin: -1px; padding: 0;
@@ -276,6 +278,16 @@ a { color: inherit; text-decoration: none; }
 }
 
 .sp-nav-brand-mark svg { width: 18px; height: 18px; }
+/* Marka şekilleri iki temada da okunur. */
+.sp-katvo-mark { flex: 0 0 auto; }
+.sp-katvo-word { display: block; margin-top: 2px; }
+.sp-nav-brand:has(.sp-katvo-mark), .sp-brand-preview:has(.sp-katvo-mark), .sp-auth-head:has(.sp-katvo-mark) { gap: 4px; }
+:root:not([data-theme="dark"]) .sp-auth-head {
+  --katvo-blue: #0b45f5;
+  --katvo-mint: #00ddb5;
+}
+:root:not([data-theme="dark"]) .sp-auth-head .sp-katvo-word { color: #081838; }
+
 /* Yüklenen logo kendi rengini taşır; geniş logolar da sığar. */
 .sp-nav-brand-logo { height: 28px; width: auto; max-width: 96px; flex: 0 0 auto; object-fit: contain; }
 .sp-brand-preview {
@@ -1527,7 +1539,7 @@ a { color: inherit; text-decoration: none; }
 @media (min-width: 600px) and (max-width: 899px) {
   .sp-shell { grid-template-columns: 64px minmax(0, 1fr); }
   .sp-nav .sp-nav-brand { justify-content: center; padding: 0 8px; }
-  .sp-nav .sp-nav-brand-name, .sp-nav .sp-nav-count, .sp-nav .sp-nav-foot > span:last-child { display: none; }
+  .sp-nav .sp-katvo-word, .sp-nav .sp-nav-brand-name, .sp-nav .sp-nav-count, .sp-nav .sp-nav-foot > span:last-child { display: none; }
   .sp-nav .sp-nav-brand-logo { max-width: 48px; }
   .sp-nav .sp-nav-group-title { height: 1px; margin: 8px 16px; padding: 0; overflow: hidden; background: var(--sp-nav-line); color: transparent; }
   .sp-nav .sp-nav-item { justify-content: center; padding: 0; }

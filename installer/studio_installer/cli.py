@@ -302,7 +302,7 @@ def resume() -> int:
 
 def check() -> int:
     rows = facts.checks(facts.collect())
-    say(f"Studio Panel {facts.version()} · {socket.gethostname()}\n")
+    say(f"Katvo {facts.version()} · {socket.gethostname()}\n")
     for row in rows:
         note = text("check_note." + row["code"], **row["params"]) if row["code"] else ""
         label = paint(f"{text('check_status.' + row['status']):<18}", COLORS[row["status"]])

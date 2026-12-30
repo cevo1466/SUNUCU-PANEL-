@@ -1,6 +1,13 @@
-# Studio Panel
+# Katvo
 
-Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten Türkçe öncelikli hosting paneli (Türkçe ve İngilizce arayüz). Ayırt edici özelliği, bir alan adının sorununu kanıtıyla açıklayan ve onaylı onarım sunan **Studio Teşhis**'tir. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/katvo-dark.svg">
+  <img src="docs/brand/katvo.svg" width="228" alt="Katvo">
+</picture>
+
+Tek bir Linux VDS üzerinde web sitelerini, uygulamaları, DNS'i, e-postayı ve veritabanlarını yöneten Türkçe öncelikli hosting paneli (Türkçe ve İngilizce arayüz). Ayırt edici özelliği, bir alan adının sorununu kanıtıyla açıklayan ve onaylı onarım sunan **Katvo Teşhis**'tir. Kurulum tarayıcıdan, görsel bir sihirbazla yapılır; terminalde yalnız bir komut çalışır.
+
+Önceki adı Studio Panel olan projenin varsayılan adı artık **Katvo**. Özel ad ve logolar korunur. Yönetici hesabınızla **Araçlar ve ayarlar → Panel ayarları → Ad ve logo** bölümünden kendi markanızı seçebilirsiniz. Servis adları, kurulum dizinleri ve yedek biçimleri değişmedi.
 
 ![Kurulum sihirbazı, ilerleme ekranı](docs/images/kurulum-ilerleme.webp)
 
@@ -103,7 +110,7 @@ Depo özel tutulursa yukarıdaki kurulum komutları çalışmaz. Bu durumda yeni
 
 ## Kurulan bileşenler
 
-Next.js web ve webmail (Türkçe ve İngilizce), Fastify API, PostgreSQL 16, MariaDB, Redis, çoklu PHP-FPM (8.3, 8.4, 8.5), site bazlı isteğe bağlı Apache (`.htaccess`), Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot (Sieve kuralları dahil), OpenDKIM, Pure-FTPd, Certbot, `age` şifreli ayar yedeği ve cron. Studio Teşhis, WordPress Merkezi, Taşıma Merkezi, artımlı/parça parça yedekleme, ekip üyeleri, abonelik yönetimi ve cgroup v2 kaynak sınırları kurulumla hazır gelir. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
+Next.js web ve webmail (Türkçe ve İngilizce), Fastify API, PostgreSQL 16, MariaDB, Redis, çoklu PHP-FPM (8.3, 8.4, 8.5), site bazlı isteğe bağlı Apache (`.htaccess`), Adminer, Nginx iç proxy, BIND9 yetkili DNS, Postfix, Dovecot (Sieve kuralları dahil), OpenDKIM, Pure-FTPd, Certbot, `age` şifreli ayar yedeği ve cron. Katvo Teşhis, WordPress Merkezi, Taşıma Merkezi, artımlı/parça parça yedekleme, ekip üyeleri, abonelik yönetimi ve cgroup v2 kaynak sınırları kurulumla hazır gelir. Günlük yedekleme ile haftalık geri yükleme doğrulaması **Yedekler** ekranından isteğe bağlı açılır; temiz kurulumda kapalıdır. Cloudflare, HetrixTools ve Telegram bağlantıları kullanıcı tarafından daha sonra token eklenince çalışır.
 
 Dosya yöneticisinde `.zip`, `.tar.gz` ve `.tgz` arşivleri yüklenip bulundukları klasöre çıkartılabilir. Yedekleme her domainin dosyalarını, paneldeki domain ayarlarını, posta/FTP hesap özetlerini ve tanımlı veritabanlarının dökümlerini kapsar. Yedekler aynı VDS üzerinde tutulur; başka VDS'ye kopyalama için ayrıca uzak yedek hedefi gerekir.
 
