@@ -5,6 +5,7 @@ import { z } from "zod";
 import { env } from "../env.js";
 import { clientIp, rateLimitAddress } from "../lib/client-ip.js";
 import { getOwnedDomain, parseIdParam, type OwnedDomainRow as DomainRow } from "../lib/domain.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { MailError, applyMailReload, writeDovecotUsers } from "../lib/mail.js";
 import { accountRulesSchema, aliasSchema, domainFiltersSchema, parseAccountRules, parseDomainFilters, refuseLoop } from "../lib/mail-rules.js";
 import { PROVIDER_LABEL, autoconfigXml, autodiscoverXml, clientSettings, detectMx, mailDnsPreview, setMailRouting } from "../lib/mail-routing.js";
@@ -41,6 +42,12 @@ const mailRulesRoutes: FastifyPluginAsync = async (fastify) => {
       if (!domain) {
         reply.code(404);
         return { error: "Alan adı bulunamadı." };
+      }
+      const { rows: ownerRows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [domain.id]);
+      const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "mail", ownerRows[0]?.user_id);
+      if (denied) {
+        reply.code(403);
+        return { error: denied };
       }
       try {
         return await handler(request, reply, domain);

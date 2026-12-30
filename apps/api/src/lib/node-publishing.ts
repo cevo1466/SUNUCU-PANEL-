@@ -6,7 +6,7 @@ import net from "node:net";
 import path from "node:path";
 import type { Pool, PoolClient } from "pg";
 import { AppsAgentError } from "./apps-agent.js";
-import { getCloudflareClient } from "./cloudflare.js";
+import { resolveCloudflareForDomainOwner } from "./customer-cloudflare.js";
 import { applyDomainLocalDns, toCloudflarePayload } from "./dnsProvision.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 import { isPublishPaused } from "./domain.js";
@@ -318,6 +318,7 @@ export async function nodeDnsPreview(pg: Pool, domainId: number): Promise<NodeDn
     problem = (err as Error).message;
   }
   if (!address) problem = "Uzak sunucunun genel IPv4 adresi kayıtlı değil. Sunucular sayfasından ekleyin.";
+  const cf = await resolveCloudflareForDomainOwner(pg, domainId, domain_name);
   return {
     domain_name,
     server_name: server.name,
@@ -326,7 +327,7 @@ export async function nodeDnsPreview(pg: Pool, domainId: number): Promise<NodeDn
     can_restore: records.some((record) => record.previous_content !== null && record.content === address),
     changes: records.filter((record) => record.content !== address).map((record) => ({ name: record.name, from: record.content, to: address ?? "" })),
     managed_by: [
-      ...(records.some((record) => record.cloudflare_id) && getCloudflareClient().isConfigured ? (["cloudflare"] as const) : []),
+      ...(records.some((record) => record.cloudflare_id) && cf.configured ? (["cloudflare"] as const) : []),
       ...(isZoneDeployed(domain_name) ? (["local"] as const) : []),
     ],
     site,
@@ -339,7 +340,7 @@ async function writeRecords(
   domain: { id: number; name: string },
   next: (record: AddressRecord) => { content: string; ttl: number; previous_content: string | null; previous_ttl: number | null } | null,
 ): Promise<number> {
-  const client = getCloudflareClient();
+  const client = (await resolveCloudflareForDomainOwner(pg, domain.id, domain.name)).client;
   let zoneId: string | null = null;
   let changed = 0;
   for (const record of await addressRecords(pg, domain.id, domain.name)) {

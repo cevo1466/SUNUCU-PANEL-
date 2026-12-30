@@ -7,6 +7,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { databaseSizes } from "../lib/database-sizes.js";
 import { getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { MAX_IMPORT_BYTES, importSqlDump } from "../lib/db-import.js";
 import { env } from "../env.js";
 import { planned } from "../lib/plans.js";
@@ -41,6 +42,15 @@ function publicRow(row: PanelDatabaseRow) {
 
 const databasesRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook("preHandler", fastify.requireAuth);
+  fastify.addHook("preHandler", async (request, reply) => {
+    const id = parseIdParam((request.params as { id?: string } | undefined)?.id ?? "");
+    if (id === null) return;
+    const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
+    if (!owned) return;
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "databases", rows[0]?.user_id);
+    if (denied) return reply.code(403).send({ error: denied });
+  });
 
   /** Motorların gerçek durumu — kurulu mu, yanıt veriyor mu. */
   fastify.get("/api/databases/engines", async () => {

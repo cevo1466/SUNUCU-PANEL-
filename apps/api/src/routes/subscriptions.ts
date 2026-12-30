@@ -18,8 +18,34 @@ import {
 } from "../lib/subscriptions.js";
 import { invalidInput } from "../lib/validation.js";
 
-/** Hesaba özel verilebilen sınırlar: paketin yalnız sayı alanları. Yetkiler (uygulama, GitHub) paketten gelir. */
-const OVERRIDABLE = PLAN_COLUMNS.filter((key) => !["name", "traffic_policy", "apps_enabled", "allow_github", "allow_auto_deploy", "allow_store", "allow_compose", "app_servers", "php_version"].includes(key));
+/** Hesaba özel verilebilen sınırlar: paketin yalnız sayı alanları. Yetkiler (uygulama, GitHub, alan adı, servis izinleri) paketten gelir. */
+const OVERRIDABLE = PLAN_COLUMNS.filter(
+  (key) =>
+    ![
+      "name",
+      "traffic_policy",
+      "apps_enabled",
+      "allow_github",
+      "allow_auto_deploy",
+      "allow_store",
+      "allow_compose",
+      "app_servers",
+      "php_version",
+      "allow_domain_create",
+      "allow_domain_delete",
+      "allow_subdomains",
+      "allow_aliases",
+      "allow_dns",
+      "allow_ssl",
+      "allow_mail",
+      "allow_ftp",
+      "allow_databases",
+      "allow_wordpress",
+      "allow_backups",
+      "allow_linux_hosting",
+      "allow_windows_hosting",
+    ].includes(key),
+);
 const day = z.iso.date();
 const subscriptionSchema = z.object({
   overrides: z.record(z.string(), z.number().nullable()).optional(),

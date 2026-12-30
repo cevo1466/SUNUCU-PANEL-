@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GlobeAltIcon, MagnifyingGlassIcon, PlusIcon } from "@heroicons/react/24/outline";
-import { api, type DiskUsageResponse, type Domain } from "@/lib/api";
+import { api, type DiskUsageResponse, type Domain, type DomainDeletePreview } from "@/lib/api";
 import { formatBytes } from "@/lib/format";
 import { matches } from "@/lib/search";
 import { useAction } from "@/lib/useResource";
@@ -24,12 +24,24 @@ const FILTERS = { all: "Bütün durumlar", ok: "Yayında", pending: "Bekleyen ad
 export default function DomainsPage() {
   const { domains, domainsError, reloadDomains, user, domain: current } = useShell();
   const isAdmin = user?.role === "admin";
+  const canCreateDomain = isAdmin || (!user?.member && user?.rights?.domain_create === true);
+  const canAddSub = isAdmin || (!user?.member && user?.rights?.subdomains !== false);
+  const canDeleteDomain = useCallback(
+    (item: Domain) => {
+      if (isAdmin) return true;
+      if (user?.member) return false;
+      return item.parent_id ? user?.rights?.subdomains !== false : user?.rights?.domain_delete === true;
+    },
+    [isAdmin, user],
+  );
+
   const toast = useToast();
   const { run } = useAction();
   const preview = usePreview();
   const [adding, setAdding] = useState(false);
   const [parent, setParent] = useState<Domain | null>(null);
   const [deleting, setDeleting] = useState<Domain | null>(null);
+  const [deletePreview, setDeletePreview] = useState<DomainDeletePreview | null>(null);
   const [pausing, setPausing] = useState<Domain | null>(null);
   const [disk, setDisk] = useState<DiskUsageResponse | null>(null);
   const [query, setQuery] = useState("");
@@ -47,9 +59,25 @@ export default function DomainsPage() {
   // Panel özetindeki bağlantılar: ?new=1 ekleme penceresini, ?durum= süzgeci açar.
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search), state = wanted.get("durum");
-    if (wanted.get("new")) setAdding(true);
+    if (wanted.get("new") && canCreateDomain) setAdding(true);
     if (state && state in FILTERS) setFilter(state as keyof typeof FILTERS);
-  }, []);
+  }, [canCreateDomain]);
+
+  useEffect(() => {
+    if (!deleting) {
+      setDeletePreview(null);
+      return;
+    }
+    let cancelled = false;
+    api.domainDeletePreview(deleting.id).then(
+      (res) => !cancelled && setDeletePreview(res),
+      () => !cancelled && setDeletePreview(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [deleting]);
+
   const toggle = useCallback((id: number, isOpen: boolean) => {
     setOpen(isOpen ? null : id);
     sessionStorage.setItem(OPEN_KEY, isOpen ? "0" : "1");
@@ -64,7 +92,6 @@ export default function DomainsPage() {
   const shown = ordered.filter((item) => (filter === "all" || domainState(item) === filter) && matches(query, item.domain_name, item.customer_email));
   const pages = usePages(shown, 25, `${query}|${filter}`);
   const openId = open === undefined ? (current?.id ?? null) : open;
-  const canAddSub = !user?.member;
 
   const publish = (domain: Domain) =>
     run(async () => {
@@ -80,12 +107,26 @@ export default function DomainsPage() {
     else toast.ok(`${domain.domain_name} silindi`);
   }
 
-  const addButton = isAdmin && (
+  const addButton = canCreateDomain && (
     <Button variant="primary" onClick={() => setAdding(true)}>
       <PlusIcon aria-hidden="true" />
       Alan adı ekle
     </Button>
   );
+
+  const deleteSummaryItems = deletePreview
+    ? [
+        deletePreview.disk_bytes !== null ? `Site dosyaları (${formatBytes(deletePreview.disk_bytes)})` : "Site klasörü ve dosyaları",
+        deletePreview.counts.databases > 0 ? `${deletePreview.counts.databases} veritabanı` : null,
+        deletePreview.counts.mail > 0 ? `${deletePreview.counts.mail} e-posta kutusu` : null,
+        deletePreview.counts.ftp > 0 ? `${deletePreview.counts.ftp} FTP hesabı` : null,
+        deletePreview.counts.cron > 0 ? `${deletePreview.counts.cron} zamanlanmış görev` : null,
+        deletePreview.counts.aliases > 0 ? `${deletePreview.counts.aliases} ek alan adı (alias)` : null,
+        deletePreview.counts.backups > 0 ? `${deletePreview.counts.backups} yerel yedek arşivi` : null,
+        deletePreview.counts.apps > 0 ? `${deletePreview.counts.apps} bağlı uygulama eşleşmesi` : null,
+        deletePreview.counts.windows_sites > 0 ? `${deletePreview.counts.windows_sites} Windows IIS site kaydı` : null,
+      ].filter((item): item is string => Boolean(item))
+    : [];
 
   return (
     <>
@@ -104,7 +145,11 @@ export default function DomainsPage() {
               <EmptyState
                 icon={GlobeAltIcon}
                 title="Henüz alan adı yok"
-                text={isAdmin ? "Alan adını ekleyince site klasörü ve önerilen DNS kayıtları hazırlanır." : "Hosting sağlayıcınız size bir alan adı bağladığında burada görünür."}
+                text={
+                  canCreateDomain
+                    ? "İlk alan adınızı ekleyince site klasörü, önerilen DNS kayıtları ve barındırma ayarları otomatik hazırlanır."
+                    : "Hosting sağlayıcınız size bir alan adı bağladığında veya paketinizde alan adı ekleme izni açıldığında burada görünür."
+                }
                 action={addButton || undefined}
               />
             </PanelBody>
@@ -135,7 +180,7 @@ export default function DomainsPage() {
                     onPreview={() => void preview.open(item)}
                     onPublish={() => (item.publish_paused ? void publish(item) : setPausing(item))}
                     onSubdomain={canAddSub && !item.parent_id ? () => setParent(item) : undefined}
-                    onDelete={isAdmin || (item.parent_id && !user?.member) ? () => setDeleting(item) : undefined}
+                    onDelete={canDeleteDomain(item) ? () => setDeleting(item) : undefined}
                   />
                 ))}
               </ul>
@@ -145,7 +190,7 @@ export default function DomainsPage() {
         )}
       </div>
 
-      <AddDomainDialog open={adding} onClose={() => setAdding(false)} onAdded={setOpen} />
+      {canCreateDomain && <AddDomainDialog open={adding} onClose={() => setAdding(false)} onAdded={setOpen} />}
       <AddSubdomainDialog parent={parent} onClose={() => setParent(null)} onAdded={setOpen} />
       <ConfirmDialog
         open={pausing !== null}
@@ -164,9 +209,27 @@ export default function DomainsPage() {
         confirmPhrase={deleting?.domain_name}
         busyText="Dosyalar ve kayıtlar siliniyor. Pencereyi kapatmayın."
         description={
-          <>
-            Sitenin dosyaları, posta kutuları, veritabanları, FTP hesapları, DNS kayıtları ve bu sunucudaki yedekleri kalıcı olarak silinir. <strong>Geri alınamaz.</strong> Sunucu dışındaki yedekler durur.
-          </>
+          <div className="sp-stack">
+            <p>
+              Sitenin dosyaları, posta kutuları, veritabanları, FTP hesapları, DNS kayıtları ve bu sunucudaki yedekleri kalıcı olarak silinir.{" "}
+              <strong>Geri alınamaz.</strong> Sunucu dışındaki yedekler durur.
+            </p>
+            {deletePreview && deletePreview.counts.subdomains > 0 && (
+              <Note tone="warn">
+                Bu alan adına bağlı <strong>{deletePreview.counts.subdomains} alt alan adı</strong> bulunuyor. Önce alt alan adlarını silmeniz gerekir.
+              </Note>
+            )}
+            {deleteSummaryItems.length > 0 && (
+              <div>
+                <strong>Kalıcı olarak silinecek veriler:</strong>
+                <ul style={{ margin: "6px 0 0 18px" }}>
+                  {deleteSummaryItems.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
         }
       />
     </>

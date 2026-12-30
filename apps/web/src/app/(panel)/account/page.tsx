@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { ClockIcon, ComputerDesktopIcon, KeyIcon } from "@heroicons/react/24/outline";
+import { ClockIcon, CloudIcon, ComputerDesktopIcon, KeyIcon } from "@heroicons/react/24/outline";
 import { PASSWORD_HINT, passwordProblem } from "@studio-panel/shared";
-import { api, ApiError, type AccountSecurity, type AccountSession } from "@/lib/api";
+import { api, ApiError, type AccountSecurity, type AccountSession, type CustomerCloudflareMeta } from "@/lib/api";
 import { describeUserAgent, formatDateTime } from "@/lib/format";
 import { PageHeader, useShell } from "@/components/layout/AppShell";
 import { ApiKeysPanel } from "@/components/features/ApiKeysPanel";
@@ -186,6 +186,128 @@ function PasswordPanel({ onChange }: { onChange: () => Promise<void> }) {
   );
 }
 
+function CustomerCloudflarePanel() {
+  const toast = useToast();
+  const [meta, setMeta] = useState<CustomerCloudflareMeta | null>(null);
+  const [token, setToken] = useState("");
+  const [label, setLabel] = useState("");
+  const [zonesText, setZonesText] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"save" | "delete" | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await api.accountCloudflare();
+      setMeta(res.cloudflare);
+      setLabel(res.cloudflare.label);
+      setZonesText(res.cloudflare.allowed_zones.join(", "));
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setError(null);
+    setBusy("save");
+    try {
+      const allowed_zones = zonesText
+        .split(/[,\n\s]+/)
+        .map((item) => item.trim().toLowerCase())
+        .filter(Boolean);
+      const res = await api.saveAccountCloudflare({ api_token: token.trim(), label: label.trim(), allowed_zones });
+      setMeta(res.cloudflare);
+      setToken("");
+      toast.ok("Cloudflare anahtarı kaydedildi", "Anahtar şifrelenerek yalnızca sizin hesabınız için saklandı.");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function remove() {
+    setError(null);
+    setBusy("delete");
+    try {
+      await api.deleteAccountCloudflare();
+      setMeta({ configured: false, label: "", allowed_zones: [], updated_at: null });
+      setLabel("");
+      setZonesText("");
+      setToken("");
+      toast.ok("Cloudflare anahtarı kaldırıldı");
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <Panel>
+      <PanelHead
+        title={
+          <>
+            <CloudIcon aria-hidden="true" />
+            Cloudflare bağlantısı
+          </>
+        }
+        note={meta?.configured ? "Bağlı" : "Bağlı değil"}
+      />
+      <PanelBody>
+        <form className="sp-stack" onSubmit={save} style={{ maxWidth: 520 }}>
+          <p className="sp-hint">
+            Kendi alan adlarınızın DNS kayıtlarını Cloudflare ile yönetmek için Cloudflare hesabınızdan yalnız <strong>Zone / DNS / Edit</strong> iznine sahip bir API anahtarı ekleyin. Anahtar şifreli saklanır ve başka hiçbir hesap tarafından kullanılmaz.
+          </p>
+          {error && (
+            <div role="alert">
+              <Note tone="err">{error}</Note>
+            </div>
+          )}
+          {meta?.configured && (
+            <Note tone="info">
+              Kayıtlı anahtar{meta.label ? ` (${meta.label})` : ""} aktif{meta.allowed_zones.length ? ` — izinli alan adları: ${meta.allowed_zones.join(", ")}` : " — yalnız kendi alan adlarınızla sınırlı"}.
+            </Note>
+          )}
+          <Field label={meta?.configured ? "Yeni Cloudflare API anahtarı" : "Cloudflare API anahtarı"} hint="Güvenlik nedeniyle mevcut anahtar tekrar gösterilmez.">
+            <input
+              className="sp-input sp-mono"
+              type="password"
+              required
+              minLength={20}
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </Field>
+          <Field label="Etiket (isteğe bağlı)" hint="Örneğin: Şirket Cloudflare hesabı">
+            <input className="sp-input" maxLength={80} value={label} onChange={(event) => setLabel(event.target.value)} />
+          </Field>
+          <Field label="İzinli alan adları (isteğe bağlı)" hint="Virgülle ayırın (örn: ornek.com, diger.net). Boş bırakırsanız yalnız bu panelde size ait alan adlarında kullanılır.">
+            <input className="sp-input sp-mono" value={zonesText} onChange={(event) => setZonesText(event.target.value)} autoComplete="off" spellCheck={false} />
+          </Field>
+          <div className="sp-row">
+            <Button type="submit" variant="primary" loading={busy === "save"} disabled={busy !== null}>
+              {meta?.configured ? "Anahtarı güncelle" : "Anahtarı kaydet"}
+            </Button>
+            {meta?.configured && (
+              <Button type="button" variant="ghost" loading={busy === "delete"} disabled={busy !== null} onClick={() => void remove()}>
+                Bağlantıyı kaldır
+              </Button>
+            )}
+          </div>
+        </form>
+      </PanelBody>
+    </Panel>
+  );
+}
+
 export default function AccountPage() {
   const { user } = useShell();
   const [data, setData] = useState<AccountSecurity | null>(null);
@@ -231,6 +353,7 @@ export default function AccountPage() {
             <TwoFactorPanel status={data.two_factor} onChange={load} />
             <SessionsPanel sessions={data.sessions} onChange={load} />
             <PasswordPanel onChange={load} />
+            {!user?.member && user?.role !== "admin" && user?.rights?.dns !== false && <CustomerCloudflarePanel />}
             {!user?.member && <ApiKeysPanel />}
             <Panel>
               <PanelHead

@@ -166,7 +166,7 @@ function CustomerForm({ isAdmin, onClose, onSaved }: { isAdmin: boolean; onClose
         <Field label="E-posta" hint="Panele bu adresle girer." error={tried && wrong.email}><input className="sp-input" type="email" value={form.email} maxLength={255} autoComplete="off" onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
         <PasswordField label="Parola" value={form.password} generate hint={`Boş bırakırsanız panel üretir. ${PASSWORD_HINT}`} error={tried && wrong.password} onChange={(password) => setForm({ ...form, password })} />
         {isAdmin && (
-          <Field label="Hesap türü" hint={form.role === "reseller" ? "Bayi kendi müşterilerini açar ve onlara alan adı verir." : "Müşteri yalnız kendisine verilen alan adlarını yönetir."}>
+          <Field label="Hesap türü" hint={form.role === "reseller" ? "Bayi kendi müşterilerini açar, paket atar ve yetkisi dahilinde alan adı yönetir." : "Müşteri, paket yetkileri dahilinde kendi alan adlarını ekleyip yönetebilir."}>
             <select className="sp-select" value={form.role} onChange={(event) => setForm({ ...form, role: event.target.value as "customer" })}><option value="customer">Müşteri</option><option value="reseller">Bayi</option></select>
           </Field>
         )}

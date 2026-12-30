@@ -1,7 +1,7 @@
 import * as dns from "node:dns/promises";
 import type { Pool } from "pg";
 import { env } from "../env.js";
-import { getCloudflareClient } from "./cloudflare.js";
+import { resolveCloudflareForDomainOwner } from "./customer-cloudflare.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 import { toCloudflarePayload } from "./dnsProvision.js";
 import { autoconfigLeftovers, findDnsConflicts } from "./dns-conflicts.js";
@@ -155,7 +155,8 @@ export async function ensureMailDns(
   domainId: number,
   domainName: string,
 ): Promise<MailDnsFixResult> {
-  const client = getCloudflareClient();
+  const cf = await resolveCloudflareForDomainOwner(pg, domainId, domainName);
+  const client = cf.client;
   const { configured, zone } = await resolveZoneForDomain(client, domainName);
   if (!configured) {
     return {
@@ -163,7 +164,7 @@ export async function ensureMailDns(
       failed: [],
       removed: [],
       warnings: [],
-      unavailable: "Cloudflare API token tanımlı değil.",
+      unavailable: cf.reason ?? "Cloudflare API token tanımlı değil.",
     };
   }
   if (!zone) {

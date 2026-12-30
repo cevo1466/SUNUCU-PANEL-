@@ -4,6 +4,13 @@ import { passwordField, secondFactorCodeSchema } from "@studio-panel/shared";
 import { createApiKey, deleteApiKey, listApiKeys, MAX_KEYS_PER_USER } from "../lib/api-keys.js";
 import { auditLabel, recordAuth } from "../lib/audit.js";
 import { parseIdParam } from "../lib/domain.js";
+import {
+  customerCloudflareInputSchema,
+  deleteCustomerCloudflare,
+  getCustomerCloudflareMeta,
+  saveCustomerCloudflare,
+} from "../lib/customer-cloudflare.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { hashPassword } from "../lib/password.js";
 import { confirmPassword } from "../lib/reauth.js";
 import { destroyUserSessions } from "../lib/session.js";
@@ -176,6 +183,40 @@ const accountRoutes: FastifyPluginAsync = async (fastify) => {
     if (!rowCount) return reply.code(404).send({ error: "Oturum bulunamadı; süresi dolmuş olabilir." });
     await recordAuth(fastify, request, "session.closed");
     return { ok: true };
+  });
+
+  // --- Hesap bazlı Cloudflare API anahtarı (müşteri/bayi kendi hesabı için) ---
+  fastify.get("/api/account/cloudflare", guard, async (request, reply) => {
+    if (request.currentUser!.member) {
+      return reply.code(403).send({ error: "Ekip üyeleri Cloudflare anahtarını yönetemez." });
+    }
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "dns");
+    if (denied) return reply.code(403).send({ error: denied });
+    return { cloudflare: await getCustomerCloudflareMeta(fastify.pg, request.currentUser!.id) };
+  });
+
+  fastify.put("/api/account/cloudflare", guard, async (request, reply) => {
+    if (request.currentUser!.member) {
+      return reply.code(403).send({ error: "Ekip üyeleri Cloudflare anahtarını yönetemez." });
+    }
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "dns");
+    if (denied) return reply.code(403).send({ error: denied });
+    const parsed = customerCloudflareInputSchema.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send(invalidInput(parsed.error.issues));
+    const saved = await saveCustomerCloudflare(fastify.pg, request.currentUser!.id, parsed.data);
+    await recordAuth(fastify, request, "cloudflare.saved", { target: parsed.data.label || "Cloudflare" });
+    return { cloudflare: saved };
+  });
+
+  fastify.delete("/api/account/cloudflare", guard, async (request, reply) => {
+    if (request.currentUser!.member) {
+      return reply.code(403).send({ error: "Ekip üyeleri Cloudflare anahtarını yönetemez." });
+    }
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "dns");
+    if (denied) return reply.code(403).send({ error: denied });
+    const removed = await deleteCustomerCloudflare(fastify.pg, request.currentUser!.id);
+    if (removed) await recordAuth(fastify, request, "cloudflare.deleted");
+    return { ok: true, removed };
   });
 };
 

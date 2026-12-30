@@ -4,12 +4,13 @@ import { domainRootPath, getOwnedDomain, isNginxDeployed, isPublishPaused, parse
 import { IsolationError } from "../lib/isolation.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
 import { httpsIsLive, renderVhostConfig } from "../lib/nginxTemplate.js";
-import { accountPlan, limitMessage } from "../lib/plans.js";
+import { assertDomainAvailable, DomainGuardError } from "../lib/domain-guard.js";
+import { checkFamilyQuota, hostingRightProblem, withFamilyLock } from "../lib/hosting-rights.js";
 import { RootError, runRoot } from "../lib/root.js";
 import { discoverPhpVersions, readRuntime } from "../lib/runtime.js";
 import { certificateCovers, servedCertificate } from "../lib/served-cert.js";
 import { isIsolated, sitePhpVersion, SiteUserError, siteUserCtl } from "../lib/site-user.js";
-import { changeSite, defaultPhp, foreignParent, nameInUse, PHP_SUPPORT, phpLimits, phpStatus, readSite, WebHostingError } from "../lib/web-hosting.js";
+import { changeSite, defaultPhp, PHP_SUPPORT, phpLimits, phpStatus, readSite, WebHostingError } from "../lib/web-hosting.js";
 import { documentRootSchema, parseWebSettings, webSettingsSchema } from "../lib/web-settings.js";
 import { invalidInput } from "../lib/validation.js";
 
@@ -135,32 +136,44 @@ const webRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const { name, kind } = parsed.data;
     const site = await readSite(fastify.pg, domain.id);
-    const foreign = await foreignParent(fastify.pg, name, site.user_id);
-    if (foreign) throw new WebHostingError(`${name}, başka bir hesabın alan adı olan ${foreign} altında; eklenemez.`);
-    const used = nameInUse(name, domain.domain_name);
-    if (used || name === domain.domain_name || name === `www.${domain.domain_name}`) throw new WebHostingError(`${name} bu sunucuda zaten kullanılıyor.`);
-    if (request.currentUser!.role !== "admin") {
-      const { plan, usage } = await accountPlan(fastify.pg, site.user_id);
-      if (plan && plan.max_aliases !== null && usage.aliases >= plan.max_aliases) throw new WebHostingError(limitMessage(plan, plan.max_aliases, "ek alan adı"));
+    const aliasDenied = await hostingRightProblem(fastify.pg, request.currentUser!, "aliases", site.user_id);
+    if (aliasDenied) throw new WebHostingError(aliasDenied, 403);
+    if (name === domain.domain_name || name === `www.${domain.domain_name}`) {
+      throw new WebHostingError(`${name} bu sunucuda zaten kullanılıyor.`);
     }
-    const { rows } = await fastify.pg
-      .query<{ id: number }>("INSERT INTO domain_aliases (domain_id, name, kind) VALUES ($1, $2, $3) RETURNING id, name, kind", [domain.id, name, kind])
-      .catch((err: { code?: string }) => {
-        if (err.code === "23505") throw new WebHostingError(`${name} bu sunucuda zaten kullanılıyor.`);
-        throw err;
-      });
-    const error = await republish(domain.id, domain.domain_name, domain.directory_path);
-    if (error) {
-      await fastify.pg.query("DELETE FROM domain_aliases WHERE id = $1", [rows[0].id]);
-      await republish(domain.id, domain.domain_name, domain.directory_path);
-      throw new WebHostingError(`Ek ad yayına alınamadı, geri alındı: ${error}`, 500);
+    try {
+      await assertDomainAvailable(fastify.pg, name, site.user_id, { ownDomain: domain.domain_name });
+    } catch (err) {
+      if (err instanceof DomainGuardError) throw new WebHostingError(err.message, err.status);
+      throw err;
     }
-    reply.code(201);
-    return { alias: rows[0], dns_hint: `${name} için A kaydını bu sunucuya yönlendirin. HTTPS, sertifika yenilenince açılır.` };
+    return withFamilyLock(fastify.pg, site.user_id, async () => {
+      if (request.currentUser!.role !== "admin") {
+        const quotaError = await checkFamilyQuota(fastify.pg, site.user_id, "aliases", 1);
+        if (quotaError) throw new WebHostingError(quotaError, 409);
+      }
+      const { rows } = await fastify.pg
+        .query<{ id: number }>("INSERT INTO domain_aliases (domain_id, name, kind) VALUES ($1, $2, $3) RETURNING id, name, kind", [domain.id, name, kind])
+        .catch((err: { code?: string }) => {
+          if (err.code === "23505") throw new WebHostingError(`${name} bu sunucuda zaten kullanılıyor.`);
+          throw err;
+        });
+      const error = await republish(domain.id, domain.domain_name, domain.directory_path);
+      if (error) {
+        await fastify.pg.query("DELETE FROM domain_aliases WHERE id = $1", [rows[0].id]);
+        await republish(domain.id, domain.domain_name, domain.directory_path);
+        throw new WebHostingError(`Ek ad yayına alınamadı, geri alındı: ${error}`, 500);
+      }
+      reply.code(201);
+      return { alias: rows[0], dns_hint: `${name} için A kaydını bu sunucuya yönlendirin. HTTPS, sertifika yenilenince açılır.` };
+    });
   });
 
   fastify.delete("/api/domains/:id/aliases/:aliasId", async (request) => {
     const domain = await owned(request);
+    const site = await readSite(fastify.pg, domain.id);
+    const aliasDenied = await hostingRightProblem(fastify.pg, request.currentUser!, "aliases", site.user_id);
+    if (aliasDenied) throw new WebHostingError(aliasDenied, 403);
     const aliasId = parseIdParam((request.params as { aliasId: string }).aliasId);
     const { rows } = await fastify.pg.query<{ name: string; kind: string }>("DELETE FROM domain_aliases WHERE id = $1 AND domain_id = $2 RETURNING name, kind", [aliasId, domain.id]);
     if (!rows[0]) throw new WebHostingError("Ek ad bulunamadı.", 404);

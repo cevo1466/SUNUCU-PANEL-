@@ -4,8 +4,8 @@ import { useCallback, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
-import { api, type HostingPlan, type PlanAppRights, type PlanLimits, type PlanInput } from "@/lib/api";
-import { parseLimit, PLAN_APP_RIGHTS, PLAN_FIELDS, PLAN_GROUPS } from "@/lib/plans";
+import { api, type HostingPlan, type PlanAppRights, type PlanLimits, type PlanInput, type PlanPermissions } from "@/lib/api";
+import { DEFAULT_PLAN_PERMISSIONS, parseLimit, PLAN_APP_RIGHTS, PLAN_FIELDS, PLAN_GROUPS, PLAN_PERMISSION_ITEMS } from "@/lib/plans";
 import { useAction, useResource } from "@/lib/useResource";
 import { serverPhp } from "@/lib/server-php";
 import { PageHeader } from "@/components/layout/AppShell";
@@ -40,6 +40,21 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
   const [php, setPhp] = useState(plan?.php_version ?? "");
   const [values, setValues] = useState(() => Object.fromEntries(PLAN_FIELDS.map(({ key }) => [key, plan?.[key] == null ? "" : String(plan[key])])) as Record<keyof PlanLimits, string>);
   const [rights, setRights] = useState<PlanAppRights>({ apps_enabled: plan?.apps_enabled ?? false, allow_github: plan?.allow_github ?? false, allow_auto_deploy: plan?.allow_auto_deploy ?? false, allow_store: plan?.allow_store ?? false, allow_compose: plan?.allow_compose ?? false, app_servers: plan?.app_servers ?? [] });
+  const [permissions, setPermissions] = useState<PlanPermissions>(() => ({
+    allow_domain_create: plan?.allow_domain_create ?? DEFAULT_PLAN_PERMISSIONS.allow_domain_create,
+    allow_domain_delete: plan?.allow_domain_delete ?? DEFAULT_PLAN_PERMISSIONS.allow_domain_delete,
+    allow_subdomains: plan?.allow_subdomains ?? DEFAULT_PLAN_PERMISSIONS.allow_subdomains,
+    allow_aliases: plan?.allow_aliases ?? DEFAULT_PLAN_PERMISSIONS.allow_aliases,
+    allow_dns: plan?.allow_dns ?? DEFAULT_PLAN_PERMISSIONS.allow_dns,
+    allow_ssl: plan?.allow_ssl ?? DEFAULT_PLAN_PERMISSIONS.allow_ssl,
+    allow_mail: plan?.allow_mail ?? DEFAULT_PLAN_PERMISSIONS.allow_mail,
+    allow_ftp: plan?.allow_ftp ?? DEFAULT_PLAN_PERMISSIONS.allow_ftp,
+    allow_databases: plan?.allow_databases ?? DEFAULT_PLAN_PERMISSIONS.allow_databases,
+    allow_wordpress: plan?.allow_wordpress ?? DEFAULT_PLAN_PERMISSIONS.allow_wordpress,
+    allow_backups: plan?.allow_backups ?? DEFAULT_PLAN_PERMISSIONS.allow_backups,
+    allow_linux_hosting: plan?.allow_linux_hosting ?? DEFAULT_PLAN_PERMISSIONS.allow_linux_hosting,
+    allow_windows_hosting: plan?.allow_windows_hosting ?? DEFAULT_PLAN_PERMISSIONS.allow_windows_hosting,
+  }));
   const [tried, setTried] = useState(false);
   const parsed = Object.fromEntries(PLAN_FIELDS.map((field) => [field.key, parseLimit(field, values[field.key])]));
   const errorOf = (key: keyof PlanLimits) => { const result = parsed[key]; return "error" in result ? result.error : undefined; };
@@ -50,9 +65,12 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
     setTried(true);
     if (invalid) return;
     const limits = Object.fromEntries(PLAN_FIELDS.map(({ key }) => [key, (parsed[key] as { value: number | null }).value])) as unknown as PlanLimits;
-    const input: PlanInput = { name: name.trim(), traffic_policy: policy, php_version: php || null, ...rights, ...limits };
+    const input: PlanInput = { name: name.trim(), traffic_policy: policy, php_version: php || null, ...rights, ...permissions, ...limits };
     if (await run(() => (plan ? api.updatePlan(plan.id, input) : api.createPlan(input)), plan ? "Paket kaydedildi" : "Paket oluşturuldu")) router.push("/plans");
   }
+
+  const togglePermission = (key: keyof PlanPermissions, checked: boolean) =>
+    setPermissions((prev) => ({ ...prev, [key]: checked }));
 
   return (
     <form className="sp-stack" noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -61,6 +79,30 @@ function PlanForm({ plan, servers, versions }: { plan: HostingPlan | null; serve
           <div className="sp-stack">
             <Field label="Paket adı" className="sp-field--half" error={tried && !name.trim() ? "Pakete bir ad verin." : undefined}><input className="sp-input" value={name} maxLength={60} autoComplete="off" onChange={(event) => setName(event.target.value)} /></Field>
             <Note>Boş bırakılan sınır uygulanmaz. Sınırı düşürmek var olanları silmez, yalnız yenisini engeller{plan?.customers ? `. Değişiklik bu paketteki ${plan.customers} hesaba hemen uygulanır` : ""}.</Note>
+          </div>
+        </PanelBody>
+      </Panel>
+      <Panel>
+        <PanelHead title="Barındırma yetkileri" note="Müşteri ve bayilerin bu pakette yapabileceği işlemler" />
+        <PanelBody>
+          <div className="sp-stack">
+            <p className="sp-hint">Kapalı olan yetkiler hem API seviyesinde engellenir hem de arayüzde gizlenir. Bayi, kendi paketinde kapalı olan bir yetkiyi müşterisine veremez.</p>
+            <div className="sp-form-grid">
+              {PLAN_PERMISSION_ITEMS.map((item) => (
+                <label className="sp-check" key={item.key} style={{ alignItems: "flex-start" }}>
+                  <input
+                    type="checkbox"
+                    checked={permissions[item.key]}
+                    onChange={(event) => togglePermission(item.key, event.target.checked)}
+                  />
+                  <span>
+                    <strong>{item.label}</strong>
+                    <br />
+                    <span className="sp-hint">{item.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
         </PanelBody>
       </Panel>

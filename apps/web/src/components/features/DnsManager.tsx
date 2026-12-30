@@ -228,10 +228,12 @@ function CloudBadge({ status }: { status: Resource<CloudflareStatus> }) {
 function CloudHelp({ status, admin }: { status: CloudflareStatus | null; admin: boolean }) {
   if (status?.status === "error")
     return status.reason === "permission" ? (
-      <Note tone="warn"><strong>Cloudflare anahtarının DNS izni yok.</strong> {admin ? <>Cloudflare hesabınızda API Tokens sayfasından anahtara <span className="sp-mono" translate="no">Zone / DNS / Edit</span> izni verin ve alan adının anahtar kapsamında olduğunu denetleyin. Yanıt: {status.message}</> : "Sunucu yöneticinize bildirin."}</Note>
+      <Note tone="warn"><strong>Cloudflare anahtarının DNS izni yok.</strong> Cloudflare hesabınızda API Tokens sayfasından anahtara <span className="sp-mono" translate="no">Zone / DNS / Edit</span> izni verin ve alan adının anahtar kapsamında olduğunu denetleyin. Yanıt: {status.message}</Note>
     ) : <Note tone="warn">Cloudflare&apos;e ulaşılamıyor: {status.message}. Aşağıdaki kayıtlar panelde duruyor; bağlantı dönünce yeniden okuyun.</Note>;
   if (status?.status === "not_configured" && admin)
     return <details className="sp-details"><summary>Kayıtları Cloudflare&apos;de yönetmek</summary><p>Sunucuda <span className="sp-mono" translate="no">{ENV_FILE}</span> dosyasına <span className="sp-mono" translate="no">CLOUDFLARE_API_TOKEN</span> satırını ekleyin ve aynı klasörde <span className="sp-mono" translate="no">sudo docker compose up -d</span> çalıştırın.</p></details>;
+  if (status?.status === "not_configured" && !admin)
+    return <Note>Kendi Cloudflare hesabınızı bağlamak için <Link className="sp-link" href="/account">Hesap güvenliği</Link> sayfasından kapsamı sınırlı bir Cloudflare API anahtarı ekleyebilirsiniz.</Note>;
   return null;
 }
 

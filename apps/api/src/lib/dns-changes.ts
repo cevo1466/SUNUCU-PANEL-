@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Pool, PoolClient } from "pg";
-import { getCloudflareClient } from "./cloudflare.js";
+import { resolveCloudflareForDomainOwner } from "./customer-cloudflare.js";
 import { planBulk, planRecords, planUndo, type BulkEdit, type DnsChange, type NewRecord, type StoredRecord } from "./dns-plan.js";
 import { resolveZoneForDomain } from "./dns-sync.js";
 import { BUILTIN_TEMPLATES, fillTemplate, type DnsTemplate, type TemplateRecord } from "./dns-templates.js";
@@ -90,7 +90,7 @@ export async function applyChanges(pg: Pool, domain: Domain, changes: DnsChange[
   const failed: Array<{ record: string; error: string }> = [];
   const accepted: DnsChange[] = [];
   const live = changes.filter((change) => change.before?.cloudflare_id && change.after);
-  const client = getCloudflareClient();
+  const client = (await resolveCloudflareForDomainOwner(pg, domain.id, domain.domain_name)).client;
   const zone = live.length ? (await resolveZoneForDomain(client, domain.domain_name)).zone : null;
   for (const change of changes) {
     if (zone && live.includes(change)) {

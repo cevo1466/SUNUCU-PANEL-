@@ -117,6 +117,7 @@ HetrixTools izleme için aynı `.env` dosyasına kendi hesabının `HETRIX_API_K
 - **ASP.NET Core (Linux):** `Uygulamalar → Yeni uygulama → ASP.NET Core (Linux)` akışı ile GitHub deposu, kaynak ZIP veya hazır `dotnet publish` paketi doğrudan yayınlanır. Varsayılan güvenli LTS `.NET 10.0` sürümüdür; SDK yalnız derleme aşamasında bulunur, çalışma aşaması yetkisiz `app` kullanıcısıyla resmî `mcr.microsoft.com/dotnet/aspnet` imajını kullanır.
 - **Oturum, vekil başlıkları ve veritabanı:** Her ASP.NET Core uygulaması için yalıtılmış kalıcı Data Protection anahtar hacmi (`/home/app/.aspnet/DataProtection-Keys`), `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true`, Nginx `X-Forwarded-Host` ve SignalR/WebSocket uzun zaman aşımı otomatik tanımlanır. PostgreSQL (`Npgsql`), MariaDB (`MySqlConnector`/`Pomelo`) ve uzak yetkili SQL Server (`Microsoft.Data.SqlClient`) bağlantı dizesi şifreli ortam değişkeni olarak saklanır; EF Core şema geçişleri yayın sırasında otomatik çalıştırılmaz, ayrı önizleme, yedek ve yetkili onayı gerektirir.
 - **İsteğe bağlı Windows Hosting (`v3.3.0`):** Windows kullanmayan kullanıcıların Linux sunucusunda hiçbir Windows bileşeni kurulmaz ve sol menüde kullanılmayan Windows sayfası görünmez. Gerektiğinde **Modül Merkezi → Windows Hosting → Kur** sihirbazıyla yetkili bir Windows Server 2022/2025 makinesi tek kullanımlık eşleştirme kodu ve mTLS ile bağlanır. Statik IIS, ASP.NET Core Hosting Bundle, .NET Framework 4.x (`.aspx`), isteğe bağlı Classic ASP ve isteğe bağlı Microsoft SQL Server bağımsız olarak seçilir; yönetimden ayırma mevcut IIS sitelerini ve SQL verilerini silmez.
+- **Self-Service Hosting ve Paket Bazlı Yetkilendirme (`v3.4.0`):** Yönetici alan adı atamadan müşteri açabilir; paketinde 14 yetki üzerinden izin verilen müşteri ve bayiler kendi ana alan adlarını (`max_domains` ve üst bayi aile kotası dahilinde) ekleyip yönetebilir ve veri özeti + alan adı onayıyla silebilir. Çift yönlü alan adı gasp koruması (`foreignParent` / `foreignChild`), isteğe bağlı zorunlu DNS TXT sahiplik doğrulaması (`_studiopanel-verify.<domain>`) ve global token'dan tamamen izole, şifreli müşteri bazlı Cloudflare API anahtarı desteği içerir.
 
 ## Güvenlik Merkezi
 
@@ -176,6 +177,7 @@ Kurulum dosyası ve veriler `/opt/studio-panel-installer` altındadır. `.env` d
 - [Test raporu](docs/TEST_REPORT.md)
 - [v3.0.0 yükseltme rehberi](docs/UPGRADE_TO_V3_TR.md) ve [sorun giderme](docs/TROUBLESHOOTING.md)
 - [v3.1.0–v3.3.0 Modül Merkezi, ASP.NET Core ve Windows Hosting kabul kaydı](docs/V3_1_TO_V3_3_ACCEPTANCE.md)
+- [v3.4.0 Self-Service Hosting ve Müşteri Yönetimi kabul kaydı](docs/V3_4_ACCEPTANCE.md)
 - [Güncelleme ve geri dönüş](docs/UPGRADE_AND_ROLLBACK.md), [v2.1.0'dan](docs/MIGRATION_V2_1_TO_V2_2.md) ve [v2.0.0'dan geçiş](docs/MIGRATION_V2_TO_V2_1.md), [değişiklikler](CHANGELOG.md)
 - [Yedeğin kapsamı](docs/BACKUP_SCOPE.md), [Taşıma Merkezi](docs/MIGRATION_CENTER.md), [Hesaplar ve abonelikler](docs/ACCOUNTS.md), [Lisanslama](docs/LICENSING.md)
 - [Disk kotası](docs/QUOTA_MANAGEMENT.md), [müşteri yalıtımı](docs/TENANT_ISOLATION.md), [uzak sunucuda yayın](docs/MULTI_SERVER_DEPLOYMENT.md)

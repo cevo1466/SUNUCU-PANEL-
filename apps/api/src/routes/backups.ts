@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
-import type { Role } from "@studio-panel/shared";
 import { z } from "zod";
+import type { CurrentUser } from "../plugins/auth.js";
 import { getOwnedDomain, InvalidDomainError, parseIdParam } from "../lib/domain.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { ChainError, mergedArchive } from "../lib/backup-chain.js";
 import { contents, CUSTOMER_ITEMS, itemSchema, previewItems } from "../lib/backup-items.js";
 import { accountPlan as accountPlanOf, JOB_COLUMNS, startAccountBackup, startAccountRestore, startRestore } from "../lib/backup-jobs.js";
@@ -49,12 +50,15 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
 
   async function requireOwnedDomain(request: {
     params: unknown;
-    currentUser: { id: number; role: Role } | null;
+    currentUser: CurrentUser | null;
   }) {
     const id = parseIdParam((request.params as { id: string }).id);
     if (id === null) return { error: { status: 400, body: { error: "Geçersiz alan adı numarası." } } };
     const owned = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
     if (!owned) return { error: { status: 404, body: { error: "Alan adı bulunamadı." } } };
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [owned.id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "backups", rows[0]?.user_id);
+    if (denied) return { error: { status: 403, body: { error: denied } } };
     return { domain: owned };
   }
 
@@ -269,11 +273,9 @@ const backupsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // --- Geri yukleme (GERCEK) ---
-  //
-  // ADMIN-ONLY ve CIFT ONAY: geri yukleme calisan bir siteyi eski haline
-  // dondurur. Musteri hesabinin kendi sitesini geri sarmasi meşru olabilir
-  // ama sonuclari admin'i ilgilendirir; ilk surumde yalnizca admin yapar.
+  // --- Geri yukleme (GERCEK — eski tam uzerine yazma ucu, yalniz yonetici) ---
+  // Musteri/bayi kendi dosyasini, veritabanini ve posta kutusunu parca parca
+  // guvenli geri yukleme ucu (`/backups/restore-items`) ile geri yukler (allow_backups ile denetlenir).
   fastify.post(
     "/api/domains/:id/backups/restore",
     { preHandler: fastify.requireAdmin },

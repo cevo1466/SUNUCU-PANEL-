@@ -37,6 +37,7 @@ function siteAlerts(domains: Domain[]): Alert[] {
 export default function DashboardPage() {
   const { domains, domainsError, user, serverIp } = useShell();
   const isAdmin = user?.role === "admin";
+  const canCreateDomain = isAdmin || (!user?.member && user?.rights?.domain_create === true);
   const { on: simple } = useSimpleMenu();
   const { history, latest, error } = useMetricsHistory("30m", isAdmin);
 
@@ -52,7 +53,7 @@ export default function DashboardPage() {
       <PageHeader
         title="Panel özeti"
         sub={isAdmin && serverIp ? <>Sunucu adresi <span className="sp-mono" translate="no">{serverIp}</span></> : undefined}
-        actions={isAdmin && <Link className="sp-btn sp-btn--primary" href="/domains?new=1"><PlusIcon aria-hidden="true" />Alan adı ekle</Link>}
+        actions={canCreateDomain && <Link className="sp-btn sp-btn--primary" href="/domains?new=1"><PlusIcon aria-hidden="true" />Alan adı ekle</Link>}
       />
       <div className="sp-stack">
         <PanelUpdateNotice />
@@ -60,7 +61,27 @@ export default function DashboardPage() {
         <Alerts items={alerts} />
         {isAdmin && <FirstSteps simple={simple} />}
         {domains?.length === 0 && !isAdmin && (
-          <Panel><EmptyState icon={GlobeAltIcon} title="Henüz alan adınız yok" text={user?.member ? "Hesap sahibi size bir site açtığında burada görünür." : "İlk alan adınızı ekleyin; klasör, DNS bölgesi ve web ayarı birlikte hazırlanır."} /></Panel>
+          <Panel>
+            <EmptyState
+              icon={GlobeAltIcon}
+              title="Henüz alan adınız yok"
+              text={
+                user?.member
+                  ? "Hesap sahibi size bir site açtığında burada görünür."
+                  : canCreateDomain
+                    ? "İlk alan adınızı ekleyin; klasör, DNS bölgesi ve barındırma ayarları birlikte hazırlanır."
+                    : "Hosting sağlayıcınız size bir alan adı bağladığında burada görünür."
+              }
+              action={
+                canCreateDomain ? (
+                  <Link className="sp-btn sp-btn--primary" href="/domains?new=1">
+                    <PlusIcon aria-hidden="true" />
+                    Alan adı ekle
+                  </Link>
+                ) : undefined
+              }
+            />
+          </Panel>
         )}
         <div className="sp-grid-2">
           <div className="sp-stack">

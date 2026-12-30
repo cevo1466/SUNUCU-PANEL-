@@ -6,6 +6,8 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { rootArgs } from "../lib/root.js";
 import { GENERATED_DIR, getOwnedDomain, parseIdParam } from "../lib/domain.js";
+import { resolveCloudflareForDomainOwner } from "../lib/customer-cloudflare.js";
+import { hostingRightProblem } from "../lib/hosting-rights.js";
 import { prepareSslHosts, type HostPrep } from "../lib/ssl-dns.js";
 import { certificateIsRemote, retryCertificate, syncDomain } from "../lib/node-publishing.js";
 import { applyNginxConfig } from "../lib/nginx-apply.js";
@@ -138,17 +140,9 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
    * script domain adini kendi icinde tekrar dogrular.
    */
   fastify.post("/api/domains/:id/ssl/request", async (request, reply) => {
-    const id = parseIdParam((request.params as { id: string }).id);
-    if (id === null) {
-      reply.code(400);
-      return { error: "Geçersiz alan adı numarası." };
-    }
-
-    const domain = await getOwnedDomain(fastify.pg, id, request.currentUser!.id, request.currentUser!.role);
-    if (!domain) {
-      reply.code(404);
-      return { error: "Alan adı bulunamadı." };
-    }
+    const owned = await ownedOr404(request, reply);
+    if ("error" in owned) return owned;
+    const domain = owned.domain;
 
     const { rows: typeRows } = await fastify.pg.query("SELECT ssl_type FROM domains WHERE id = $1", [domain.id]);
     if (typeRows[0]?.ssl_type === "custom") {
@@ -185,7 +179,8 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     // girip eli ile kayit acmasi bekleniyordu. Panelin Cloudflare token'i var;
     // eksik kaydi kendisi aciyor. Basarisizligi OLUMCUL DEGIL: asil alan
     // adinin sertifikasi yine alinir, eksik kalan ad ayrica bildirilir.
-    const dnsPrep = await prepareSslHosts(domain.domain_name);
+    const cf = await resolveCloudflareForDomainOwner(fastify.pg, domain.id, domain.domain_name);
+    const dnsPrep = await prepareSslHosts(domain.domain_name, cf.client);
 
     let stdout = "";
     try {
@@ -301,6 +296,12 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
     if (!domain) {
       reply.code(404);
       return { error: "Alan adı bulunamadı." } as const;
+    }
+    const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [domain.id]);
+    const denied = await hostingRightProblem(fastify.pg, request.currentUser!, "ssl", rows[0]?.user_id);
+    if (denied) {
+      reply.code(403);
+      return { error: denied } as const;
     }
     return { domain } as const;
   }
@@ -470,9 +471,11 @@ const sslRoutes: FastifyPluginAsync = async (fastify) => {
    * okuyor, bu uc yalnizca dis sertifikalar icin duruyor.
    */
   fastify.post("/api/domains/:id/ssl/mark-issued", async (request, reply) => {
-    const id = parseIdParam((request.params as { id: string }).id);
+    const owned = await ownedOr404(request, reply);
+    if ("error" in owned) return owned;
+    const id = owned.domain.id;
     const parsed = markIssuedSchema.safeParse(request.body);
-    if (id === null || !parsed.success) {
+    if (!parsed.success) {
       reply.code(400);
       return { error: "Geçerli bir alan adı numarası ve ISO expiresAt değeri gerekli." };
     }

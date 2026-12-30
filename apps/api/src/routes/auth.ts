@@ -18,6 +18,7 @@ import {
 import { reportFailedLogin } from "../lib/guard.js";
 import { recordAuth } from "../lib/audit.js";
 import { env } from "../env.js";
+import { effectiveRights } from "../lib/hosting-rights.js";
 import { invalidInput } from "../lib/validation.js";
 
 const COOKIE_OPTS = {
@@ -218,7 +219,8 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       reply.code(401);
       return { error: "Yetkisiz" };
     }
-    return { user: request.currentUser };
+    const rights = await effectiveRights(fastify.pg, request.currentUser);
+    return { user: { ...request.currentUser, rights } };
   });
 };
 

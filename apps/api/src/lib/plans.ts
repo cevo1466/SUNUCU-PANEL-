@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest, RouteHandlerMethod 
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import { databaseSizes } from "./database-sizes.js";
-import { withAccountLock } from "./databases.js";
 import { domainsDiskUsage } from "./disk-usage.js";
+import { checkFamilyQuota, hostingRightProblem, withFamilyLock, type HostingRightKey } from "./hosting-rights.js";
 import { collectTraffic, currentMonth } from "./quota.js";
 
 const count = (min: number) => z.number().int().min(min).max(100_000).nullable();
@@ -62,6 +62,20 @@ export const planSchema = z.object({
   max_connections: optionalInt(1),
   entry_processes: optionalInt(1, 10_000),
   db_connections: optionalInt(1, 10_000),
+  /** Paket bazlı barındırma yetkileri (v3.4.0). Geriye dönük uyumlu varsayılanlar. */
+  allow_domain_create: z.boolean().default(false),
+  allow_domain_delete: z.boolean().default(false),
+  allow_subdomains: z.boolean().default(true),
+  allow_aliases: z.boolean().default(true),
+  allow_dns: z.boolean().default(true),
+  allow_ssl: z.boolean().default(true),
+  allow_mail: z.boolean().default(true),
+  allow_ftp: z.boolean().default(true),
+  allow_databases: z.boolean().default(true),
+  allow_wordpress: z.boolean().default(true),
+  allow_backups: z.boolean().default(true),
+  allow_linux_hosting: z.boolean().default(true),
+  allow_windows_hosting: z.boolean().default(false),
 }).superRefine((plan, context) => {
   if (!plan.apps_enabled) return;
   // Müşteri kodu sınırsız kaynakla çalıştırılmaz.
@@ -117,22 +131,41 @@ export function limitMessage(plan: Plan, limit: number, label: string): string {
     : `${plan.name} paketinin sınırına ulaştınız: en çok ${limit} ${label}. Paketi yükseltmek için hosting sağlayıcınızla görüşün.`;
 }
 
+const COUNTED_RIGHT: Partial<Record<Counted, HostingRightKey>> = {
+  databases: "databases",
+  mail: "mail",
+  ftp: "ftp",
+};
+
 /**
- * Müşterinin açtığı kaynağı paketiyle sınırlar. Yönetici sınırlanmaz: müşteri
- * adına bilerek fazladan hesap açabilir. Kilit, aynı anda gelen iki isteğin
- * sınırı birlikte aşmasını önler.
+ * Müşterinin veya bayinin açtığı kaynağı paket yetkisi ve üst bayi kotasıyla
+ * sınırlar. Yönetici sınırlanmaz: müşteri adına bilerek fazladan hesap açabilir.
+ * Aile kilidi, aynı anda gelen isteklerin sınırı birlikte aşmasını önler.
  */
 export function planned(fastify: FastifyInstance, resource: Counted, handler: RouteHandlerMethod): RouteHandlerMethod {
   return async function (request, reply) {
     const user = request.currentUser!;
-    if (user.role === "admin") return handler.call(this, request, reply);
-    return withAccountLock(`plan:${user.id}`, async () => {
-      const { plan, usage } = await accountPlan(fastify.pg, user.id);
-      const { limit, label } = COUNTED[resource];
-      const max = plan?.[limit] ?? null;
-      if (plan && max !== null && usage[resource] >= max) {
+    if (user.role === "admin" && !user.member) return handler.call(this, request, reply);
+    let ownerId = user.id;
+    const rawDomainId = (request.params as { id?: string } | undefined)?.id;
+    const domainId = rawDomainId ? Number(rawDomainId) : NaN;
+    if (Number.isInteger(domainId) && domainId > 0) {
+      const { rows } = await fastify.pg.query<{ user_id: number }>("SELECT user_id FROM domains WHERE id = $1", [domainId]);
+      if (rows[0]) ownerId = rows[0].user_id;
+    }
+    const right = COUNTED_RIGHT[resource];
+    if (right) {
+      const denied = await hostingRightProblem(fastify.pg, user, right, ownerId);
+      if (denied) {
+        reply.code(403);
+        return { error: denied };
+      }
+    }
+    return withFamilyLock(fastify.pg, ownerId, async () => {
+      const problem = await checkFamilyQuota(fastify.pg, ownerId, resource, 1);
+      if (problem) {
         reply.code(409);
-        return { error: limitMessage(plan, max, label) };
+        return { error: problem };
       }
       return handler.call(this, request, reply);
     });
