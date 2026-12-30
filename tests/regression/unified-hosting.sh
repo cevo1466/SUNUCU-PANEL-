@@ -5,6 +5,7 @@
 # 10. adım paket atama ve mevcut Linux hosting koruması.
 source "$(dirname "$0")/lib.sh"
 start_panel
+db() { px sh -c 'set -a; . "$1/.env.loopkit"; psql "$DATABASE_URL" -Atqc "$2"' sh "$PANEL" "$1"; }
 
 plan() {
   jq -nc --arg n "$1" --argjson o "${2:-{\}}" '{name:$n,max_domains:5,disk_mb:500,max_databases:5,max_mail_accounts:5,max_ftp_accounts:5,max_cron_jobs:5,allow_domain_create:true,allow_domain_delete:true} + $o'
