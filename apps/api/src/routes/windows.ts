@@ -257,6 +257,7 @@ const windowsRoutes: FastifyPluginAsync = async (fastify) => {
           `UPDATE hosting_plans
               SET windows_servers = $2,
                   allow_windows_hosting = CASE WHEN $3 THEN TRUE ELSE allow_windows_hosting END,
+                  allow_platform_choice = CASE WHEN $3 AND allow_linux_hosting THEN TRUE ELSE allow_platform_choice END,
                   allow_aspnet_core = COALESCE($4, allow_aspnet_core),
                   allow_aspnet_framework = COALESCE($5, allow_aspnet_framework),
                   allow_classic_asp = COALESCE($6, allow_classic_asp),
