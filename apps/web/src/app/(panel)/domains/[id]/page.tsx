@@ -810,9 +810,17 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
             </div>
           </div>
 
-          <section className="sp-dom-tool-body" aria-label={activeTool?.label ?? "Araç"} tabIndex={-1} key={`${domain.id}-${active}`}>
+          <div
+            className="sp-dom-tool-body"
+            role={inGroup.length > 1 ? "tabpanel" : "region"}
+            id={inGroup.length > 1 ? `panel-${active}` : undefined}
+            aria-labelledby={inGroup.length > 1 ? `tab-${active}` : undefined}
+            aria-label={inGroup.length > 1 ? undefined : (activeTool?.label ?? "Araç")}
+            tabIndex={-1}
+            key={`${domain.id}-${active}`}
+          >
             {views[active as Exclude<DomainTab, "panel">]()}
-          </section>
+          </div>
 
           {active !== "diagnosis" && allowedTabs.has("diagnosis") && (
             <p className="sp-hint sp-dom-tool-hint">
