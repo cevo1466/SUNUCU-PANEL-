@@ -1207,6 +1207,8 @@ export interface PanelUpdateInfo {
       published_at: string | null;
       url: string | null;
     } | null;
+    development?: { version: string; available: boolean; maintenance: boolean; subject: string } | null;
+    development_error?: string | null;
     update_available: boolean;
     /** Sıradaki sürüm altyapıyı da değiştiriyor: siteler kısa süre kapanır. */
     maintenance: boolean;

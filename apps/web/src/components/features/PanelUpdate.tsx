@@ -27,7 +27,9 @@ export function PanelUpdateNotice() {
     api
       .panelUpdate()
       .then((info) => {
-        if (!cancelled && info.status?.update_available) setVersion(info.status.latest?.version ?? null);
+        if (cancelled) return;
+        if (info.status?.development?.available) setVersion(info.status.development.version.slice(0, 11));
+        else if (info.status?.update_available) setVersion(info.status.latest?.version ?? null);
       })
       // Özet sayfası bu bilgi olmadan da çalışır; hata Güncellemeler sayfasında görünür.
       .catch(() => undefined);
@@ -36,12 +38,12 @@ export function PanelUpdateNotice() {
     };
   }, [isAdmin]);
 
-  if (!version) return null;
+  if (!isAdmin) return null;
   return (
     <Note>
-      <strong>Yeni panel sürümü var: {version}.</strong>{" "}
+      {version && <strong>Yeni panel sürümü var: {version}. </strong>}
       <Link className="sp-link" href="/server/updates">
-        İncele ve güncelle
+        Paneli güncelle
       </Link>
     </Note>
   );
@@ -58,7 +60,7 @@ function PanelUpdateCard() {
   const toast = useToast();
   const [info, setInfo] = useState<PanelUpdateInfo | null>(null);
   const [unreachable, setUnreachable] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [target, setTarget] = useState<{ version: string; maintenance: boolean } | null>(null);
   const [requesting, setRequesting] = useState(false);
   const sawUpdate = useRef(false);
 
@@ -106,6 +108,7 @@ function PanelUpdateCard() {
 
   const status = info?.status ?? null;
   const latest = status?.latest ?? null;
+  const dev = status?.development;
   const last = status?.last_update ?? null;
 
   return (
@@ -169,13 +172,31 @@ function PanelUpdateCard() {
                   {status.current?.version ?? `etiketsiz (${status.current?.commit ?? "bilinmiyor"})`}
                 </strong>
               </span>
-              {status.update_available ? (
+              {status.update_available || dev?.available ? (
                 <Badge tone="warn">Yeni sürüm var</Badge>
               ) : (
-                latest && !status.check_error && <Badge tone="ok">Güncel</Badge>
+                latest && !status.check_error && !dev && !status.development_error && <Badge tone="ok">Güncel</Badge>
               )}
             </div>
 
+            {status.development_error && <Note tone="warn">{status.development_error}</Note>}
+            {dev && (
+              <section className="sp-stack">
+                <div><strong>Geliştirme sürümü</strong> · <code>gelistirme/katvo</code> · <code>{dev.version.slice(4, 11)}</code></div>
+                <p>{dev.subject}</p>
+                <div>
+                  {dev.available ? (
+                    <Button variant="primary" onClick={() => setTarget(dev)} loading={requesting}>GitHub’dan güncelle</Button>
+                  ) : (
+                    <div className="sp-row" style={{ gap: 8, flexWrap: "wrap" }}>
+                      <Button variant="secondary" loading={requesting} onClick={() => send(api.checkPanelUpdate, "Denetim başlatılamadı")}>GitHub’dan güncelle</Button>
+                      <Badge tone="ok">GitHub ile aynı sürüm</Badge>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+            <strong>Kararlı sürüm{latest ? " · " + latest.version : ""}</strong>
             {status.check_error && <Note tone="warn">{status.check_error}</Note>}
 
             {last && last.status !== "success" && (
@@ -208,7 +229,7 @@ function PanelUpdateCard() {
                   )}
                 </div>
                 <div>
-                  <Button variant="primary" onClick={() => setConfirming(true)} loading={requesting}>
+                  <Button variant="primary" onClick={() => setTarget({ version: latest.version, maintenance: status.maintenance })} loading={requesting}>
                     {latest.version} sürümüne güncelle
                   </Button>
                 </div>
@@ -218,15 +239,16 @@ function PanelUpdateCard() {
         )}
       </PanelBody>
 
-      {latest && (
+      {target && (
         <ConfirmDialog
-          open={confirming}
-          onClose={() => setConfirming(false)}
-          onConfirm={() => send(() => api.installPanelUpdate(latest.version), "Güncelleme başlatılamadı")}
-          title={`Panel ${latest.version} sürümüne güncellensin mi?`}
+          open
+          onClose={() => setTarget(null)}
+          onConfirm={() => send(() => api.installPanelUpdate(target.version), "Güncelleme başlatılamadı")}
+          title={`Panel ${target.version.slice(0, 11)} sürümüne güncellensin mi?`}
           description={
             <>
-              {status?.maintenance ? (
+              {target.version.startsWith("dev-") && <>Geliştirme sürümü henüz kararlı olarak yayınlanmadı. </>}
+              {target.maintenance ? (
                 <>
                   Bu sürüm altyapıyı da yeniliyor. Hazırlık sırasında her şey çalışmaya devam eder; ardından panel, bu
                   sunucudaki <strong>siteler ve e-posta kısa süre kapanır</strong>. Bakım saatinde başlatın.{" "}

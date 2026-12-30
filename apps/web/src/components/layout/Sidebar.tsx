@@ -55,7 +55,7 @@ function SidebarContent({ pathname, domainCount, dbState, user, appsModule, onNa
 
       <nav className="sp-nav-scroll" aria-label="Ana menü">
         {groups.map((group) => (
-          <div className="sp-nav-group" key={group.title}>
+          <div className="sp-nav-group" key={group.title} role="group" aria-label={group.title || undefined}>
             {group.title && <p className="sp-nav-group-title">{group.title}</p>}
             {group.items.map((item) => (
               <Link key={item.href} href={item.href} className="sp-nav-item" title={item.label} aria-current={item.href === active ? "page" : undefined} onClick={onNavigate}>

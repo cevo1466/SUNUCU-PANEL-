@@ -241,4 +241,30 @@ expect .maintenance true 'altyapı düzeyi değişince bakım bildirilmeli'
 expect .infra.packages 0 'kurulan paketler beklemede kalmamalı'
 pass 'altyapı güncellemesi ve bakım gereği panele bildiriliyor'
 
+# Geliştirme dalı varsayılan olarak kapalıdır, eski onayla yeni kod kurulamaz.
+git -C "$UPSTREAM" checkout -qb gelistirme/katvo
+publish v1.8.0 0
+release v1.7.0
+updater check
+expect .development null 'geliştirme kanalı varsayılan olarak kapalı'
+git -C "$HOST" config katvo.developmentUpdates true
+updater check
+expect .development.available true 'geliştirme güncellemesi görünmeli'
+request update "$(field .development.version)"
+publish v1.9.0 0
+release v1.7.0
+if updater handle; then fail 'değişen dal eski onayla kuruldu'; fi
+expect .last_update.status failed 'eski onay reddedilmeli'
+request update "$(field .development.version)"
+updater handle
+expect .last_update.status success 'onaylanan geliştirme sürümü kurulmalı'
+expect .development.available false 'kurulan commit tekrar önerilmemeli'
+[[ "$(git -C "$HOST" rev-parse HEAD)" == "$(git -C "$UPSTREAM" rev-parse HEAD)" ]] || fail 'dal ile kurulum farklı'
+publish v1.10.0 1
+updater check
+request update "$(field .development.version)"
+if updater handle; then fail 'başarısız güncelleme başarı sayıldı'; fi
+[[ "$(cat "$HOST/content")" == v1.9.0 ]] || fail 'önceki geliştirme sürümüne dönülmedi'
+pass 'geliştirme kanalı, onay, sürüm sabitleme ve geri dönüş'
+
 echo 'panel-updater testleri geçti'

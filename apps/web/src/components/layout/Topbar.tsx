@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   ArrowRightStartOnRectangleIcon, ArrowTopRightOnSquareIcon, Bars3Icon, CheckIcon, ChevronDownIcon, ChevronUpDownIcon, GlobeAltIcon, LanguageIcon, MagnifyingGlassIcon, MoonIcon, QuestionMarkCircleIcon,
   ShieldCheckIcon, Squares2X2Icon, SunIcon,
@@ -20,12 +20,13 @@ import { useSimpleMenu } from "./simpleView";
 const ROLE_LABEL = { admin: "Sunucu yöneticisi", reseller: "Bayi", customer: "Müşteri" } as const;
 
 export function Topbar({ onOpenMenu, menuOpen, onLogout }: { onOpenMenu: () => void; menuOpen: boolean; onLogout: () => void }) {
+  const domainPage = /^\/domains(?:\/\d+)?$/.test(usePathname());
   return (
     <header className="sp-topbar">
       <button type="button" className="sp-iconbtn sp-topbar-menu" onClick={onOpenMenu} aria-label="Menüyü aç" aria-expanded={menuOpen}>
         <Bars3Icon aria-hidden="true" />
       </button>
-      <DomainScope />
+      {!domainPage && <DomainScope />}
       <Search />
       <div className="sp-topbar-right">
         <Tasks />

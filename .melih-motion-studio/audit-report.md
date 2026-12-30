@@ -27,3 +27,9 @@
 ## QC döngüleri
 - Döngü sayısı: 2 (Döngü 1: kod + CSS denetimi; Döngü 2: CI `regression (ui)` `52471338196` gerçek 24 ekran görüntüsü incelendi — `admin-domains-1280-light/dark/en`, `admin-domains-320-light`, `admin-customers-1280-dark`, `admin-diagnosis-1280-dark` — 0 taşma, 0 kontrast ihlali doğrulandı, `axe-core` ve ekip üyesi 403 bulguları giderildi).
 - Açık kalan sorunlar: Yok (`scripts/concepts.mjs gate` yerel Docker olmadığı için yerel manifest ile koşturulmadı; teknik/WCAG 2.2 AA kapısı CI `regression (ui)` ile yürütülür).
+
+## 2026-12-30 · Alan adı yönetimi ve güncellemeler
+
+Tek yönetim rotası kullanıldı. HTML örneğindeki 4:3 görsel, araç grupları ve abonelik sütunu gerçek panel verileriyle çalışıyor. Mobilde seçili sekme görünür alana taşınıyor. Hareket düzeyi subtle-ui, yeni bağımlılık yok.
+
+Örnek API verisiyle Chromium üzerinde /domains, /domains/1 ve /server/updates için 360, 390, 768, 1024, 1440 ve 1920 piksel kontrolleri yapıldı. İkinci teknik kontrolde taşma ve sayfa hatası görülmedi. Hareket azaltma ve performans bütçesi geçti. Ölçümler yerel laboratuvar verisidir.

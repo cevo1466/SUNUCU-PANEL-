@@ -3,8 +3,8 @@
 #
 # Bu betik VDS'te (konteynerin dışında) root olarak çalışır. Panel konteyneri
 # ona komut veremez; yalnız data/state/update/requests altına istek bırakır.
-# İstek içeriği güvenilmez sayılır: kurulabilecek tek şey, GitHub'da yayınlanmış
-# son sürümdür.
+# İstek içeriği güvenilmez sayılır: kararlı sürüm veya sunucuda açıkça izin verilen
+# gelistirme/katvo dalının doğrulanan son commit’i kurulabilir.
 #
 #   panel-updater.sh install   systemd birimlerini kurar
 #   panel-updater.sh check     yeni sürüm var mı bakar, hiçbir şey kurmaz
@@ -63,7 +63,9 @@ write_current() {
 # Sürüm altyapıyı da değiştiriyorsa siteler kısa süre kapanır; yönetici baştan bilsin.
 needs_maintenance() { # needs_maintenance <etiket>
   local running wanted
-  wanted=$(git -C "$ROOT" show "refs/tags/$1:deploy/infra-level" 2>/dev/null | head -n1)
+  local ref="refs/tags/$1"
+  if [[ "$1" =~ ^dev-[0-9a-f]{40}$ ]]; then ref="${1#dev-}"; fi
+  wanted=$(git -C "$ROOT" show "$ref:deploy/infra-level" 2>/dev/null | head -n1)
   running=$(docker exec "$(sed -n 's/^PANEL_CONTAINER_NAME=//p' "$ROOT/.env" 2>/dev/null)" head -n1 /etc/panel-infra-level 2>/dev/null || true)
   [[ -z "$wanted" || -z "$running" || "$wanted" != "$running" ]]
 }
@@ -95,7 +97,39 @@ check_failed() {
   return 1
 }
 
+# Yalnız kurulum sahibinin yerel Git ayarıyla açılır. İstekten dal/URL alınmaz.
+check_development() {
+  local head rev available=false maintenance=false ref=refs/remotes/origin/gelistirme/katvo
+  status '.development = null | .development_error = null'
+  [[ "$(git -C "$ROOT" config --local --bool katvo.developmentUpdates || true)" == true ]] || return 0
+  if ! GIT_TERMINAL_PROMPT=0 git -C "$ROOT" fetch --quiet --no-tags origin "refs/heads/gelistirme/katvo:$ref"; then
+    status '.development_error = "Geliştirme dalı GitHub üzerinden okunamadı."'
+    return 1
+  fi
+  rev=$(git -C "$ROOT" rev-parse "$ref^{commit}") || return 1
+  head=$(git -C "$ROOT" rev-parse HEAD) || return 1
+  if [[ "$head" != "$rev" ]]; then
+    if [[ "$(git -C "$ROOT" rev-parse --is-shallow-repository)" == true ]] && ! git -C "$ROOT" merge-base --is-ancestor "$head" "$rev"; then
+      GIT_TERMINAL_PROMPT=0 git -C "$ROOT" fetch --quiet --no-tags --deepen=100 origin "$rev" || true
+    fi
+    if ! git -C "$ROOT" merge-base --is-ancestor "$head" "$rev"; then
+      status '.development_error = "Geliştirme dalı kurulu kodun devamı değil. Otomatik geçiş engellendi."'
+      return 1
+    fi
+    available=true
+    if needs_maintenance "dev-$rev"; then maintenance=true; fi
+  fi
+  status '.development = {version: $v, available: $a, maintenance: $m, subject: $s}' \
+    --arg v "dev-$rev" --argjson a "$available" --argjson m "$maintenance" \
+    --arg s "$(git -C "$ROOT" log -1 --format=%s "$rev" | cut -c1-200)"
+}
+
 check() {
+  check_development || true
+  check_release
+}
+
+check_release() {
   local origin slug release tag available=false maintenance=false
   write_current
   origin=$(git -C "$ROOT" remote get-url origin)
@@ -124,17 +158,29 @@ finish() { # finish <success|failed|broken|interrupted> <sürüm> <ileti>
 }
 
 update() { # update [beklenen sürüm]
-  local wanted="${1:-}" tag previous rc=0
-  if ! check; then
+  local wanted="${1:-}" tag previous rc=0 ref available
+  if [[ "$wanted" =~ ^dev-[0-9a-f]{40}$ ]]; then
+    write_current
+    if ! check_development || [[ "$(jq -r .development.version "$STATUS")" != "$wanted" ]]; then
+      finish failed "$wanted" "Geliştirme sürümü değişti veya kanal kapalı. Yeniden denetleyin."
+      return 1
+    fi
+    tag="$wanted"
+    ref="${tag#dev-}"
+    available=$(jq -r .development.available "$STATUS")
+  elif ! check_release; then
     finish failed "$wanted" "Güncelleme başlamadı: $(jq -r .check_error "$STATUS")"
     return 1
+  else
+    tag=$(jq -r .latest.version "$STATUS")
+    ref="refs/tags/$tag"
+    available=$(jq -r .update_available "$STATUS")
   fi
-  tag=$(jq -r .latest.version "$STATUS")
   if [[ -n "$wanted" && "$wanted" != "$tag" ]]; then
     finish failed "" "Güncelleme başlamadı: istenen sürüm yayındaki son sürüm değil. Sayfayı yenileyip tekrar deneyin."
     return 1
   fi
-  if [[ "$(jq -r .update_available "$STATUS")" != true ]]; then
+  if [[ "$available" != true ]]; then
     say 'Panel zaten güncel.'
     return 0
   fi
@@ -147,7 +193,7 @@ update() { # update [beklenen sürüm]
   status '.state = "updating" | .checking = false | .step = "Yeni sürüm hazırlanıyor"
     | .started_at = $t | .previous_ref = $p | .target = $v' \
     --arg t "$(now)" --arg p "$previous" --arg v "$tag"
-  if ! git -C "$ROOT" checkout --quiet --detach "refs/tags/$tag"; then
+  if ! git -C "$ROOT" checkout --quiet --detach "$ref"; then
     finish failed "$tag" 'Güncelleme başlamadı: sürüm dosyaları açılamadı.'
     return 1
   fi
@@ -159,7 +205,8 @@ update() { # update [beklenen sürüm]
 
   if (( rc == 0 )); then
     write_current
-    status '.update_available = false'
+    status '.update_available = false | .development = null'
+    check_development || true
     finish success "$tag" "Panel $tag sürümüne güncellendi."
     return 0
   fi
@@ -184,9 +231,10 @@ recover() {
   target=$(jq -r '.target // ""' "$STATUS")
   status '.step = "Yarıda kalan güncelleme toparlanıyor"'
   (cd "$ROOT" && bash update.sh --recover </dev/null) || rc=$?
-  if (( rc == 0 )) && [[ -n "$target" && "$(current_version)" == "$target" ]]; then
+  if (( rc == 0 )) && [[ -n "$target" && ( "$(current_version)" == "$target" || "dev-$(git -C "$ROOT" rev-parse HEAD)" == "$target" ) ]]; then
     write_current
-    status '.update_available = false'
+    status '.update_available = false | .development = null'
+    check_development || true
     finish success "$target" "Panel $target sürümüne güncellendi."
     return 0
   fi
@@ -206,9 +254,9 @@ handle() {
   trap "status '.checking = false'" EXIT
   rm -f "$REQUESTS/check"
   if [[ -e "$request" || -L "$request" ]]; then
-    if [[ -f "$request" && ! -L "$request" ]]; then wanted=$(head -c 32 "$request" | tr -d '\0\n'); fi
+    if [[ -f "$request" && ! -L "$request" ]]; then wanted=$(head -c 64 "$request" | tr -d '\0\n'); fi
     rm -rf "$request"
-    if [[ ! "$wanted" =~ $VERSION_PATTERN ]]; then
+    if [[ ! "$wanted" =~ $VERSION_PATTERN && ! "$wanted" =~ ^dev-[0-9a-f]{40}$ ]]; then
       finish failed "" 'Güncelleme başlamadı: istek geçersiz.'
       return 1
     fi

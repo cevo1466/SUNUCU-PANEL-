@@ -1,19 +1,18 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowPathIcon, ArrowTopRightOnSquareIcon, ChartBarIcon, ChevronRightIcon, EyeIcon } from "@heroicons/react/24/outline";
+import { ArrowPathIcon, ChartBarIcon, ChevronRightIcon } from "@heroicons/react/24/outline";
 import type { Domain, DomainOverview } from "@/lib/api";
 import { formatBytes, formatCount, formatDateTime } from "@/lib/format";
-import { runtimeText, sslDaysLeft } from "./DomainStatus";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/Modal";
 import { Note } from "@/components/ui/Bits";
 
-const WAVE_LAYERS = Array.from({ length: 24 }, (_, idx) => ({
-  tx: 76 + idx * 4.4,
-  ty: 162 - 22 * Math.sin(idx * 0.13),
-  rot: idx * 4.8 - 38,
-  scale: 1 + idx * 0.007,
+const WAVE_LAYERS = Array.from({ length: 35 }, (_, idx) => ({
+  tx: 82 + idx * 3.4,
+  ty: 163 - 22 * Math.sin(idx * 0.092),
+  rot: idx * 3.7 - 40,
+  scale: 1 + idx * 0.005,
 }));
 
 export function DomainPreviewColumn({
@@ -38,40 +37,6 @@ export function DomainPreviewColumn({
   const [statsOpen, setStatsOpen] = useState(false);
   const isWindows = domain.hosting_platform === "windows";
   const siteUrl = `${domain.ssl_status ? "https" : "http"}://${domain.domain_name}`;
-  const days = sslDaysLeft(domain);
-
-  const statusTone: "ok" | "warn" | "err" = domain.publish_paused
-    ? "warn"
-    : !isWindows && !domain.directory_exists
-      ? "err"
-      : isWindows
-        ? overview?.windows?.status === "stopped"
-          ? "warn"
-          : "ok"
-        : domain.nginx_deployed
-          ? "ok"
-          : "warn";
-
-  const statusLabel = domain.publish_paused
-    ? "Yayın durduruldu"
-    : !isWindows && !domain.directory_exists
-      ? "Klasör eksik"
-      : isWindows
-        ? overview?.windows?.status === "stopped"
-          ? "IIS durduruldu"
-          : "IIS yayında"
-        : domain.nginx_deployed
-          ? "Yayında"
-          : "Yayın ayarı eksik";
-
-  const sslLabel = !domain.ssl_status
-    ? "SSL yok"
-    : days !== null && days < 0
-      ? "SSL süresi doldu"
-      : days !== null && days < 21
-        ? `SSL · ${days} gün`
-        : "HTTPS etkin";
-
   const diskText = loading
     ? "Ölçülüyor…"
     : overview?.disk_bytes != null
@@ -97,52 +62,43 @@ export function DomainPreviewColumn({
       <button
         type="button"
         className="sp-dom-preview"
+        aria-label={`${domain.domain_name} sitesini önizle`}
+        title="Temsili görsel · Siteyi aç"
         onClick={openTarget}
         disabled={previewBusy}
       >
         <svg className="sp-dom-preview-art" viewBox="0 0 280 210" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
           <defs>
-            <linearGradient id={`sp-prev-g-${domain.id}`} x1="0" y1="0" x2="0.85" y2="1">
-              <stop offset="0%" stopColor="#0B45F5" />
-              <stop offset="45%" stopColor="#1E88E5" />
-              <stop offset="100%" stopColor="#00DDB5" />
+            <linearGradient id={`sp-prev-g-${domain.id}`} x1="0" y1="0" x2="0.7" y2="1">
+              <stop offset="0" stopColor="#5428b2" />
+              <stop offset=".21" stopColor="#fb5382" />
+              <stop offset=".42" stopColor="#ffb556" />
+              <stop offset=".57" stopColor="#ff6336" />
+              <stop offset=".74" stopColor="#de2f7a" />
+              <stop offset="1" stopColor="#7622db" />
             </linearGradient>
           </defs>
-          <g opacity="0.58">
+          <g style={domain.parent_id ? { filter: "hue-rotate(210deg)" } : undefined}>
             {WAVE_LAYERS.map((w, idx) => (
               <rect
                 key={idx}
-                x="-48"
-                y="-40"
-                width="96"
-                height="80"
-                rx="26"
+                x="-51"
+                y="-44"
+                width="102"
+                height="88"
+                rx="29"
                 fill="none"
                 stroke={`url(#sp-prev-g-${domain.id})`}
-                strokeWidth="2.4"
+                strokeWidth="3"
                 transform={`translate(${w.tx.toFixed(1)} ${w.ty.toFixed(1)}) rotate(${w.rot.toFixed(1)}) scale(${w.scale.toFixed(3)})`}
               />
             ))}
           </g>
         </svg>
 
-        <span className="sp-dom-preview-top">
-          <span className="sp-dom-preview-stack">{isWindows ? "Windows · IIS" : runtimeText(domain)}</span>
-          <span className="sp-dom-preview-ssl">{sslLabel}</span>
-        </span>
-
-        <span className="sp-dom-preview-host" translate="no">{domain.domain_name}</span>
-
-        <span className="sp-dom-preview-bottom">
-          <span className="sp-dom-preview-state" data-tone={statusTone}>
-            <i className="sp-dot" data-state={statusTone} />
-            {statusLabel}
-          </span>
-          <span className="sp-dom-preview-cta" aria-hidden="true">
-            {!isWindows && domain.nginx_deployed ? <EyeIcon /> : <ArrowTopRightOnSquareIcon />}
-            <span>{!isWindows && domain.nginx_deployed ? "Önizle" : "Aç"}</span>
-          </span>
-        </span>
+        <b>Forma.</b>
+        <span>WORK &nbsp; ABOUT &nbsp; INFO</span>
+        <strong>{domain.parent_id ? <>Objects<br />in motion.</> : <>Ideas take<br />shape here.</>}</strong>
       </button>
 
       <section className="sp-dom-stats" aria-labelledby="sp-dom-stats-title">

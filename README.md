@@ -86,6 +86,12 @@ sudo bash -c 'cd /opt/studio-panel-installer && git pull --ff-only origin main &
 
 Panel güncellemesi yeni sürümü çalışan panelin yanında açar, verilerin kopyasıyla dener ve istekleri ona aktarır; siteler, posta, DNS, FTP ve veritabanları çalışmaya devam eder. Yeni sürüm denemeyi geçemezse eski panel hizmeti sürdürür. Veritabanları her güncellemeden önce yedeklenir, ama hiçbir geri dönüş müşteri verisini eski yedekle değiştirmez. **v2.x → v3.0.0** (`deploy/infra-level = 2`), **v2.0.0'dan ilk geçişte** ve Nginx, PHP, veritabanı gibi altyapı paketleri yenilenirken siteler bir kez kısa süre kapanır; panel bunu baştan söyler ([v3.0.0 yükseltme rehberi](docs/UPGRADE_TO_V3_TR.md), [güncelleme türleri](docs/UPGRADE_AND_ROLLBACK.md)). Altyapı güvenlik düzeltmeleri için ayda bir bakım saatinde `sudo bash update.sh --infra` çalıştırın. Panelden başlatılan güncellemenin ortasında sunucu kapanırsa açılışta kendiliğinden toparlanır: yeni sürüm sağlıklı açıldıysa güncelleme tamamlanır, değilse eski sürüme dönülür. `update.sh` elle çalıştırılırken kapandıysa aynı komutu yeniden çalıştır; önce toparlar, sonra günceller. Son üç güncellemenin yedeği `data/upgrade-backups` altında kalır. İşlem günlüğü: `journalctl -u studio-panel-update`.
 
+### İsteğe bağlı geliştirme kanalı
+
+Yalnız geliştirme dalına yazabilen kişilere sunucuda root yetkisiyle kod çalıştırma konusunda güveniyorsanız açın. Kurulum dizininde `sudo git config --local katvo.developmentUpdates true` çalıştırın. Yönetici hesabıyla **Sunucu → Güncellemeler → Şimdi denetle** üzerinden `gelistirme/katvo` dalının son commit’ini inceleyin. **GitHub’dan güncelle** ile onayladığınız commit kurulur. Dal bu sırada değişirse yeniden onay gerekir. Güncel kurulumda düğme yeniden denetim başlatır. Kurulum aynı yedekleme ve geri dönüş adımlarını kullanır. Otomatik kurulum yapılmaz.
+
+Kapatmak için aynı dizinde `sudo git config --local katvo.developmentUpdates false` çalıştırıp yeniden denetleyin. Kararlı sürüm denetimi her iki durumda da çalışır.
+
 ### Yeni sürüm yayınlama
 
 1. Dependabot'un ve kendi değişikliklerinin PR'larını testler geçince `main` dalına birleştir. Bu, müşterileri değiştirmez.

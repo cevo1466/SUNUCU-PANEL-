@@ -471,7 +471,11 @@ function DomainWorkspace({ domain }: { domain: Domain }) {
             aria-selected={item.selected}
             tabIndex={item.selected || (!hasSelectedOverviewTab && index === 0) ? 0 : -1}
             className="sp-dom-tab"
-            onClick={() => open(item.id)}
+            onFocus={(event) => event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" })}
+            onClick={(event) => {
+              event.currentTarget.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+              open(item.id);
+            }}
           >
             {item.label}
           </button>

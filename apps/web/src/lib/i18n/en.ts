@@ -1,5 +1,18 @@
 /** Türkçe metin → İngilizcesi. `{}` değişen kısmı sırayla, `{0}` numarayla tutar. */
 export const EN: Record<string, string> = {
+  "{} sitesini önizle": "Preview {}",
+  "Temsili görsel · Siteyi aç": "Illustration · Open site",
+  "WORK ABOUT INFO": "WORK ABOUT INFO",
+  "Objects{}in motion.": "Objects{}in motion.",
+  "Ideas take{}shape here.": "Ideas take{}shape here.",
+  "{} yönet": "Manage {}",
+  "Paneli güncelle": "Update panel",
+  "Geliştirme sürümü": "Development build",
+  "GitHub’dan güncelle": "Update from GitHub",
+  "GitHub ile aynı sürüm": "Up to date with GitHub",
+  "Kararlı sürüm{}": "Stable release{}",
+  "Veritabanları önce yedeklenir. Yeni sürüm sağlıklı açılmazsa eski sürüme dönülür; bu sırada yazılan veriler korunur.": "Databases are backed up first. If the new version fails its health check, the previous version is restored while preserving new data.",
+  "Geliştirme sürümü henüz kararlı olarak yayınlanmadı.": "This development build has not yet been released as stable.",
   "Panele ulaşılamadı.": "The panel could not be reached.",
   "Diğer oturumlar kapatıldı": "Other sessions closed",
   "{} cihazın yeniden giriş yapması gerekir.": "{} devices must sign in again.",

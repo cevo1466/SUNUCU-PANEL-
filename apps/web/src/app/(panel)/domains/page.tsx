@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { GlobeAltIcon, MagnifyingGlassIcon, PlusIcon } from "@heroicons/react/24/outline";
 import { api, type DiskUsageResponse, type Domain, type DomainDeletePreview } from "@/lib/api";
@@ -18,11 +19,12 @@ import { Pager, usePages } from "@/components/ui/Pager";
 import { Panel, PanelBody } from "@/components/ui/Panel";
 import { useToast } from "@/components/ui/Toast";
 
-const OPEN_KEY = "studio-panel:open-site";
 const FILTERS = { all: "Bütün durumlar", ok: "Yayında", pending: "Bekleyen adımı var", paused: "Yayın durduruldu" } as const;
 
 export default function DomainsPage() {
-  const { domains, domainsError, reloadDomains, user, domain: current } = useShell();
+  const { domains, domainsError, reloadDomains, user } = useShell();
+  const router = useRouter();
+  const manage = (id: number) => router.push(`/domains/${id}`);
   const isAdmin = user?.role === "admin";
   const canCreateDomain = isAdmin || (!user?.member && user?.rights?.domain_create === true);
   const canAddSub = isAdmin || (!user?.member && user?.rights?.subdomains !== false);
@@ -46,15 +48,9 @@ export default function DomainsPage() {
   const [disk, setDisk] = useState<DiskUsageResponse | null>(null);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<keyof typeof FILTERS>("all");
-  // undefined: henüz seçilmedi, son kullanılan site açık gelir. null: bilerek kapatıldı.
-  const [open, setOpen] = useState<number | null | undefined>(undefined);
-
   // Ölçüm klasörü gerçekten gezdiği için yavaştır; liste onu beklemez.
   useEffect(() => {
     api.domainsDiskUsage(false).then(setDisk, () => undefined);
-  }, []);
-  useEffect(() => {
-    if (sessionStorage.getItem(OPEN_KEY) === "0") setOpen(null);
   }, []);
   // Panel özetindeki bağlantılar: ?new=1 ekleme penceresini, ?durum= süzgeci açar.
   useEffect(() => {
@@ -78,11 +74,6 @@ export default function DomainsPage() {
     };
   }, [deleting]);
 
-  const toggle = useCallback((id: number, isOpen: boolean) => {
-    setOpen(isOpen ? null : id);
-    sessionStorage.setItem(OPEN_KEY, isOpen ? "0" : "1");
-  }, []);
-
   const usage = useMemo(() => new Map((disk?.items ?? []).map((item) => [item.id, item])), [disk]);
   // Alt alan adı, bağlı olduğu alan adının hemen altında durur.
   const ordered = useMemo(() => {
@@ -91,8 +82,6 @@ export default function DomainsPage() {
   }, [domains]);
   const shown = ordered.filter((item) => (filter === "all" || domainState(item) === filter) && matches(query, item.domain_name, item.customer_email));
   const pages = usePages(shown, 25, `${query}|${filter}`);
-  const openId = open === undefined ? (current?.id ?? null) : open;
-
   const publish = (domain: Domain) =>
     run(async () => {
       await api.setPublishPaused(domain.id, !domain.publish_paused);
@@ -175,11 +164,9 @@ export default function DomainsPage() {
                     key={item.id}
                     domain={item}
                     disk={usage.get(item.id)}
-                    open={openId === item.id}
-                    onToggle={() => toggle(item.id, openId === item.id)}
                     onPreview={() => void preview.open(item)}
                     onPublish={() => (item.publish_paused ? void publish(item) : setPausing(item))}
-                    onSubdomain={canAddSub && !item.parent_id ? () => setParent(item) : undefined}
+                    onSubdomain={canAddSub && item.hosting_platform !== "windows" && !item.parent_id ? () => setParent(item) : undefined}
                     onDelete={canDeleteDomain(item) ? () => setDeleting(item) : undefined}
                   />
                 ))}
@@ -190,8 +177,8 @@ export default function DomainsPage() {
         )}
       </div>
 
-      {canCreateDomain && <AddDomainDialog open={adding} onClose={() => setAdding(false)} onAdded={setOpen} />}
-      <AddSubdomainDialog parent={parent} onClose={() => setParent(null)} onAdded={setOpen} />
+      {canCreateDomain && <AddDomainDialog open={adding} onClose={() => setAdding(false)} onAdded={manage} />}
+      <AddSubdomainDialog parent={parent} onClose={() => setParent(null)} onAdded={manage} />
       <ConfirmDialog
         open={pausing !== null}
         onClose={() => setPausing(null)}
