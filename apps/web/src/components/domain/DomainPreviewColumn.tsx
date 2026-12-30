@@ -96,9 +96,9 @@ export function DomainPreviewColumn({
           </g>
         </svg>
 
-        <b>Forma.</b>
-        <span>WORK &nbsp; ABOUT &nbsp; INFO</span>
-        <strong>{domain.parent_id ? <>Objects<br />in motion.</> : <>Ideas take<br />shape here.</>}</strong>
+        <b aria-hidden="true">Forma.</b>
+        <span aria-hidden="true">WORK &nbsp; ABOUT &nbsp; INFO</span>
+        <strong aria-hidden="true">{domain.parent_id ? <>Objects<br />in motion.</> : <>Ideas take<br />shape here.</>}</strong>
       </button>
 
       <section className="sp-dom-stats" aria-labelledby="sp-dom-stats-title">

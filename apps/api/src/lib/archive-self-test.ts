@@ -1,4 +1,4 @@
-import { gzipSync } from "node:zlib";
+import { createGzip, gzipSync } from "node:zlib";
 import { listTarGzMembers } from "./archive.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -75,8 +75,17 @@ export async function runArchiveSelfTest(): Promise<void> {
     assert.deepEqual(listTarGzMembers(pax(type, "14 linkpath=a\n")), [{ name: "a", special: true }]);
     assert.throws(() => listTarGzMembers(pax(type, "99 path=a\n")), /PAX/);
   }
-  const bomb = gzipSync(Buffer.alloc(128 * 1024 * 1024 + 1));
-  assert.throws(() => listTarGzMembers(bomb), /128 MiB/);
+  const bomb = await new Promise<Buffer>((resolve, reject) => {
+    const gzip = createGzip({ level: 1 });
+    const chunks: Buffer[] = [];
+    gzip.on("data", (chunk: Buffer) => chunks.push(chunk));
+    gzip.on("end", () => resolve(Buffer.concat(chunks)));
+    gzip.on("error", reject);
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (let i = 0; i < 256; i += 1) gzip.write(chunk);
+    gzip.end(Buffer.alloc(1));
+  });
+  assert.throws(() => listTarGzMembers(bomb), /256 MiB/);
   const stamp = Date.now();
   const attacker = `arsiv-a-${stamp}.test.invalid`;
   const victim = `arsiv-b-${stamp}.test.invalid`;

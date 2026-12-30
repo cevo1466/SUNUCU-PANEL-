@@ -16,7 +16,7 @@ import zlib from "node:zlib";
 
 const TAR_BLOCK = 512;
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
-const MAX_TAR_BYTES = 128 * 1024 * 1024;
+const MAX_TAR_BYTES = 256 * 1024 * 1024;
 
 function readPax(data: Buffer, members: ArchiveMember[]): void {
   const invalid = new Error("Geçersiz PAX kaydı.");
@@ -75,7 +75,7 @@ export function listTarGzMembers(gzipped: Buffer): ArchiveMember[] {
     tar = zlib.gunzipSync(gzipped, { maxOutputLength: MAX_TAR_BYTES });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
-      throw new Error("Açılmış arşiv 128 MiB sınırını aşıyor.");
+      throw new Error("Açılmış arşiv 256 MiB sınırını aşıyor.");
     }
     throw error;
   }

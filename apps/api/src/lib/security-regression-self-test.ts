@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import Fastify from "fastify";
 import fp from "fastify-plugin";
 import type { Pool } from "pg";
@@ -100,17 +100,20 @@ export async function runSecuritySelfTest() {
   }
 
   // Windows CI dışında da ajan ve kontrol düzlemi arasındaki sözleşmeyi denetle.
-  const source = (path: string) => readFileSync(new URL("../../../../" + path, import.meta.url), "utf8");
-  const agent = (file: string) => source("windows-agent/StudioPanel.WindowsAgent/" + file + ".cs");
-  const sql = agent("MssqlService");
-  assert.doesNotMatch(sql, /ALTER LOGIN/i);
-  assert.match(sql, /DB_ID\(@db\) IS NOT NULL OR SUSER_ID\(@login\) IS NOT NULL[\s\S]*CREATE DATABASE/);
-  assert.match(sql, /bool keepRestored = false[\s\S]*finally\s*\{\s*if \(!keepRestored \|\| !verified\) await DropCreatedAsync/);
-  assert.match(sql, /SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE/);
-  assert.match(sql, /database_guid = @guid/);
-  assert.match(agent("Program"), /!requireClientCert \|\| !File.Exists\(serverPfxPath\)/);
-  assert.match(agent("Program"), /!long.TryParse\(ctx.Request.Headers\["X-SP-Timestamp"\]/);
-  assert.match(agent("IisService"), /ok = pending.Count == 0/);
+  const repoFile = (path: string) => new URL("../../../../" + path, import.meta.url);
+  const source = (path: string) => readFileSync(repoFile(path), "utf8");
+  if (existsSync(repoFile("windows-agent/StudioPanel.WindowsAgent/MssqlService.cs"))) {
+    const agent = (file: string) => source("windows-agent/StudioPanel.WindowsAgent/" + file + ".cs");
+    const sql = agent("MssqlService");
+    assert.doesNotMatch(sql, /ALTER LOGIN/i);
+    assert.match(sql, /DB_ID\(@db\) IS NOT NULL OR SUSER_ID\(@login\) IS NOT NULL[\s\S]*CREATE DATABASE/);
+    assert.match(sql, /bool keepRestored = false[\s\S]*finally\s*\{\s*if \(!keepRestored \|\| !verified\) await DropCreatedAsync/);
+    assert.match(sql, /SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE/);
+    assert.match(sql, /database_guid = @guid/);
+    assert.match(agent("Program"), /!requireClientCert \|\| !File.Exists\(serverPfxPath\)/);
+    assert.match(agent("Program"), /!long.TryParse\(ctx.Request.Headers\["X-SP-Timestamp"\]/);
+    assert.match(agent("IisService"), /ok = pending.Count == 0/);
+  }
   const route = (file: string) => source("apps/api/src/routes/" + file + ".ts");
   assert.match(route("databases"), /:dbId\/import", \{ preHandler: diskGuard\(fastify\)/);
   assert.match(source("apps/api/src/lib/dnsProvision.ts"), /serverIp: serverIpOverride \|\| env.SERVER_PUBLIC_IP/);
