@@ -57,7 +57,7 @@ jobs:
             --installer-dir windows-agent/installer `
             --out-dir "$env:RUNNER_TEMP\win-release-assets" `
             --base-url "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:VERSION"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows-hosting-release-assets
           path: ${{ runner.temp }}/win-release-assets
