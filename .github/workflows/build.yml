@@ -212,7 +212,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
@@ -258,7 +258,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
@@ -280,7 +280,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
@@ -305,7 +305,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
@@ -341,7 +341,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: regression-image
       - run: zstd -dc image.tar.zst | docker load && rm image.tar.zst
