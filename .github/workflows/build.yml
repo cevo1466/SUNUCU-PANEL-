@@ -42,7 +42,7 @@ jobs:
           SHOTS="$RUNNER_TEMP/sihirbaz" NODE_PATH="$RUNNER_TEMP/pw/node_modules" node "$GITHUB_WORKSPACE/tests/installer/wizard.cjs"
       - name: Keep wizard screenshots
         if: always() && matrix.os == 'ubuntu-24.04'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: sihirbaz-ekranlari
           path: ${{ runner.temp }}/sihirbaz
@@ -197,7 +197,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: docker build --build-arg PANEL_DISPLAY_NAME='Deneme Paneli' --build-arg PANEL_SHELL_USER=panelops -t clean-panel:test .
       - run: docker save clean-panel:test | zstd -T0 -3 -o image.tar.zst
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: regression-image
           path: image.tar.zst
@@ -232,7 +232,7 @@ jobs:
         run: tests/regression/${{ matrix.suite }}.sh
       - name: Keep UI screenshots
         if: always() && matrix.suite == 'ui'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ui-ekranlari
           path: ${{ runner.temp }}/ui-ekranlari
@@ -243,7 +243,7 @@ jobs:
         run: |
           { echo '| Paket | Sonuç | Kontrol |'; echo '| --- | --- | --- |'
             awk -F'\t' '{printf "| %s | %s | %s |\n", $1, $2, $3}' '${{ matrix.suite }}.tsv'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-${{ matrix.suite }}
@@ -293,7 +293,7 @@ jobs:
       - run: |
           sudo IMAGE=clean-panel:test MODE='${{ matrix.mode }}' OLD_IMAGE='${{ matrix.from && 'panel:old' || 'clean-panel:test' }}' \
             RESULTS="$PWD/live-update.tsv" tests/live-update-test.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-live-update-${{ matrix.name }}
@@ -315,7 +315,7 @@ jobs:
         run: |
           sudo IMAGE=clean-panel:test REPO="$GITHUB_REPOSITORY" BRANCH="$BRANCH" COMMIT="$COMMIT" \
             RESULTS="$PWD/node-vm.tsv" tests/node-vm-test.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-node-vm
@@ -355,7 +355,7 @@ jobs:
         run: |
           sudo CI=true RESULTS="$PWD/apps.tsv" REPO="$GITHUB_REPOSITORY" COMMIT="$COMMIT" BRANCH="$BRANCH" \
             "tests/apps-${{ matrix.test }}-test.sh"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: results-apps-${{ matrix.test }}-${{ matrix.os }}
@@ -402,7 +402,7 @@ jobs:
             git archive "${!side}" | tar -x -C "$RUNNER_TEMP/$side"
           done
           sudo FROM="$FROM" TO="$TO" UPGRADE_REPORT="$UPGRADE_REPORT" tests/upgrade-test.sh "$RUNNER_TEMP/FROM" "$RUNNER_TEMP/TO"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: upgrade-report-${{ matrix.pair.from }}-to-${{ matrix.pair.to }}

@@ -20,7 +20,7 @@ jobs:
       - env:
           RESULTS: ${{ github.workspace }}/probe.tsv
         run: tests/probes/${{ matrix.test }}.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: probe-${{ matrix.test }}-${{ matrix.os }}
